@@ -720,9 +720,32 @@ int64_t AfkPlanner::slimeBlocksInArea(const Rect& chunkArea, const SlimeChunkPre
     return n;
 }
 
-AfkCandidate AfkPlanner::evaluate(int blockX, int blockZ, int radius, const SlimeChunkPredicate& isSlime)
+double AfkPlanner::approximateAnnulusWeight(int chunkX, int chunkZ, int innerRadius, int outerRadius,
+                                            const SlimeChunkPredicate& isSlime,
+                                            const std::function<double(int, int)>& weightAt)
 {
-    if (!isSlime || radius <= 0) return AfkCandidate{};
+    if (!isSlime || !weightAt || innerRadius < 0 || outerRadius <= innerRadius) return 0.0;
+    const int radiusChunks = (outerRadius + 15) / 16;
+    const int bx = chunkX * 16 + 8;
+    const int bz = chunkZ * 16 + 8;
+    const int inner2 = innerRadius * innerRadius;
+    const int outer2 = outerRadius * outerRadius;
+    double area = 0.0;
+    for (int dz = -radiusChunks; dz <= radiusChunks; ++dz) {
+        for (int dx = -radiusChunks; dx <= radiusChunks; ++dx) {
+            const int rho2 = dx * dx * 256 + dz * dz * 256;
+            if (rho2 < inner2 || rho2 > outer2) continue;
+            if (!isSlime(chunkX + dx, chunkZ + dz)) continue;
+            const double w = weightAt(bx + dx * 16, bz + dz * 16);
+            if (w <= 0.0) continue;
+            area += w * 256.0;
+        }
+    }
+    return area;
+}
+
+AfkCandidate AfkPlanner::evaluate(int blockX, int blockZ, int radius, const SlimeChunkPredicate& isSlime)
+{    if (!isSlime || radius <= 0) return AfkCandidate{};
     int64_t cov = 0;
     const int64_t r2 = static_cast<int64_t>(radius) * radius;
     const int c0x = floorDiv16(blockX - radius), c1x = floorDiv16(blockX + radius);

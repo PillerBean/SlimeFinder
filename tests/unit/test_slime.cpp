@@ -3327,6 +3327,13 @@ static void testHeightRefiner()
         std::printf("      社区用例 chunk 级高度近似面积=%.3f（研究文档 14451.740）\n", approx);
         CHECK(std::abs(approx - 14451.740) < 60.0,
               "高度种子近似：社区用例 chunk 级面积 ≈14452（与全图研究工具一致）");
+
+        // v3.15.x（社区口径）：固定高度 2D 环带加权（社区工具同口径）的 chunk 级近似。
+        const double approx2d =
+            slime::AfkPlanner::approximateAnnulusWeight(1088453, 1784780, 24, 128, isS, wfn);
+        std::printf("      社区用例固定高度 2D 加权近似面积=%.3f\n", approx2d);
+        CHECK(approx2d > 13800.0 && approx2d < 14700.0,
+              "固定高度 2D 加权近似：社区用例落在 14k 量级（与社区 14738 同口径）");
     }
 }
 

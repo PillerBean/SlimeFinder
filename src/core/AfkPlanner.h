@@ -144,6 +144,13 @@ public:
     // 某点的圆内覆盖（格 / 区块数），供地图预览与自检复用
     static AfkCandidate evaluate(int blockX, int blockZ, int radius, const SlimeChunkPredicate& isSlime);
 
+    // v3.15.x（社区口径 Q2）：chunk 级固定高度 2D 环带加权近似面积 —— 每个史莱姆区块按 256 格、
+    //   区块中心落在 [inner, outer] 环内时计入，权重取区块中心群系权重。
+    //   用于大规模预筛种子的快速排序（误差 ~1%，社区对比口径为固定高度 2D 加权）。
+    static double approximateAnnulusWeight(int chunkX, int chunkZ, int innerRadius, int outerRadius,
+                                           const SlimeChunkPredicate& isSlime,
+                                           const std::function<double(int, int)>& weightAt);
+
     // 暴力参考实现：逐候选点、逐格求和（仅用于单元测试对照，慢）
     static std::vector<AfkCandidate> planBruteForce(const AfkPlanOptions& opt, const SlimeChunkPredicate& isSlime);
 

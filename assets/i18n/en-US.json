@@ -1496,6 +1496,6 @@
   "ui.homogeneous_custom_reason": "Allow duplicate-quality results",
   "ui.lang.en": "English (AI translation)",
   "ui.result_area_header": "Weighted area",
-  "ui.result_area_tip": "Weighted area = biome weight x slime blocks inside the 3D shell 24..128 (max over H=0..24); same metric as community tools. The suggested AFK Y is the best H.",
-  "ui.result_area_detail": "Weighted area %1 (best H=%2); valid blocks %3, 2D valid cells %4, 2D weight %5"
+  "ui.result_area_tip": "Weighted area = slime blocks in the fixed-height (Y=-64 bedrock) 2D annulus multiplied by biome weight (same metric as community tools). The suggested AFK Y comes from the height model and is informational only.",
+  "ui.result_area_detail": "Weighted area %1 (fixed-height 2D weighted, community metric); suggested-Y best H=%2 / height-model area %3; height-model blocks %4"
 }

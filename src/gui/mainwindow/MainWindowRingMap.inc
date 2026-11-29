@@ -478,9 +478,9 @@ void MainWindow::runRingSearch()
                         std::fprintf(stderr, "[环形] 正方形预筛：%zu 个分散种子（阈值 %.2f）\n",
                                      seeds.size(), pp.minDensity);
                     }
-                    // v3.15.x（质量优化 Q2）：高度感知种子筛选 —— 4000 个方形预筛种子先按
-                    //   chunk 级高度近似面积排序，取前 48 个做块级 HeightRefiner（±16 邻域），
-                    //   作为“高度种子候选”并入最终候选池；避免规划器按 2D 覆盖把高度最优中心筛掉。
+                    // v3.15.x（社区口径 Q2）：固定高度 2D 加权预筛种子筛选 —— 4000 个方形预筛种子
+                    //   按 chunk 级 2D 环带加权近似面积排序，取前 48 个再做块级高度精修（只为建议 Y），
+                    //   作为额外候选并入候选池；排序/显示仍以固定高度 2D 加权（社区口径）为准。
                     if (seeds.size() > 8 && !cancelRequested()) {
                         const int inner = (std::max)(0, o.innerRadius);
                         const int outer = (std::max)(1, state->ringOuter);
@@ -494,8 +494,8 @@ void MainWindow::runRingSearch()
                         ranked.reserve(seeds.size());
                         for (const auto& sd : seeds) {
                             if (cancelRequested()) break;
-                            const double a =
-                                slime::approximateHeightArea(sd.cx, sd.cz, inner, outer, pred, seedWeight);
+                            const double a = slime::AfkPlanner::approximateAnnulusWeight(
+                                sd.cx, sd.cz, inner, outer, pred, seedWeight);
                             if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
                         }
                         const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
@@ -512,32 +512,33 @@ void MainWindow::runRingSearch()
                                 for (int i = 0; i < blockTop && !cancelRequested(); ++i) {
                                     const int cx = ranked[static_cast<size_t>(i)].second.first;
                                     const int cz = ranked[static_cast<size_t>(i)].second.second;
-                                    const auto r = seedRefiner.refine(cx * 16 + 8, cz * 16 + 8, inner, outer, 16);
-                                    if (!r.valid) continue;
+                                    // 中心保持预筛中心（社区口径按该中心算 2D 加权），只求建议 Y。
+                                    const int bx = cx * 16 + 8, bz = cz * 16 + 8;
+                                    const auto r = seedRefiner.refine(bx, bz, inner, outer, 0);
                                     slime::AfkCandidate c;
-                                    c.x = r.x;
-                                    c.z = r.z;
-                                    c.hasHeight = true;
-                                    c.bestHeight = r.bestHeight;
-                                    c.heightBandLo = r.bandLo;
-                                    c.heightBandHi = r.bandHi;
-                                    c.effectiveArea = r.effectiveArea;
-                                    c.heightBlocks = r.coveredBlocks;
-                                    c.afkBaseY = baseY;
-                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
-                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                                    c.x = bx;
+                                    c.z = bz;
+                                    c.chunkX = cx;
+                                    c.chunkZ = cz;
+                                    if (r.valid) {
+                                        c.hasHeight = true;
+                                        c.bestHeight = r.bestHeight;
+                                        c.heightBandLo = r.bandLo;
+                                        c.heightBandHi = r.bandHi;
+                                        c.effectiveArea = r.effectiveArea;
+                                        c.heightBlocks = r.coveredBlocks;
+                                        c.afkBaseY = baseY;
+                                    }
                                     // 2D 覆盖字段先给近似值（后面严格统计会逐候选重算）。
-                                    c.coveredBlocks = r.coveredBlocks;
-                                    c.coveredWeight = r.effectiveArea;
+                                    c.coveredBlocks = static_cast<int64_t>(ranked[static_cast<size_t>(i)].first / 1.0);
+                                    c.coveredWeight = ranked[static_cast<size_t>(i)].first;
                                     state->heightSeedCands.push_back(c);
                                 }
                                 std::fprintf(stderr,
-                                             "[环形] 高度种子：%zu 个预筛种子 → top%d 块级精修，"
-                                             "得到 %zu 个高度候选（最优折算面积=%.1f）\n",
+                                             "[环形] 2D 加权种子：%zu 个预筛种子 → top%d 高度精修，"
+                                             "得到 %zu 个候选（最优近似折算面积=%.1f）\n",
                                              seeds.size(), blockTop, state->heightSeedCands.size(),
-                                             state->heightSeedCands.empty()
-                                                 ? -1.0
-                                                 : state->heightSeedCands.front().effectiveArea);
+                                             ranked.empty() ? -1.0 : ranked.front().first);
                             }
                         }
                     }
@@ -650,11 +651,13 @@ void MainWindow::runRingSearch()
                 for (size_t i = 0; i < cands.size() && i < cap; ++i) {
                     if (cancelRequested()) break;
                     auto& c = cands[i];
-                    if (c.hasHeight) {   // Q2 高度种子已做过块级精修，直接复用
+                    if (c.hasHeight) {   // Q2 种子候选已算过建议 Y，直接复用
                         ++done;
                         continue;
                     }
-                    const auto r = refiner.refine(c.x, c.z, inner, outer, 16);
+                    // v3.15.x（社区口径）：质量指标是“固定高度 2D 加权”，因此高度精修
+                    //   只在该 2D 中心上求最佳 H（邻域=0，不移动中心，避免改变 2D 口径数值）。
+                    const auto r = refiner.refine(c.x, c.z, inner, outer, 0);
                     if (!r.valid) continue;
                     c.hasHeight = true;
                     c.bestHeight = r.bestHeight;
@@ -669,13 +672,13 @@ void MainWindow::runRingSearch()
                     c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
                     ++done;
                 }
-                // 按高度折算面积重排（没有高度结果的候选排后面，再按 2D 权重兜底）。
+                // v3.15.x（社区口径）：按“固定高度 2D 加权折算面积”（coveredWeight）重排，
+                //   与社区工具一致；高度信息只作为建议 Y/参考，不参与质量排序。
+                const bool weightedOut = static_cast<bool>(o.weightAt);
                 std::stable_sort(cands.begin(), cands.end(),
-                                 [](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
-                                     const double aa = a.hasHeight ? a.effectiveArea : -1.0;
-                                     const double bb = b.hasHeight ? b.effectiveArea : -1.0;
-                                     if (std::abs(aa - bb) > 1e-9) return aa > bb;
-                                     return a.coveredWeight > b.coveredWeight;
+                                 [weightedOut](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
+                                     return weightedOut ? (a.coveredWeight > b.coveredWeight)
+                                                        : (a.coveredBlocks > b.coveredBlocks);
                                  });
                 state->heightRefined = done > 0;
                 state->heightRefinedCount = done;
@@ -683,11 +686,12 @@ void MainWindow::runRingSearch()
                                             std::chrono::steady_clock::now() - th)
                                             .count();
                 std::fprintf(stderr,
-                             "[环形] 高度感知重排：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）；"
-                             "最优折算面积=%.1f（H=%d）\n",
+                             "[环形] 建议挂机高度：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）；"
+                             "最优折算面积=%.1f（固定高度 2D 加权）\n",
                              done, cands.size(), state->heightRefineMs, inner, outer, baseY,
-                             cands.empty() || !cands.front().hasHeight ? -1.0 : cands.front().effectiveArea,
-                             cands.empty() ? -1 : cands.front().bestHeight);
+                             cands.empty() ? -1.0
+                                           : (weightedOut ? cands.front().coveredWeight
+                                                          : static_cast<double>(cands.front().coveredBlocks)));
             }
         }
 

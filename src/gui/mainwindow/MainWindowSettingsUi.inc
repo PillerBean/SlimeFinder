@@ -603,20 +603,19 @@ void MainWindow::fillResultTable()
         t->setItem(i, 2, it2);
         t->setItem(i, 3, it3);
         if (afk != nullptr) {
-            // v3.15.x（质量优化，Q1）：环形结果第 4 列显示“折算面积”（与社区对比口径一致）：
-            //   群系权重 × 三维球壳内史莱姆方块数，按最佳 H 取值；2D 有效格/权重放到 tooltip。
-            const qlonglong areaValue =
-                afk->hasHeight ? static_cast<qlonglong>(std::llround(afk->effectiveArea))
-                               : static_cast<qlonglong>(afk->coveredBlocks);
-            auto* it4 = new ResultQualityItem(areaValue, static_cast<double>(afk->coveredWeight));
+            // v3.15.x（社区口径）：环形结果第 4 列显示“折算面积” = **固定高度 2D 环带加权**
+            //   （社区工具同口径）。高度精修只用于建议挂机 Y/参考面积，不参与质量排序。
+            const qlonglong areaValue = afk->hasHeight
+                                            ? static_cast<qlonglong>(std::llround(afk->coveredWeight))
+                                            : static_cast<qlonglong>(afk->coveredBlocks);
+            auto* it4 = new ResultQualityItem(areaValue, static_cast<double>(afk->coveredBlocks));
             it4->setText(QString::number(areaValue));
             it4->setToolTip(afk->hasHeight
                                 ? slime::ui::t("ui.result_area_detail")
                                       .arg(areaValue)
                                       .arg(afk->bestHeight)
+                                      .arg(static_cast<qlonglong>(std::llround(afk->effectiveArea)))
                                       .arg(static_cast<qlonglong>(afk->heightBlocks))
-                                      .arg(static_cast<qlonglong>(afk->coveredBlocks))
-                                      .arg(afk->coveredWeight, 0, 'f', 0)
                                 : slime::ui::t("ui.aca2c2cb22cf")
                                       .arg(static_cast<qlonglong>(afk->coveredBlocks))
                                       .arg(afk->coveredWeight, 0, 'f', 0));
