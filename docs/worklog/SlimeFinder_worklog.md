@@ -1020,3 +1020,13 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 全图：191.53s（基线 190.96s，+0.3%），最终 (17415252,28556491)/14739 格不变；
 - i18n 1501 keys ×3；GUI 自检 GPU off/on 通过；部署同步。
 文档：docs/benchmarks/2026-11-29_progressive_ring_results.md
+
+
+## 2026-11-29 19:xx GPU 哈希内核重写实验：否证
+
+- 实验1：`java_hit_incr` 改显式 32×32 拼接 + mul_hi、去 64 位乘/移位/掩码。
+  GPU validation OK，但半图预筛 20.18~20.27s vs 基线 19.06~19.16s（慢 5.5%），已回退。
+- 实验2：tile 高度 256→512（减少哈希重叠）。GPU validation OK，纯 bitmap 416亿/s，
+  但半图预筛 19.46~19.58s（慢 2.3%），已回退。
+- 结论：判定热路径已接近该写法吞吐上限；全图预筛 191s 是当前精确方案地板，不再重走。
+文档：docs/benchmarks/2026-11-29_gpu_hash_rewrite_negative.md
