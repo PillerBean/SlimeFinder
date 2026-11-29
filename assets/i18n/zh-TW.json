@@ -1494,5 +1494,8 @@
   "ui.ring_scatter_note": "撒點抽取：本次隨機撒點 %1 個（種子 %2）",
   "ui.homogeneous_short_notice": "同質化關閉：僅找到 %1 種不同的有效格數量（目標 %2）；可在「結果要求」勾選「允許同品質重複」後按目標數量返回。",
   "ui.homogeneous_custom_reason": "允許同品質重複",
-  "ui.lang.en": "英文（AI 翻譯）"
+  "ui.lang.en": "英文（AI 翻譯）",
+  "ui.result_area_header": "折算面積",
+  "ui.result_area_tip": "折算面積 = 群系權重 × 位於三維球殼 24..128 內的史萊姆方塊數（H=0..24 取最大），與社群工具同口徑；建議掛機座標的 Y 即最佳 H。",
+  "ui.result_area_detail": "折算面積 %1（最佳 H=%2）；有效方塊 %3 · 2D 有效格 %4 · 2D 權重 %5"
 }

@@ -535,11 +535,15 @@ void MainWindow::fillResultTable()
     t->setRowCount(shown);
     const bool ring = !m_lastAfk.empty();
     t->setColumnHidden(4, !ring);   // v3.5.9：环形模式才显示「有效格 · 总权重」
-    // v3.15.x：表头随模式切换（环形 = 建议挂机坐标；其它 = 窗口坐标）。
+    // v3.15.x：表头随模式切换（环形 = 建议挂机坐标 / 折算面积；其它 = 窗口坐标）。
     if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
         hdr->setText(ring ? slime::ui::t("ui.result_afk_coord_header")
                           : slime::ui::t("ui.result_coord_header"));
         hdr->setToolTip(slime::ui::t("ui.result_afk_coord_tip"));
+    }
+    if (QTableWidgetItem* hdr = t->horizontalHeaderItem(4)) {
+        hdr->setText(slime::ui::t("ui.result_area_header"));
+        hdr->setToolTip(slime::ui::t("ui.result_area_tip"));
     }
     // v3.10.3（用户要求）：极窄结果列的自适应 —— 压缩列宽、按视口宽度隐藏次要列、
     //   列宽仍可由用户拖动；视口比内容更窄时出现横向滚动条。
@@ -599,14 +603,24 @@ void MainWindow::fillResultTable()
         t->setItem(i, 2, it2);
         t->setItem(i, 3, it3);
         if (afk != nullptr) {
-            auto* it4 = new ResultQualityItem(static_cast<qlonglong>(afk->coveredBlocks),
-                                             static_cast<double>(afk->coveredWeight));
-            const QString blocksText = slime::ui::t("ui.aca2c2cb22cf")
-                                           .arg(static_cast<qlonglong>(afk->coveredBlocks))
-                                           .arg(afk->coveredWeight, 0, 'f', 0);
-            it4->setText(blocksText);
-            it4->setToolTip(blocksText);
-            it4->setData(Qt::UserRole + 1, static_cast<qlonglong>(afk->coveredBlocks));
+            // v3.15.x（质量优化，Q1）：环形结果第 4 列显示“折算面积”（与社区对比口径一致）：
+            //   群系权重 × 三维球壳内史莱姆方块数，按最佳 H 取值；2D 有效格/权重放到 tooltip。
+            const qlonglong areaValue =
+                afk->hasHeight ? static_cast<qlonglong>(std::llround(afk->effectiveArea))
+                               : static_cast<qlonglong>(afk->coveredBlocks);
+            auto* it4 = new ResultQualityItem(areaValue, static_cast<double>(afk->coveredWeight));
+            it4->setText(QString::number(areaValue));
+            it4->setToolTip(afk->hasHeight
+                                ? slime::ui::t("ui.result_area_detail")
+                                      .arg(areaValue)
+                                      .arg(afk->bestHeight)
+                                      .arg(static_cast<qlonglong>(afk->heightBlocks))
+                                      .arg(static_cast<qlonglong>(afk->coveredBlocks))
+                                      .arg(afk->coveredWeight, 0, 'f', 0)
+                                : slime::ui::t("ui.aca2c2cb22cf")
+                                      .arg(static_cast<qlonglong>(afk->coveredBlocks))
+                                      .arg(afk->coveredWeight, 0, 'f', 0));
+            it4->setData(Qt::UserRole + 1, areaValue);
             t->setItem(i, 4, it4);
         }
         auto* jump = new QPushButton(slime::ui::t("ui.28cd2efd8fa8"), t);

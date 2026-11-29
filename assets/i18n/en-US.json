@@ -1494,5 +1494,8 @@
   "ui.ring_scatter_note": "Scatter sampling: %1 random samples this run (seed %2)",
   "ui.homogeneous_short_notice": "Homogeneous dedup is off: only %1 distinct effective-cell counts (target %2). Enable \"Allow duplicate-quality results\" in Result Requirements to reach the target count.",
   "ui.homogeneous_custom_reason": "Allow duplicate-quality results",
-  "ui.lang.en": "English (AI translation)"
+  "ui.lang.en": "English (AI translation)",
+  "ui.result_area_header": "Weighted area",
+  "ui.result_area_tip": "Weighted area = biome weight x slime blocks inside the 3D shell 24..128 (max over H=0..24); same metric as community tools. The suggested AFK Y is the best H.",
+  "ui.result_area_detail": "Weighted area %1 (best H=%2); valid blocks %3, 2D valid cells %4, 2D weight %5"
 }

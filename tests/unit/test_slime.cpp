@@ -3298,6 +3298,22 @@ static void testHeightRefiner()
     slime::HeightRefiner bed(slime::Version::Bedrock, 0, 0, slime::Platform::Bedrock, false);
     const auto rb = bed.refine(0, 0, 24, 128, 8);
     CHECK(rb.valid && rb.effectiveArea > 0.0, "HeightRefiner：基岩版无群系也可评分");
+
+    // v3.15.x（质量优化 Q1）：社区复现用例 —— seed -8180004378910677489、Java、环 24..128。
+    //   社区“折算面积”= 14738；同一中心（研究文档给出的块级最优 bx=17415250, bz=28556492）
+    //   我们的高度模型应给出 ~14663（H=13），即差距 ~75（0.5%），而不是 700+。
+    {
+        slime::HeightRefiner refCommunity(slime::Version::Java, -8180004378910677489LL,
+                                          slime::defaultJavaVersionId(), slime::Platform::Java, true);
+        CHECK(refCommunity.valid(), "HeightRefiner：社区用例种子初始化");
+        const auto rc = refCommunity.refine(17415250, 28556492, 24, 128, 16);
+        std::printf("      社区用例中心 (17415250,28556492)：H=%d 折算面积=%.3f 有效方块=%lld\n",
+                    rc.bestHeight, rc.effectiveArea, static_cast<long long>(rc.coveredBlocks));
+        CHECK(rc.valid, "HeightRefiner：社区用例候选有效");
+        CHECK(rc.bestHeight == 13, "HeightRefiner：社区用例最佳 H=13（与研究文档一致）");
+        CHECK(std::abs(rc.effectiveArea - 14662.7) < 80.0,
+              "HeightRefiner：社区用例折算面积 ≈14663（社区 14738，差距 <1%）");
+    }
 }
 
 // v3.5.2（任务 1）：环形覆盖挂机点 —— 精度 1 格（1/16 区块）、圆内覆盖、与暴力解一致

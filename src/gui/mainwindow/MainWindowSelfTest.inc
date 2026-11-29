@@ -4252,6 +4252,13 @@ int MainWindow::runSelfTest()
                 const auto* hdr1 = m_w->resultTable->horizontalHeaderItem(1);
                 check(hdr1 && hdr1->text() == slime::ui::t("ui.result_afk_coord_header"),
                       "环形结果列表显示「建议挂机坐标」表头");
+                // v3.15.x（质量优化 Q1）：第 4 列是“折算面积”（高度感知口径），与社区对比口径一致。
+                const auto* hdr4 = m_w->resultTable->horizontalHeaderItem(4);
+                check(hdr4 && hdr4->text() == slime::ui::t("ui.result_area_header"),
+                      "环形结果列表显示「折算面积」列（而非 2D 有效格）");
+                const auto* area0 = m_w->resultTable->item(0, 4);
+                check(area0 && area0->data(Qt::UserRole + 1).toLongLong() > 0,
+                      "折算面积列有数值（高度感知口径，可排序）");
                 const auto* coord0 = m_w->resultTable->item(0, 1);
                 check(coord0 != nullptr, "结果行有坐标单元格");
                 const bool hasY0 = coord0 && coord0->data(Qt::UserRole + 4).toBool();

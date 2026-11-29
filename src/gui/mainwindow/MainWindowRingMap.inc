@@ -156,6 +156,15 @@ void MainWindow::runRingSearch()
     o.innerRadius = kRingInner;
     o.topN = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 5));
     const int requestedTopN = o.topN;
+    // v3.15.x（质量优化，Q1）：高度感知重排需要更大的候选池 —— 规划器先多给一些 2D 候选，
+    //   再按“最佳 H 下的折算面积”重排后截断到 requestedTopN。
+    //   requestedTopN 仍是“最终目标数量/最小间距”的口径（反馈、提示、列表都用它）。
+    //   “撒点抽取”档主打速度 ⇒ 只扩到 8；质量档（预筛/复核/暴力）扩到 32。
+    {
+        const int scanModeEarly = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
+        const int poolMin = (scanModeEarly == 0) ? 8 : 32;
+        o.topN = (std::max)(requestedTopN, poolMin);
+    }
     // 同质化关闭时不扩大候选池：质量种类不足时返回少于 N，并明确提示。
     o.minDensity = m_w->minDensity ? (std::max)(0.0, (std::min)(1.0, m_w->minDensity->value())) : 0.0;
     // v3.6.0：目标数量较大时放宽最小间距（24 → 8 区块），否则密集区域挑不出足够多结果
@@ -535,6 +544,62 @@ void MainWindow::runRingSearch()
                                              : (a.coveredBlocks > b.coveredBlocks);
                          });
 
+        // v3.15.x（质量优化，Q1）：高度感知重排 —— 对候选池逐个计算“最佳 H 下的折算面积”，
+        //   按折算面积重新排序后再做最小密度/同质化/截断。社区对比口径（折算面积）就是这里的
+        //   effectiveArea：群系权重 × 位于三维球壳 24..128 内的史莱姆方块数，H=0..24 取最大。
+        //   此前高度只用于最终结果的“建议坐标”展示，排序仍按 2D，所以质量显示/上限吃不到高度收益。
+        if (!cands.empty() && !cancelRequested()) {
+            state->phase.store(5, std::memory_order_relaxed);   // 建议挂机坐标 / 高度折算
+            const auto th = std::chrono::steady_clock::now();
+            const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
+            const bool useBiome = !bedrock && state->useBiomeWeight;
+            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome);
+            if (refiner.valid()) {
+                const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
+                const int inner = (std::max)(0, o.innerRadius);
+                const int outer = (std::max)(1, state->ringOuter);
+                const size_t cap = 64;
+                int done = 0;
+                for (size_t i = 0; i < cands.size() && i < cap; ++i) {
+                    if (cancelRequested()) break;
+                    auto& c = cands[i];
+                    const auto r = refiner.refine(c.x, c.z, inner, outer, 16);
+                    if (!r.valid) continue;
+                    c.hasHeight = true;
+                    c.bestHeight = r.bestHeight;
+                    c.heightBandLo = r.bandLo;
+                    c.heightBandHi = r.bandHi;
+                    c.effectiveArea = r.effectiveArea;
+                    c.heightBlocks = r.coveredBlocks;
+                    c.afkBaseY = baseY;
+                    c.x = r.x;
+                    c.z = r.z;
+                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                    ++done;
+                }
+                // 按高度折算面积重排（没有高度结果的候选排后面，再按 2D 权重兜底）。
+                std::stable_sort(cands.begin(), cands.end(),
+                                 [](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
+                                     const double aa = a.hasHeight ? a.effectiveArea : -1.0;
+                                     const double bb = b.hasHeight ? b.effectiveArea : -1.0;
+                                     if (std::abs(aa - bb) > 1e-9) return aa > bb;
+                                     return a.coveredWeight > b.coveredWeight;
+                                 });
+                state->heightRefined = done > 0;
+                state->heightRefinedCount = done;
+                state->heightRefineMs = std::chrono::duration<double, std::milli>(
+                                            std::chrono::steady_clock::now() - th)
+                                            .count();
+                std::fprintf(stderr,
+                             "[环形] 高度感知重排：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）；"
+                             "最优折算面积=%.1f（H=%d）\n",
+                             done, cands.size(), state->heightRefineMs, inner, outer, baseY,
+                             cands.empty() || !cands.front().hasHeight ? -1.0 : cands.front().effectiveArea,
+                             cands.empty() ? -1 : cands.front().bestHeight);
+            }
+        }
+
         // v3.5.16（用户反馈）：plan() 里用的是近似覆盖率，严格重算后的密度可能低于阈值。
         //   这里按严格值再筛一遍，并按「目标数量」截断 —— 保证结果密度一定 >= 设定的最小密度。
         if (o.minDensity > 0.0) {
@@ -566,54 +631,7 @@ void MainWindow::runRingSearch()
         }
         if (static_cast<int>(cands.size()) > state->requestedTopN)
             cands.resize(static_cast<size_t>(state->requestedTopN));
-        // v3.15.x（UX-3）：建议挂机坐标 —— 复用挂机点对话框（AfkDialog）同一套高度模型：
-        //   H=0..24（研究结论：H>24 由 H=24 支配）、块级群系权重、±16 格邻域（粗 4 细 1）、
-        //   三维球壳 24 ≤ 三维距离 ≤ 128 与基岩层（刷怪面）的交集。
-        //   建议坐标 = 精修后的 (x,z) + 绝对 Y = afkBaseY + H。
-        //   注意：本步**只服务显示/地图**，不改变结果排序与规划口径（用户要求“只显示建议坐标”）。
-        //   依据：docs/research/ring_problem_solution/height_fullmap_test.md、
-        //         height_region_prototype.md（球壳模型/H>24 支配/块级权重/邻域精修）。
-        if (!cands.empty() && !cancelRequested()) {
-            state->phase.store(5, std::memory_order_relaxed);   // 建议挂机坐标
-            const auto th = std::chrono::steady_clock::now();
-            const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
-            const bool useBiome = !bedrock && state->useBiomeWeight;
-            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome);
-            if (refiner.valid()) {
-                const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
-                const int inner = (std::max)(0, o.innerRadius);
-                const int outer = (std::max)(1, state->ringOuter);
-                // 候选数通常 = 目标数量；给大目标数量加保护，避免一次高度扫描拖慢搜索数秒。
-                const size_t cap = 64;
-                int done = 0;
-                for (size_t i = 0; i < cands.size() && i < cap; ++i) {
-                    if (cancelRequested()) break;
-                    auto& c = cands[i];
-                    const auto r = refiner.refine(c.x, c.z, inner, outer, 16);
-                    if (!r.valid) continue;
-                    c.hasHeight = true;
-                    c.bestHeight = r.bestHeight;
-                    c.heightBandLo = r.bandLo;
-                    c.heightBandHi = r.bandHi;
-                    c.effectiveArea = r.effectiveArea;
-                    c.heightBlocks = r.coveredBlocks;
-                    c.afkBaseY = baseY;
-                    c.x = r.x;
-                    c.z = r.z;
-                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
-                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
-                    ++done;
-                }
-                state->heightRefined = done > 0;
-                state->heightRefinedCount = done;
-                state->heightRefineMs = std::chrono::duration<double, std::milli>(
-                                            std::chrono::steady_clock::now() - th)
-                                            .count();
-                std::fprintf(stderr,
-                             "[环形] 建议挂机坐标（高度精修）：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）\n",
-                             done, cands.size(), state->heightRefineMs, inner, outer, baseY);
-            }
-        }
+        // （高度精修已在截断前完成：见上方“高度感知重排”块，结果按折算面积排序/截断。）
         // v3.6.1：结果少于目标数量时在日志里说明被什么限制（避免以为程序只能出这么几个）
         if (static_cast<int>(cands.size()) < state->requestedTopN)
             std::fprintf(stderr, "[环形] 结果 %zu < 目标 %d：受最小密度(%.3f)/间距(%d)/质量种类限制\n",
