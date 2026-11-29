@@ -760,7 +760,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
         // 探针：先只扫最近的一带，估算命中密度；若太少（稀疏命中/低阈值之外）就退回旧路径，
         //   避免「每批同步」在需要全图扫描时反而变慢。
         const int gp_g = gridSize;
-        const int gp_strideX = 256 - gp_g + 1, gp_strideZ = 32 - gp_g + 1;
+        const int gp_strideX = 256 - gp_g + 1, gp_strideZ = 256 - gp_g + 1;
         const int gp_tilesX = (w - gp_g + 1 + gp_strideX - 1) / gp_strideX;
         const int gp_anchorRowsZ = h - gp_g + 1;
         const int gp_totalTilesZ = (gp_anchorRowsZ + gp_strideZ - 1) / gp_strideZ;
@@ -851,7 +851,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
     }
     if (useEarlyStop) {
         const int g2 = gridSize;
-        const int tileW2 = 256, tileH2 = 64;
+        const int tileW2 = 256, tileH2 = 256;
         const int strideX2 = tileW2 - g2 + 1, strideZ2 = tileH2 - g2 + 1;
         const int tilesX2 = (w - g2 + 1 + strideX2 - 1) / strideX2;
         const int anchorRowsZ2 = h - g2 + 1;
@@ -1047,7 +1047,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
     }
 
     const int g = gridSize;
-    const int tileW = 256, tileH = 64;   // v3.10.12.5：与内核 DENS_TILE_H=64 对齐
+    const int tileW = 256, tileH = 256;   // v3.15.x：与内核 DENS_TILE_H=256 对齐（减少垂直重叠哈希，实测约 -10%）
     const int strideX = tileW - g + 1, strideZ = tileH - g + 1;
     if (w < g || h < g) {
         if (err) *err = "区域小于窗口";

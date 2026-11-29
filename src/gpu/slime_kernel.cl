@@ -200,7 +200,7 @@ __kernel void scan_java_slime(long worldSeed, int minX, int minZ, int w, int h,
 //   结构：work-group 处理 TILE_W x TILE_H 区块，先用共享位图存本块判定结果，
 //   再由组内线程按「锚点分区」求 g×g 窗口计数（g ≤ 32）。
 #define DENS_TILE_W 256
-#define DENS_TILE_H 64
+#define DENS_TILE_H 256
 // v3.10.12.2：锚点阶段改为「按列滑窗」——每个线程负责一列 x，只算两行的窗口 popcount，
 //   窗口计数用列和递增/递减维护；旧版每个锚点要重算 g 行（g=8 时约 4 倍冗余）。
 #define DENS_WORDS (DENS_TILE_W / 32)

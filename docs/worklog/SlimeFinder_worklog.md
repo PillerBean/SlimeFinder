@@ -984,3 +984,18 @@ Top-N chunk 内 16×16 全偏移块级复评、全局重排）。
 - 已实现 `AfkPlanner::refineFixedHeightWeighted()`（固定高度 2D 逐块加权 ±r 邻域最优中心），
   Q2 预筛种子候选并入前先做 ±8 精修；单测：社区 chunk 精修得到 (17415252,28556491)、area=14598.356。
 - 另：社区 14738 与我们的**未加权块数** 14739 精确匹配（加权为 14598），口径是否含权重仍需用户最终确认。
+
+
+## 2026-11-29 13:25 环形全图预筛提速：GPU kernel tile 高度 64→256
+
+先读了旧研究日志（ring_fullmap_2026-11-18/summary、optimization_master_plan、perf_hunt_2026-11-09、
+process_optimization_plan、optimization_registry），确认：全图 ~216s 中方形预筛占 ~215s；
+参数调优/加种子/ringRank/随机点/FFT/条带均已试过无收益；P1 环形核原型质量同、但方形预筛仍全扫所以无提速。
+
+本轮只做未覆盖的"大范围流式 tile 几何"：
+- 发现 density_stream tile 256×64 导致 chunk 被重复哈希约 1.36 倍（垂直 64/stride50）；
+- 改为 tileH=256（strideZ=242）后重复哈希约 1.12 倍；
+- 受控 A/B（半图 ±500k，k3，3 次）：21.48s → 19.22s（**-10.5%**）；
+- 全图复测：229.8s → **190.96s**；最终候选 (17415252,28556491)/14739 格/weight 14598.36 完全不变；
+- GUI 自检 GPU on 0 FAIL；单测全过。
+文档：docs/benchmarks/2026-11-29_ring_prescan_tile256.md
