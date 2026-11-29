@@ -249,6 +249,7 @@ private:
     // 关闭窗口 / GUI 自检共用：两阶段取消 + 有界等待；返回是否已到 Finished。
     bool stopRingSearchForShutdown(int timeoutMs);
     bool waitForRingSearchIdle(int timeoutMs);   // GUI 自检：泵事件直到环形任务结束
+    void showRingInterimResults();                // v3.15.x：消费渐进式中间候选并刷新结果列表
     void updateSearchShapeEnabled(); // v3.5.6：环形模式下置灰无关选项
     void toggleResultPane();
     void adjustMapSquare();

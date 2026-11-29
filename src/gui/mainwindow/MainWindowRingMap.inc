@@ -1,6 +1,7 @@
 // v3.12.0：环形搜索、地图联动与挂机点逻辑。
 
 #include <unordered_set>
+#include <mutex>
 
 // v3.14.5（flow-ring-async）：环形规划的工作线程产物。
 //   * 只在 worker 中写入，完成后由 GUI 线程的 finishRingSearch() 读取；
@@ -55,6 +56,11 @@ struct MainWindow::RingSearchResult {
     // v3.15.x（质量优化 Q2）：从预筛种子里按 chunk 级高度近似面积筛出的“高度种子候选”，
     //   已做过块级 HeightRefiner；并入最终候选池参与严格统计与折算面积排序。
     std::vector<slime::AfkCandidate> heightSeedCands;
+    // v3.15.x（渐进式结果）：全图预筛期间先用快速抽样给出一批中间候选，GUI 立即显示；
+    //   最终结果到达后由 finishRingSearch 整体替换。只允许 worker 写、GUI 线程消费一次。
+    std::mutex interimMu;
+    std::vector<slime::AfkCandidate> interimCandidates;
+    bool interimAvailable = false;
     uint64_t runId = 0;
 };
 
@@ -429,6 +435,24 @@ void MainWindow::runRingSearch()
         if (cancelRequested()) ringCancel->store(true, std::memory_order_relaxed);
         try {
             if (autoPrescan) {
+                // v3.15.x（渐进式结果）：先跑一次快速抽样，把候选立即交给 GUI 显示；
+                //   随后继续走 GPU 全图预筛，完成后由 finishRingSearch 替换为最终结果。
+                //   快速 plan 的成本与面积无关（大范围约几十万样本、~0.5s）。
+                if (!cancelRequested()) {
+                    slime::AfkPlanOptions quickOpts = o;
+                    quickOpts.scanStride = 0;
+                    quickOpts.seedCandidates.clear();
+                    const auto quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
+                    if (!quickCands.empty() && !cancelRequested()) {
+                        {
+                            std::lock_guard<std::mutex> lk(state->interimMu);
+                            state->interimCandidates = quickCands;
+                            state->interimAvailable = true;
+                        }
+                        std::fprintf(stderr, "[环形] 渐进结果：快速抽样 %zu 个候选先行显示（全图预筛继续）\n",
+                                     quickCands.size());
+                    }
+                }
                 state->phase.store(1, std::memory_order_relaxed);   // 预筛
                 // v3.15.x（flow-k3-cache）：预设参数对两种种子来源完全一致。
                 slime::DensityPrescanParams pp;
@@ -1473,3 +1497,57 @@ void MainWindow::toggleLogging()
 //   * 同时给出实测吞吐率（方案 B 的信息也一并显示）
 // ============================================================================
 
+
+
+// v3.15.x（渐进式结果）：消费 worker 在 GPU 全图预筛前放入的“快速抽样候选”，
+//   立即显示到结果表/地图；全图预筛完成后的 finishRingSearch 会整体替换为最终结果。
+void MainWindow::showRingInterimResults()
+{
+    if (!m_ringSearching || !m_ringUiState) return;
+    std::vector<slime::AfkCandidate> interim;
+    {
+        std::lock_guard<std::mutex> lk(m_ringUiState->interimMu);
+        if (!m_ringUiState->interimAvailable) return;
+        interim.swap(m_ringUiState->interimCandidates);
+        m_ringUiState->interimAvailable = false;
+    }
+    if (interim.empty()) return;
+    m_lastAfk = interim;
+    slime::SearchOutcome out;
+    out.ok = true;
+    out.results.reserve(interim.size());
+    for (const auto& cd : interim) {
+        slime::MatchResult r;
+        r.minX = r.maxX = (cd.x >= 0 ? cd.x / 16 : -((-cd.x + 15) / 16));
+        r.minZ = r.maxZ = (cd.z >= 0 ? cd.z / 16 : -((-cd.z + 15) / 16));
+        r.density = cd.coveragePercent / 100.0;
+        out.results.push_back(r);
+    }
+    out.totalFound = static_cast<int>(interim.size());
+    RunInfo info;
+    info.version = m_ringUiState->version;
+    info.mode = slime::Mode::Density;
+    info.algorithm = slime::Algorithm::Exact;
+    info.startX = m_ringUiState->startX;
+    info.startZ = m_ringUiState->startZ;
+    info.region = m_ringUiState->region;
+    info.gridSizeUsed = m_ringUiState->gridSize;
+    info.minDensityUsed = m_ringUiState->uiMinDensity;
+    info.targetCount = m_ringUiState->targetCount;
+    m_lastOutcome = out;
+    m_lastInfo = info;
+    m_hasLastOutcome = true;
+    fillResultTable();
+    if (m_map) {
+        auto layer = m_map->layer();
+        layer.afkRadius = m_ringUiState->ringOuter;
+        layer.afkInnerRadius = m_ringUiState->ringInner;
+        m_map->setLayer(layer);
+        m_map->setResults(out.results);
+        m_map->setAfkCandidates(interim);
+    }
+    if (m_w->progressStage) m_w->progressStage->setText(slime::ui::t("ui.ring_interim_stage"));
+    setStatus(slime::ui::tr(slime::ui::t("ui.ring_interim_status")).arg(static_cast<int>(interim.size())));
+    std::fprintf(stderr, "[环形] 渐进结果已显示：%zu 个候选（全图预筛继续，完成后自动替换）\n",
+                 interim.size());
+}

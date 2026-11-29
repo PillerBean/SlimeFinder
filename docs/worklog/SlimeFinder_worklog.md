@@ -1009,3 +1009,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 更粗锚点反而慢（+20%）：窗口阶段不是成本大头，逐 chunk 哈希才是；跳列带来发散/并行度下降；
 - 已完整回退（产品不变，HEAD f2c9bd8，全图 190.96s）。
 文档：docs/benchmarks/2026-11-29_prescan_anchor_stride_negative.md
+
+
+## 2026-11-29 19:xx 环形搜索渐进式结果（先给快速候选，再后台全图预筛）
+
+- 全图预筛开始前先跑快速抽样（~0.3s），通过互斥的 interimCandidates 交给 GUI；
+  GUI 定时器消费并立即刷新结果表/地图，阶段行提示“已显示快速抽样候选 · 全图预筛中”；
+  最终结果到达后整体替换，质量不变。
+- 半图：19.15s（基线 19.2~19.5s），日志确认“7 个候选先行显示”；
+- 全图：191.53s（基线 190.96s，+0.3%），最终 (17415252,28556491)/14739 格不变；
+- i18n 1501 keys ×3；GUI 自检 GPU off/on 通过；部署同步。
+文档：docs/benchmarks/2026-11-29_progressive_ring_results.md

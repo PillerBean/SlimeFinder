@@ -186,6 +186,8 @@ void MainWindow::updateElapsedUi()
         if (m_w->progressStage) m_w->progressStage->setText(ringPhaseName(phase));
         if (m_w->searchStage) m_w->searchStage->setText(slime::ui::t("ui.ring_progress_started"));
         if (m_w->progressEta) m_w->progressEta->setText(slime::ui::t("ui.f00785313fdc"));
+        // v3.15.x（渐进式结果）：全图预筛开始后，快速抽样候选一到就立即上表。
+        showRingInterimResults();
         return;
     }
     // 某些后端（单次 GPU 派发、构建/缓存路径）没有中间进度回调：
