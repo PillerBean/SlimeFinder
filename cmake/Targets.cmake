@@ -80,6 +80,7 @@ add_library(slime_core STATIC
     src/core/FastJava.cpp   # v3.6.16：Java 版判定 AVX2（16 lane）
     src/core/CacheManager.cpp
     src/core/CachePrescan.cpp # v3.15.x（flow-k3-cache）：缓存位图 → 环形/k3 密度预筛种子
+    src/core/PrescanSeedCache.cpp # v3.15.x（基岩精确提速）：与种子无关的基岩预筛种子缓存
     src/core/SearchTask.cpp
     src/core/SearchProgress.cpp
     src/core/SearchReport.cpp
@@ -229,6 +230,11 @@ add_custom_command(TARGET SlimeFinder POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/assets/help
             $<TARGET_FILE_DIR:SlimeFinder>/assets/help)
+# v3.15.x（基岩精确提速）：基岩预筛种子缓存（基岩判定与种子无关，随包发布，全图搜索免扫描）
+add_custom_command(TARGET SlimeFinder POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/prescan
+            $<TARGET_FILE_DIR:SlimeFinder>/assets/prescan)
 target_link_libraries(slime_update_probe PRIVATE Qt6::Widgets)
 
 if(WIN32)

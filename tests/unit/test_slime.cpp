@@ -15,6 +15,7 @@
 //        slime_tests --bench
 #include "core/CacheManager.h"
 #include "core/CachePrescan.h" // v3.15.x（flow-k3-cache）：缓存位图密度预筛
+#include "core/PrescanSeedCache.h" // v3.15.x（基岩精确提速）：与种子无关的基岩预筛种子缓存
 #include "core/FastMatch.h" // v3.3.0：AVX2 状态显示
 #include "core/FastMt.h"    // v3.3.0（3.4）：基岩版 AVX2 批量 MT19937
 #include "core/RandomGenerators.h"
@@ -4629,6 +4630,49 @@ static void testZeroThresholdFastPath()
 }
 
 
+// v3.15.x（基岩精确提速）：基岩预筛种子缓存读写的往返/参数指纹校验。
+static void testPrescanSeedCache()
+{
+    slime::DensityPrescanParams p;
+    p.version = slime::Version::Bedrock;
+    p.worldSeed = 0;
+    p.minX = -131072;
+    p.maxX = 131072;
+    p.minZ = -131072;
+    p.maxZ = 131072;
+    p.gridSize = 15;
+    p.minDensity = 0.18;
+    p.bandRows = 4096;
+    p.topPerBand = 512;
+    p.maxSeeds = 4000;
+    p.minSeparation = 16;
+    const std::vector<slime::DensitySeed> seeds{ { 1, 2, 40 }, { -3, 4, 35 }, { 100000, -5000, 41 } };
+    const auto path = std::filesystem::temp_directory_path() / "slimefinder_prescan_cache_test.bin";
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(slime::savePrescanSeedCache(path.string(), p, seeds), "基岩预筛种子缓存：写入成功");
+    std::vector<slime::DensitySeed> loaded;
+    CHECK(slime::loadPrescanSeedCache(path.string(), p, loaded), "基岩预筛种子缓存：读取成功");
+    CHECK(loaded.size() == seeds.size(), "基岩预筛种子缓存：数量一致");
+    bool same = loaded.size() == seeds.size();
+    for (size_t i = 0; same && i < seeds.size(); ++i) {
+        same = loaded[i].cx == seeds[i].cx && loaded[i].cz == seeds[i].cz &&
+               loaded[i].count == seeds[i].count;
+    }
+    CHECK(same, "基岩预筛种子缓存：内容逐项一致");
+    auto changed = p;
+    changed.minX += 16;
+    std::vector<slime::DensitySeed> loaded2;
+    CHECK(!slime::loadPrescanSeedCache(path.string(), changed, loaded2),
+          "基岩预筛种子缓存：参数指纹不同时拒绝复用");
+    std::vector<slime::DensitySeed> javaSeeds = seeds;
+    auto javaParams = p;
+    javaParams.version = slime::Version::Java;
+    CHECK(!slime::savePrescanSeedCache(path.string(), javaParams, javaSeeds),
+          "基岩预筛种子缓存：Java 版不写入（种子相关）");
+    std::filesystem::remove(path, ec);
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4670,6 +4714,7 @@ static int runUnitTests()
     if (wantGroup(37)) testZeroThresholdFastPath();
     if (wantGroup(38)) testHeightRefiner();
     if (wantGroup(39)) testCachePrescanSeeds();
+    if (wantGroup(40)) testPrescanSeedCache();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;

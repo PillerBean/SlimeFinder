@@ -90,7 +90,7 @@ foreach ($f in $artifacts) {
 }
 
 # 2) language packs + inline help (they live next to the exe at runtime)
-$assetPairs = @(@("assets\i18n", "assets\i18n"), @("assets\help", "assets\help"))
+$assetPairs = @(@("assets\i18n", "assets\i18n"), @("assets\help", "assets\help"), @("assets\prescan", "assets\prescan"))
 foreach ($pair in $assetPairs) {
     $srcDir = Join-Path $Repo $pair[0]
     if (-not (Test-Path $srcDir)) { continue }

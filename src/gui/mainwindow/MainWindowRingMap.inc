@@ -1,6 +1,7 @@
 // v3.12.0：环形搜索、地图联动与挂机点逻辑。
 
 #include <unordered_set>
+#include <unordered_map>
 #include <mutex>
 
 // v3.14.5（flow-ring-async）：环形规划的工作线程产物。
@@ -61,6 +62,10 @@ struct MainWindow::RingSearchResult {
     std::mutex interimMu;
     std::vector<slime::AfkCandidate> interimCandidates;
     bool interimAvailable = false;
+    // v3.15.x（基岩精确提速）：基岩预筛种子与种子无关，可跨搜索复用（命中即免整图扫描）。
+    bool prescanCacheHit = false;
+    std::string prescanCacheDir;
+    std::string appDir;
     uint64_t runId = 0;
 };
 
@@ -345,6 +350,14 @@ void MainWindow::runRingSearch()
     state->spanZ = spanZ;
     state->startX = m_w->startX ? m_w->startX->value() : 0;
     state->startZ = m_w->startZ ? m_w->startZ->value() : 0;
+    {
+        const std::u8string u8 = appDirPath().u8string();
+        const std::string appDirUtf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+        state->prescanCacheDir = m_settings.cacheDir.isEmpty()
+                                     ? appDirUtf8
+                                     : m_settings.cacheDir.toUtf8().toStdString();
+        state->appDir = appDirUtf8;
+    }
     state->gridSize = m_w->gridSize ? m_w->gridSize->value() : 5;
     state->uiMinDensity = m_w->minDensity ? m_w->minDensity->value() : 0.3;
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
@@ -435,24 +448,6 @@ void MainWindow::runRingSearch()
         if (cancelRequested()) ringCancel->store(true, std::memory_order_relaxed);
         try {
             if (autoPrescan) {
-                // v3.15.x（渐进式结果）：先跑一次快速抽样，把候选立即交给 GUI 显示；
-                //   随后继续走 GPU 全图预筛，完成后由 finishRingSearch 替换为最终结果。
-                //   快速 plan 的成本与面积无关（大范围约几十万样本、~0.5s）。
-                if (!cancelRequested()) {
-                    slime::AfkPlanOptions quickOpts = o;
-                    quickOpts.scanStride = 0;
-                    quickOpts.seedCandidates.clear();
-                    const auto quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
-                    if (!quickCands.empty() && !cancelRequested()) {
-                        {
-                            std::lock_guard<std::mutex> lk(state->interimMu);
-                            state->interimCandidates = quickCands;
-                            state->interimAvailable = true;
-                        }
-                        std::fprintf(stderr, "[环形] 渐进结果：快速抽样 %zu 个候选先行显示（全图预筛继续）\n",
-                                     quickCands.size());
-                    }
-                }
                 state->phase.store(1, std::memory_order_relaxed);   // 预筛
                 // v3.15.x（flow-k3-cache）：预设参数对两种种子来源完全一致。
                 slime::DensityPrescanParams pp;
@@ -470,6 +465,43 @@ void MainWindow::runRingSearch()
                 pp.minSeparation = 16;
                 std::vector<slime::DensitySeed> seeds;
                 std::string perr;
+                // v3.15.x（基岩精确提速）：基岩版的预筛种子与世界种子无关，可按扫描参数/范围缓存。
+                //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
+                bool prescanFromSeedCache = false;
+                if (bedrock && !cancelRequested()) {
+                    const std::string cacheKey = slime::prescanSeedCacheKey(pp);
+                    std::vector<std::string> cachePaths;
+                    if (!state->prescanCacheDir.empty())
+                        cachePaths.push_back(state->prescanCacheDir + "/prescan_cache/" + cacheKey + ".bin");
+                    if (!state->appDir.empty())
+                        cachePaths.push_back(state->appDir + "/assets/prescan/bedrock_fullmap.seeds");
+                    for (const auto& cachePath : cachePaths) {
+                        if (slime::loadPrescanSeedCache(cachePath, pp, seeds)) {
+                            prescanFromSeedCache = true;
+                            state->prescanCacheHit = true;
+                            std::fprintf(stderr,
+                                         "[环形] 基岩版预筛种子缓存命中：%zu 个种子（免整图扫描，质量一致）\n",
+                                         seeds.size());
+                            break;
+                        }
+                    }
+                }
+                // v3.15.x（渐进式结果）：缓存未命中时才先跑快速抽样；缓存命中时最终结果很快，不需要中间结果。
+                if (!prescanFromSeedCache && !cancelRequested()) {
+                    slime::AfkPlanOptions quickOpts = o;
+                    quickOpts.scanStride = 0;
+                    quickOpts.seedCandidates.clear();
+                    const auto quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
+                    if (!quickCands.empty() && !cancelRequested()) {
+                        {
+                            std::lock_guard<std::mutex> lk(state->interimMu);
+                            state->interimCandidates = quickCands;
+                            state->interimAvailable = true;
+                        }
+                        std::fprintf(stderr, "[环形] 渐进结果：快速抽样 %zu 个候选先行显示（全图预筛继续）\n",
+                                     quickCands.size());
+                    }
+                }
                 // v3.15.x（flow-k3-cache，集成实测后定稿）预筛来源优先级：
                 //   1) GPU 全图预筛 —— 实测生产参数（10% 命中、阈值 0.18）下比 CPU 位图预筛快
                 //      1.5~3.5×（8192²：69ms vs 111ms；16384²：190ms vs 662ms），默认仍走它；
@@ -477,10 +509,10 @@ void MainWindow::runRingSearch()
                 //      （确定性种子、免 GPU 依赖；无 GPU 用户首次获得完整质量的预筛精修/k3 档）；
                 //   3) 两路都不可用 ⇒ 回退快速抽样（原行为，语义不变）。
                 // 数据与取舍见 docs/planning/k3_cache_prescan.md §6/§7。
-                const bool gpuPrescanOk =
-                    state->gpu && state->gpu->prescanDensitySeeds(pp, *ringCancel, seeds, &perr);
+                const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
+                                           state->gpu->prescanDensitySeeds(pp, *ringCancel, seeds, &perr);
                 bool cachePrescanOk = false;
-                if (!gpuPrescanOk && ringCache) {
+                if (!prescanFromSeedCache && !gpuPrescanOk && ringCache) {
                     std::string cerr;
                     cachePrescanOk =
                         slime::cachePrescanSeeds(*ringCache, pp, ringCancel.get(), seeds, &cerr);
@@ -490,7 +522,17 @@ void MainWindow::runRingSearch()
                                      cerr.empty() ? "原因未知" : cerr.c_str());
                     }
                 }
-                if ((gpuPrescanOk || cachePrescanOk) && !seeds.empty() && !cancelRequested()) {
+                if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk) && !seeds.empty() &&
+                    !cancelRequested()) {
+                    if (bedrock && !prescanFromSeedCache) {
+                        const std::string cacheKey = slime::prescanSeedCacheKey(pp);
+                        if (!state->prescanCacheDir.empty()) {
+                            const std::string cachePath =
+                                state->prescanCacheDir + "/prescan_cache/" + cacheKey + ".bin";
+                            if (slime::savePrescanSeedCache(cachePath, pp, seeds))
+                                std::fprintf(stderr, "[环形] 基岩版预筛种子已缓存：%s\n", cachePath.c_str());
+                        }
+                    }
                     o.seedCandidates.reserve(seeds.size());
                     for (const auto& sd : seeds) o.seedCandidates.emplace_back(sd.cx, sd.cz);
                     prescanUsed = true;
@@ -518,8 +560,10 @@ void MainWindow::runRingSearch()
                         ranked.reserve(seeds.size());
                         for (const auto& sd : seeds) {
                             if (cancelRequested()) break;
-                            const double a = slime::AfkPlanner::approximateAnnulusWeight(
-                                sd.cx, sd.cz, inner, outer, pred, seedWeight);
+                            const double a =
+                                bedrock ? static_cast<double>(sd.count)
+                                        : slime::AfkPlanner::approximateAnnulusWeight(
+                                              sd.cx, sd.cz, inner, outer, pred, seedWeight);
                             if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
                         }
                         const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
@@ -533,12 +577,25 @@ void MainWindow::runRingSearch()
                             if (seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                                 state->heightSeedCands.reserve(static_cast<size_t>(blockTop));
+                                // 基岩版 CPU 判定昂贵：同一候选邻域内按 chunk 记忆化，避免每个方块重复跑 MT。
+                                std::unordered_map<int64_t, bool> refineSlimeMemo;
+                                auto refinePred = [&pred, &refineSlimeMemo, bedrock](int cx, int cz) -> bool {
+                                    if (!bedrock) return pred(cx, cz);
+                                    const int64_t key =
+                                        (static_cast<int64_t>(cx) << 32) ^ static_cast<uint32_t>(cz);
+                                    auto it = refineSlimeMemo.find(key);
+                                    if (it != refineSlimeMemo.end()) return it->second;
+                                    const bool slime = pred(cx, cz);
+                                    refineSlimeMemo.emplace(key, slime);
+                                    return slime;
+                                };
                                 for (int i = 0; i < blockTop && !cancelRequested(); ++i) {
                                     const int cx = ranked[static_cast<size_t>(i)].second.first;
                                     const int cz = ranked[static_cast<size_t>(i)].second.second;
                                     // 中心保持预筛中心（社区口径按该中心算 2D 加权），只求建议 Y。
                                     const auto best2d = slime::AfkPlanner::refineFixedHeightWeighted(
-                                        cx * 16 + 8, cz * 16 + 8, 8, inner, outer, pred, seedWeight, 0);
+                                        cx * 16 + 8, cz * 16 + 8, 8, inner, outer, refinePred,
+                                        seedWeight, 0);
                                     if (!best2d.valid) continue;
                                     const auto r =
                                         seedRefiner.refine(best2d.x, best2d.z, inner, outer, 0);
@@ -569,7 +626,14 @@ void MainWindow::runRingSearch()
                             }
                         }
                     }
-                    if (k3Mode) {
+                    if (k3Mode && bedrock) {
+                        // v3.15.x（基岩精确提速）：基岩 CPU 判定昂贵，k3 上限复核会跑数十万次 MT。
+                        //   跳过复核、直接用全部预筛种子精修 —— 候选集只增不减，质量不降。
+                        std::fprintf(stderr,
+                                     "[环形] 基岩版：跳过 k3 上限复核（CPU 判定昂贵），"
+                                     "直接精修全部 %zu 个预筛种子（质量不降）\n",
+                                     o.seedCandidates.size());
+                    } else if (k3Mode) {
                         state->phase.store(2, std::memory_order_relaxed);   // 基线精修
                         AfkPlanOptions base = o;
                         const auto baseCands = slime::AfkPlanner::plan(base, pred, ringCancel.get());
@@ -842,9 +906,11 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     }
     // v3.15.x（flow-k3-cache）：预筛来源（缓存位图 / GPU）只进日志，不改 UI 文案。
     if (result->autoPrescan && result->prescanUsed) {
-        std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s）\n",
-                     result->cachePrescanUsed ? "缓存位图" : "GPU",
-                     result->cachePrescanUsed ? "true" : "false");
+        std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s seedCache=%s）\n",
+                     result->prescanCacheHit ? "基岩种子缓存"
+                                             : (result->cachePrescanUsed ? "缓存位图" : "GPU"),
+                     result->cachePrescanUsed ? "true" : "false",
+                     result->prescanCacheHit ? "true" : "false");
     }
     if (m_resultsNotice) {
         const int got = static_cast<int>(cands.size());
@@ -899,8 +965,10 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
             } else {
                 QString source = slime::ui::t("ui.ring_source_sampling");
                 if (result->prescanUsed)
-                    source = result->cachePrescanUsed ? slime::ui::t("ui.ring_source_cache")
-                                                      : slime::ui::t("ui.ring_source_gpu");
+                    source = result->prescanCacheHit
+                                 ? slime::ui::t("ui.ring_source_seed_cache")
+                                 : (result->cachePrescanUsed ? slime::ui::t("ui.ring_source_cache")
+                                                             : slime::ui::t("ui.ring_source_gpu"));
                 QString extra;
                 if (result->k3Used)
                     extra = slime::ui::t("ui.ring_progress_final_k3").arg(result->k3Candidates);

@@ -1030,3 +1030,17 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
   但半图预筛 19.46~19.58s（慢 2.3%），已回退。
 - 结论：判定热路径已接近该写法吞吐上限；全图预筛 191s 是当前精确方案地板，不再重走。
 文档：docs/benchmarks/2026-11-29_gpu_hash_rewrite_negative.md
+
+
+## 2026-11-29 20:xx 基岩版精确提速：与种子无关的预筛种子缓存
+
+- 洞察：基岩版 slime 判定与种子无关（范围 ±131072 区块），全图预筛种子也可复用；
+- 新增 PrescanSeedCache（参数指纹 + 紧凑种子文件），Bedrock 自动查用户缓存/随包全图资源，
+  命中即跳过整图预筛；未命中自动保存（自定义范围首次可用，之后秒开）；
+- 随包发布 assets/prescan/bedrock_fullmap.seeds（48,020 B）；
+- 基岩缓存命中后的 CPU 收尾优化：跳过渐进抽样、Q2 用预筛 count 排序、精修 chunk 记忆化、
+  k3 档跳过上限复核（候选集只增不减，质量不降）；
+- 实测全图 Bedrock k3：180.4s（首次）→ 78.6s（仅缓存）→ **5.66s**（缓存+收尾优化），
+  最终结果 (723611,-1221509)/13112 格逐字段一致；
+- Java 不变（191s）。
+文档：docs/benchmarks/2026-11-29_bedrock_seed_cache.md

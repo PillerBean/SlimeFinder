@@ -5512,9 +5512,15 @@ int MainWindow::runRingProbe()
     const int timeoutMs = envInt("SLIME_PROBE_TIMEOUT_MS", 1200000);
     m_uiQuiet = true;
     showPage(kPageSearch);
-    if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
+    const char* verText = std::getenv("SLIME_PROBE_VERSION");
+    const bool probeBedrock = verText && std::string(verText) == "bedrock";
+    if (probeBedrock) {
+        if (m_w->bedrockRadio) m_w->bedrockRadio->setChecked(true);
+    } else {
+        if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
+    }
     onVersionChanged();
-    if (m_w->seedEdit) m_w->seedEdit->setText(QString::fromUtf8(seed));
+    if (m_w->seedEdit) m_w->seedEdit->setText(probeBedrock ? QStringLiteral("0") : QString::fromUtf8(seed));
     if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();
@@ -5536,8 +5542,9 @@ int MainWindow::runRingProbe()
     if (m_w->minZ) m_w->minZ->setValue(-range);
     if (m_w->maxZ) m_w->maxZ->setValue(range);
     m_lastAfk.clear();
-    std::fprintf(stderr, "[PROBE] start seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu=%d\n",
-                 seed, mode, inner, outer, target, range, m_gpuAvailable ? 1 : 0);
+    std::fprintf(stderr, "[PROBE] start version=%s seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu=%d\n",
+                 probeBedrock ? "bedrock" : "java", seed, mode, inner, outer, target, range,
+                 m_gpuAvailable ? 1 : 0);
     runRingSearch();
     const bool ok = waitForRingSearchIdle(timeoutMs);
     std::fprintf(stderr, "[PROBE] done ok=%d candidates=%zu outer=%d\n", ok ? 1 : 0, m_lastAfk.size(),

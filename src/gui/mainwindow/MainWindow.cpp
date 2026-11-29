@@ -1,6 +1,7 @@
 // MainWindow.cpp - 主窗口实现（v3.2.1）
 #include "i18n/UiText.h"
 #include "core/BedrockBiomeVersions.h"
+#include "core/PrescanSeedCache.h"
 #include "gui/mainwindow/MainWindow.h"
 #include "gui/widgets/CacheCoverageMap.h"
 #include "gui/dialogs/CacheDownloadDialog.h"
