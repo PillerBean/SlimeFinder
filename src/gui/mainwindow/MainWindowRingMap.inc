@@ -52,6 +52,9 @@ struct MainWindow::RingSearchResult {
     bool heightRefined = false;   // v3.15.x：建议挂机坐标（高度精修）是否执行过
     int heightRefinedCount = 0;
     double heightRefineMs = 0.0;
+    // v3.15.x（质量优化 Q2）：从预筛种子里按 chunk 级高度近似面积筛出的“高度种子候选”，
+    //   已做过块级 HeightRefiner；并入最终候选池参与严格统计与折算面积排序。
+    std::vector<slime::AfkCandidate> heightSeedCands;
     uint64_t runId = 0;
 };
 
@@ -475,6 +478,69 @@ void MainWindow::runRingSearch()
                         std::fprintf(stderr, "[环形] 正方形预筛：%zu 个分散种子（阈值 %.2f）\n",
                                      seeds.size(), pp.minDensity);
                     }
+                    // v3.15.x（质量优化 Q2）：高度感知种子筛选 —— 4000 个方形预筛种子先按
+                    //   chunk 级高度近似面积排序，取前 48 个做块级 HeightRefiner（±16 邻域），
+                    //   作为“高度种子候选”并入最终候选池；避免规划器按 2D 覆盖把高度最优中心筛掉。
+                    if (seeds.size() > 8 && !cancelRequested()) {
+                        const int inner = (std::max)(0, o.innerRadius);
+                        const int outer = (std::max)(1, state->ringOuter);
+                        slime::BiomeMap seedBiome;
+                        const bool seedBiomeOk = !bedrock && seedBiome.init(biomeVersionForStats, seed);
+                        auto seedWeight = [&seedBiome, seedBiomeOk](int bx, int bz) -> double {
+                            if (!seedBiomeOk) return 1.0;
+                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), slime::Platform::Java);
+                        };
+                        std::vector<std::pair<double, std::pair<int, int>>> ranked;
+                        ranked.reserve(seeds.size());
+                        for (const auto& sd : seeds) {
+                            if (cancelRequested()) break;
+                            const double a =
+                                slime::approximateHeightArea(sd.cx, sd.cz, inner, outer, pred, seedWeight);
+                            if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
+                        }
+                        const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
+                        if (blockTop > 0) {
+                            std::partial_sort(ranked.begin(), ranked.begin() + blockTop, ranked.end(),
+                                              [](const auto& a, const auto& b) { return a.first > b.first; });
+                            const slime::Platform platform =
+                                bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
+                            const bool useBiome = !bedrock && state->useBiomeWeight;
+                            slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome);
+                            if (seedRefiner.valid()) {
+                                const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
+                                state->heightSeedCands.reserve(static_cast<size_t>(blockTop));
+                                for (int i = 0; i < blockTop && !cancelRequested(); ++i) {
+                                    const int cx = ranked[static_cast<size_t>(i)].second.first;
+                                    const int cz = ranked[static_cast<size_t>(i)].second.second;
+                                    const auto r = seedRefiner.refine(cx * 16 + 8, cz * 16 + 8, inner, outer, 16);
+                                    if (!r.valid) continue;
+                                    slime::AfkCandidate c;
+                                    c.x = r.x;
+                                    c.z = r.z;
+                                    c.hasHeight = true;
+                                    c.bestHeight = r.bestHeight;
+                                    c.heightBandLo = r.bandLo;
+                                    c.heightBandHi = r.bandHi;
+                                    c.effectiveArea = r.effectiveArea;
+                                    c.heightBlocks = r.coveredBlocks;
+                                    c.afkBaseY = baseY;
+                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                                    // 2D 覆盖字段先给近似值（后面严格统计会逐候选重算）。
+                                    c.coveredBlocks = r.coveredBlocks;
+                                    c.coveredWeight = r.effectiveArea;
+                                    state->heightSeedCands.push_back(c);
+                                }
+                                std::fprintf(stderr,
+                                             "[环形] 高度种子：%zu 个预筛种子 → top%d 块级精修，"
+                                             "得到 %zu 个高度候选（最优折算面积=%.1f）\n",
+                                             seeds.size(), blockTop, state->heightSeedCands.size(),
+                                             state->heightSeedCands.empty()
+                                                 ? -1.0
+                                                 : state->heightSeedCands.front().effectiveArea);
+                            }
+                        }
+                    }
                     if (k3Mode) {
                         state->phase.store(2, std::memory_order_relaxed);   // 基线精修
                         AfkPlanOptions base = o;
@@ -519,6 +585,27 @@ void MainWindow::runRingSearch()
         }
     // v3.5.9：plan() 的粗扫/卷积是近似值 —— 对每个候选做「严格 1 格」重算：
     //   用游戏地形的最小单位 1:4 群系网格逐格累加，得到游戏口径的有效格与总权重。
+    // v3.15.x（质量优化 Q2）：把从预筛种子里筛出的高度候选并入候选池，
+    //   与规划器的 2D 候选一起做严格统计/折算面积重排（相距 ≤8 格视为同一候选）。
+    if (!state->heightSeedCands.empty()) {
+        size_t added = 0;
+        for (const auto& hc : state->heightSeedCands) {
+            if (cancelRequested()) break;
+            bool dup = false;
+            for (const auto& c : cands) {
+                if (std::abs(c.x - hc.x) <= 8 && std::abs(c.z - hc.z) <= 8) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                cands.push_back(hc);
+                ++added;
+            }
+        }
+        std::fprintf(stderr, "[环形] 高度种子候选并入：新增 %zu 个，候选池共 %zu 个\n", added,
+                     cands.size());
+    }
     if (!cands.empty()) {
         state->phase.store(4, std::memory_order_relaxed);   // 严格 1 格统计
         // v3.5.12：8 个候选的 1:4 群系网格互相独立 → OpenMP 并行（每个线程用自己的 BiomeMap：
@@ -558,11 +645,15 @@ void MainWindow::runRingSearch()
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                 const int inner = (std::max)(0, o.innerRadius);
                 const int outer = (std::max)(1, state->ringOuter);
-                const size_t cap = 64;
+                const size_t cap = 128;
                 int done = 0;
                 for (size_t i = 0; i < cands.size() && i < cap; ++i) {
                     if (cancelRequested()) break;
                     auto& c = cands[i];
+                    if (c.hasHeight) {   // Q2 高度种子已做过块级精修，直接复用
+                        ++done;
+                        continue;
+                    }
                     const auto r = refiner.refine(c.x, c.z, inner, outer, 16);
                     if (!r.valid) continue;
                     c.hasHeight = true;

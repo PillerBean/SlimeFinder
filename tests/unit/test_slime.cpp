@@ -3313,6 +3313,20 @@ static void testHeightRefiner()
         CHECK(rc.bestHeight == 13, "HeightRefiner：社区用例最佳 H=13（与研究文档一致）");
         CHECK(std::abs(rc.effectiveArea - 14662.7) < 80.0,
               "HeightRefiner：社区用例折算面积 ≈14663（社区 14738，差距 <1%）");
+
+        // v3.15.x（质量优化 Q2）：chunk 级高度近似（用于在大量预筛种子里快速筛选）。
+        slime::BiomeMap seedBiome;
+        CHECK(seedBiome.init(slime::defaultJavaVersionId(), -8180004378910677489LL), "高度近似：群系初始化");
+        const auto isS = [](int cx, int cz) {
+            return slime::SlimeEngine::isSlimeChunk(slime::Version::Java, -8180004378910677489LL, cx, cz);
+        };
+        const auto wfn = [&seedBiome](int bx, int bz) {
+            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), slime::Platform::Java);
+        };
+        const double approx = slime::approximateHeightArea(1088453, 1784780, 24, 128, isS, wfn);
+        std::printf("      社区用例 chunk 级高度近似面积=%.3f（研究文档 14451.740）\n", approx);
+        CHECK(std::abs(approx - 14451.740) < 60.0,
+              "高度种子近似：社区用例 chunk 级面积 ≈14452（与全图研究工具一致）");
     }
 }
 

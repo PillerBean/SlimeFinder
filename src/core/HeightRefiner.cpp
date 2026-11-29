@@ -43,6 +43,47 @@ HeightRefiner::HeightRefiner(Version version, int64_t seed, int javaVersionId,
     if (m_useBiome) m_valid = m_biome.init(javaVersionId, seed);
 }
 
+// v3.15.x（质量优化 Q2）：chunk 级高度近似面积（见头文件说明）。
+double approximateHeightArea(int chunkX, int chunkZ, int innerRadius, int outerRadius,
+                             const std::function<bool(int, int)>& isSlime,
+                             const std::function<double(int, int)>& weightAt)
+{
+    if (!isSlime || !weightAt || innerRadius < 0 || outerRadius <= innerRadius) return 0.0;
+    const int radiusChunks = (outerRadius + 15) / 16;
+    const int bx = chunkX * 16 + 8;
+    const int bz = chunkZ * 16 + 8;
+    const int inner2 = innerRadius * innerRadius;
+    const int outer2 = outerRadius * outerRadius;
+    double diff[32] = {};
+    for (int dz = -radiusChunks; dz <= radiusChunks; ++dz) {
+        for (int dx = -radiusChunks; dx <= radiusChunks; ++dx) {
+            const int cx = chunkX + dx, cz = chunkZ + dz;
+            if (!isSlime(cx, cz)) continue;
+            const double w = weightAt(bx + dx * 16, bz + dz * 16);
+            if (w <= 0.0) continue;
+            const int rho2 = dx * dx * 256 + dz * dz * 256;
+            int lo2 = inner2 - rho2;
+            if (lo2 < 0) lo2 = 0;
+            const int hi2 = outer2 - rho2;
+            if (hi2 < lo2) continue;
+            int lo = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(lo2))));
+            int hi = static_cast<int>(std::floor(std::sqrt(static_cast<double>(hi2))));
+            if (lo < 0) lo = 0;
+            if (hi > 24) hi = 24;   // H>24 由 H=24 支配
+            if (lo > hi) continue;
+            const double area = w * 256.0;
+            diff[lo] += area;
+            diff[hi + 1] -= area;
+        }
+    }
+    double cur = 0.0, best = 0.0;
+    for (int h = 0; h <= 24; ++h) {
+        cur += diff[h];
+        if (cur > best) best = cur;
+    }
+    return best;
+}
+
 HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
                                    int outerRadius, int neighborhoodRadius)
 {
