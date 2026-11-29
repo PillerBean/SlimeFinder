@@ -999,3 +999,13 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 全图复测：229.8s → **190.96s**；最终候选 (17415252,28556491)/14739 格/weight 14598.36 完全不变；
 - GUI 自检 GPU on 0 FAIL；单测全过。
 文档：docs/benchmarks/2026-11-29_ring_prescan_tile256.md
+
+
+## 2026-11-29 18:5x 两级预筛（锚点列步长）实验：否证
+
+按 master plan 方案试了"粗锚点列预筛 + 块级精修找回"：
+- 仍哈希全部 chunk，只对每 2/4 列锚点算 15×15 窗口；
+- 受控半图（±500k，k3，交错 3 轮）：stride1 19.47~19.53s，stride2 20.11s，stride4 23.46~23.53s；
+- 更粗锚点反而慢（+20%）：窗口阶段不是成本大头，逐 chunk 哈希才是；跳列带来发散/并行度下降；
+- 已完整回退（产品不变，HEAD f2c9bd8，全图 190.96s）。
+文档：docs/benchmarks/2026-11-29_prescan_anchor_stride_negative.md
