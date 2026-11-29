@@ -24,10 +24,19 @@ int main(int argc, char** argv)
     const int64_t seed = std::strtoll(argv[1], nullptr, 10);
     const int baseX = std::atoi(argv[2]);
     const int baseZ = std::atoi(argv[3]);
-    const int rad = std::max(1, std::atoi(argv[4]));
+    const int rad = std::max(0, std::atoi(argv[4]));
     const int step = std::max(1, std::atoi(argv[5]));
     const int inner = std::max(0, std::atoi(std::getenv("RING_INNER") ? std::getenv("RING_INNER") : "24"));
     const int outer = std::max(1, std::atoi(std::getenv("RING_OUTER") ? std::getenv("RING_OUTER") : "128"));
+    const int fixedH = std::max(0, std::atoi(std::getenv("RING_H") ? std::getenv("RING_H") : "0"));
+    // v3.15.x：社区口径对照用变体 —— chunkAny=1：只要区块内任一格落在环内，就把该区块
+    //   全部史莱姆方块计入（chunk 级“整区块”口径）；chunkCenter=1：区块中心落在环内才计入。
+    const bool chunkAny = std::getenv("RING_CHUNK_ANY") && std::string(std::getenv("RING_CHUNK_ANY")) == "1";
+    const bool chunkCenter =
+        std::getenv("RING_CHUNK_CENTER") && std::string(std::getenv("RING_CHUNK_CENTER")) == "1";
+    const bool countOnly = std::getenv("RING_COUNT") && std::string(std::getenv("RING_COUNT")) == "1";
+    const bool centerWeight =
+        std::getenv("RING_CENTER_WEIGHT") && std::string(std::getenv("RING_CENTER_WEIGHT")) == "1";
 
     BiomeMap biome;
     if (!biome.init(defaultJavaVersionId(), seed)) {
@@ -59,18 +68,61 @@ int main(int argc, char** argv)
     for (int oz = -rad; oz <= rad; oz += step) {
         for (int ox = -rad; ox <= rad; ox += step) {
             double area = 0.0;
-            for (const auto& b : blocks) {
-                const int rx = b.rx - ox, rz = b.rz - oz;
-                const int rho2 = rx * rx + rz * rz;
-                if (rho2 < inner2 || rho2 > outer2) continue;
-                area += b.w;
+            if (chunkAny || chunkCenter) {
+                std::vector<std::pair<int, int>> qual;
+                qual.reserve(64);
+                for (const auto& b : blocks) {
+                    const int rx = b.rx - ox, rz = b.rz - oz;
+                    const int d2 = rx * rx + rz * rz + fixedH * fixedH;
+                    bool in = false;
+                    if (chunkCenter) {
+                        // 区块中心（相对候选中心）的距离
+                        const int wxA = baseX + b.rx, wzA = baseZ + b.rz;
+                        const int ccx = (wxA >= 0 ? wxA / 16 : -((-wxA + 15) / 16)) * 16 + 8;
+                        const int ccz = (wzA >= 0 ? wzA / 16 : -((-wzA + 15) / 16)) * 16 + 8;
+                        const int crx = ccx - (baseX + ox), crz = ccz - (baseZ + oz);
+                        in = (crx * crx + crz * crz + fixedH * fixedH) >= inner2 &&
+                             (crx * crx + crz * crz + fixedH * fixedH) <= outer2;
+                    } else {
+                        in = d2 >= inner2 && d2 <= outer2;
+                    }
+                    if (!in) continue;
+                    const int wxA = baseX + b.rx, wzA = baseZ + b.rz;
+                    const int cx = wxA >= 0 ? wxA / 16 : -((-wxA + 15) / 16);
+                    const int cz = wzA >= 0 ? wzA / 16 : -((-wzA + 15) / 16);
+                    qual.emplace_back(cx, cz);
+                }
+                if (!qual.empty()) {
+                    std::sort(qual.begin(), qual.end());
+                    qual.erase(std::unique(qual.begin(), qual.end()), qual.end());
+                    if (centerWeight) {
+                        for (const auto& q : qual)
+                            area += 256.0 * spawnWeight(biome.biomeAt(q.first * 16 + 8, q.second * 16 + 8),
+                                                        Platform::Java);
+                    } else {
+                        for (const auto& b : blocks) {
+                            const int wxA = baseX + b.rx, wzA = baseZ + b.rz;
+                            const int cx = wxA >= 0 ? wxA / 16 : -((-wxA + 15) / 16);
+                            const int cz = wzA >= 0 ? wzA / 16 : -((-wzA + 15) / 16);
+                            if (std::binary_search(qual.begin(), qual.end(), std::make_pair(cx, cz)))
+                                area += countOnly ? 1.0 : b.w;
+                        }
+                    }
+                }
+            } else {
+                for (const auto& b : blocks) {
+                    const int rx = b.rx - ox, rz = b.rz - oz;
+                    const int d2 = rx * rx + rz * rz + fixedH * fixedH;
+                    if (d2 < inner2 || d2 > outer2) continue;
+                    area += countOnly ? 1.0 : b.w;
+                }
             }
             hits.push_back(Hit{ area, ox, oz });
         }
     }
     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.area > b.area; });
-    std::printf("LOCAL_2D seed=%lld center=(%d,%d) radius=%d step=%d best=(%d,%d) area=%.3f\n",
-                static_cast<long long>(seed), baseX, baseZ, rad, step, baseX + hits.front().ox,
+    std::printf("LOCAL_2D seed=%lld center=(%d,%d) radius=%d step=%d h=%d best=(%d,%d) area=%.6f\n",
+                static_cast<long long>(seed), baseX, baseZ, rad, step, fixedH, baseX + hits.front().ox,
                 baseZ + hits.front().oz, hits.front().area);
     const size_t top = std::min<size_t>(hits.size(), 5);
     for (size_t i = 0; i < top; ++i) {
