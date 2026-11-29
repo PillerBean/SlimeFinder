@@ -331,6 +331,13 @@ int main(int argc, char* argv[])
     window.showWithMode();
     std::fprintf(stderr, "[boot] after showWithMode\n");
 
+    // v3.15.x（质量验证）：无界面全图环形搜索探针（env 驱动；不进入正常 UI 循环）
+    if (qEnvironmentVariableIsSet("SLIME_RING_PROBE")) {
+        const int rc = window.runRingProbe();
+        slime::IncidentLog::sessionEndClean();
+        return rc;
+    }
+
     // 无界面自检模式：SLIME_SELFTEST=1 ./SlimeFinder.exe
     const char* st = qgetenv("SLIME_SELFTEST").constData();
     if (st && std::string(st) == "1") {

@@ -744,6 +744,53 @@ double AfkPlanner::approximateAnnulusWeight(int chunkX, int chunkZ, int innerRad
     return area;
 }
 
+AfkPlanner::FixedHeightBest AfkPlanner::refineFixedHeightWeighted(
+    int blockX, int blockZ, int searchRadius, int innerRadius, int outerRadius,
+    const SlimeChunkPredicate& isSlime, const std::function<double(int, int)>& weightAt,
+    int fixedHeight)
+{
+    FixedHeightBest best;
+    if (!isSlime || !weightAt || searchRadius < 0 || innerRadius < 0 || outerRadius <= innerRadius)
+        return best;
+    const int inner2 = innerRadius * innerRadius;
+    const int outer2 = outerRadius * outerRadius;
+    const int h2 = fixedHeight * fixedHeight;
+    const int win = outerRadius + searchRadius;
+    struct Block {
+        int rx, rz;
+        double w;
+    };
+    std::vector<Block> blocks;
+    blocks.reserve(static_cast<size_t>(win) * 2 * 64);
+    for (int dz = -win; dz <= win; ++dz) {
+        for (int dx = -win; dx <= win; ++dx) {
+            const int wx = blockX + dx, wz = blockZ + dz;
+            const int cx = floorDiv16(wx), cz = floorDiv16(wz);
+            if (!isSlime(cx, cz)) continue;
+            const double w = weightAt(wx, wz);
+            if (w > 0.0) blocks.push_back(Block{ dx, dz, w });
+        }
+    }
+    for (int oz = -searchRadius; oz <= searchRadius; ++oz) {
+        for (int ox = -searchRadius; ox <= searchRadius; ++ox) {
+            double area = 0.0;
+            for (const auto& b : blocks) {
+                const int rx = b.rx - ox, rz = b.rz - oz;
+                const int d2 = rx * rx + rz * rz + h2;
+                if (d2 < inner2 || d2 > outer2) continue;
+                area += b.w;
+            }
+            if (!best.valid || area > best.area) {
+                best.valid = true;
+                best.area = area;
+                best.x = blockX + ox;
+                best.z = blockZ + oz;
+            }
+        }
+    }
+    return best;
+}
+
 AfkCandidate AfkPlanner::evaluate(int blockX, int blockZ, int radius, const SlimeChunkPredicate& isSlime)
 {    if (!isSlime || radius <= 0) return AfkCandidate{};
     int64_t cov = 0;

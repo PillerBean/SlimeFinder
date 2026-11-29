@@ -5487,3 +5487,70 @@ int MainWindow::runSelfTest()
 }
 
 
+
+
+// v3.15.x（质量验证）：无界面全图环形搜索探针 —— 用与 GUI 完全相同的 runRingSearch 管线，
+//   环境变量驱动参数，输出最终候选表（用于对照社区/研究结果，判断“能否在全图搜索最终结果中找到”）。
+//   env：SLIME_RING_PROBE=1、SLIME_PROBE_SEED、SLIME_PROBE_MODE(0..3)、SLIME_PROBE_INNER/OUTER、
+//        SLIME_PROBE_TARGET、SLIME_PROBE_RANGE（±区块数，默认 1875000=Java 整图）、SLIME_PROBE_TIMEOUT_MS。
+int MainWindow::runRingProbe()
+{
+    auto envInt = [](const char* name, int def) {
+        const char* v = std::getenv(name);
+        return v && *v ? std::atoi(v) : def;
+    };
+    const char* seed = std::getenv("SLIME_PROBE_SEED");
+    if (!seed || !*seed) {
+        std::fprintf(stderr, "[PROBE] SLIME_PROBE_SEED required\n");
+        return 2;
+    }
+    const int mode = envInt("SLIME_PROBE_MODE", 3);
+    const int inner = envInt("SLIME_PROBE_INNER", 24);
+    const int outer = envInt("SLIME_PROBE_OUTER", 128);
+    const int target = envInt("SLIME_PROBE_TARGET", 1);
+    const int range = envInt("SLIME_PROBE_RANGE", 1875000);
+    const int timeoutMs = envInt("SLIME_PROBE_TIMEOUT_MS", 1200000);
+    m_uiQuiet = true;
+    showPage(kPageSearch);
+    if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
+    onVersionChanged();
+    if (m_w->seedEdit) m_w->seedEdit->setText(QString::fromUtf8(seed));
+    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+    updateSearchShapeEnabled();
+    if (m_w->ringScanCombo) {
+        const int idx = m_w->ringScanCombo->findData(mode);
+        if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
+    }
+    if (m_w->targetCount) m_w->targetCount->setValue(target);
+    if (m_w->minDensity) m_w->minDensity->setValue(0.0);
+    if (m_w->simDistance) m_w->simDistance->setValue(12);
+    m_settings.afkRingInner = inner;
+    m_settings.afkRingOuter = outer;
+    if (m_w->gpuCheck) {
+        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+        ensureGpuScanOnce();   // 配置里已勾选时启动阶段不会初始化，这里强制探测一次
+    }
+    if (m_w->minX) m_w->minX->setValue(-range);
+    if (m_w->maxX) m_w->maxX->setValue(range);
+    if (m_w->minZ) m_w->minZ->setValue(-range);
+    if (m_w->maxZ) m_w->maxZ->setValue(range);
+    m_lastAfk.clear();
+    std::fprintf(stderr, "[PROBE] start seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu=%d\n",
+                 seed, mode, inner, outer, target, range, m_gpuAvailable ? 1 : 0);
+    runRingSearch();
+    const bool ok = waitForRingSearchIdle(timeoutMs);
+    std::fprintf(stderr, "[PROBE] done ok=%d candidates=%zu outer=%d\n", ok ? 1 : 0, m_lastAfk.size(),
+                 m_lastRingOuter);
+    const size_t top = m_lastAfk.size() < 10 ? m_lastAfk.size() : 10;
+    for (size_t i = 0; i < top; ++i) {
+        const auto& c = m_lastAfk[i];
+        std::fprintf(stderr,
+                     "[PROBE] RESULT rank=%zu x=%d z=%d blocks=%lld weight=%.6f hasHeight=%d H=%d "
+                     "effArea=%.3f hBlocks=%lld\n",
+                     i + 1, c.x, c.z, static_cast<long long>(c.coveredBlocks), c.coveredWeight,
+                     c.hasHeight ? 1 : 0, c.bestHeight, c.effectiveArea,
+                     static_cast<long long>(c.heightBlocks));
+    }
+    return ok ? 0 : 1;
+}

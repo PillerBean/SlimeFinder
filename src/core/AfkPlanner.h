@@ -151,6 +151,20 @@ public:
                                            const SlimeChunkPredicate& isSlime,
                                            const std::function<double(int, int)>& weightAt);
 
+    // v3.15.x（质量优化）：固定高度 2D 逐方块加权覆盖的 ±searchRadius 邻域最优中心。
+    //   全图预筛找到区块后，在 chunk 内做 16x16 偏移精修，让最终候选落在社区级最优中心。
+    struct FixedHeightBest {
+        double area = 0.0;
+        int x = 0;
+        int z = 0;
+        bool valid = false;
+    };
+    static FixedHeightBest refineFixedHeightWeighted(int blockX, int blockZ, int searchRadius,
+                                                     int innerRadius, int outerRadius,
+                                                     const SlimeChunkPredicate& isSlime,
+                                                     const std::function<double(int, int)>& weightAt,
+                                                     int fixedHeight = 0);
+
     // 暴力参考实现：逐候选点、逐格求和（仅用于单元测试对照，慢）
     static std::vector<AfkCandidate> planBruteForce(const AfkPlanOptions& opt, const SlimeChunkPredicate& isSlime);
 

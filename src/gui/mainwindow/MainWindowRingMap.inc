@@ -513,13 +513,16 @@ void MainWindow::runRingSearch()
                                     const int cx = ranked[static_cast<size_t>(i)].second.first;
                                     const int cz = ranked[static_cast<size_t>(i)].second.second;
                                     // 中心保持预筛中心（社区口径按该中心算 2D 加权），只求建议 Y。
-                                    const int bx = cx * 16 + 8, bz = cz * 16 + 8;
-                                    const auto r = seedRefiner.refine(bx, bz, inner, outer, 0);
+                                    const auto best2d = slime::AfkPlanner::refineFixedHeightWeighted(
+                                        cx * 16 + 8, cz * 16 + 8, 8, inner, outer, pred, seedWeight, 0);
+                                    if (!best2d.valid) continue;
+                                    const auto r =
+                                        seedRefiner.refine(best2d.x, best2d.z, inner, outer, 0);
                                     slime::AfkCandidate c;
-                                    c.x = bx;
-                                    c.z = bz;
-                                    c.chunkX = cx;
-                                    c.chunkZ = cz;
+                                    c.x = best2d.x;
+                                    c.z = best2d.z;
+                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
                                     if (r.valid) {
                                         c.hasHeight = true;
                                         c.bestHeight = r.bestHeight;
@@ -530,8 +533,8 @@ void MainWindow::runRingSearch()
                                         c.afkBaseY = baseY;
                                     }
                                     // 2D 覆盖字段先给近似值（后面严格统计会逐候选重算）。
-                                    c.coveredBlocks = static_cast<int64_t>(ranked[static_cast<size_t>(i)].first / 1.0);
-                                    c.coveredWeight = ranked[static_cast<size_t>(i)].first;
+                                    c.coveredWeight = best2d.area;
+                                    c.coveredBlocks = static_cast<int64_t>(best2d.area);
                                     state->heightSeedCands.push_back(c);
                                 }
                                 std::fprintf(stderr,

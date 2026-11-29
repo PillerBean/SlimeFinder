@@ -99,6 +99,9 @@ public:
     // 无界面自检（预设/边界/命令/结果/配置/整图估算/算法模式/界面结构），供 CI 与发布前冒烟使用
     int runSelfTest();
 
+    // v3.15.x（质量验证）：无界面“全图环形搜索”探针（env 驱动，输出最终候选表，供质量对照）。
+    int runRingProbe();
+
     // v3.3.4（任务书 2.4）：命令终端宿主 —— 命令执行与搜索线程独立，立即生效（可插队）
     QString runCommand(const QString& cmd, const QStringList& args) override;
     QStringList commandNames() const override;

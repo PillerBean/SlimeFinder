@@ -3299,6 +3299,28 @@ static void testHeightRefiner()
     const auto rb = bed.refine(0, 0, 24, 128, 8);
     CHECK(rb.valid && rb.effectiveArea > 0.0, "HeightRefiner：基岩版无群系也可评分");
 
+    // v3.15.x（质量优化）：固定高度 2D 加权偏移精修 —— 全图预筛只到区块，
+    //   chunk 中心 ±8 格内应能找到社区级最优中心 (17415252,28556492)、加权覆盖 ≈14598。
+    {
+        slime::BiomeMap refineBiome;
+        CHECK(refineBiome.init(slime::defaultJavaVersionId(), -8180004378910677489LL), "偏移精修：群系初始化");
+        const auto isS2 = [](int cx, int cz) {
+            return slime::SlimeEngine::isSlimeChunk(slime::Version::Java, -8180004378910677489LL, cx, cz);
+        };
+        const auto wfn2 = [&refineBiome](int bx, int bz) {
+            return slime::spawnWeight(refineBiome.biomeAt(bx, bz), slime::Platform::Java);
+        };
+        const auto refined2d = slime::AfkPlanner::refineFixedHeightWeighted(
+            1088453 * 16 + 8, 1784780 * 16 + 8, 8, 24, 128, isS2, wfn2, 0);
+        std::printf("      社区口径偏移精修：best=(%d,%d) area=%.3f\n", refined2d.x, refined2d.z,
+                    refined2d.area);
+        CHECK(refined2d.valid && refined2d.area > 14500.0,
+              "固定高度 2D 加权偏移精修：能找到社区中心附近的高覆盖点");
+        CHECK(std::abs(refined2d.x - 17415252) <= 4 && std::abs(refined2d.z - 28556492) <= 4,
+              "固定高度 2D 加权偏移精修：坐标与社区中心一致");
+    }
+
+
     // v3.15.x（质量优化 Q1）：社区复现用例 —— seed -8180004378910677489、Java、环 24..128。
     //   社区“折算面积”= 14738；同一中心（研究文档给出的块级最优 bx=17415250, bz=28556492）
     //   我们的高度模型应给出 ~14663（H=13），即差距 ~75（0.5%），而不是 700+。
