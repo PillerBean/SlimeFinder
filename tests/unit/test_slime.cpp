@@ -4650,9 +4650,10 @@ static void testPrescanSeedCache()
     const auto path = std::filesystem::temp_directory_path() / "slimefinder_prescan_cache_test.bin";
     std::error_code ec;
     std::filesystem::remove(path, ec);
-    CHECK(slime::savePrescanSeedCache(path.string(), p, seeds), "基岩预筛种子缓存：写入成功");
+    const std::string cacheKey = slime::prescanSeedCacheKey(p);
+    CHECK(slime::savePrescanSeedCache(path.string(), cacheKey, seeds), "预筛种子缓存：写入成功");
     std::vector<slime::DensitySeed> loaded;
-    CHECK(slime::loadPrescanSeedCache(path.string(), p, loaded), "基岩预筛种子缓存：读取成功");
+    CHECK(slime::loadPrescanSeedCache(path.string(), cacheKey, loaded), "预筛种子缓存：读取成功");
     CHECK(loaded.size() == seeds.size(), "基岩预筛种子缓存：数量一致");
     bool same = loaded.size() == seeds.size();
     for (size_t i = 0; same && i < seeds.size(); ++i) {
@@ -4663,13 +4664,23 @@ static void testPrescanSeedCache()
     auto changed = p;
     changed.minX += 16;
     std::vector<slime::DensitySeed> loaded2;
-    CHECK(!slime::loadPrescanSeedCache(path.string(), changed, loaded2),
-          "基岩预筛种子缓存：参数指纹不同时拒绝复用");
+    CHECK(!slime::loadPrescanSeedCache(path.string(), slime::prescanSeedCacheKey(changed), loaded2),
+          "预筛种子缓存：参数指纹不同时拒绝复用");
     std::vector<slime::DensitySeed> javaSeeds = seeds;
     auto javaParams = p;
     javaParams.version = slime::Version::Java;
-    CHECK(!slime::savePrescanSeedCache(path.string(), javaParams, javaSeeds),
-          "基岩预筛种子缓存：Java 版不写入（种子相关）");
+    javaParams.worldSeed = 123456789;
+    const std::string javaKey = slime::javaPrescanSeedCacheKey(javaParams);
+    const auto javaPath = std::filesystem::temp_directory_path() / "slimefinder_prescan_cache_java_test.bin";
+    CHECK(slime::savePrescanSeedCache(javaPath.string(), javaKey, javaSeeds), "Java 预筛种子缓存：写入成功");
+    std::vector<slime::DensitySeed> javaLoaded;
+    CHECK(slime::loadPrescanSeedCache(javaPath.string(), javaKey, javaLoaded), "Java 预筛种子缓存：读取成功");
+    auto otherSeed = javaParams;
+    otherSeed.worldSeed += 1;
+    std::vector<slime::DensitySeed> javaLoaded2;
+    CHECK(!slime::loadPrescanSeedCache(javaPath.string(), slime::javaPrescanSeedCacheKey(otherSeed), javaLoaded2),
+          "Java 预筛种子缓存：不同种子拒绝复用");
+    std::filesystem::remove(javaPath, ec);
     std::filesystem::remove(path, ec);
 }
 

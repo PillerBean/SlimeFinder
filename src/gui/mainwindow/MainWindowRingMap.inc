@@ -469,14 +469,16 @@ void MainWindow::runRingSearch()
                 //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
                 bool prescanFromSeedCache = false;
                 if (bedrock && !cancelRequested()) {
+                    // 基岩：种子无关，可查用户缓存 / 随包全图种子表。
                     const std::string cacheKey = slime::prescanSeedCacheKey(pp);
+                    const std::string cacheFile = slime::prescanCacheFileName(cacheKey);
                     std::vector<std::string> cachePaths;
                     if (!state->prescanCacheDir.empty())
-                        cachePaths.push_back(state->prescanCacheDir + "/prescan_cache/" + cacheKey + ".bin");
+                        cachePaths.push_back(state->prescanCacheDir + "/prescan_cache/" + cacheFile + ".bin");
                     if (!state->appDir.empty())
                         cachePaths.push_back(state->appDir + "/assets/prescan/bedrock_fullmap.seeds");
                     for (const auto& cachePath : cachePaths) {
-                        if (slime::loadPrescanSeedCache(cachePath, pp, seeds)) {
+                        if (slime::loadPrescanSeedCache(cachePath, cacheKey, seeds)) {
                             prescanFromSeedCache = true;
                             state->prescanCacheHit = true;
                             std::fprintf(stderr,
@@ -484,6 +486,18 @@ void MainWindow::runRingSearch()
                                          seeds.size());
                             break;
                         }
+                    }
+                } else if (!bedrock && !cancelRequested() && !state->prescanCacheDir.empty()) {
+                    // Java：种子相关，但同种子/同范围/同参数的重复搜索可复用预筛种子（~50KB，非位图）。
+                    const std::string cacheKey = slime::javaPrescanSeedCacheKey(pp);
+                    const std::string cachePath = state->prescanCacheDir + "/prescan_cache/java_" +
+                                                  slime::prescanCacheFileName(cacheKey) + ".bin";
+                    if (slime::loadPrescanSeedCache(cachePath, cacheKey, seeds)) {
+                        prescanFromSeedCache = true;
+                        state->prescanCacheHit = true;
+                        std::fprintf(stderr,
+                                     "[环形] Java 预筛种子缓存命中：%zu 个种子（免整图扫描，质量一致）\n",
+                                     seeds.size());
                     }
                 }
                 // v3.15.x（渐进式结果）：缓存未命中时才先跑快速抽样；缓存命中时最终结果很快，不需要中间结果。
@@ -524,14 +538,15 @@ void MainWindow::runRingSearch()
                 }
                 if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk) && !seeds.empty() &&
                     !cancelRequested()) {
-                    if (bedrock && !prescanFromSeedCache) {
-                        const std::string cacheKey = slime::prescanSeedCacheKey(pp);
-                        if (!state->prescanCacheDir.empty()) {
-                            const std::string cachePath =
-                                state->prescanCacheDir + "/prescan_cache/" + cacheKey + ".bin";
-                            if (slime::savePrescanSeedCache(cachePath, pp, seeds))
-                                std::fprintf(stderr, "[环形] 基岩版预筛种子已缓存：%s\n", cachePath.c_str());
-                        }
+                    if (!prescanFromSeedCache && !state->prescanCacheDir.empty()) {
+                        const std::string cacheKey =
+                            bedrock ? slime::prescanSeedCacheKey(pp) : slime::javaPrescanSeedCacheKey(pp);
+                        const std::string prefix = bedrock ? "" : "java_";
+                        const std::string cachePath = state->prescanCacheDir + "/prescan_cache/" + prefix +
+                                                      slime::prescanCacheFileName(cacheKey) + ".bin";
+                        if (slime::savePrescanSeedCache(cachePath, cacheKey, seeds))
+                            std::fprintf(stderr, "[环形] %s预筛种子已缓存：%s\n",
+                                         bedrock ? "基岩版" : "Java", cachePath.c_str());
                     }
                     o.seedCandidates.reserve(seeds.size());
                     for (const auto& sd : seeds) o.seedCandidates.emplace_back(sd.cx, sd.cz);
@@ -907,7 +922,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     // v3.15.x（flow-k3-cache）：预筛来源（缓存位图 / GPU）只进日志，不改 UI 文案。
     if (result->autoPrescan && result->prescanUsed) {
         std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s seedCache=%s）\n",
-                     result->prescanCacheHit ? "基岩种子缓存"
+                     result->prescanCacheHit ? "预筛种子缓存"
                                              : (result->cachePrescanUsed ? "缓存位图" : "GPU"),
                      result->cachePrescanUsed ? "true" : "false",
                      result->prescanCacheHit ? "true" : "false");

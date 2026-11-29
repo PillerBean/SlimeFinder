@@ -1044,3 +1044,13 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
   最终结果 (723611,-1221509)/13112 格逐字段一致；
 - Java 不变（191s）。
 文档：docs/benchmarks/2026-11-29_bedrock_seed_cache.md
+
+
+## 2026-11-29 20:xx Java 版精确提速：预筛种子缓存
+
+- 复用 PrescanSeedCache 增加 Java 键（含 worldSeed + 范围 + 预筛参数），缓存文件仅 48KB/种子；
+- 环形自动预筛/k3：先查 Java 种子缓存，命中跳过整图扫描；未命中正常预筛后写缓存；
+- 预筛参数与环形半径/内径/高度无关 ⇒ 同种子调参重复搜索全部命中；
+- 实测全图 k3：首次 198.2s → **缓存命中 5.87s（wall 8.0s）**，最终结果逐字段一致；
+- 单测更新 Java 缓存用例；Bedrock 全图种子表缓存不受影响。
+文档：docs/benchmarks/2026-11-29_java_prescan_seed_cache.md
