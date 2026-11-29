@@ -42,6 +42,7 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 #include "cache/CacheStore.h"
 #include "core/SearchTask.h"
 #include "core/SlimeEngine.h"
+#include "core/TimingModel.h"   // v3.15.x：本机耗时函数拟合
 #include "gui/panels/CommandTerminal.h" // v3.3.4：命令宿主接口（CommandHost）
 #include "gui/dialogs/SettingsDialog.h"  // v3.3.5：程序设置（AppSettings + 五标签页对话框）
 
@@ -199,6 +200,10 @@ private:
         bool mergeCacheAfter = false; // Bedrock + 使用缓存 + 未全覆盖 → 完成后合并缓存
         bool cacheWasUsed = false;
     };
+
+    // v3.15.x：本机耗时函数拟合 —— 预测上下文/样本记录
+    slime::TimingContext makeWindowTimingContext(const slime::SearchOptions& opt, const RunInfo& info) const;
+    void recordWindowTimingSample(const slime::SearchReport& report, const RunInfo& info);
 
     // ---- 界面构建（v3.3.4 分层构建，层级 ≤ 8）----
     void buildUi();

@@ -83,6 +83,8 @@ struct AppSettings {
     int updateReminderDays = 30;        // 发布日期超过此天数后显示更新提醒
     bool crashDump = true;              // v3.3.6：崩溃时生成转储文件（默认开启）
     bool debugMode = false;             // v3.3.6：调试模式（显示额外调试信息，默认关闭）
+    // v3.15.x：自动拟合本机耗时函数（默认开启；关闭则回落到固定预测/不记录样本）
+    bool timingFitEnabled = true;
     // v3.5.18（用户要求）：高级调试参数 —— 精细化调整环形搜索的关键数字（后果自负）
     int afkRingInner = 24;      // 环形内半径（方块，过近不刷）
     int afkRingOuter = 128;     // 环形外半径（方块，过远消失）
@@ -96,6 +98,7 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 signals:
     void contactRequested();
+    void timingSamplesClearRequested();
 public:
     explicit SettingsDialog(const AppSettings& current, QWidget* parent = nullptr);
 
@@ -201,6 +204,8 @@ private:
     QComboBox* mLanguage = nullptr;   // v3.5.19：界面语言
     QComboBox* mFullscreenMode = nullptr;   // v3.5.20：全屏方式
     QCheckBox* m_debugMode = nullptr;
+    QCheckBox* m_timingFit = nullptr;        // v3.15.x：耗时函数自动拟合
+    QPushButton* m_clearTiming = nullptr;    // v3.15.x：清除本地耗时样本
     // v3.5.18：高级调试参数
     QSpinBox* m_ringCoarseStep = nullptr;
     QSpinBox* m_ringStatBands = nullptr;

@@ -183,6 +183,7 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"soundVolume\": " << m_settings.soundVolume << ",\n"
         << "    \"crashDump\": " << (m_settings.crashDump ? "true" : "false") << ",\n"
         << "    \"debugMode\": " << (m_settings.debugMode ? "true" : "false") << ",\n"
+    << "    \"timingFitEnabled\": " << (m_settings.timingFitEnabled ? "true" : "false") << ",\n"
         // v3.3.9（任务书 二）：资源控制
         << "    \"cpuLimitPercent\": " << m_settings.cpuLimitPercent << ",\n"
         << "    \"gpuLimitPercent\": " << m_settings.gpuLimitPercent << ",\n"

@@ -64,3 +64,11 @@ phaseMs {prescan, match, refine, sort} | totalMs | cancelled
 - 同一设备不同方案的样本稀疏 → 回落到“同设备同算法”再回落全局默认。
 - 用户可能误以为预测是承诺 → UI 标注“基于历史样本的估计”。
 - 文件增长与隐私 → 只存本机、可清除、条数上限。
+
+
+## 实现状态（2026-11-29）
+
+已完成实现：`src/core/TimingModel.{h,cpp}`（本地 TSV 样本、设备指纹、constant/linear/log/quadratic/piecewise
+模型 + K 折交叉验证选优、P10/P90 区间、样本不足回落内置粗估）；普通/环形搜索开始前预测、成功后记录样本；
+设置 → 高级新增开关与清除按钮；单元测试 `[41]`、GUI 自检、三语 1510 keys。
+详见 `docs/benchmarks/2026-11-29_timing_model.md`。

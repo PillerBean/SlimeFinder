@@ -1500,5 +1500,13 @@
   "ui.result_area_detail": "Weighted area %1 (fixed-height 2D weighted, community metric); suggested-Y best H=%2 / height-model area %3; height-model blocks %4",
   "ui.ring_interim_stage": "Fast-sample candidates shown · full-map prescan running",
   "ui.ring_interim_status": "Interim result: %1 candidate(s) from fast sampling; will update automatically after full-map prescan",
-  "ui.ring_source_seed_cache": "Bedrock seed cache"
+  "ui.ring_source_seed_cache": "Bedrock seed cache",
+  "ui.timing_fit": "Auto-fit local timing model",
+  "ui.timing_fit_tip": "Fits a timing model (linear/log/quadratic/piecewise, chosen by cross-validation) from local search samples; data stays in timing_samples.tsv and is never uploaded.",
+  "ui.timing_fit_clear": "Clear local timing samples",
+  "ui.timing_fit_clear_tip": "Delete timing_samples.tsv and reset the model; samples will be collected again.",
+  "ui.timing_fit_cleared": "Cleared",
+  "ui.timing_predict_info": "Estimated %1 s (range %2-%3 s; %4 local samples, model %5)",
+  "ui.timing_predict_default": "Estimated %1 s (built-in rough estimate; more local samples will improve it)",
+  "ui.ring_time_predict": "\n\nLocal estimate: about %1 s"
 }

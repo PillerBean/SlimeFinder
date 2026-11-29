@@ -16,6 +16,7 @@
 #include "core/CacheManager.h"
 #include "core/CachePrescan.h" // v3.15.x（flow-k3-cache）：缓存位图密度预筛
 #include "core/PrescanSeedCache.h" // v3.15.x（基岩精确提速）：与种子无关的基岩预筛种子缓存
+#include "core/TimingModel.h" // v3.15.x：耗时函数拟合
 #include "core/FastMatch.h" // v3.3.0：AVX2 状态显示
 #include "core/FastMt.h"    // v3.3.0（3.4）：基岩版 AVX2 批量 MT19937
 #include "core/RandomGenerators.h"
@@ -4684,6 +4685,65 @@ static void testPrescanSeedCache()
     std::filesystem::remove(path, ec);
 }
 
+// v3.15.x：耗时函数模型 —— 自动模型选择、单调性、区间、设备隔离、文件往返。
+static void testTimingModel()
+{
+    auto& tm = slime::TimingModel::instance();
+    tm.clearSamples();
+    const std::string dev = slime::TimingModel::deviceKeyForTest(1);
+    slime::TimingContext ctx;
+    ctx.kind = slime::TimingKind::Window;
+    ctx.version = slime::Version::Java;
+    ctx.mode = slime::Mode::Density;
+    ctx.algorithm = slime::Algorithm::Exact;
+    ctx.sourceClass = 1;
+    ctx.gpuUsed = true;
+    ctx.threads = 8;
+    ctx.targetCount = 1;
+    ctx.deviceKey = dev;
+    std::vector<slime::TimingSample> samples;
+    for (int i = 1; i <= 16; ++i) {
+        slime::TimingSample s2;
+        s2.ctx = ctx;
+        s2.ctx.workChunks = static_cast<int64_t>(i) * 1000000000000LL;
+        s2.totalMs = (2.0e-11 * static_cast<double>(s2.ctx.workChunks) + 3.0) * 1000.0;
+        samples.push_back(s2);
+    }
+    tm.addSamplesForTest(samples);
+    slime::TimingContext q = ctx;
+    q.workChunks = 6000000000000LL;
+    const auto pred = tm.predict(q);
+    CHECK(pred.ok && pred.sampleCount >= 16, "耗时模型：样本可预测");
+    CHECK(!pred.modelName.empty(), "耗时模型：给出所选模型名");
+    CHECK(std::abs(pred.seconds - 123.0) < 40.0, "耗时模型：线性样本预测接近真值");
+    if (pred.hasInterval) {
+        CHECK(pred.lowSec <= pred.seconds + 1e-9 && pred.highSec >= pred.seconds - 1e-9,
+              "耗时模型：置信区间包含预测值");
+    }
+    slime::TimingContext q2 = q;
+    q2.workChunks = 3000000000000LL;
+    const auto pred2 = tm.predict(q2);
+    CHECK(pred2.seconds < pred.seconds, "耗时模型：预测随扫描量单调递增");
+    slime::TimingContext other = q;
+    other.deviceKey = slime::TimingModel::deviceKeyForTest(2);
+    CHECK(tm.predict(other).fromDefault, "耗时模型：不同设备不串用样本");
+    tm.clearSamples();
+    CHECK(tm.sampleCount() == 0, "耗时模型：可清除本地样本");
+    const auto fallback = tm.predict(q);
+    CHECK(fallback.ok && fallback.fromDefault, "耗时模型：无样本时回落到内置粗估");
+    // 文件往返
+    const auto path = (std::filesystem::temp_directory_path() / "slimefinder_timing_samples_test.tsv");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    tm.setStoragePath(path.string());
+    tm.observe(samples.front());
+    tm.load();
+    CHECK(tm.sampleCount() >= 1, "耗时模型：TSV 样本文件可读写往返");
+    tm.clearSamples();
+    CHECK(!std::filesystem::exists(path), "耗时模型：清除样本会删除本地文件");
+    tm.setStoragePath(std::string());
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4726,6 +4786,7 @@ static int runUnitTests()
     if (wantGroup(38)) testHeightRefiner();
     if (wantGroup(39)) testCachePrescanSeeds();
     if (wantGroup(40)) testPrescanSeedCache();
+    if (wantGroup(41)) testTimingModel();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;

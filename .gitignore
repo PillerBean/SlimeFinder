@@ -56,3 +56,6 @@ desktop.ini
 
 # 本地构建的官方缓存工作目录（产物只上传网盘/R2）
 /cache-build/
+
+timing_samples.tsv
+timing_predictions.tsv

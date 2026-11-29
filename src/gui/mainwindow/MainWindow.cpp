@@ -2,6 +2,7 @@
 #include "i18n/UiText.h"
 #include "core/BedrockBiomeVersions.h"
 #include "core/PrescanSeedCache.h"
+#include "core/TimingModel.h"
 #include "gui/mainwindow/MainWindow.h"
 #include "gui/widgets/CacheCoverageMap.h"
 #include "gui/dialogs/CacheDownloadDialog.h"
@@ -959,6 +960,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
+    // v3.15.x：初始化本机耗时样本（只本地保存，不联网）
+    {
+        auto& timingModel = slime::TimingModel::instance();
+        const std::u8string timingU8 = (appDirPath() / "timing_samples.tsv").u8string();
+        timingModel.setStoragePath(
+            std::string(reinterpret_cast<const char*>(timingU8.data()), timingU8.size()));
+        timingModel.load();
+    }
     // v3.15.x（P1）：同质化开关从设置页前移到搜索页，启动时把持久化默认值同步到控件。
     if (m_w->allowHomogeneous) {
         QSignalBlocker block(m_w->allowHomogeneous);

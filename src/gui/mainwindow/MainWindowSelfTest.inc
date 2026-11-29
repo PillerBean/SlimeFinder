@@ -1886,6 +1886,7 @@ int MainWindow::runSelfTest()
                 probe.logMaxLines = 12345;
                 probe.crashDump = false;
                 probe.debugMode = true;
+                probe.timingFitEnabled = false;   // v3.15.x：耗时拟合设置项
                 // v3.4.12：路径类设置带反斜杠 + 中文 —— 覆盖「JSON 转义 / 读回还原」这条链
                 probe.cacheDir = slime::ui::t("ui.22d94a181e6a");
                 probe.logSubDir = slime::ui::t("ui.38f3a15c777b");
@@ -1896,7 +1897,8 @@ int MainWindow::runSelfTest()
                                 back.soundVolume == probe.soundVolume && back.showGpuReminder == probe.showGpuReminder &&
                                 back.largeRangeWarnChunks == probe.largeRangeWarnChunks &&
                                 back.logAutoScroll == probe.logAutoScroll && back.logMaxLines == probe.logMaxLines &&
-                                back.crashDump == probe.crashDump && back.debugMode == probe.debugMode;
+                                back.crashDump == probe.crashDump && back.debugMode == probe.debugMode &&
+                                back.timingFitEnabled == probe.timingFitEnabled;
                 check(rt, "设置对话框 9 个新增项 + 路径类设置 setValues → currentValues 往返一致");
                 check(dlg.tabs() && dlg.tabs()->count() == 5, "设置对话框仍为 5 个标签页");
                 // 写入 config.json → 重新读取 → 一致（双向同步落盘）
@@ -1912,8 +1914,28 @@ int MainWindow::runSelfTest()
                                        m_settings.largeRangeWarnChunks == probe.largeRangeWarnChunks &&
                                        m_settings.logMaxLines == probe.logMaxLines &&
                                        m_settings.debugMode == probe.debugMode &&
-                                       m_settings.crashDump == probe.crashDump;
+                                       m_settings.crashDump == probe.crashDump &&
+                                       m_settings.timingFitEnabled == probe.timingFitEnabled;
                 check(persisted, "新增设置项 + 反斜杠/中文路径写入 config.json 后可完整读回");
+
+                // v3.15.x（耗时函数拟合）：设置项 + 控件 + 无样本回退预测。
+                check(SettingsDialog::factoryDefaults().timingFitEnabled, "耗时拟合：出厂默认开启");
+                {
+                    auto* timingBox = m_settingsPage
+                                          ? m_settingsPage->findChild<QCheckBox*>(QStringLiteral("timingFitEnable"))
+                                          : nullptr;
+                    auto* clearTiming = m_settingsPage
+                                            ? m_settingsPage->findChild<QPushButton*>(QStringLiteral("timingFitClear"))
+                                            : nullptr;
+                    check(timingBox != nullptr, "耗时拟合：设置页存在自动拟合开关");
+                    check(clearTiming != nullptr, "耗时拟合：设置页存在清除样本按钮");
+                    slime::TimingContext tc;
+                    tc.kind = slime::TimingKind::Ring;
+                    tc.sourceClass = 1;
+                    tc.workChunks = 1000000000LL;
+                    const auto pred = slime::TimingModel::instance().predict(tc);
+                    check(pred.ok && pred.seconds > 0.0, "耗时拟合：无样本时给出内置粗估");
+                }
                 // v3.4.12（交付审计抓出）：写出的 config.json 必须是「无 BOM 的合法 UTF-8 JSON」。
                 //   ① 根因之一在辅助脚本：PowerShell 5.1 的 Get-Content/Set-Content 往返会把
                 //      非 ASCII（设备名里的全角括号）写成乱码并补 BOM；
@@ -3304,6 +3326,7 @@ int MainWindow::runSelfTest()
                                   now.cpuLimitPercent == def.cpuLimitPercent && now.memLimitMB == def.memLimitMB &&
                                   now.allowHomogeneousResults == def.allowHomogeneousResults &&
                                   now.crashDump == def.crashDump && now.debugMode == def.debugMode &&
+                                  now.timingFitEnabled == def.timingFitEnabled &&
                                   now.logMaxLines == def.logMaxLines && now.cacheMaxMB == def.cacheMaxMB;
                 std::fprintf(stderr, "[UI自检]   恢复所有设置后：主题=%s 轮滚=%d CPU上限=%d 内存上限=%d 与出厂一致=%d\n",
                              now.theme.toUtf8().constData(), now.wheelAdjust ? 1 : 0, now.cpuLimitPercent,
@@ -4439,6 +4462,7 @@ int MainWindow::runSelfTest()
                 out += QStringLiteral("gp%1").arg(s.gpuLimitPercent); // v3.7.1：GPU 占用率上限
                 out += QStringLiteral(";ps%1").arg(s.gpuPatternStream ? 1 : 0); // v3.8.11：图案流式开关
                 out += QStringLiteral(";so%1").arg(s.gpuResultSelfOptimize ? 1 : 0); // v3.10.11.1：结果自优化
+                out += QStringLiteral(";tf%1").arg(s.timingFitEnabled ? 1 : 0); // v3.15.x：耗时拟合开关
                 return out;
             };
             int wired = 0, unwired = 0, skipped = 0;

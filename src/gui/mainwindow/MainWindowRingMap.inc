@@ -140,6 +140,92 @@ void MainWindow::runRingSearch()
                          static_cast<double>(cells) / 10000.0);
         }
     }
+    // v3.15.x（耗时函数拟合）：环形搜索开始前用本机历史样本给出预计耗时（含缓存命中判断）。
+    QString ringTimingText;
+    bool ringTimingOk = false;
+    if (m_settings.timingFitEnabled) {
+        try {
+        // appDirPath() 含中文，std::filesystem::path::string() 在非 UTF-8 ACP 下会抛异常；
+        // 统一按 UTF-8 取字节串（与 PrescanSeedCache 的转换一致）。
+        const auto appDirUtf8 = [this]() -> std::string {
+            const std::u8string u8 = appDirPath().u8string();
+            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+        };
+        const int predictMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
+        bool cacheLikely = false;
+        if (predictMode >= 2) {
+            slime::DensityPrescanParams pp;
+            pp.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
+            pp.worldSeed = seed;
+            pp.minX = minX;
+            pp.maxX = maxX;
+            pp.minZ = minZ;
+            pp.maxZ = maxZ;
+            pp.gridSize = 15;
+            pp.minDensity = 0.18;
+            pp.bandRows = 4096;
+            pp.topPerBand = 512;
+            pp.maxSeeds = 4000;
+            pp.minSeparation = 16;
+            const std::string cacheDir = m_settings.cacheDir.isEmpty()
+                                             ? appDirUtf8()
+                                             : m_settings.cacheDir.toStdString();
+            std::vector<slime::DensitySeed> cachedSeeds;
+            if (bedrock) {
+                const std::string key = slime::prescanSeedCacheKey(pp);
+                const std::string file = slime::prescanCacheFileName(key);
+                std::vector<std::string> paths{ cacheDir + "/prescan_cache/" + file + ".bin",
+                                                appDirUtf8() + "/assets/prescan/bedrock_fullmap.seeds" };
+                for (const auto& path : paths) {
+                    if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) {
+                        cacheLikely = true;
+                        break;
+                    }
+                }
+            } else {
+                const std::string key = slime::javaPrescanSeedCacheKey(pp);
+                const std::string path = cacheDir + "/prescan_cache/java_" +
+                                         slime::prescanCacheFileName(key) + ".bin";
+                if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) cacheLikely = true;
+            }
+        }
+        slime::TimingContext tc;
+        tc.kind = slime::TimingKind::Ring;
+        tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
+        tc.mode = slime::Mode::Density;
+        tc.algorithm = slime::Algorithm::Exact;
+        tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
+        tc.gpuUsed = tc.sourceClass == 1;
+        tc.cacheUsed = cacheLikely;
+        tc.threads = 1;
+        const int64_t areaChunks = static_cast<int64_t>(spanX) * static_cast<int64_t>(spanZ);
+        tc.workChunks = tc.sourceClass == 2 ? 0
+                                            : (tc.sourceClass == 1
+                                                   ? areaChunks
+                                                   : (std::min)(areaChunks, int64_t{ 400000 }));
+        tc.targetCount = m_w->targetCount ? m_w->targetCount->value() : 1;
+        tc.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+        const auto prediction = slime::TimingModel::instance().predict(tc);
+        if (prediction.ok) {
+            ringTimingOk = true;
+            ringTimingText = prediction.fromDefault
+                                 ? slime::ui::t("ui.timing_predict_default").arg(prediction.seconds, 0, 'f', 1)
+                                 : slime::ui::t("ui.timing_predict_info")
+                                       .arg(prediction.seconds, 0, 'f', 1)
+                                       .arg(prediction.lowSec, 0, 'f', 1)
+                                       .arg(prediction.highSec, 0, 'f', 1)
+                                       .arg(prediction.sampleCount)
+                                       .arg(QString::fromStdString(prediction.modelName));
+            slime::LogBus::info("[耗时拟合] 环形：" + ringTimingText.toStdString());
+            std::fprintf(stderr, "[耗时拟合] 环形：%s\n", ringTimingText.toUtf8().constData());
+            if (!m_uiQuiet) addFeedback(3, ringTimingText);
+        }
+        } catch (const std::exception& ex) {
+            std::fprintf(stderr, "[耗时拟合] 预测异常：%s\n", ex.what());
+        } catch (...) {
+            std::fprintf(stderr, "[耗时拟合] 预测未知异常\n");
+        }
+    }
     // 环形模式此前没有“开始前预计耗时”弹窗；按扫描档位给出明确预估。
     if (!m_uiQuiet) {
         const int confirmMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
@@ -148,10 +234,11 @@ void MainWindow::runRingSearch()
         else if (confirmMode == 3) model = slime::ui::t("ui.ring_time_k3");
         else if (confirmMode == 1) model = slime::ui::t("ui.ring_time_exact");
         else model = slime::ui::t("ui.ring_time_fast");
-        const auto answer = QMessageBox::question(
-            this, slime::ui::t("ui.ring_time_confirm_title"),
-            slime::ui::t("ui.ring_time_confirm_body")
-                .arg(spanX).arg(spanZ).arg(model));
+        QString body = slime::ui::t("ui.ring_time_confirm_body").arg(spanX).arg(spanZ).arg(model);
+        if (ringTimingOk)
+            body += slime::ui::t("ui.ring_time_predict")
+                        .arg(ringTimingText.contains("约") ? ringTimingText : ringTimingText);
+        const auto answer = QMessageBox::question(this, slime::ui::t("ui.ring_time_confirm_title"), body);
         if (answer != QMessageBox::Yes) return;
     }
     // v3.5.8：环形 = 怪物生成环带 [24, 128]（过近不刷、过远消失）
@@ -1024,6 +1111,37 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                             ? result->computeSecs
                             : std::chrono::duration<double>(std::chrono::steady_clock::now() - result->started)
                                   .count();
+    // v3.15.x（耗时函数拟合）：成功的环形搜索记录一条本机样本。
+    if (!result->cancelled && m_settings.timingFitEnabled && secs > 0.0) {
+        slime::TimingSample sample;
+        sample.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count();
+        sample.appVersion = kAppVersion;
+        sample.ctx.kind = slime::TimingKind::Ring;
+        sample.ctx.version = result->version;
+        sample.ctx.mode = slime::Mode::Density;
+        sample.ctx.algorithm = slime::Algorithm::Exact;
+        sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
+        sample.ctx.gpuUsed = result->prescanUsed && !result->prescanCacheHit;
+        sample.ctx.cacheUsed = result->prescanCacheHit || result->cachePrescanUsed;
+        sample.ctx.threads = 1;
+        const int64_t areaChunks = static_cast<int64_t>(result->spanX) * result->spanZ;
+        sample.ctx.workChunks = sample.ctx.sourceClass == 2
+                                    ? 0
+                                    : (sample.ctx.sourceClass == 1
+                                           ? areaChunks
+                                           : (std::min)(areaChunks,
+                                                        static_cast<int64_t>(result->scatterSamples)));
+        sample.ctx.targetCount = result->requestedTopN;
+        sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(
+            result->gpu ? result->gpu->deviceName() : "");
+        sample.refineMs = result->heightRefineMs;
+        sample.totalMs = secs * 1000.0;
+        slime::TimingModel::instance().observe(sample);
+        std::fprintf(stderr, "[耗时拟合] 记录样本（环形）：%.1f s（本机共 %d 条）\n", secs,
+                     slime::TimingModel::instance().sampleCount());
+    }
     m_lastAfk = cands;
 
     SearchOutcome out;

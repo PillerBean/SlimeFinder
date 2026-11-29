@@ -45,6 +45,7 @@ void MainWindow::loadAppSettings()
     s.logMaxLines = cfgInt(path, "settings.logMaxLines", s.logMaxLines);
     s.crashDump = cfgBool(path, "settings.crashDump", s.crashDump);
     s.debugMode = cfgBool(path, "settings.debugMode", s.debugMode);
+    s.timingFitEnabled = cfgBool(path, "settings.timingFitEnabled", s.timingFitEnabled);
     // v3.3.9（任务书 二）：资源控制（CPU 占用率上限 / 内存上限）
     s.cpuLimitPercent = cfgInt(path, "settings.cpuLimitPercent", s.cpuLimitPercent);
     s.gpuLimitPercent = cfgInt(path, "settings.gpuLimitPercent", s.gpuLimitPercent);

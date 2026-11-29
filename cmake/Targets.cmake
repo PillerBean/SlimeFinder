@@ -81,6 +81,7 @@ add_library(slime_core STATIC
     src/core/CacheManager.cpp
     src/core/CachePrescan.cpp # v3.15.x（flow-k3-cache）：缓存位图 → 环形/k3 密度预筛种子
     src/core/PrescanSeedCache.cpp # v3.15.x（基岩精确提速）：与种子无关的基岩预筛种子缓存
+    src/core/TimingModel.cpp # v3.15.x：本地耗时样本 + 自动模型选择（CV）
     src/core/SearchTask.cpp
     src/core/SearchProgress.cpp
     src/core/SearchReport.cpp

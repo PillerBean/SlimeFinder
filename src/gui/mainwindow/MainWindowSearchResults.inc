@@ -476,6 +476,27 @@ void MainWindow::startSearch()
     m_etaSmoothed = 0.0;
     m_etaLastDone = 0;
     m_etaLastWall = 0.0;
+    // v3.15.x（耗时函数拟合）：搜索开始前用本机历史样本给出预计耗时 + 区间，作为初始 ETA。
+    if (m_settings.timingFitEnabled) {
+        const auto ctx = makeWindowTimingContext(opt, info);
+        const auto prediction = slime::TimingModel::instance().predict(ctx);
+        if (prediction.ok) {
+            m_etaSec = prediction.seconds;
+            m_etaSmoothed = prediction.seconds;
+            const QString text =
+                prediction.fromDefault
+                    ? slime::ui::t("ui.timing_predict_default").arg(prediction.seconds, 0, 'f', 1)
+                    : slime::ui::t("ui.timing_predict_info")
+                          .arg(prediction.seconds, 0, 'f', 1)
+                          .arg(prediction.lowSec, 0, 'f', 1)
+                          .arg(prediction.highSec, 0, 'f', 1)
+                          .arg(prediction.sampleCount)
+                          .arg(QString::fromStdString(prediction.modelName));
+            slime::LogBus::info("[耗时拟合] " + text.toStdString());
+            std::fprintf(stderr, "[耗时拟合] %s\n", text.toUtf8().constData());
+            if (!m_uiQuiet) addFeedback(3, text);
+        }
+    }
     if (m_elapsedTimer) m_elapsedTimer->start(200); // v3.3.4：进度标签页刷新已用时/预计剩余
 
     if (info.cacheWasUsed && !info.mergeCacheAfter) {
@@ -1195,9 +1216,69 @@ void MainWindow::logSearchParams(const SearchOptions& opt)
 }
 
 // ---------------- 完成 ----------------
+// v3.15.x（耗时函数拟合）：普通搜索的预测上下文（只读界面/运行信息，不参与调度）。
+slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOptions& opt,
+                                                        const RunInfo& info) const
+{
+    slime::TimingContext ctx;
+    ctx.kind = slime::TimingKind::Window;
+    ctx.version = opt.version;
+    ctx.mode = opt.mode;
+    ctx.algorithm = opt.algorithm;
+    const bool gpuExpected = m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu);
+    ctx.sourceClass = gpuExpected ? 1 : 0;
+    ctx.gpuUsed = gpuExpected;
+    ctx.cacheUsed = opt.useCache;
+    ctx.threads = opt.threads > 0 ? opt.threads
+                                  : static_cast<int>(std::thread::hardware_concurrency());
+    ctx.workChunks = info.region.maxX >= info.region.minX && info.region.maxZ >= info.region.minZ
+                         ? static_cast<int64_t>(info.region.maxX - info.region.minX + 1) *
+                               static_cast<int64_t>(info.region.maxZ - info.region.minZ + 1)
+                         : 0;
+    ctx.targetCount = info.targetCount;
+    ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+    return ctx;
+}
+
+// v3.15.x（耗时函数拟合）：成功搜索结束后记录一条本机样本（取消/失败不记）。
+void MainWindow::recordWindowTimingSample(const slime::SearchReport& report, const RunInfo& info)
+{
+    if (!m_settings.timingFitEnabled) return;
+    if (report.status != slime::SearchStatus::Ok) return;
+    const auto& st = report.outcome.stats;
+    if (st.totalMs <= 0.0) return;
+    slime::TimingSample sample;
+    sample.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    sample.appVersion = kAppVersion;
+    sample.ctx.kind = slime::TimingKind::Window;
+    sample.ctx.version = info.version;
+    sample.ctx.mode = info.mode;
+    sample.ctx.algorithm = info.algorithm;
+    const bool gpuUsed = report.gpuScanUsed || report.gpuMatchUsed;
+    sample.ctx.sourceClass = gpuUsed ? 1 : 0;
+    sample.ctx.gpuUsed = gpuUsed;
+    sample.ctx.cacheUsed = report.cacheUsed;
+    sample.ctx.threads = st.threadsUsed > 0 ? st.threadsUsed : 1;
+    sample.ctx.workChunks = st.scannedChunks;
+    sample.ctx.targetCount = info.targetCount;
+    sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+    sample.prescanMs = st.scanMs;
+    sample.matchMs = st.matchMs;
+    sample.refineMs = st.fillMs;
+    sample.sortMs = st.slideWindowMs;
+    sample.totalMs = st.totalMs;
+    slime::TimingModel::instance().observe(sample);
+    std::fprintf(stderr, "[耗时拟合] 记录样本：%lld 区块 / %.1f ms（本机共 %d 条）\\n",
+                 static_cast<long long>(sample.ctx.workChunks), sample.totalMs,
+                 slime::TimingModel::instance().sampleCount());
+}
+
 void MainWindow::onSearchFinishedReport(const SearchReport& report, const RunInfo& info, int runId)
 {
     onSearchFinished(report.outcome, info, runId);
+    if (runId == m_runId) recordWindowTimingSample(report, info);
     // Only publish the report after the stale-run guard accepted this completion.
     if (runId == m_runId) m_lastReport = report;
 }

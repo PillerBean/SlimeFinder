@@ -1,0 +1,95 @@
+// TimingModel.h - v3.15.x：本地耗时样本 + 自动模型选择（Qt 无关）
+//
+// 目标：用使用者本机的历史搜索样本，自动拟合「扫描量 -> 总耗时」函数，并给出置信区间。
+// 不使用任何预定义固定公式作为主路径：模型在 constant/linear/log/quadratic/piecewise 中
+// 用交叉验证选优；样本不足时回落到内置粗估表（并明确标记 fromDefault）。
+// 数据只存本机（timing_samples.tsv），不上传。
+#pragma once
+
+#include "core/SlimeEngine.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace slime {
+
+enum class TimingKind : uint8_t {
+    Window = 0,   // 普通窗口搜索
+    Ring = 1,     // 环形挂机点搜索
+};
+
+// 一次搜索的预测上下文。workChunks 是"代表扫描量"：
+//   - Window：实际扫描/缓存命中的区块数
+//   - Ring：sourceClass=1(GPU 预筛) 时为预筛范围面积；sourceClass=2(缓存命中) 时 0；
+//           sourceClass=0(快速抽样) 时为抽样点数。
+struct TimingContext {
+    TimingKind kind = TimingKind::Window;
+    Version version = Version::Java;
+    Mode mode = Mode::Density;
+    Algorithm algorithm = Algorithm::Exact;
+    int sourceClass = 0;   // Window: 0=CPU, 1=GPU；Ring: 0=快速抽样, 1=GPU预筛, 2=缓存/种子缓存命中
+    bool gpuUsed = false;
+    bool cacheUsed = false;
+    int threads = 1;
+    int64_t workChunks = 0;
+    int64_t targetCount = 1;
+    std::string deviceKey;   // 空 = 调用方在用当前设备
+};
+
+struct TimingSample {
+    int64_t timestamp = 0;
+    std::string appVersion;
+    TimingContext ctx;
+    // 阶段耗时（毫秒；-1=未知）
+    double prescanMs = -1.0;
+    double matchMs = -1.0;
+    double refineMs = -1.0;
+    double sortMs = -1.0;
+    double totalMs = 0.0;
+    bool cancelled = false;
+};
+
+struct TimingPrediction {
+    bool ok = false;
+    bool hasInterval = false;
+    bool fromDefault = false;   // true = 样本不足，使用内置粗估表
+    double seconds = 0.0;
+    double lowSec = 0.0;
+    double highSec = 0.0;
+    int sampleCount = 0;
+    std::string modelName;      // fallback/constant/linear/log/quadratic/piecewise
+};
+
+class TimingModel {
+public:
+    static TimingModel& instance();
+
+    // 本机设备指纹（CPU 标识 + 物理核 + 内存档位；GPU 名由调用方附加）。
+    static std::string currentDeviceKey(const std::string& gpuName);
+
+    // 样本文件（TSV）。空 = 当前工作目录/timing_samples.tsv。
+    void setStoragePath(const std::string& path);
+    std::string storagePath() const;
+    void load();
+    bool save() const;
+    void clearSamples();
+    int sampleCount() const;
+
+    // 记录一条样本（自动落盘；超过上限丢弃最旧）。
+    void observe(const TimingSample& sample);
+
+    // 预测（只读；按 kind/version/mode/algorithm/sourceClass/设备 分组）。
+    TimingPrediction predict(const TimingContext& ctx) const;
+
+    // 自检/离线工具：直接注入/读取样本（不写文件）。
+    void addSamplesForTest(const std::vector<TimingSample>& samples);
+    std::vector<TimingSample> samplesForTest() const;
+    static std::string contextKey(const TimingContext& ctx);
+    static std::string deviceKeyForTest(int variant);
+
+private:
+    TimingModel() = default;
+};
+
+} // namespace slime

@@ -1054,3 +1054,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 实测全图 k3：首次 198.2s → **缓存命中 5.87s（wall 8.0s）**，最终结果逐字段一致；
 - 单测更新 Java 缓存用例；Bedrock 全图种子表缓存不受影响。
 文档：docs/benchmarks/2026-11-29_java_prescan_seed_cache.md
+
+
+## 2026-11-29 21:xx 耗时函数拟合（自动模型选择）
+
+- 新增 TimingModel：本机 timing_samples.tsv（≤2000 条）、设备指纹隔离、
+  constant/linear/log/quadratic/piecewise 候选 + K 折 CV 选优、P10/P90 区间；
+  <3 条回落内置粗估，3~7 条用常数中位数；只本地保存、不上传；
+- 普通/环形搜索开始前显示预计耗时（环形会先探测预筛种子缓存命中），成功后自动记录样本；
+- 设置 → 高级：自动拟合开关（默认开）+ 清除本地样本；config 新增 settings.timingFitEnabled；
+- 单测 [41]、GUI 自检、i18n 1510 keys。
+文档：docs/benchmarks/2026-11-29_timing_model.md

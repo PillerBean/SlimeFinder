@@ -14,6 +14,7 @@
 //   4. 带 Q_OBJECT 的类由 CMake AUTOMOC 处理，本文件不 include "SettingsDialog.moc"。
 #include "i18n/UiText.h"
 #include "gui/dialogs/SettingsDialog.h"
+#include "core/TimingModel.h" // v3.15.x：清除本地耗时样本
 #include "i18n/UiStrings.h"
 
 #include <QButtonGroup>
@@ -590,6 +591,19 @@ QWidget* SettingsDialog::buildAdvancedPage()
     row = addOptionRow(form, row, QString(), m_debugMode,
                        slime::ui::t("ui.8af4829cde61"));
 
+    // v3.15.x：自动耗时函数拟合（默认开启；数据只在本机 timing_samples.tsv）
+    m_timingFit = new QCheckBox(slime::ui::t("ui.timing_fit"), page);
+    m_timingFit->setObjectName(QStringLiteral("timingFitEnable"));
+    row = addOptionRow(form, row, QString(), m_timingFit, slime::ui::t("ui.timing_fit_tip"));
+    m_clearTiming = new QPushButton(slime::ui::t("ui.timing_fit_clear"), page);
+    m_clearTiming->setObjectName(QStringLiteral("timingFitClear"));
+    connect(m_clearTiming, &QPushButton::clicked, this, [this]() {
+        slime::TimingModel::instance().clearSamples();
+        m_clearTiming->setText(slime::ui::t("ui.timing_fit_cleared"));
+        emit timingSamplesClearRequested();
+    });
+    row = addOptionRow(form, row, QString(), m_clearTiming, slime::ui::t("ui.timing_fit_clear_tip"));
+
     // v3.5.18（用户要求）：高级调试参数 —— 精细化调整各个数据的关键数字
     lay->addSpacing(6);
     auto* advTitle = new QLabel(slime::ui::text(slime::ui::Key::AdvancedParamsTitle), page);
@@ -822,6 +836,7 @@ AppSettings SettingsDialog::factoryDefaults()
     s.updateReminderDays = 30;
     s.crashDump = true;
     s.debugMode = false;
+    s.timingFitEnabled = true;
     s.afkRingInner = 24;
     s.afkRingOuter = 128;
     s.ringCoarseStep = 4;
@@ -883,6 +898,7 @@ AppSettings SettingsDialog::currentValues() const
     s.updateReminderDays = m_updateReminderDays->value();
     s.crashDump = m_crashDump->isChecked();
     s.debugMode = m_debugMode->isChecked();
+    s.timingFitEnabled = m_timingFit ? m_timingFit->isChecked() : true;
     if (mLanguage) s.language = mLanguage->currentData().toString();
     if (mFullscreenMode) s.fullscreenMode = mFullscreenMode->currentData().toString();
     if (m_ringCoarseStep) s.ringCoarseStep = m_ringCoarseStep->value();
@@ -946,6 +962,7 @@ void SettingsDialog::setValues(const AppSettings& s)
         mFullscreenMode->setCurrentIndex(fi >= 0 ? fi : 0);
     }
     m_debugMode->setChecked(s.debugMode);
+    if (m_timingFit) m_timingFit->setChecked(s.timingFitEnabled);
     if (m_ringCoarseStep) m_ringCoarseStep->setValue(s.ringCoarseStep);
     if (m_ringStatBands) m_ringStatBands->setValue(s.ringStatBands);
 
