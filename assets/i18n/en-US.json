@@ -262,7 +262,7 @@
   "ui.3b049db3f45a": "Large-search warning threshold:",
   "ui.3b566a78f727": "Grid edge: %1 (chunks)",
   "ui.3b66d0c2fbe9": "&Tools",
-  "ui.3bbaf75b8117": "Turns off by default; when turned on, only anonymous gear data is sent, without torrents/coordinates/paths",
+  "ui.3bbaf75b8117": "Off by default. When enabled, sends: version/language, OS/CPU/GPU/RAM class, Java world seed (empty for Bedrock), search range and start point, result counts and top-5 result coordinates, timings/cache-build info. Does not send save paths, accounts, or persistent device IDs.",
   "ui.3be003594bed": "GPU unavailable",
   "ui.3c674829def4": "Anonymous stats is on, thanks for helping improve",
   "ui.3ca6b3650a98": "Window: %1 pruning/sampling skipped (non-exact algorithm may miss)",
