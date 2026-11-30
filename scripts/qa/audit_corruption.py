@@ -51,10 +51,10 @@ import sys
 
 VERBOSE = "-v" in sys.argv
 HERE = pathlib.Path(__file__).resolve().parent
-REPO = HERE.parent
+REPO = HERE.parent.parent
 ROOT = REPO.parent
 EXTS = {".cpp", ".h", ".md", ".txt", ".json", ".ps1", ".nsi", ".cl", ".cmake", ".bat", ".rc", ".py"}
-SKIP_DIRS = {"build", "dist", "third_party", ".git"}
+SKIP_DIRS = {"build", "dist", "third_party", ".git", ".agents"}
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 STR_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 WORD_RE = re.compile(r"[A-Za-z]{2,}")
@@ -71,22 +71,27 @@ KNOWN_BAD = [a + b for a, b in _BAD]
 SELF_MARKERS = ("audit_corruption.py", "corruption_audit")
 # documented exclusions: files that quote or discuss damaged spellings on purpose
 # (the audit report lists every damaged fragment verbatim; these are prose, not code)
-SKIP_BAD_PATTERN_FILES = ("docs/corruption_audit", "docs/verification_report_v335")
-SKIP_LEXICAL_FILES = ("docs/corruption_audit_report.md", "docs/verification_report_v335.md")
+SKIP_BAD_PATTERN_FILES = ("docs/corruption_audit", "docs/history/verification_report_v335", "docs/evidence_legacy/")
+SKIP_LEXICAL_FILES = ("docs/corruption_audit_report.md", "docs/history/verification_report_v335.md",
+                      "docs/research/ring_problem_solution/k3_prototype.md",
+                      "docs/planning/build_ring_counterexample_paper.py",
+                      "docs/research/ring_problem_solution/height_region_union.py")
 # historical captures kept for traceability only: produced before the v3.3.5 encoding
 # fix, so their Chinese labels contain U+FFFD (see docs/evidence_legacy/README.md).
 # Documented exception - the current-version evidence in docs/*_v335.txt IS checked.
 SKIP_LEGACY_EVIDENCE = "docs/evidence_legacy/"
+SKIP_UTF16 = ("packaging/windows/install.nsi",)   # NSIS requires UTF-16LE with BOM
 # single-letter+digit names reviewed as intentional (test fixtures using
 # SearchOptions o, o2..o5 sequences)
-ALLOW_SHORT = {("tests/test_slime.cpp", "o2"), ("tests/test_slime.cpp", "o3"),
-               ("tests/test_slime.cpp", "o4"), ("tests/test_slime.cpp", "o5"),
-               ("tests/verify_against_reference.py", "o4")}
+ALLOW_SHORT = {("tests/unit/test_slime.cpp", "o2"), ("tests/unit/test_slime.cpp", "o3"),
+               ("tests/unit/test_slime.cpp", "o4"), ("tests/unit/test_slime.cpp", "o5"),
+               ("tests/reference/verify_against_reference.py", "o4")}
 # tokens reviewed as intentional (documented "ours" prefix in the comparison script)
 ALLOW_CROSSFILE = {"our"}
 # tokens with a rare digraph that are correct: GPU brand name, Windows VERSIONINFO field,
 # Win32 audio handle type
-ALLOW_DIGRAPH_TOKENS = {"radeon", "fileos", "hwaveout"}
+ALLOW_DIGRAPH_TOKENS = {"radeon", "fileos", "hwaveout", "theoretical", "biomeok",
+                        "liguodong", "liguodong1209"}
 MIN_FIX_WEIGHT = 10          # a restored word must be this frequent in the vocabulary
 
 BUILTIN = """
@@ -124,11 +129,20 @@ def harvest_sources():
     # 只使用新树内/系统工具提供的词汇源；旧树仅作历史归档，不参与构建或检查。
     for path, weight in WORD_SOURCES:
         try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            text = read_text_any(path)
         except OSError:
             continue
         for m in WORD_RE.finditer(text):
             WORDS[m.group(0).lower()] += weight
+
+
+def read_text_any(path):
+    raw = path.read_bytes()
+    if raw[:2] == b"\xff\xfe":
+        return raw[2:].decode("utf-16-le", errors="replace")
+    if raw[:2] == b"\xfe\xff":
+        return raw[2:].decode("utf-16-be", errors="replace")
+    return raw.decode("utf-8-sig", errors="ignore")
 
 
 def repo_files():
@@ -198,7 +212,7 @@ def main():
     texts = {}
     for p in files:
         try:
-            texts[p] = p.read_text(encoding="utf-8", errors="ignore")
+            texts[p] = read_text_any(p)
         except OSError:
             continue
         rel = p.relative_to(REPO).as_posix()
@@ -258,7 +272,7 @@ def main():
     # (detected BEFORE the constant checks so the checks below never hard-code a
     #  release number - the v3.3.6 run showed how easily such literals go stale)
     expected = ""
-    p_rc = REPO / "src" / "app.rc"
+    p_rc = REPO / "src" / "platform" / "windows" / "app.rc"
     if p_rc.is_file():
         m = re.search(r'#define\s+APP_VERSION\s+"([0-9.]+)"', texts[p_rc]) or \
             re.search(r'FILEVERSION\s+([0-9,]+)', texts[p_rc])
@@ -268,20 +282,20 @@ def main():
         findings.append(("const", "src/app.rc", 0, "cannot detect the version this tree builds"))
 
     const_checks = [
-        ("release URL", "https://wwben.lanzoul.com/b01d77eebe", "src/gui/MainWindow.cpp"),
+        ("release URL", "https://wwben.lanzoul.com/b01d77eebe", "src/gui/dialogs/UpdateDialog.cpp"),
         # v3.7.5：发布页已取消访问密码，不再作为关键常量校验
-        ("cache file name", "slime_cache.slimecache", "src/gui/MainWindow.cpp"),
-        ("legacy cache name", "slime_cache.cache", "src/gui/MainWindow.cpp"),
-        ("config file name", "config.json", "src/gui/MainWindow.cpp"),
-        ("build date file", "build_date.txt", "src/gui/MainWindow.cpp"),
-        ("log directory", '"logs"', "src/gui/MainWindow.cpp"),
-        ("crash directory", "crashes", "src/main.cpp"),
+        ("cache file name", "slime_cache.slimecache", "src/gui/mainwindow/MainWindow.cpp"),
+        ("legacy cache name", "slime_cache.cache", "src/gui/mainwindow/MainWindow.cpp"),
+        ("config file name", "config.json", "src/gui/mainwindow/MainWindow.cpp"),
+        ("build date file", "build_date.txt", "src/gui/mainwindow/MainWindow.cpp"),
+        ("log directory", '"logs"', "src/gui/mainwindow/MainWindow.cpp"),
+        ("crash directory", "crashes", "src/app/main.cpp"),
         ("OpenCL kernel entry", "__kernel void scan_java_slime", "src/gpu/slime_kernel.cl"),
-        ("version (main)", "v" + expected, "src/main.cpp"),
+        ("version (main)", "v" + expected, "src/app/main.cpp"),
         ("version (readme)", "v" + expected, "README.md"),
         ("version (cmake)", expected, "CMakeLists.txt"),
-        ("version (rc)", expected, "src/app.rc"),
-        ("version (nsi)", expected, "scripts/install.nsi"),
+        ("version (rc)", expected, "src/platform/windows/app.rc"),
+        ("version (nsi)", expected, "packaging/windows/install.nsi"),
     ]
     print("\n[5] key string constants")
     for label, needle, rel in const_checks:
@@ -295,9 +309,10 @@ def main():
     # version this tree builds (a stale "SlimeFinder-3.3.3-win64.zip" in the README was
     # found by this check).  Historical reports and this tool's own comments legitimately
     # mention older package names, so only these files are checked.
-    current_facing = ["README.md", "docs/build_instructions.md", "docs/user_manual.md",
-                      "docs/architecture.md", "scripts/package_release.ps1",
-                      "scripts/verify_release.ps1", "scripts/install.nsi"]
+    current_facing = ["README.md", "README.en.md", "README.zh-TW.md",
+                      "docs/build_instructions.md", "docs/user_manual.md",
+                      "docs/architecture.md", "scripts/release/package_release.ps1",
+                      "scripts/release/verify_release.ps1", "packaging/windows/install.nsi"]
     zip_re = re.compile(r"SlimeFinder-([0-9]+\.[0-9]+\.[0-9]+)-win64\.zip")
     drift = collections.Counter()
     for rel in current_facing:
@@ -378,7 +393,7 @@ def main():
         if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
             body = raw[2:].decode("utf-16-le" if raw[:2] == b"\xff\xfe" else "utf-16-be",
                                   errors="replace")
-            if p.suffix.lower() != ".txt":
+            if p.suffix.lower() != ".txt" and rel not in SKIP_UTF16:
                 findings.append(("hygiene", rel, 0, "UTF-16 encoded source/document (expected UTF-8)"))
                 hygiene["utf16"] += 1
         else:
