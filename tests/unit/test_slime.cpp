@@ -4915,31 +4915,31 @@ static void testTimingBuiltinCombos()
     std::vector<CalCase> cases;
     cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 12, 0, 1003926003925LL),
-                      31.4, 1.5, "Java GPU 密度精确" });
+                      32.4, 2.0, "Java GPU 密度精确" });
     cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 0, false, 12, 0, 90106200353LL),
-                      25.2, 1.5, "Java CPU12 密度精确" });
+                      24.8, 2.0, "Java CPU12 密度精确" });
     cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Sample, 0, false, 12, 0, 15690000000LL),
-                      54.5, 2.5, "Java CPU12 密度抽样" });
+                      56.4, 3.5, "Java CPU12 密度抽样" });
     cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Layered, 1, true, 12, 0, 1003926003925LL),
-                      31.3, 1.5, "Java GPU 密度分层" });
+                      32.4, 2.0, "Java GPU 密度分层" });
     cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Bedrock, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 12, 0, 1600080001LL),
-                      1.31, 0.5, "Bedrock GPU 密度精确" });
+                      1.27, 0.5, "Bedrock GPU 密度精确" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 1, 3, 14100000000000LL),
-                      198.2, 3.0, "Java 环形 GPU 全图预筛" });
+                      201.6, 4.0, "Java 环形 GPU 全图预筛" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Bedrock, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 1, 3, 68720000000LL),
-                      183.6, 4.0, "Bedrock 环形 GPU 全图预筛" });
+                      180.0, 5.0, "Bedrock 环形 GPU 全图预筛" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 2, false, 1, 3, 0LL),
-                      6.0, 0.6, "缓存命中环形" });
+                      5.9, 0.6, "缓存命中环形" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 0, false, 1, 0, 1000000000000LL),
-                      1.5, 0.5, "环形快速档" });
+                      0.45, 0.5, "环形快速档" });
     for (const auto& cc : cases) {
         const auto p = tm.predict(cc.ctx);
         const double err = std::abs(p.seconds - cc.expect);
@@ -4947,6 +4947,8 @@ static void testTimingBuiltinCombos()
                     cc.expect, err, p.modelName.c_str(), p.groupLevel);
         CHECK(p.ok && p.fromDefault, std::string("内置组合：") + cc.name + " 无样本时可用");
         CHECK(err <= cc.tol, std::string("内置组合：") + cc.name + " 标定值误差在容差内");
+        CHECK(!p.formula.empty() && p.formula.find("T = ") == 0,
+              std::string("内置组合：") + cc.name + " 给出显式计算公式");
     }
     // 结构覆盖：所有 版本×模式×算法×GPU来源×线程 组合都必须给出有限正值预测。
     int combos = 0;

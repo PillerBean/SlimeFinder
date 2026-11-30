@@ -60,6 +60,7 @@ struct TimingPrediction {
     double highSec = 0.0;
     int sampleCount = 0;
     std::string modelName;      // fallback/constant/linear/log/quadratic/piecewise
+    std::string formula;        // 内置公式文本（如 T = 6.19 + 1.386e-11 × N），便于日志/校验
     int groupLevel = 0;         // 命中层级：1=精确分组 2=放宽目标数 3=再放宽线程 4=再放宽模式/算法 5=再放宽缓存；-1=内置粗估
 };
 
@@ -91,6 +92,8 @@ public:
     void addSamplesForTest(const std::vector<TimingSample>& samples);
     std::vector<TimingSample> samplesForTest() const;
     static std::string contextKey(const TimingContext& ctx);
+    // 内置组合公式文本（供日志/自检；同一 ctx 与 predict 的内置回退一致）。
+    static std::string builtinFormulaText(const TimingContext& ctx);
     static std::string deviceKeyForTest(int variant);
 
 private:

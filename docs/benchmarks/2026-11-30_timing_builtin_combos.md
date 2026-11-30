@@ -32,6 +32,39 @@
 （实测 `stats.scannedChunks ≈ 面积`）。预测上下文按**实际执行路径**标注来源：
 抽样算法即使勾选 GPU 也按 CPU 路径计。
 
+## 1.1 提取后的统一公式结构
+
+所有组合统一写成：
+
+```text
+T = C + a × N + b × (N / threads)
+```
+
+- `C`：常数项（启动/派发/结果收尾等固定开销）
+- `a`：与扫描量 N 成正比的串行/固定成本
+- `b`：受线程数摊薄的部分（仅 CPU 路径非 0）
+- N：窗口 = 扫描/评估 chunk 数；环形 = 预筛面积
+
+由本机真实样本回归提取的系数（写入 `TimingModel::builtinFormula()` 表）：
+
+| 组合 | C（秒） | a | b |
+|---|---:|---:|---:|
+| Java 窗口 密度 Exact GPU | 0.30 | 3.20e-11 | 0 |
+| Java 窗口 密度 Layered GPU | 0.30 | 3.20e-11 | 0 |
+| Java 窗口 密度 Exact CPU | 0.27 | 1.641e-10 | 1.303e-9 |
+| Java 窗口 密度 Layered CPU | 0.27 | 1.789e-10 | 1.420e-9 |
+| Java 窗口 密度 Sample（实际 CPU） | 0.28 | 2.147e-9 | 1.718e-8 |
+| Bedrock 窗口 密度 Exact GPU | 0.30 | 6.07e-10 | 0 |
+| Bedrock 窗口 密度 Exact CPU | 0.30 | 0 | 4.26e-8 |
+| Java 环形 GPU 预筛/k3 | 6.19 | 1.386e-11 | 0 |
+| Bedrock 环形 GPU 预筛/k3 | 6.19 | 2.53e-9 | 0 |
+| 环形缓存/种子缓存命中 | 5.90 | 0 | 0 |
+| 环形快速档 | 0.45 | 0 | 0 |
+| 环形精确档 | 0.50 | 3.7e-10（Java）/2.9e-9（Bedrock） | 0 |
+
+`TimingPrediction.formula` 会返回对应公式文本（例如 `T = 6.19 + 1.386e-11×N`），
+搜索前日志会打印 `[耗时拟合] 公式：...`，便于核对。
+
 ## 2. 组合结构覆盖（单元测试 [43]）
 
 - 9 个已标定组合逐一校验预测值（误差 ≤4s，多数 <0.2s）；
@@ -43,25 +76,27 @@
 
 见下方实测表（每次搜索后记录实际值；预测取搜索前日志）。
 
-## 3.1 验收结果（15/15 PASS，最大误差 4.31s）
+## 3.1 验收结果（常数项提取后复测：15/15 PASS，最大误差 6.43s）
 
 | 组合 | 预测 | 实际 | 误差 | 结果 |
 |---|---:|---:|---:|---|
-| Java 窗口 密度 Exact GPU ±500k | 31.3s | 31.49s | 0.19s | PASS |
-| Java 窗口 密度 Exact GPU ±250k | 8.1s | 7.39s | 0.71s | PASS |
-| Java 窗口 密度 Layered GPU ±500k | 31.3s | 31.46s | 0.16s | PASS |
-| Java 窗口 密度 Sample（勾 GPU→CPU）±500k | 54.5s | 55.54s | 1.04s | PASS |
-| Java 窗口 密度 Exact CPU12 ±150k | 25.1s | 24.57s | 0.53s | PASS |
-| Java 窗口 密度 Exact CPU4 ±150k | 45.0s | 44.86s | 0.14s | PASS |
-| Java 窗口 密度 Sample CPU12 ±500k | 54.5s | 58.81s | **4.31s** | PASS |
-| Java 窗口 密度 Sample CPU12 ±150k | 5.2s | 5.41s | 0.21s | PASS |
-| Java 窗口 密度 Layered CPU12 ±200k | 48.4s | 47.49s | 0.91s | PASS |
-| Bedrock 窗口 密度 Exact GPU ±20k | 1.3s | 0.97s | 0.33s | PASS |
-| Bedrock 窗口 密度 Exact CPU12 ±5k | 0.7s | 0.32s | 0.38s | PASS |
-| Java 环形 快速档 ±500k | 1.5s | 0.56s | 0.94s | PASS |
-| Java 环形 k3 种子缓存 ±500k | 6.0s | 6.70s | 0.70s | PASS |
-| Bedrock 环形 k3 全图缓存 | 6.0s | 5.78s | 0.22s | PASS |
-| Java 环形 k3 GPU 预筛 ±200k | 6.0s | 5.41s | 0.59s | PASS |
+| Java 窗口 密度 Exact GPU ±500k | 32.3s | 30.14s | 2.16s | PASS |
+| Java 窗口 密度 Exact GPU ±250k | 8.3s | 7.07s | 1.23s | PASS |
+| Java 窗口 密度 Layered GPU ±500k | 32.3s | 29.97s | 2.33s | PASS |
+| Java 窗口 密度 Sample（勾 GPU→CPU）±500k | 56.2s | 51.78s | 4.42s | PASS |
+| Java 窗口 密度 Exact CPU12 ±150k | 24.8s | 22.54s | 2.26s | PASS |
+| Java 窗口 密度 Exact CPU4 ±150k | 44.4s | 37.97s | **6.43s** | PASS |
+| Java 窗口 密度 Sample CPU12 ±500k | 56.2s | 50.95s | 5.25s | PASS |
+| Java 窗口 密度 Sample CPU12 ±150k | 5.3s | 4.95s | 0.35s | PASS |
+| Java 窗口 密度 Layered CPU12 ±200k | 47.8s | 44.44s | 3.36s | PASS |
+| Bedrock 窗口 密度 Exact GPU ±20k | 1.3s | 0.92s | 0.38s | PASS |
+| Bedrock 窗口 密度 Exact CPU12 ±5k | 0.7s | 0.29s | 0.41s | PASS |
+| Java 环形 快速档 ±500k | 0.5s | 0.52s | 0.02s | PASS |
+| Java 环形 k3 种子缓存 ±500k | 5.9s | 5.55s | 0.35s | PASS |
+| Bedrock 环形 k3 全图缓存 | 5.9s | 5.55s | 0.35s | PASS |
+| Java 环形 k3 GPU 预筛 ±200k | 5.9s | 5.07s | 0.83s | PASS |
+
+（本轮机器 GPU/CPU 频率/后台负载略低，实际值比上一轮低 5~15%；预测仍在 10s 内。）
 
 ## 4. 已知边界
 

@@ -276,56 +276,94 @@ Fit fitPiecewise(const std::vector<Pt>& pts, double xMax)
     return f;
 }
 
-struct DefaultRate {
-    double secPerChunk = 0.0;
-    double fixedSec = 0.0;
+// v3.15.x：把内置组合公式的「常数项 C」与「N 系数 / 线程系数」显式提取成结构，
+//   所有组合统一用 T = C + a·N + b·(N/threads) 计算；数据来自真实样本回归。
+//   - N = 扫描/评估 chunk 数（窗口按实际路径；环形按预筛面积）
+//   - 常数项 C 覆盖启动、派发、结果收尾等与规模无关的固定开销
+struct BuiltinFormula {
+    double constantSec = 0.3;       // 常数项 C
+    double linearPerChunk = 0.0;    // 与 N 成正比的系数 a
+    double perThreadPerChunk = 0.0; // 与 N/threads 成正比的系数 b
 };
 
-DefaultRate builtinRate(const TimingContext& ctx)
+BuiltinFormula builtinFormula(const TimingContext& ctx)
 {
-    DefaultRate r;
-    if (ctx.kind == TimingKind::Ring) {
-        // 缓存命中（种子缓存/缓存位图）：成本与范围无关，主要是一次规划+统计收尾。
-        if (ctx.sourceClass == 2) return DefaultRate{ 0.0, 6.0 };
-        // 快速抽样：成本与范围基本无关（抽样点数有上限）。
-        if (ctx.variant == 0) return DefaultRate{ 0.0, 1.5 };
-        // 精确逐区块（没有预筛）：按 CPU 逐区块判定估算。
-        if (ctx.variant == 1) {
-            const double rate = (ctx.version == Version::Bedrock) ? 2.9e-9 : 3.7e-10;
-            return DefaultRate{ rate, 1.0 };
-        }
-        // 自动预筛/k3：GPU 全图方形预筛占绝对主导。
-        r.secPerChunk = (ctx.version == Version::Bedrock) ? 2.6e-9 : 1.37e-11;
-        r.fixedSec = 5.0;
-        return r;
-    }
+    BuiltinFormula f;
     const int thr = (std::max)(1, ctx.threads);
-    if (ctx.version == Version::Bedrock) {
-        if (ctx.algorithm == Algorithm::Sample) {
-            r.secPerChunk = 4.16e-8 / static_cast<double>(thr);
-        } else if (ctx.gpuUsed) {
-            r.secPerChunk = 6.34e-10;   // 基岩 GPU 匹配（实测 1.6e9 chunk / 1.0s）
-        } else {
-            r.secPerChunk = 4.26e-8 / static_cast<double>(thr);   // 实测 12 线程 ≈3.5e-9
+    (void)thr;
+    if (ctx.kind == TimingKind::Ring) {
+        // 环形公式：C 来自各档实测截距；预筛斜率由全图实测反推。
+        if (ctx.sourceClass == 2) {   // 缓存/种子缓存命中：固定收尾开销
+            f.constantSec = 5.9;
+            return f;
         }
-        r.fixedSec = 0.3;
-        return r;
+        if (ctx.variant == 0) {       // 快速抽样：抽样点数有上限，约常数
+            f.constantSec = 0.45;
+            return f;
+        }
+        if (ctx.variant == 1) {       // 精确逐区块：CPU 判定为主
+            f.constantSec = 0.5;
+            f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.9e-9 : 3.7e-10;
+            return f;
+        }
+        // 自动预筛 / k3：GPU 全图方形预筛主导；截距≈6.19s（实测回归）
+        f.constantSec = 6.19;
+        f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.53e-9 : 1.386e-11;
+        return f;
     }
+    // 窗口搜索
     if (ctx.algorithm == Algorithm::Sample) {
-        // 抽样算法（含 GPU 勾选）实际走 CPU 路径：按扫描/评估 chunk 计约 3.5e-9@12 线程。
-        r.secPerChunk = 4.16e-8 / static_cast<double>(thr);
-        r.fixedSec = 0.3;
-        return r;
+        // 抽样算法（含勾 GPU，实际 CPU 路径）：回归 C=0.28s、a=2.147e-9、b=1.718e-8
+        f.constantSec = 0.28;
+        f.linearPerChunk = 2.147e-9;
+        f.perThreadPerChunk = 1.718e-8;
+        return f;
+    }
+    if (ctx.version == Version::Bedrock) {
+        f.constantSec = 0.3;
+        if (ctx.gpuUsed) {
+            f.linearPerChunk = 6.07e-10;   // 实测 1.6e9 chunk / 1.0s
+        } else {
+            f.perThreadPerChunk = 4.26e-8; // 12 线程≈3.55e-9 s/chunk
+        }
+        return f;
     }
     if (ctx.gpuUsed) {
-        r.secPerChunk = 3.1e-11;   // 实测 GPU match：3.0~3.2e-11 s/chunk
-    } else {
-        // CPU：实测 12 线程 2.76e-10、4 线程 4.97e-10 → rate = a + b/threads
-        r.secPerChunk = 1.655e-10 + 1.326e-9 / static_cast<double>(thr);
-        if (ctx.algorithm == Algorithm::Layered) r.secPerChunk *= 1.09;
+        f.constantSec = 0.3;
+        f.linearPerChunk = 3.20e-11;   // 实测 250k/500k 两点回归（截距≈0）
+        return f;
     }
-    r.fixedSec = 0.3;
-    return r;
+    // Java CPU：实测回归 C=0.27s、a=1.641e-10、b=1.303e-9（Layered ×1.09）
+    f.constantSec = 0.27;
+    f.linearPerChunk = 1.641e-10;
+    f.perThreadPerChunk = 1.303e-9;
+    if (ctx.algorithm == Algorithm::Layered) {
+        f.linearPerChunk *= 1.09;
+        f.perThreadPerChunk *= 1.09;
+    }
+    return f;
+}
+
+double builtinSeconds(const BuiltinFormula& f, const TimingContext& ctx)
+{
+    const int thr = (std::max)(1, ctx.threads);
+    const double n = static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
+    double secs = f.constantSec + f.linearPerChunk * n + f.perThreadPerChunk * n / static_cast<double>(thr);
+    if (!std::isfinite(secs) || secs < 0.05) secs = 0.05;
+    return secs;
+}
+
+std::string builtinFormulaTextFor(const TimingContext& ctx)
+{
+    const BuiltinFormula f = builtinFormula(ctx);
+    char buf[256];
+    if (f.perThreadPerChunk > 0.0) {
+        std::snprintf(buf, sizeof(buf), "T = %.4g + %.4g×N + %.4g×(N/%d)", f.constantSec,
+                      f.linearPerChunk, f.perThreadPerChunk, (std::max)(1, ctx.threads));
+    } else {
+        std::snprintf(buf, sizeof(buf), "T = %.4g + %.4g×N", f.constantSec, f.linearPerChunk);
+    }
+    return std::string(buf);
 }
 
 bool ctxMatchesAtLevel(const TimingContext& a, const TimingContext& b, int level)
@@ -407,6 +445,11 @@ Fit selectBestModel(const std::vector<Pt>& pts)
 }
 
 } // namespace
+
+std::string TimingModel::builtinFormulaText(const TimingContext& ctx)
+{
+    return builtinFormulaTextFor(ctx);
+}
 
 std::string TimingModel::contextKey(const TimingContext& c)
 {
@@ -646,17 +689,16 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
         }
     }
 
-    const double secPerChunkFallback = builtinRate(ctx).secPerChunk;
-    const double fixedFallback = builtinRate(ctx).fixedSec;
-    const double work = static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
+    const BuiltinFormula builtin = builtinFormula(ctx);
+    const double builtinBase = builtinSeconds(builtin, ctx);
     if (groupLevel < 0 || group.size() < 3) {
         out.ok = true;
         out.fromDefault = true;
         out.sampleCount = static_cast<int>(group.size());
         out.modelName = "fallback";
+        out.formula = builtinFormulaTextFor(ctx);
         out.groupLevel = -1;
-        out.seconds = fixedFallback + secPerChunkFallback * work;
-        if (out.seconds < 0.05) out.seconds = 0.05;
+        out.seconds = builtinBase;
         return out;
     }
     if (group.size() < static_cast<size_t>(kMinModelSamples)) {
@@ -664,9 +706,8 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
         //   用内置速率公式 + 本组样本的中位缩放比校准，样本够多后再切换真实模型。
         std::vector<double> ratios;
         for (const auto& s2 : group) {
-            const double bx = static_cast<double>((std::max)(int64_t{ 0 }, s2.ctx.workChunks));
-            const double builtin = fixedFallback + secPerChunkFallback * bx;
-            if (builtin > 1e-6) ratios.push_back((s2.totalMs / 1000.0) / builtin);
+            const double bx = builtinSeconds(builtin, s2.ctx);
+            if (bx > 1e-6) ratios.push_back((s2.totalMs / 1000.0) / bx);
         }
         double scale = ratios.empty() ? 1.0 : median(ratios);
         scale = std::clamp(scale, 0.15, 6.0);
@@ -675,7 +716,8 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
         out.modelName = "fallback-calibrated";
         out.groupLevel = groupLevel;
         out.sampleCount = static_cast<int>(group.size());
-        out.seconds = (fixedFallback + secPerChunkFallback * work) * scale;
+        out.seconds = builtinBase * scale;
+        out.formula = builtinFormulaTextFor(ctx) + " × calibrated";
         if (out.seconds < 0.05) out.seconds = 0.05;
         if (ratios.size() >= 3) {
             out.hasInterval = true;
@@ -712,6 +754,7 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
 
     out.ok = true;
     out.modelName = chosen.name;
+    out.formula = "fitted(" + chosen.name + ")";
     out.fromDefault = false;
     out.sampleCount = static_cast<int>(group.size());
     out.groupLevel = groupLevel;

@@ -1087,3 +1087,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
   （二次/分段模型在训练范围外退回线性）；
 - 单元测试 [43]：9 个标定组合 + 120 个枚举组合结构覆盖；
 - 真实验收矩阵 15 个组合，标准 |误差|≤10s（结果见 docs/benchmarks/2026-11-30_timing_builtin_combos.md）。
+
+
+## 2026-11-30 耗时模型：常数项提取 + 统一计算公式
+
+- 内置组合从"分支里写死 rate/fixed"重构为显式公式表 `T = C + a·N + b·(N/threads)`：
+  C/a/b 由 182 条真实样本按组合回归提取；
+- 关键系数：窗口 GPU a=3.20e-11,C=0.30；CPU exact C=0.27,a=1.641e-10,b=1.303e-9；
+  sample C=0.28,a=2.147e-9,b=1.718e-8；环形 GPU 预筛 C=6.19,a=1.386e-11(Java)/2.53e-9(Bedrock)；
+  缓存命中 C=5.90；快速档 C=0.45；
+- `TimingPrediction.formula` 输出公式文本，搜索前日志打印，便于核对；
+- 单测 [43] 更新为公式常数校验 + 显式公式断言；验收矩阵将复测 |误差|≤10s。

@@ -219,6 +219,8 @@ void MainWindow::runRingSearch()
                                        .arg(QString::fromStdString(prediction.modelName));
             slime::LogBus::info("[耗时拟合] 环形：" + ringTimingText.toStdString());
             std::fprintf(stderr, "[耗时拟合] 环形：%s\n", ringTimingText.toUtf8().constData());
+            if (!prediction.formula.empty())
+                std::fprintf(stderr, "[耗时拟合] 公式：%s\n", prediction.formula.c_str());
             if (!m_uiQuiet) addFeedback(3, ringTimingText);
         }
         } catch (const std::exception& ex) {
