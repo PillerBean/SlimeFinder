@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy to release_trust.json and fill in after the official code-signing certificate is issued. verify_authenticity.ps1 reads this file.",
+  "publisher": "SlimeFinder",
+  "subjectContains": "CN=YOUR OFFICIAL PUBLISHER NAME",
+  "thumbprintSha1": "0000000000000000000000000000000000000000",
+  "sha256sums": "SHA256SUMS-v3.13.18.txt"
+}

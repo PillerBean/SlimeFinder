@@ -1508,5 +1508,6 @@
   "ui.timing_fit_cleared": "Cleared",
   "ui.timing_predict_info": "Estimated %1 s (range %2-%3 s; %4 local samples, model %5)",
   "ui.timing_predict_default": "Estimated %1 s (built-in rough estimate; more local samples will improve it)",
-  "ui.ring_time_predict": "\n\nLocal estimate: about %1 s"
+  "ui.ring_time_predict": "\n\nLocal estimate: about %1 s",
+  "ui.build_fingerprint": "Build fingerprint (SHA256): %1\n\nThe official release page publishes the same fingerprint. If it does not match, this is not an official build: do not run it or enter sensitive data, and re-download from the official repository."
 }

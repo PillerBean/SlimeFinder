@@ -369,6 +369,18 @@ void MainWindow::initUpdateReminder()
                         (m_updateBadgeVisible ? "（显示更新提醒徽章）" : ""));
 }
 
+namespace {
+// v3.15.x（冒牌程序防护）：计算当前可执行文件的 SHA256，供「关于」页与官方发布页指纹对照。
+QString executableSha256()
+{
+    QFile f(QCoreApplication::applicationFilePath());
+    if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("<unavailable>");
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    if (!h.addData(&f)) return QStringLiteral("<unavailable>");
+    return QString::fromLatin1(h.result().toHex());
+}
+} // namespace
+
 void MainWindow::showAboutDialog()
 {
     // v3.7.5：与「联系我们」做差异化 —— 这里只讲「这是什么、怎么算的、什么版本」；
@@ -386,11 +398,13 @@ void MainWindow::showAboutDialog()
                  "Download page: %3")
                  .arg(QLatin1String(kAppVersion))
                  .arg(m_daysSinceRelease)
-                 .arg(releasePageUrl())
+                 .arg(releasePageUrl()) +
+            QStringLiteral("\n\n") + slime::ui::t("ui.build_fingerprint").arg(executableSha256())
              : slime::ui::t("ui.833b150c8f74")
                  .arg(QLatin1String(kAppVersion))
                  .arg(m_daysSinceRelease)
-                 .arg(releasePageUrl());
+                 .arg(releasePageUrl()) +
+            QStringLiteral("\n\n") + slime::ui::t("ui.build_fingerprint").arg(executableSha256());
     addFeedback(2, slime::ui::tr(slime::ui::t("ui.07efca1cd67e")));
     if (!m_uiQuiet) {
         QMessageBox box(this);

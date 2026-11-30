@@ -1098,3 +1098,15 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
   缓存命中 C=5.90；快速档 C=0.45；
 - `TimingPrediction.formula` 输出公式文本，搜索前日志打印，便于核对；
 - 单测 [43] 更新为公式常数校验 + 显式公式断言；验收矩阵将复测 |误差|≤10s。
+
+
+## 2026-11-30 发布正品防护（离线可验证）
+
+- 新增 `scripts/release/verify_authenticity.ps1`：离线校验 SHA256SUMS + Authenticode 签名
+  状态/签发者/证书指纹；未签名官方包判 FAIL，`-AllowUnsigned` 仅供本地开发；
+- 新增 `scripts/release/sign_release.ps1`：用证书库/HSM 指纹或离线 PFX 对 exe/安装包做
+  Authenticode 签名，并输出 SHA256/签名指纹记录；
+- 新增 `scripts/release/release_trust.example.json`：发布信任配置模板（签发者/指纹/校验和文件）；
+- 「关于」页新增当前 exe 的 SHA256 构建指纹（三语 1511 keys），用户可与官方发布页对照；
+- 文档 `docs/planning/release_authenticity_plan.md`：威胁模型、代码签名/离线密钥、
+  备用 GPG/minisign、签名 Git tag、更新链验签、品牌与举报、离线验证边界与落地清单。

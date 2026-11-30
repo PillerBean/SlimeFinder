@@ -1508,5 +1508,6 @@
   "ui.timing_fit_cleared": "已清除",
   "ui.timing_predict_info": "预计耗时约 %1 秒（区间 %2~%3 秒；本机 %4 条样本，模型 %5）",
   "ui.timing_predict_default": "预计耗时约 %1 秒（内置粗估；本机样本不足，后续搜索会自动校准）",
-  "ui.ring_time_predict": "\n\n本机样本预计：约 %1 秒"
+  "ui.ring_time_predict": "\n\n本机样本预计：约 %1 秒",
+  "ui.build_fingerprint": "构建指纹（SHA256）：%1\n\n官方发布页会公布相同指纹；若不一致，说明不是官方构建，请勿运行/输入敏感信息，并到官方仓库重新下载。"
 }

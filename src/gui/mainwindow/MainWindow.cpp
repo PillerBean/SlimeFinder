@@ -21,6 +21,8 @@
 #include <QSlider>
 #include <QShortcut>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QDate>
 #include <QDesktopServices>
 #include <QDialog>
