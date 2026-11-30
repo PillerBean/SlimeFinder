@@ -3,7 +3,7 @@
 # Runs the full delivery gate on a frozen source tree and prints a summary table:
 #   1) clean full rebuild (exit code + error-line count checked)
 #   2) unit tests          : build\slime_tests.exe --unit
-#   3) reference comparison: py -3 tests\verify_against_reference.py (111 items)
+#   3) reference comparison: py -3 tests\reference\verify_against_reference.py (111 items)
 #   4) OpenCL probe        : build\slime_ocl_probe.exe
 #   5) standalone SIMD kernel self-test : build\slime_kernel_tests.exe
 #      (includes the embedded-OpenCL-kernel byte-exactness check, section D)
@@ -109,7 +109,7 @@ Add-Result "unit tests" ($unitExit -eq 0) "exit=$unitExit, $unitTail"
 $refPath = Find-Reference $Repo
 if (-not [string]::IsNullOrWhiteSpace($refPath) -and (Test-Path $refPath)) {
     $refLog = Join-Path $logDir "reference111.log"
-    & py -3 (Join-Path $Repo "tests\verify_against_reference.py") $refPath (Join-Path $Repo "build\slime_tests.exe") *> $refLog
+    & py -3 (Join-Path $Repo "tests\reference\verify_against_reference.py") $refPath (Join-Path $Repo "build\slime_tests.exe") *> $refLog
     $refExit = $LASTEXITCODE
     Add-Result "reference 111" ($refExit -eq 0) "exit=$refExit, ref=$refPath, log=$refLog"
 } else {
