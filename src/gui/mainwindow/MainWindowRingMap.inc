@@ -221,7 +221,10 @@ void MainWindow::runRingSearch()
             std::fprintf(stderr, "[耗时拟合] 环形：%s\n", ringTimingText.toUtf8().constData());
             if (!prediction.formula.empty())
                 std::fprintf(stderr, "[耗时拟合] 公式：%s\n", prediction.formula.c_str());
-            if (!m_uiQuiet) addFeedback(3, ringTimingText);
+            if (!m_uiQuiet) {
+                addFeedback(2, ringTimingText);   // Info：Success 级不显示
+                statusBar()->showMessage(ringTimingText, 8000);
+            }
         }
         } catch (const std::exception& ex) {
             std::fprintf(stderr, "[耗时拟合] 预测异常：%s\n", ex.what());

@@ -1961,10 +1961,19 @@ QWidget* MainWindow::buildCachePageV2()
         headLay->addWidget(makeHelp(head, slime::ui::t("ui.cache.map.help")));
         headLay->addStretch(1);
         lay->addWidget(head);
-        m_cacheCoverageMap = new CacheCoverageMap(box);
-        m_cacheCoverageMap->setMinimumHeight(240);
-        m_cacheCoverageMap->setMaximumHeight(300);
-        lay->addWidget(m_cacheCoverageMap, 1);
+        // v3.15.x：覆盖地图保持正方形并居中（原来宽度拉满、高度只有 240~300，被挤成扁长条）。
+        auto* mapRow = new QWidget(box);
+        auto* mapRowLay = new QHBoxLayout(mapRow);
+        mapRowLay->setContentsMargins(0, 0, 0, 0);
+        mapRowLay->setSpacing(0);
+        mapRowLay->addStretch(1);
+        m_cacheCoverageMap = new CacheCoverageMap(mapRow);
+        m_cacheCoverageMap->setMinimumSize(360, 360);
+        m_cacheCoverageMap->setMaximumSize(640, 640);
+        m_cacheCoverageMap->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        mapRowLay->addWidget(m_cacheCoverageMap, 1);
+        mapRowLay->addStretch(1);
+        lay->addWidget(mapRow, 1);
         rightLay->addWidget(box, 0);
     }
 

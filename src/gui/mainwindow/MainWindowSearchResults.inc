@@ -496,7 +496,10 @@ void MainWindow::startSearch()
             std::fprintf(stderr, "[耗时拟合] %s\n", text.toUtf8().constData());
             if (!prediction.formula.empty())
                 std::fprintf(stderr, "[耗时拟合] 公式：%s\n", prediction.formula.c_str());
-            if (!m_uiQuiet) addFeedback(3, text);
+            if (!m_uiQuiet) {
+                addFeedback(2, text);   // Info：Success 级会被反馈面板过滤，必须用 Info 才可见
+                statusBar()->showMessage(text, 8000);
+            }
         }
     }
     if (m_elapsedTimer) m_elapsedTimer->start(200); // v3.3.4：进度标签页刷新已用时/预计剩余

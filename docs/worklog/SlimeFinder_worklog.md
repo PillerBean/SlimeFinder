@@ -1110,3 +1110,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 「关于」页新增当前 exe 的 SHA256 构建指纹（三语 1511 keys），用户可与官方发布页对照；
 - 文档 `docs/planning/release_authenticity_plan.md`：威胁模型、代码签名/离线密钥、
   备用 GPG/minisign、签名 Git tag、更新链验签、品牌与举报、离线验证边界与落地清单。
+
+
+## 2026-11-30 UI 修复：耗时预测不显示 + 缓存地图扁长
+
+- 根因：预测消息用 addFeedback(3)（Success 级），反馈面板只显示 Error/Warning/Info，
+  Success 被永久过滤 → 普通搜索看不到预测（只有大范围/环形确认弹窗里能看到）。
+- 修复：预测改用 Info 级，并在底部状态栏显示 8 秒；普通搜索与环形搜索都生效。
+- 缓存覆盖地图：原来宽度拉满、高度固定 240~300，被挤成扁长条；
+  改为居中正方形（最小 360×360、最大 640×640），并在 GUI 自检加断言
+  “缓存覆盖地图保持正方形且足够操作”（实测 360×360）。
+- GUI 自检 GPU off 通过（211.9s）。

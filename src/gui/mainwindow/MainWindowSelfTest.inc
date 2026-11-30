@@ -4670,6 +4670,15 @@ int MainWindow::runSelfTest()
             showPage(kPageBuild);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 400);
             check(m_pageStack->currentIndex() == kPageBuild, "导航第 2 项切到「缓存构建」页");
+            // v3.15.x：覆盖地图必须保持正方形且足够大（此前宽度拉满、高度固定 240~300，被挤成扁长条）
+            if (m_cacheCoverageMap) {
+                const int mw = m_cacheCoverageMap->width();
+                const int mh = m_cacheCoverageMap->height();
+                std::fprintf(stderr, "[UI自检]   缓存覆盖地图：%dx%d\n", mw, mh);
+                check(std::abs(mw - mh) <= 2 && mw >= 340, "缓存覆盖地图保持正方形且足够操作");
+            } else {
+                check(false, "缓存覆盖地图存在（缓存页）");
+            }
             check(buildModeActive(), "进入缓存构建页自动开启构建模式");
             check(m_w->start->text().contains(slime::ui::t("ui.4d11cf9b4db5")), "构建页主按钮变为「开始构建」");
             // v3.12.3：构建页不需要种子；填写有效范围和预算后主按钮必须可用
