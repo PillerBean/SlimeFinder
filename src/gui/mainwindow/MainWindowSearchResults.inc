@@ -72,6 +72,45 @@ bool MainWindow::confirmHighHitEstimate(const slime::HitEstimate& estimate, bool
     return box.exec() == QMessageBox::Yes;
 }
 
+// v3.15.x：确认弹窗用的耗时预测文本（与搜索开始时的预测同一套上下文/公式）。
+QString MainWindow::timingPredictionText(const slime::SearchOptions& opt) const
+{
+    if (!m_settings.timingFitEnabled) return {};
+    RunInfo info;
+    info.version = opt.version;
+    info.mode = opt.mode;
+    info.algorithm = opt.algorithm;
+    info.layerBlock = opt.layerBlock;
+    info.layerRatio = opt.layerRatio;
+    info.sampleStep = opt.sampleStep;
+    info.sampleExact = opt.sampleExact;
+    info.gridSizeUsed = opt.gridSize;
+    info.minDensityUsed = opt.minDensity;
+    info.options = opt;
+    info.region = opt.region();
+    info.targetCount = opt.targetCount;
+    info.startX = opt.startX;
+    info.startZ = opt.startZ;
+    // 确认弹窗早于正式搜索的 GPU 注入时机：这里按界面勾选状态预判实际执行路径，
+    // 否则勾了 GPU 的搜索会在弹窗里显示 CPU 的极长耗时，与真实运行不一致。
+    slime::SearchOptions predOpt = opt;
+    if (m_gpuScan && m_gpuAvailable && m_w->gpuCheck && m_w->gpuCheck->isChecked() &&
+        predOpt.algorithm != slime::Algorithm::Sample) {
+        predOpt.gpuScan = m_gpuScan.get();
+    }
+    const slime::TimingContext ctx = makeWindowTimingContext(predOpt, info);
+    const slime::TimingPrediction p = slime::TimingModel::instance().predict(ctx);
+    if (!p.ok) return {};
+    if (p.fromDefault)
+        return slime::ui::t("ui.timing_predict_default").arg(p.seconds, 0, 'f', 1);
+    return slime::ui::t("ui.timing_predict_info")
+        .arg(p.seconds, 0, 'f', 1)
+        .arg(p.lowSec, 0, 'f', 1)
+        .arg(p.highSec, 0, 'f', 1)
+        .arg(p.sampleCount)
+        .arg(QString::fromStdString(p.modelName));
+}
+
 void MainWindow::startSearch()
 {
     if (m_running) {
@@ -235,12 +274,15 @@ void MainWindow::startSearch()
         } else if (total > 1'000'000) {
             if (!m_uiQuiet) {
                 // v3.6.6（用户要求）：二次确认窗口重写，并给出「成功率预测」
-                const QString body =
+                QString body =
                     slime::ui::t("ui.c6ccb27bc3fa")
                         .arg(area)
                         .arg(areaZ)
                         .arg(total)
                         .arg(successProbabilityText(area, areaZ));
+                const QString timePredict = timingPredictionText(opt);
+                if (!timePredict.isEmpty())
+                    body += slime::ui::t("ui.search_confirm_timing").arg(timePredict);
                 if (QMessageBox::question(this, slime::ui::t("ui.4973d000fee5"), body) != QMessageBox::Yes) {
                     return;
                 }
@@ -335,10 +377,13 @@ void MainWindow::startSearch()
                          (tooLong ? "（> 5 分钟）" : ""));
             if (!m_uiQuiet) {
                 // v3.3.9（任务书 3.2）：弹窗内容必须写清三项 —— 即将扫描多少、超阈值多少、预计多少分钟
-                const QString body =
+                QString body =
                     largeRangeConfirmText(total0, area, areaZ, estOk, est.totalSec, warnAt) +
                     slime::ui::t("ui.f3c740185215")
                         .arg(successProbabilityText(area, areaZ));
+                const QString timePredict = timingPredictionText(opt);
+                if (!timePredict.isEmpty())
+                    body += slime::ui::t("ui.search_confirm_timing").arg(timePredict);
                 if (QMessageBox::question(this, slime::ui::t("ui.54f83a642d7d"), body) != QMessageBox::Yes) {
                     return;
                 }

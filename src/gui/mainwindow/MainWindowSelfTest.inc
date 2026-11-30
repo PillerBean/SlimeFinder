@@ -2061,6 +2061,21 @@ int MainWindow::runSelfTest()
                 const QString t2 = largeRangeConfirmText(500000000LL, 100000, 5000, false, 0.0, 1000000);
                 check(t2.contains(slime::ui::t("ui.73e2d8b8d12d")) && t2.contains(QStringLiteral("1000000")),
                       "无估算时弹窗回退区块数阈值并写明超出量");
+                // v3.15.x：弹窗里的范围必须与传入/实际搜索范围一致
+                check(t1.contains(QStringLiteral("100000")) && t1.contains(QStringLiteral("40000")),
+                      "大范围弹窗的 X×Z 范围与传入搜索范围一致");
+                // v3.15.x：确认弹窗可追加本机耗时预测（不只搜索开始后才提示）
+                {
+                    const bool keepTiming = m_settings.timingFitEnabled;
+                    m_settings.timingFitEnabled = true;
+                    SearchOptions po = wholeMapOptions(256);
+                    const QString tp = timingPredictionText(po);
+                    std::fprintf(stderr, "[UI自检]   确认弹窗耗时预测：%s\n",
+                                 tp.toUtf8().constData());
+                    check(!tp.isEmpty() && tp.contains(QString::fromStdString("耗时")),
+                          "确认弹窗可生成本机耗时预测文本");
+                    m_settings.timingFitEnabled = keepTiming;
+                }
             }
             // 14.14 v3.3.9（任务书 3.3）：进度条必须占满可用宽度（v3.3.8.1 实测无变化的根因修复）
             {

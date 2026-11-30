@@ -203,6 +203,7 @@ private:
 
     // v3.15.x：本机耗时函数拟合 —— 预测上下文/样本记录
     slime::TimingContext makeWindowTimingContext(const slime::SearchOptions& opt, const RunInfo& info) const;
+    QString timingPredictionText(const slime::SearchOptions& opt) const;
     void recordWindowTimingSample(const slime::SearchReport& report, const RunInfo& info);
 
     // ---- 界面构建（v3.3.4 分层构建，层级 ≤ 8）----

@@ -561,13 +561,13 @@ void MainWindow::applyPreset(int halfSpan)
     Logger::info("应用预设范围 ±" + std::to_string(adapted) + " 区块");
 }
 
-// v3.5.16：范围只由「半径」决定 —— 半径 r ⇒ 正方形 [-r, r-1]（边长 2r），中心恒为原点。
+// v3.5.16：范围只由「半径」决定 —— 半径 r ⇒ 正方形 [-r, r]（边长 2r+1），中心恒为原点。
 void MainWindow::setSearchRadius(int r)
 {
     if (!m_w || !m_w->minX) return;
     const int bound = versionBound();
     const int radius = std::clamp(r, 1, bound);
-    const int lo = -radius, hi = radius;   // 半径 r ⇒ X/Z 各 ±r（边长 2r+1）
+    const int lo = -radius, hi = radius;   // 半径 r ⇒ X/Z 各 ±r（边长 2r+1，与提示/确认弹窗一致）
     m_rangeSyncGuard = true;
     m_w->minX->setValue(lo);
     m_w->maxX->setValue(hi);
@@ -672,6 +672,17 @@ bool MainWindow::confirmWholeMapSearch(bool applyRange, int halfSpan)
         return true;
     }
     SearchOptions opt = wholeMapOptions(halfSpan);
+    // v3.15.x（范围一致性修复）：开始搜索时的二次确认必须用**当前搜索范围**，
+    //   不能固定用版本边界；否则用户把半径调小后，弹窗仍按整图范围和整图耗时提示。
+    if (!applyRange) {
+        opt.minX = m_w->minX->value();
+        opt.maxX = m_w->maxX->value();
+        opt.minZ = m_w->minZ->value();
+        opt.maxZ = m_w->maxZ->value();
+    }
+    const int64_t spanX = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
+    const int64_t spanZ = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
+    const int64_t totalChunks = spanX * spanZ;
     const bool java = (opt.version == Version::Java);
 
     if (m_uiQuiet) { // 自检模式：直接放行
@@ -732,10 +743,11 @@ bool MainWindow::confirmWholeMapSearch(bool applyRange, int halfSpan)
         refNote = slime::ui::t("ui.6262634bbb31");
     }
 
-    const auto ans = QMessageBox::question(
-        this, slime::ui::t("ui.8be5939d9ce1"),
-        slime::ui::t("ui.8ea43b1d89a3")
-            .arg(ver).arg(blocks).arg(dur).arg(extra).arg(refNote));
+    QString body = slime::ui::t("ui.confirm_range_line").arg(spanX).arg(spanZ).arg(totalChunks);
+    body += slime::ui::t("ui.8ea43b1d89a3").arg(ver).arg(blocks).arg(dur).arg(extra).arg(refNote);
+    const QString timePredict = timingPredictionText(opt);
+    if (!timePredict.isEmpty()) body += slime::ui::t("ui.search_confirm_timing").arg(timePredict);
+    const auto ans = QMessageBox::question(this, slime::ui::t("ui.8be5939d9ce1"), body);
     if (ans != QMessageBox::Yes) {
         Logger::info("整图搜索被用户取消");
         return false;
@@ -744,7 +756,8 @@ bool MainWindow::confirmWholeMapSearch(bool applyRange, int halfSpan)
         applyPreset(halfSpan);
         m_wholeMapConfirmed = true;
     }
-    Logger::info("用户确认整图搜索（±" + std::to_string(halfSpan) + "，估算 " +
+    Logger::info("用户确认大范围搜索（" + std::to_string(spanX) + "x" + std::to_string(spanZ) +
+                 " 区块，估算 " +
                  (estOk ? std::to_string(static_cast<long long>(est.totalSec)) : std::string("n/a")) + "s）");
     return true;
 }
