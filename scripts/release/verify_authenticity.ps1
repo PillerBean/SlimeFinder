@@ -109,8 +109,15 @@ foreach ($f in $files) {
         } else {
             $detail = "unsigned"
             if ($sig) { $detail += " (status=" + $sig.Status + ")" }
-            if ($AllowUnsigned) { Add-Row $name "WARN" ($detail + "; allowed by -AllowUnsigned") }
-            else { Add-Row $name "FAIL" ($detail + "; official builds must be signed") }
+            if ($expectedThumb -ne "" -or -not [string]::IsNullOrWhiteSpace($ExpectedSubject)) {
+                Add-Row $name "FAIL" ($detail + "; expected a signed artifact matching the trust config")
+            }
+            elseif ($AllowUnsigned) {
+                Add-Row $name "WARN" ($detail + "; allowed by -AllowUnsigned")
+            }
+            else {
+                Add-Row $name "FAIL" ($detail + "; official builds must be signed")
+            }
         }
     }
     elseif ($f.Extension -ieq ".zip") {
