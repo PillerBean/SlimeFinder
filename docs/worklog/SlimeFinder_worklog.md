@@ -1076,3 +1076,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 修复：≥5 条即在线性/对数中选模（≥8 才 quadratic/piecewise）；3~4 条用内置速率+中位缩放校准；
 - 修复后真实分组（n=7，x 4e10..1.4e13）模型 linear，MAPE50=2.69%、MAPE90=9.97%；
 - 文档：docs/benchmarks/2026-11-30_timing_samples_test.md
+
+
+## 2026-11-30 内置组合耗时函数 + 验收（≤10s）
+
+- 新增窗口/环形组合内置系数（版本×模式×算法×来源×线程；环形档位/来源），
+  未标定组合有通用公式兜底；预测上下文按实际执行路径标注（Sample 即使勾 GPU 也走 CPU）；
+- 修正窗口预测扫描量：Sample 用面积/step²，Exact/Layered 用面积；
+- 修复分层兜底：算法之间不再互相混样本（样本测试证明会引入数量级误差），并加外推保护
+  （二次/分段模型在训练范围外退回线性）；
+- 单元测试 [43]：9 个标定组合 + 120 个枚举组合结构覆盖；
+- 真实验收矩阵 15 个组合，标准 |误差|≤10s（结果见 docs/benchmarks/2026-11-30_timing_builtin_combos.md）。

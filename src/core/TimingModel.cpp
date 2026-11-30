@@ -285,19 +285,46 @@ DefaultRate builtinRate(const TimingContext& ctx)
 {
     DefaultRate r;
     if (ctx.kind == TimingKind::Ring) {
+        // 缓存命中（种子缓存/缓存位图）：成本与范围无关，主要是一次规划+统计收尾。
         if (ctx.sourceClass == 2) return DefaultRate{ 0.0, 6.0 };
-        if (ctx.sourceClass == 0) return DefaultRate{ 0.0, 1.0 };
-        r.secPerChunk = (ctx.version == Version::Bedrock) ? 5.0e-10 : 1.37e-11;
+        // 快速抽样：成本与范围基本无关（抽样点数有上限）。
+        if (ctx.variant == 0) return DefaultRate{ 0.0, 1.5 };
+        // 精确逐区块（没有预筛）：按 CPU 逐区块判定估算。
+        if (ctx.variant == 1) {
+            const double rate = (ctx.version == Version::Bedrock) ? 2.9e-9 : 3.7e-10;
+            return DefaultRate{ rate, 1.0 };
+        }
+        // 自动预筛/k3：GPU 全图方形预筛占绝对主导。
+        r.secPerChunk = (ctx.version == Version::Bedrock) ? 2.6e-9 : 1.37e-11;
         r.fixedSec = 5.0;
         return r;
     }
+    const int thr = (std::max)(1, ctx.threads);
     if (ctx.version == Version::Bedrock) {
-        r.secPerChunk = ctx.gpuUsed ? 5.0e-10 : 2.9e-9;
+        if (ctx.algorithm == Algorithm::Sample) {
+            r.secPerChunk = 4.16e-8 / static_cast<double>(thr);
+        } else if (ctx.gpuUsed) {
+            r.secPerChunk = 6.34e-10;   // 基岩 GPU 匹配（实测 1.6e9 chunk / 1.0s）
+        } else {
+            r.secPerChunk = 4.26e-8 / static_cast<double>(thr);   // 实测 12 线程 ≈3.5e-9
+        }
         r.fixedSec = 0.3;
-    } else {
-        r.secPerChunk = ctx.gpuUsed ? 1.37e-11 : 3.7e-10;
-        r.fixedSec = 0.3;
+        return r;
     }
+    if (ctx.algorithm == Algorithm::Sample) {
+        // 抽样算法（含 GPU 勾选）实际走 CPU 路径：按扫描/评估 chunk 计约 3.5e-9@12 线程。
+        r.secPerChunk = 4.16e-8 / static_cast<double>(thr);
+        r.fixedSec = 0.3;
+        return r;
+    }
+    if (ctx.gpuUsed) {
+        r.secPerChunk = 3.1e-11;   // 实测 GPU match：3.0~3.2e-11 s/chunk
+    } else {
+        // CPU：实测 12 线程 2.76e-10、4 线程 4.97e-10 → rate = a + b/threads
+        r.secPerChunk = 1.655e-10 + 1.326e-9 / static_cast<double>(thr);
+        if (ctx.algorithm == Algorithm::Layered) r.secPerChunk *= 1.09;
+    }
+    r.fixedSec = 0.3;
     return r;
 }
 
@@ -305,12 +332,15 @@ bool ctxMatchesAtLevel(const TimingContext& a, const TimingContext& b, int level
 {
     if (a.kind != b.kind || a.version != b.version) return false;
     if (a.sourceClass != b.sourceClass || a.gpuUsed != b.gpuUsed) return false;
-    // level1=精确（含目标数/线程/模式/算法/缓存）；2=放宽目标数；3=再放宽线程；
-    // 4=再放宽模式/算法；5=再放宽缓存来源。
+    if (a.variant != b.variant) return false;
+    // v3.15.x（样本测试教训）：算法差异会带来数量级差异，任何层级都不混用算法。
+    // level1=精确（含目标数/线程/模式/缓存）；2=放宽目标数；3=再放宽线程；
+    // 4=再放宽缓存来源；5=再放宽模式（Strict/Density）。
+    if (a.algorithm != b.algorithm) return false;
     if (level <= 2 && a.targetCount != b.targetCount) return false;
     if (level <= 3 && a.threads != b.threads) return false;
-    if (level <= 4 && (a.mode != b.mode || a.algorithm != b.algorithm)) return false;
-    if (level <= 5 && a.cacheUsed != b.cacheUsed) return false;
+    if (level <= 4 && a.cacheUsed != b.cacheUsed) return false;
+    if (level <= 5 && a.mode != b.mode) return false;
     return true;
 }
 
@@ -384,7 +414,7 @@ std::string TimingModel::contextKey(const TimingContext& c)
     os << "k" << static_cast<int>(c.kind) << "|v" << static_cast<int>(c.version) << "|m"
        << static_cast<int>(c.mode) << "|a" << static_cast<int>(c.algorithm) << "|s" << c.sourceClass
        << "|gpu" << (c.gpuUsed ? 1 : 0) << "|cache" << (c.cacheUsed ? 1 : 0) << "|thr" << c.threads
-       << "|tgt" << c.targetCount;
+       << "|tgt" << c.targetCount << "|var" << c.variant;
     return os.str();
 }
 
@@ -492,6 +522,7 @@ void TimingModel::load()
         s.refineMs = std::atof(cols[15].c_str());
         s.sortMs = std::atof(cols[16].c_str());
         s.totalMs = std::atof(cols[17].c_str());
+        s.ctx.variant = cols.size() > 19 ? std::atoi(cols[19].c_str()) : 0;
         s.cancelled = cols.size() > 18 && std::atoi(cols[18].c_str()) != 0;
         if (s.totalMs > 0.0) impl.samples.push_back(std::move(s));
     }
@@ -520,7 +551,7 @@ bool TimingModel::save() const
               << (s.ctx.gpuUsed ? 1 : 0) << '\t' << (s.ctx.cacheUsed ? 1 : 0) << '\t' << s.ctx.threads
               << '\t' << s.ctx.workChunks << '\t' << s.ctx.targetCount << '\t' << s.ctx.deviceKey << '\t'
               << s.prescanMs << '\t' << s.matchMs << '\t' << s.refineMs << '\t' << s.sortMs << '\t'
-              << s.totalMs << '\t' << (s.cancelled ? 1 : 0) << '\n';
+              << s.totalMs << '\t' << (s.cancelled ? 1 : 0) << '\t' << s.ctx.variant << '\n';
         }
     }
     std::filesystem::rename(tmp, path, ec);
@@ -670,7 +701,14 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
     std::sort(pts.begin(), pts.end(), [](const Pt& a, const Pt& b) { return a.x < b.x; });
 
     const double px = static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
-    const Fit chosen = selectBestModel(pts);
+    Fit chosen = selectBestModel(pts);
+    // 外推保护：二次/分段模型在训练 x 范围外会剧烈跑偏；目标值超出训练范围 2 倍时退回线性。
+    if (pts.size() >= 2 && (px < pts.front().x * 0.5 || px > pts.back().x * 2.0)) {
+        if (chosen.kind >= 3 || chosen.kind == 0) {
+            Fit lin = fitLinear(pts);
+            if (lin.valid) chosen = lin;
+        }
+    }
 
     out.ok = true;
     out.modelName = chosen.name;

@@ -195,6 +195,7 @@ void MainWindow::runRingSearch()
         tc.mode = slime::Mode::Density;
         tc.algorithm = slime::Algorithm::Exact;
         tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
+        tc.variant = predictMode;
         tc.gpuUsed = tc.sourceClass == 1;
         tc.cacheUsed = cacheLikely;
         tc.threads = 1;
@@ -1123,6 +1124,9 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.ctx.mode = slime::Mode::Density;
         sample.ctx.algorithm = slime::Algorithm::Exact;
         sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
+        sample.ctx.variant = result->k3Used ? 3
+                                            : (result->autoPrescan ? 2
+                                                                   : (result->options.scanStride == 1 ? 1 : 0));
         sample.ctx.gpuUsed = result->prescanUsed && !result->prescanCacheHit;
         sample.ctx.cacheUsed = result->prescanCacheHit || result->cachePrescanUsed;
         sample.ctx.threads = 1;

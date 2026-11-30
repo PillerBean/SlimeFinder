@@ -5545,6 +5545,69 @@ int MainWindow::runRingProbe()
     }
     onVersionChanged();
     if (m_w->seedEdit) m_w->seedEdit->setText(probeBedrock ? QStringLiteral("0") : QString::fromUtf8(seed));
+    // v3.15.x：普通（窗口）搜索探针 —— 用于批量采集各组合的真实耗时样本/验证内置组合函数。
+    const bool searchProbe = std::getenv("SLIME_PROBE_SEARCH") &&
+                             std::string(std::getenv("SLIME_PROBE_SEARCH")) == "1";
+    if (searchProbe) {
+        const char* modeName = std::getenv("SLIME_PROBE_MODE_UI");
+        const bool strictMode = modeName && std::string(modeName) == "strict";
+        if (strictMode) {
+            if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
+        } else if (m_w->densityRadio) {
+            m_w->densityRadio->setChecked(true);
+        }
+        const char* algName = std::getenv("SLIME_PROBE_ALG");
+        const std::string alg = algName ? algName : "exact";
+        if (alg == "layered" && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
+        else if (alg == "sample" && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
+        else if (alg == "brute" && m_w->algBruteRadio) m_w->algBruteRadio->setChecked(true);
+        else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
+        const int threads = envInt("SLIME_PROBE_THREADS", 0);
+        if (m_w->threads && threads > 0) m_w->threads->setValue(threads);
+        const int scTarget = envInt("SLIME_PROBE_TARGET", 1);
+        if (m_w->targetCount) m_w->targetCount->setValue(scTarget);
+        const bool useCache = envInt("SLIME_PROBE_CACHE", 0) != 0;
+        if (m_w->useCache) m_w->useCache->setChecked(useCache);
+        if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(envInt("SLIME_PROBE_STOP", 0) != 0);
+        if (m_w->smartRange) m_w->smartRange->setChecked(false);
+        const bool gpuWanted = envInt("SLIME_PROBE_GPU", 0) != 0;
+        if (m_w->gpuCheck) {
+            m_w->gpuCheck->setChecked(gpuWanted);
+            if (gpuWanted) ensureGpuScanOnce();
+        }
+        if (m_w->minX) m_w->minX->setValue(-range);
+        if (m_w->maxX) m_w->maxX->setValue(range);
+        if (m_w->minZ) m_w->minZ->setValue(-range);
+        if (m_w->maxZ) m_w->maxZ->setValue(range);
+        const int timeout = envInt("SLIME_PROBE_TIMEOUT_MS", 600000);
+        std::fprintf(stderr,
+                     "[SEARCHPROBE] start version=%s seed=%s ui=%s alg=%s range=%d threads=%d target=%d "
+                     "gpu=%d cache=%d timeout_ms=%d\n",
+                     probeBedrock ? "bedrock" : "java", seed, strictMode ? "strict" : "density",
+                     alg.c_str(), range, m_w->threads ? m_w->threads->value() : 0,
+                     m_w->targetCount ? m_w->targetCount->value() : 0, gpuWanted ? 1 : 0,
+                     useCache ? 1 : 0, timeout);
+        startSearch();
+        bool finished = false;
+        for (int waited = 0; waited < timeout; waited += 50) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            if (!m_running) {
+                finished = true;
+                break;
+            }
+            QThread::msleep(50);
+        }
+        const double actualMs = m_lastOutcome.stats.totalMs;
+        std::fprintf(stderr,
+                     "[SEARCHPROBE] done finished=%d actual_ms=%.1f actual_s=%.2f results=%zu "
+                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d mode=%d alg=%d\n",
+                     finished ? 1 : 0, actualMs, actualMs / 1000.0, m_lastOutcome.results.size(),
+                     static_cast<long long>(m_lastOutcome.stats.scannedChunks),
+                     m_lastOutcome.totalFound, m_lastOutcome.gpuScanUsed ? 1 : 0,
+                     m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0,
+                     static_cast<int>(m_lastInfo.mode), static_cast<int>(m_lastInfo.algorithm));
+        return finished ? 0 : 1;
+    }
     if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();

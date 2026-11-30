@@ -1225,16 +1225,25 @@ slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOpti
     ctx.version = opt.version;
     ctx.mode = opt.mode;
     ctx.algorithm = opt.algorithm;
-    const bool gpuExpected = m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu);
+    const bool gpuExpected = m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu) &&
+                            opt.algorithm != slime::Algorithm::Sample;   // 抽样算法实际走 CPU 路径
     ctx.sourceClass = gpuExpected ? 1 : 0;
     ctx.gpuUsed = gpuExpected;
     ctx.cacheUsed = opt.useCache;
     ctx.threads = opt.threads > 0 ? opt.threads
                                   : static_cast<int>(std::thread::hardware_concurrency());
-    ctx.workChunks = info.region.maxX >= info.region.minX && info.region.maxZ >= info.region.minZ
-                         ? static_cast<int64_t>(info.region.maxX - info.region.minX + 1) *
-                               static_cast<int64_t>(info.region.maxZ - info.region.minZ + 1)
-                         : 0;
+    const int64_t areaChunks =
+        info.region.maxX >= info.region.minX && info.region.maxZ >= info.region.minZ
+            ? static_cast<int64_t>(info.region.maxX - info.region.minX + 1) *
+                  static_cast<int64_t>(info.region.maxZ - info.region.minZ + 1)
+            : 0;
+    ctx.workChunks = areaChunks;
+    // 抽样算法的实际扫描量 ≈ 面积 / sampleStep²（与 stats.scannedChunks 同量纲）；
+    // 精确/分层算法实测 scannedChunks≈面积，不要用引擎估算的 evalChunks（分层会含额外重叠）。
+    if (opt.algorithm == slime::Algorithm::Sample) {
+        const int step = info.sampleStep > 0 ? info.sampleStep : 8;
+        ctx.workChunks = (std::max)(int64_t{ 1 }, areaChunks / (static_cast<int64_t>(step) * step));
+    }
     ctx.targetCount = info.targetCount;
     ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
     return ctx;

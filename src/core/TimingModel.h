@@ -29,6 +29,7 @@ struct TimingContext {
     Mode mode = Mode::Density;
     Algorithm algorithm = Algorithm::Exact;
     int sourceClass = 0;   // Window: 0=CPU, 1=GPU；Ring: 0=快速抽样, 1=GPU预筛, 2=缓存/种子缓存命中
+    int variant = 0;       // Ring: 0=快速 1=精确 2=自动预筛 3=k3；Window: 0
     bool gpuUsed = false;
     bool cacheUsed = false;
     int threads = 1;
