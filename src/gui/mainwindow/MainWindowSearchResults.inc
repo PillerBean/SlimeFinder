@@ -1673,9 +1673,9 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
             seedStr, info.version == Version::Bedrock, mode, alg, QString(), info.region,
             info.options.startX, info.options.startZ, st, out,
             out.gpuScanUsed || out.gpuMatchUsed);
-        m_telemetry->reportSearchDetailed(QString::fromLatin1(kAppVersion), QStringLiteral("test"),
-                                          m_gpuScan ? QString::fromStdString(m_gpuScan->deviceName()) : QString(),
-                                          search);
+        m_telemetry->reportSearchDetailed(
+            QString::fromLatin1(kAppVersion),
+            m_gpuScan ? QString::fromStdString(m_gpuScan->deviceName()) : QString(), search);
     }
     m_task.wait();
 }

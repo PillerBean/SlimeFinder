@@ -285,7 +285,7 @@ public:
         if (!m_session) return {};
         const GpuDeviceInfo& d = m_session->device();
         if (d.name.empty()) return {};
-        return d.vendor.empty() ? d.name : (d.name + "（" + d.vendor + "）");
+        return d.vendor.empty() ? d.name : (d.name + " (" + d.vendor + ")");
     }
 
     uint64_t globalMemBytes() const noexcept override

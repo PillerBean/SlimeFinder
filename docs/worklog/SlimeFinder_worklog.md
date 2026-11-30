@@ -1145,3 +1145,12 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 预发布前完成一次接收端核查（D1 事件统计、时间范围、版本/平台分布），未改动服务端；
 - 与 B 方案一致：保留种子/坐标数据用于性能/质量分析，仅修正界面披露。
 - 三语 1513 keys；快速门禁通过。
+
+
+## 2026-11-30 预发布收尾：匿名统计去掉通道标签 + GPU 名称编码
+
+- 按决定：版本号已足够区分正式/测试，不再上传 `channel` 标签；
+  TelemetryClient 的 app_start/search/cache_build payload 均移除 channel（服务端旧列保留以兼容历史数据）；
+- GPU 名称拼接改用 ASCII 括号（`name (vendor)`），避免全角括号在跨编码/统计展示时出现乱码歧义；
+- docs/privacy.md 同步移除“更新通道”字段说明；
+- 未打包、未发布，等待明确授权。

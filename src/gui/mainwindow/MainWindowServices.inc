@@ -182,7 +182,7 @@ void MainWindow::saveMapVersionToConfig()
 void MainWindow::showWithMode()
 {
     m_pendingShowMode = false;
-    if (m_telemetry) m_telemetry->reportAppStart(QString::fromLatin1(kAppVersion), QStringLiteral("test"));
+    if (m_telemetry) m_telemetry->reportAppStart(QString::fromLatin1(kAppVersion));
     const bool windowed = m_settings.fullscreenMode.trimmed().toLower() == QLatin1String("windowed");
     show();
     if (windowed)

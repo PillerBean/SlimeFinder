@@ -1,8 +1,9 @@
 // TelemetryClient.h - 匿名统计客户端（默认关闭；用户主动开启后才发送）
 //
 // 隐私边界：
-//   * 只发送版本 / 平台 / 硬件档位 / 搜索模式 / 范围档位 / 耗时 / 结果数档位；
-//   * 绝不发送世界种子、坐标、存档路径、日志内容、账号或持久 ID；
+//   * 发送：版本/语言、系统/CPU/GPU/内存档位、游戏平台、Java 世界种子（基岩版为空）、
+//     搜索范围/起点、结果数量与前 5 条结果坐标、耗时/缓存构建信息；
+//   * 不发送存档路径、日志内容、账号或持久设备 ID；服务端不保存 IP；详见 docs/privacy.md；
 //   * 服务端不保存 IP；详见 docs/privacy.md。
 #pragma once
 
@@ -25,20 +26,18 @@ public:
     void save() const;
 
     // 启动事件（每次运行最多一次）
-    void reportAppStart(const QString& version, const QString& channel);
+    void reportAppStart(const QString& version);
 
-    // 搜索完成/取消/失败事件；只传档位，不传种子/坐标
-    // 详细搜索事件：search 已包含 seed / 搜索设置 / 结果 / 速度 / 状态
-    void reportSearchDetailed(const QString& version, const QString& channel, const QString& gpuName,
-                              const QJsonObject& search);
+    // 搜索完成/取消/失败事件（search 已包含种子/设置/结果/速度/状态，详见 docs/privacy.md）
+    void reportSearchDetailed(const QString& version, const QString& gpuName, const QJsonObject& search);
 
     // 缓存构建完成事件
-    void reportCacheBuild(const QString& version, const QString& channel, int64_t areaChunks,
+    void reportCacheBuild(const QString& version, int64_t areaChunks,
                           double durationMs, int64_t builtEntries, bool cancelled, bool hitBudget);
 
 private:
     QJsonObject hardware() const;
-    QJsonObject base(const QString& version, const QString& channel) const;
+    QJsonObject base(const QString& version) const;
     void post(const QJsonObject& event);
     static QString configPath();
     static int bucketLog10(int64_t v);

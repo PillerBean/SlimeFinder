@@ -1209,7 +1209,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
             seedStr, result->bedrock, QStringLiteral("ring"), QStringLiteral("exact"), ringMode,
             info.region, result->startX, result->startZ, st, out, result->gpuScanEnabled);
         m_telemetry->reportSearchDetailed(
-            QString::fromLatin1(kAppVersion), QStringLiteral("test"),
+            QString::fromLatin1(kAppVersion),
             result->gpu ? QString::fromStdString(result->gpu->deviceName()) : QString(), search);
     }
     populateResultText(out, info);

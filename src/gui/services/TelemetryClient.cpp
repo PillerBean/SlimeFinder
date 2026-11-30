@@ -119,11 +119,10 @@ QJsonObject TelemetryClient::hardware() const
     return h;
 }
 
-QJsonObject TelemetryClient::base(const QString& version, const QString& channel) const
+QJsonObject TelemetryClient::base(const QString& version) const
 {
     QJsonObject app;
     app.insert(QStringLiteral("version"), trimTo(version, 24));
-    app.insert(QStringLiteral("channel"), trimTo(channel, 16));
     app.insert(QStringLiteral("language"), QStringLiteral("zh"));
 
     QJsonObject os;
@@ -137,21 +136,21 @@ QJsonObject TelemetryClient::base(const QString& version, const QString& channel
     return root;
 }
 
-void TelemetryClient::reportAppStart(const QString& version, const QString& channel)
+void TelemetryClient::reportAppStart(const QString& version)
 {
     if (!m_enabled || m_endpoint.isEmpty() || m_appStartReported) return;
     m_appStartReported = true;
-    QJsonObject e = base(version, channel);
+    QJsonObject e = base(version);
     e.insert(QStringLiteral("schema"), kSchemaVersion);
     e.insert(QStringLiteral("event"), QStringLiteral("app_start"));
     post(e);
 }
 
-void TelemetryClient::reportSearchDetailed(const QString& version, const QString& channel,
-                                            const QString& gpuName, const QJsonObject& search)
+void TelemetryClient::reportSearchDetailed(const QString& version, const QString& gpuName,
+                                            const QJsonObject& search)
 {
     if (!m_enabled || m_endpoint.isEmpty()) return;
-    QJsonObject e = base(version, channel);
+    QJsonObject e = base(version);
     e.insert(QStringLiteral("schema"), kSchemaVersion);
     e.insert(QStringLiteral("event"), QStringLiteral("search"));
     QJsonObject hw = e.value(QStringLiteral("hw")).toObject();
@@ -162,11 +161,11 @@ void TelemetryClient::reportSearchDetailed(const QString& version, const QString
     post(e);
 }
 
-void TelemetryClient::reportCacheBuild(const QString& version, const QString& channel, int64_t areaChunks,
+void TelemetryClient::reportCacheBuild(const QString& version, int64_t areaChunks,
                                        double durationMs, int64_t builtEntries, bool cancelled, bool hitBudget)
 {
     if (!m_enabled || m_endpoint.isEmpty()) return;
-    QJsonObject e = base(version, channel);
+    QJsonObject e = base(version);
     e.insert(QStringLiteral("schema"), kSchemaVersion);
     e.insert(QStringLiteral("event"), QStringLiteral("cache_build"));
     QJsonObject s;
