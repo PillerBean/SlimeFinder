@@ -1065,3 +1065,14 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - 设置 → 高级：自动拟合开关（默认开）+ 清除本地样本；config 新增 settings.timingFitEnabled；
 - 单测 [41]、GUI 自检、i18n 1510 keys。
 文档：docs/benchmarks/2026-11-29_timing_model.md
+
+
+## 2026-11-30 耗时模型：更多样本测试 + 稀疏样本修复
+
+- 新增单元测试 [42]：对数/二次真值选模、分层兜底、5 条样本选模、3 条样本 calibrated 回退；全部通过；
+- 新增 `slime_tests.exe --bench-timing`：按分组输出样本数/模型/留一 CV MAPE50/90/x-y 范围；
+- 真实批次（6 个 Java 环形 GPU 预筛种子/范围 100k..1.875M）暴露问题：
+  3~6 条样本只用常数中位数，预测 17.3s vs 实际 201s；
+- 修复：≥5 条即在线性/对数中选模（≥8 才 quadratic/piecewise）；3~4 条用内置速率+中位缩放校准；
+- 修复后真实分组（n=7，x 4e10..1.4e13）模型 linear，MAPE50=2.69%、MAPE90=9.97%；
+- 文档：docs/benchmarks/2026-11-30_timing_samples_test.md

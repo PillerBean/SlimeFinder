@@ -4744,6 +4744,147 @@ static void testTimingModel()
     tm.setStoragePath(std::string());
 }
 
+// v3.15.x：耗时模型选模/分层兜底/诊断报告（合成样本，不依赖真实计时）。
+static void testTimingModelSelection()
+{
+    auto& tm = slime::TimingModel::instance();
+    const std::string dev = slime::TimingModel::deviceKeyForTest(3);
+    slime::TimingContext ctx;
+    ctx.kind = slime::TimingKind::Window;
+    ctx.version = slime::Version::Java;
+    ctx.mode = slime::Mode::Density;
+    ctx.algorithm = slime::Algorithm::Exact;
+    ctx.sourceClass = 1;
+    ctx.gpuUsed = true;
+    ctx.threads = 8;
+    ctx.targetCount = 1;
+    ctx.deviceKey = dev;
+    auto addCurve = [&](const std::vector<double>& xs, const std::vector<double>& ys) {
+        std::vector<slime::TimingSample> ss;
+        for (size_t i = 0; i < xs.size(); ++i) {
+            slime::TimingSample s;
+            s.ctx = ctx;
+            s.ctx.workChunks = static_cast<int64_t>(xs[i]);
+            s.totalMs = ys[i] * 1000.0;
+            ss.push_back(s);
+        }
+        tm.addSamplesForTest(ss);
+    };
+    // 对数型真值：log 模型应被选中（允许 quadratic 竞争），预测误差要小
+    {
+        tm.clearSamples();
+        std::vector<double> xs, ys;
+        for (double x : { 1e10, 2e10, 3e10, 5e10, 8e10, 1.2e11, 2e11, 3e11, 5e11, 8e11, 1.2e12, 2e12 }) {
+            xs.push_back(x);
+            ys.push_back(10.0 * std::log1p(x) + 3.0);
+        }
+        addCurve(xs, ys);
+        slime::TimingContext q = ctx;
+        q.workChunks = 1000000000000LL;
+        const auto p = tm.predict(q);
+        const double expect = 10.0 * std::log1p(1e12) + 3.0;
+        const double rel = std::abs(p.seconds - expect) / expect;
+        std::printf("      对数样本：模型=%s 预测=%.3f 真值=%.3f 相对误差=%.3f\n",
+                    p.modelName.c_str(), p.seconds, expect, rel);
+        CHECK(p.ok && !p.fromDefault && rel < 0.10, "耗时模型：对数型样本预测误差 <10%");
+        CHECK(p.modelName == "log" || p.modelName == "quadratic", "耗时模型：对数型样本选中合理模型");
+    }
+    // 二次型真值：quadratic 应被选中
+    {
+        tm.clearSamples();
+        std::vector<double> xs, ys;
+        for (double x : { 1e10, 2e10, 3e10, 5e10, 8e10, 1.2e11, 2e11, 3e11, 5e11, 8e11, 1.2e12, 2e12 }) {
+            xs.push_back(x);
+            ys.push_back(1e-20 * x * x + 2.0);
+        }
+        addCurve(xs, ys);
+        slime::TimingContext q = ctx;
+        q.workChunks = 1000000000000LL;
+        const auto p = tm.predict(q);
+        const double expect = 1e-20 * 1e12 * 1e12 + 2.0;
+        const double rel = std::abs(p.seconds - expect) / expect;
+        std::printf("      二次样本：模型=%s 预测=%.3f 真值=%.3f 相对误差=%.3f\n",
+                    p.modelName.c_str(), p.seconds, expect, rel);
+        CHECK(p.ok && rel < 0.12, "耗时模型：二次型样本预测误差 <12%");
+        CHECK(p.modelName == "quadratic", "耗时模型：二次型样本选中 quadratic");
+    }
+    // 分层兜底：目标数不同不应退回内置粗估
+    {
+        tm.clearSamples();
+        std::vector<slime::TimingSample> ss;
+        for (int target = 1; target <= 5; ++target) {
+            for (int i = 1; i <= 4; ++i) {
+                slime::TimingSample s;
+                s.ctx = ctx;
+                s.ctx.targetCount = target;
+                s.ctx.workChunks = static_cast<int64_t>(i) * 100000000000LL;
+                s.totalMs = (2e-11 * static_cast<double>(s.ctx.workChunks) + 3.0) * 1000.0;
+                ss.push_back(s);
+            }
+        }
+        tm.addSamplesForTest(ss);
+        slime::TimingContext q = ctx;
+        q.targetCount = 99;
+        q.workChunks = 500000000000LL;
+        const auto p = tm.predict(q);
+        std::printf("      分层兜底：groupLevel=%d n=%d model=%s sec=%.2f\n", p.groupLevel, p.sampleCount,
+                    p.modelName.c_str(), p.seconds);
+        CHECK(p.ok && !p.fromDefault && p.groupLevel >= 2, "耗时模型：目标数不同可分层兜底");
+        CHECK(std::abs(p.seconds - 13.0) < 4.0, "耗时模型：分层兜底预测仍接近真值");
+    }
+    // 5 条样本：允许线性/对数选模（不必等到 8 条）
+    {
+        tm.clearSamples();
+        std::vector<slime::TimingSample> ss;
+        for (int i = 1; i <= 5; ++i) {
+            slime::TimingSample s;
+            s.ctx = ctx;
+            s.ctx.workChunks = static_cast<int64_t>(i) * 200000000000LL;
+            s.totalMs = (2e-11 * static_cast<double>(s.ctx.workChunks) + 3.0) * 1000.0;
+            ss.push_back(s);
+        }
+        tm.addSamplesForTest(ss);
+        slime::TimingContext q = ctx;
+        q.workChunks = 800000000000LL;
+        const auto p = tm.predict(q);
+        const double expect = 2e-11 * 8e11 + 3.0;
+        std::printf("      5 条样本：model=%s groupLevel=%d sec=%.2f expect=%.2f\n", p.modelName.c_str(),
+                    p.groupLevel, p.seconds, expect);
+        CHECK(p.ok && !p.fromDefault && std::abs(p.seconds - expect) / expect < 0.20,
+              "耗时模型：5 条样本即可选线性/对数并给出合理预测");
+        CHECK(p.modelName == "linear" || p.modelName == "log", "耗时模型：5 条样本选中线性/对数模型");
+    }
+    // 3~4 条样本：用内置速率 + 中位缩放校准，而不是常数中位数
+    {
+        tm.clearSamples();
+        std::vector<slime::TimingSample> ss;
+        for (int i = 1; i <= 3; ++i) {
+            slime::TimingSample s;
+            s.ctx = ctx;
+            s.ctx.workChunks = static_cast<int64_t>(i) * 200000000000LL;
+            s.totalMs = (2e-11 * static_cast<double>(s.ctx.workChunks) + 3.0) * 1000.0;
+            ss.push_back(s);
+        }
+        tm.addSamplesForTest(ss);
+        slime::TimingContext q = ctx;
+        q.workChunks = 600000000000LL;
+        const auto p = tm.predict(q);
+        const double expect = 2e-11 * 6e11 + 3.0;
+        std::printf("      3 条样本：model=%s groupLevel=%d sec=%.2f expect=%.2f\n", p.modelName.c_str(),
+                    p.groupLevel, p.seconds, expect);
+        CHECK(p.ok && !p.fromDefault && p.modelName == "fallback-calibrated",
+              "耗时模型：3 条样本走内置速率+中介校准");
+        CHECK(std::abs(p.seconds - expect) / expect < 0.35, "耗时模型：3 条样本校准后仍接近真值");
+    }
+    // 诊断报告
+    {
+        const std::string report = tm.diagnosticsReport();
+        CHECK(report.find("timing samples:") != std::string::npos, "耗时模型：诊断报告有总览");
+        CHECK(report.find("group") != std::string::npos, "耗时模型：诊断报告有分组表");
+    }
+    tm.clearSamples();
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4787,6 +4928,7 @@ static int runUnitTests()
     if (wantGroup(39)) testCachePrescanSeeds();
     if (wantGroup(40)) testPrescanSeedCache();
     if (wantGroup(41)) testTimingModel();
+    if (wantGroup(42)) testTimingModelSelection();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;
@@ -5444,6 +5586,13 @@ int main(int argc, char** argv)
     }
     if (first == "--bench") return runBench();
     if (first == "--bench-ring") return runRingBench(argc, argv);
+    if (first == "--bench-timing") {
+        slime::TimingModel& tm = slime::TimingModel::instance();
+        tm.setStoragePath(argc > 2 ? argv[2] : "timing_samples.tsv");
+        tm.load();
+        std::printf("%s", tm.diagnosticsReport().c_str());
+        return 0;
+    }
     if (first == "--bench-square") return runSquareBench(argc > 2 ? std::atoi(argv[2]) : 400);
     if (first == "--stress") {
         const int iters = (argc > 2) ? std::atoi(argv[2]) : 30;

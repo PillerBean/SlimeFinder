@@ -59,6 +59,7 @@ struct TimingPrediction {
     double highSec = 0.0;
     int sampleCount = 0;
     std::string modelName;      // fallback/constant/linear/log/quadratic/piecewise
+    int groupLevel = 0;         // 命中层级：1=精确分组 2=放宽目标数 3=再放宽线程 4=再放宽模式/算法 5=再放宽缓存；-1=内置粗估
 };
 
 class TimingModel {
@@ -81,6 +82,9 @@ public:
 
     // 预测（只读；按 kind/version/mode/algorithm/sourceClass/设备 分组）。
     TimingPrediction predict(const TimingContext& ctx) const;
+
+    // 离线诊断：按精确分组做留一交叉验证，输出每个分组的样本数/模型/MAPE。
+    std::string diagnosticsReport() const;
 
     // 自检/离线工具：直接注入/读取样本（不写文件）。
     void addSamplesForTest(const std::vector<TimingSample>& samples);

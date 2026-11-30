@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -20,8 +21,9 @@ namespace slime {
 namespace {
 
 constexpr size_t kMaxSamples = 2000;
-constexpr double kMinModelSamples = 8.0;
-constexpr double kMinConstantSamples = 3.0;
+constexpr double kMinModelSamples = 5.0;   // v3.15.x：>=5 条即可在线性/对数中选模
+constexpr double kFullModelSamples = 8.0;  // >=8 条才允许 quadratic/piecewise
+constexpr double kMinCalibrateSamples = 3.0;
 
 uint64_t fnv1a(const std::string& text)
 {
@@ -299,6 +301,81 @@ DefaultRate builtinRate(const TimingContext& ctx)
     return r;
 }
 
+bool ctxMatchesAtLevel(const TimingContext& a, const TimingContext& b, int level)
+{
+    if (a.kind != b.kind || a.version != b.version) return false;
+    if (a.sourceClass != b.sourceClass || a.gpuUsed != b.gpuUsed) return false;
+    // level1=精确（含目标数/线程/模式/算法/缓存）；2=放宽目标数；3=再放宽线程；
+    // 4=再放宽模式/算法；5=再放宽缓存来源。
+    if (level <= 2 && a.targetCount != b.targetCount) return false;
+    if (level <= 3 && a.threads != b.threads) return false;
+    if (level <= 4 && (a.mode != b.mode || a.algorithm != b.algorithm)) return false;
+    if (level <= 5 && a.cacheUsed != b.cacheUsed) return false;
+    return true;
+}
+
+Fit selectBestModel(const std::vector<Pt>& pts)
+{
+    Fit chosen = fitConstant(pts);
+    chosen.name = "constant";
+    if (pts.size() < static_cast<size_t>(kMinModelSamples)) return chosen;
+    double xMax = 0.0;
+    for (const auto& p : pts) xMax = (std::max)(xMax, p.x);
+    if (xMax <= 0.0) return chosen;
+    std::vector<Fit> candidates;
+    candidates.push_back(chosen);
+    candidates.push_back(fitLinear(pts));
+    candidates.push_back(fitLog(pts));
+    if (pts.size() >= static_cast<size_t>(kFullModelSamples)) {
+        candidates.push_back(fitQuadratic(pts, xMax));
+        candidates.push_back(fitPiecewise(pts, xMax));
+    }
+    double bestErr = 1e300;
+    const int k = static_cast<int>((std::min)(size_t{ 5 }, pts.size()));
+    for (auto& cand : candidates) {
+        if (!cand.valid) continue;
+        double errSum = 0.0;
+        int errN = 0;
+        for (int fold = 0; fold < k; ++fold) {
+            std::vector<Pt> train;
+            std::vector<Pt> test;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (static_cast<int>(i % static_cast<size_t>(k)) == fold)
+                    test.push_back(pts[i]);
+                else
+                    train.push_back(pts[i]);
+            }
+            if (train.size() < 2 || test.empty()) continue;
+            double trainMax = 0.0;
+            for (const auto& p : train) trainMax = (std::max)(trainMax, p.x);
+            Fit f;
+            if (cand.kind == 0) f = fitConstant(train);
+            else if (cand.kind == 1) f = fitLinear(train);
+            else if (cand.kind == 2) f = fitLog(train);
+            else if (cand.kind == 3) f = fitQuadratic(train, trainMax);
+            else f = fitPiecewise(train, trainMax);
+            if (!f.valid) continue;
+            for (const auto& p : test) {
+                const double pred = (std::max)(0.0, f.eval(p.x, trainMax));
+                errSum += std::abs(pred - p.y);
+                ++errN;
+            }
+        }
+        if (errN == 0) continue;
+        const double err = errSum / static_cast<double>(errN);
+        if (err < bestErr - 1e-12) {
+            bestErr = err;
+            chosen = cand;
+        }
+    }
+    if (pts.front().x == pts.back().x) {
+        Fit f = fitConstant(pts);
+        f.name = "constant";
+        return f;
+    }
+    return chosen;
+}
+
 } // namespace
 
 std::string TimingModel::contextKey(const TimingContext& c)
@@ -511,29 +588,73 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
     const std::string device =
         ctx.deviceKey.empty() ? currentDeviceKey(std::string()) : ctx.deviceKey;
 
-    std::vector<TimingSample> group;
+    std::vector<TimingSample> deviceSamples;
     {
         auto& impl = sharedImpl();
         std::lock_guard<std::mutex> lk(impl.mu);
         for (const auto& s : impl.samples) {
             if (s.cancelled || s.totalMs <= 0.0) continue;
             if (s.ctx.deviceKey != device) continue;
-            if (contextKey(s.ctx) != key) continue;
-            group.push_back(s);
+            deviceSamples.push_back(s);
+        }
+    }
+    // 分层兜底：精确分组 → 放宽目标数 → 放宽线程 → 放宽模式/算法 → 放宽缓存；
+    // 都是同一设备/版本/GPU 来源，避免跨设备/跨版本混样本。
+    std::vector<TimingSample> group;
+    int groupLevel = -1;
+    if (!deviceSamples.empty()) {
+        for (int level = 1; level <= 5; ++level) {
+            group.clear();
+            for (const auto& s : deviceSamples) {
+                if (ctxMatchesAtLevel(s.ctx, ctx, level)) group.push_back(s);
+            }
+            if (group.size() >= 3) {
+                groupLevel = level;
+                break;
+            }
         }
     }
 
     const double secPerChunkFallback = builtinRate(ctx).secPerChunk;
     const double fixedFallback = builtinRate(ctx).fixedSec;
-    if (group.size() < 3) {
+    const double work = static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
+    if (groupLevel < 0 || group.size() < 3) {
         out.ok = true;
         out.fromDefault = true;
         out.sampleCount = static_cast<int>(group.size());
         out.modelName = "fallback";
-        out.seconds = fixedFallback + secPerChunkFallback * static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
+        out.groupLevel = -1;
+        out.seconds = fixedFallback + secPerChunkFallback * work;
         if (out.seconds < 0.05) out.seconds = 0.05;
         return out;
     }
+    if (group.size() < static_cast<size_t>(kMinModelSamples)) {
+        // v3.15.x：3~4 条样本不足以选曲线，但也不该取"常数中位数"（扫描量跨度大时误差极大）。
+        //   用内置速率公式 + 本组样本的中位缩放比校准，样本够多后再切换真实模型。
+        std::vector<double> ratios;
+        for (const auto& s2 : group) {
+            const double bx = static_cast<double>((std::max)(int64_t{ 0 }, s2.ctx.workChunks));
+            const double builtin = fixedFallback + secPerChunkFallback * bx;
+            if (builtin > 1e-6) ratios.push_back((s2.totalMs / 1000.0) / builtin);
+        }
+        double scale = ratios.empty() ? 1.0 : median(ratios);
+        scale = std::clamp(scale, 0.15, 6.0);
+        out.ok = true;
+        out.fromDefault = false;
+        out.modelName = "fallback-calibrated";
+        out.groupLevel = groupLevel;
+        out.sampleCount = static_cast<int>(group.size());
+        out.seconds = (fixedFallback + secPerChunkFallback * work) * scale;
+        if (out.seconds < 0.05) out.seconds = 0.05;
+        if (ratios.size() >= 3) {
+            out.hasInterval = true;
+            out.lowSec = out.seconds * std::clamp(quantile(ratios, 0.10) / scale, 0.2, 5.0);
+            out.highSec = out.seconds * std::clamp(quantile(ratios, 0.90) / scale, 0.2, 20.0);
+            if (out.highSec < out.lowSec) std::swap(out.highSec, out.lowSec);
+        }
+        return out;
+    }
+    (void)key;
 
     std::vector<Pt> pts;
     pts.reserve(group.size());
@@ -549,69 +670,13 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
     std::sort(pts.begin(), pts.end(), [](const Pt& a, const Pt& b) { return a.x < b.x; });
 
     const double px = static_cast<double>((std::max)(int64_t{ 0 }, ctx.workChunks));
-    auto makeConstant = [&]() {
-        Fit f = fitConstant(pts);
-        f.name = "constant";
-        return f;
-    };
-
-    Fit chosen = makeConstant();
-    if (group.size() < static_cast<size_t>(kMinModelSamples)) {
-        chosen = makeConstant();
-        out.fromDefault = false;
-    } else {
-        std::vector<Fit> candidates;
-        candidates.push_back(makeConstant());
-        candidates.push_back(fitLinear(pts));
-        candidates.push_back(fitLog(pts));
-        candidates.push_back(fitQuadratic(pts, xMax));
-        candidates.push_back(fitPiecewise(pts, xMax));
-        double bestErr = 1e300;
-        const int k = static_cast<int>((std::min)(size_t{ 5 }, pts.size()));
-        for (auto& cand : candidates) {
-            if (!cand.valid) continue;
-            double errSum = 0.0;
-            int errN = 0;
-            for (int fold = 0; fold < k; ++fold) {
-                std::vector<Pt> train;
-                std::vector<Pt> test;
-                for (size_t i = 0; i < pts.size(); ++i) {
-                    if (static_cast<int>(i % static_cast<size_t>(k)) == fold)
-                        test.push_back(pts[i]);
-                    else
-                        train.push_back(pts[i]);
-                }
-                if (train.size() < 2 || test.empty()) continue;
-                double trainMax = 0.0;
-                for (const auto& p : train) trainMax = (std::max)(trainMax, p.x);
-                Fit f;
-                if (cand.kind == 0) f = fitConstant(train);
-                else if (cand.kind == 1) f = fitLinear(train);
-                else if (cand.kind == 2) f = fitLog(train);
-                else if (cand.kind == 3) f = fitQuadratic(train, trainMax);
-                else f = fitPiecewise(train, trainMax);
-                if (!f.valid) continue;
-                for (const auto& p : test) {
-                    const double pred = (std::max)(0.0, f.eval(p.x, trainMax));
-                    errSum += std::abs(pred - p.y);
-                    ++errN;
-                }
-            }
-            if (errN == 0) continue;
-            const double err = errSum / static_cast<double>(errN);
-            if (err < bestErr - 1e-12) {
-                bestErr = err;
-                chosen = cand;
-            }
-        }
-        // 样本 x 全相同时只可能是常数。
-        if (xMax <= 0.0 || pts.front().x == pts.back().x) chosen = makeConstant();
-    }
+    const Fit chosen = selectBestModel(pts);
 
     out.ok = true;
     out.modelName = chosen.name;
     out.fromDefault = false;
     out.sampleCount = static_cast<int>(group.size());
+    out.groupLevel = groupLevel;
     double pred = chosen.eval(px, xMax);
     if (!std::isfinite(pred)) pred = 0.0;
     out.seconds = (std::max)(0.05, pred);
@@ -653,6 +718,78 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
         }
     }
     return out;
+}
+
+std::string TimingModel::diagnosticsReport() const
+{
+    std::vector<TimingSample> samples;
+    {
+        auto& impl = sharedImpl();
+        std::lock_guard<std::mutex> lk(impl.mu);
+        samples = impl.samples;
+    }
+    std::map<std::string, std::vector<TimingSample>> groups;
+    for (const auto& s : samples) {
+        if (s.cancelled || s.totalMs <= 0.0) continue;
+        groups[s.ctx.deviceKey + "|" + contextKey(s.ctx)].push_back(s);
+    }
+    std::vector<std::pair<std::string, std::vector<TimingSample>>> ordered(groups.begin(), groups.end());
+    std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+        if (a.second.size() != b.second.size()) return a.second.size() > b.second.size();
+        return a.first < b.first;
+    });
+    std::ostringstream os;
+    os << "timing samples: total=" << samples.size() << " groups=" << ordered.size() << "\n";
+    os << "groups with n>=8: ";
+    int fitGroups = 0, fallbackGroups = 0;
+    for (const auto& g : ordered)
+        if (g.second.size() >= 8) ++fitGroups;
+    for (const auto& g : ordered)
+        if (g.second.size() < 3) ++fallbackGroups;
+    os << fitGroups << ", groups with n<3 (fallback): " << fallbackGroups << "\n";
+    os << "group | n | model | MAPE50 | MAPE90 | x-range(s) | y-range(s)\n";
+    for (const auto& entry : ordered) {
+        const auto& g = entry.second;
+        if (g.size() < 3) {
+            os << entry.first << " | " << g.size() << " | fallback | - | - | - | -\n";
+            continue;
+        }
+        std::vector<Pt> pts;
+        pts.reserve(g.size());
+        for (const auto& s : g) {
+            Pt p;
+            p.x = static_cast<double>((std::max)(int64_t{ 0 }, s.ctx.workChunks));
+            p.y = s.totalMs / 1000.0;
+            pts.push_back(p);
+        }
+        std::sort(pts.begin(), pts.end(), [](const Pt& a, const Pt& b) { return a.x < b.x; });
+        const Fit model = selectBestModel(pts);
+        std::string modelName =
+            g.size() >= static_cast<size_t>(kMinModelSamples) ? model.name : "constant";
+        std::vector<double> errs;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            std::vector<Pt> train;
+            for (size_t j = 0; j < pts.size(); ++j)
+                if (j != i) train.push_back(pts[j]);
+            if (train.size() < 2) continue;
+            const Fit f = train.size() >= static_cast<size_t>(kMinModelSamples)
+                              ? selectBestModel(train)
+                              : fitConstant(train);
+            double trainMax = 0.0;
+            for (const auto& p : train) trainMax = (std::max)(trainMax, p.x);
+            if (pts[i].y <= 0.0) continue;
+            const double pred = (std::max)(0.01, f.eval(pts[i].x, trainMax));
+            errs.push_back(std::abs(pred - pts[i].y) / pts[i].y * 100.0);
+        }
+        const double mape50 = quantile(errs, 0.50);
+        const double mape90 = quantile(errs, 0.90);
+        char xr[96], yr[96];
+        std::snprintf(xr, sizeof(xr), "%.3g..%.3g", pts.front().x, pts.back().x);
+        std::snprintf(yr, sizeof(yr), "%.3g..%.3g", pts.front().y, pts.back().y);
+        os << entry.first << " | " << g.size() << " | " << modelName << " | " << mape50 << " | "
+           << mape90 << " | " << xr << " | " << yr << "\n";
+    }
+    return os.str();
 }
 
 } // namespace slime
