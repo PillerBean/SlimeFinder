@@ -1154,3 +1154,18 @@ process_optimization_plan、optimization_registry），确认：全图 ~216s 中
 - GPU 名称拼接改用 ASCII 括号（`name (vendor)`），避免全角括号在跨编码/统计展示时出现乱码歧义；
 - docs/privacy.md 同步移除“更新通道”字段说明；
 - 未打包、未发布，等待明确授权。
+
+
+## 2026-12-01 3.13.18 正式版发布
+
+- GitHub Release：https://github.com/PillerBean/SlimeFinder/releases/tag/v3.13.18
+  - 资产：`SlimeFinder-3.13.18-Setup.exe`（18,158,179 B）
+    SHA256 `8E5D2424430AD68F635E94B70F111F337C66D4BE307883C8F77C84B3EBDE6DF9`
+  - `SHA256SUMS-3.13.18.txt`（204 B）
+  - 已标记 Latest、非 Pre-release；tag `v3.13.18` 指向源码 main `dcb2bfa`；
+- 发布门禁：`verify_release.ps1` 全量 14/14 PASS
+  （干净重建、单测、参考对拍、OCL、SIMD、GUI GPU 关/开、benchmark、dist/zip 哈希与包内自检）；
+  `audit_corruption.py` CLEAN（417 文件）；
+- `version.json` 与 `version-beta.json` 更新到 3.13.18（指向同一正式 Release）；
+- Wiki `Version-Index` 已重新生成；
+- 说明：本版无代码签名；用户需核对 SHA256；没有上传便携 zip。
