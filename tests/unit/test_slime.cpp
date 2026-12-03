@@ -4930,7 +4930,7 @@ static void testTimingBuiltinCombos()
                       1.27, 0.5, "Bedrock GPU 密度精确" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 1, 3, 14100000000000LL),
-                      201.6, 4.0, "Java 环形 GPU 全图预筛" });
+                      148.5, 4.0, "Java 环形 GPU 全图预筛" });
     cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Bedrock, slime::Mode::Density,
                               slime::Algorithm::Exact, 1, true, 1, 3, 68720000000LL),
                       180.0, 5.0, "Bedrock 环形 GPU 全图预筛" });

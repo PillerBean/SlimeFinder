@@ -47,8 +47,11 @@ static inline ulong java_x_tail(int x)
 // v3.7.7：GPU 的整数除法/取模是模拟的（很贵），这里用魔数乘法判定 bits % 10 == 0
 static inline int mod10_is_zero(uint bits)
 {
-    const uint q = (uint)(((ulong)bits * 0xCCCCCCCDu) >> 35);   // bits / 10（bits < 2^31）
-    return (bits - q * 10u) == 0u ? 1 : 0;
+    // bits ∈ [0, 2^31)；%10==0 ⇔ 偶数且 %5==0。
+    // 32 位模逆 5^{-1}=0xCCCCCCCD；x 为 5 的倍数 ⇔ x*inv5 (mod 2^32) <= (2^32-1)/5。
+    // 比 64 位乘 + q*10 少一次 64 位乘法/乘法。
+    if ((bits & 1u) != 0u) return 0;
+    return ((bits * 0xCCCCCCCDu) <= 0x33333333u) ? 1 : 0;
 }
 
 // 判定：s ^= 987234911 → JavaRandom.next(31)（单步 LCG，31 位无符号 → 无拒绝循环）→ %10==0
@@ -206,6 +209,7 @@ __kernel void scan_java_slime(long worldSeed, int minX, int minZ, int w, int h,
 #define DENS_WORDS (DENS_TILE_W / 32)
 #define DENS_SHARED (DENS_WORDS * DENS_TILE_H)
 #define DENS_ANCHOR_SLIDE 1
+#define DENS_ROW_WIN 1
 static inline int dens_row_win_popcount(__local const uint* bits, int row, int x, int g, uint mask)
 {
     const int word = x >> 5;
@@ -236,6 +240,9 @@ __kernel void density_stream(long worldSeed, int minX, int minZ, int w, int h, i
     __local uint lcount;
     __local uint lbase;
     __local int densColCnt[256];   // v3.10.12.2：每列当前 g 行窗口计数（strideX ≤ 256）
+    // v3.14.0：缓存最近 g 行的横向 g 窗口计数（0..15，uchar 足够），
+    // 使每行每列只做 1 次 popcount；滑动时复用旧行，避免 add/sub 各一次。
+    __local uchar densRowWin[15][256];
     const int g = gridSize;
     const int lid = (int)get_local_id(0);
     const int strideX = DENS_TILE_W - g + 1;
@@ -279,7 +286,87 @@ __kernel void density_stream(long worldSeed, int minX, int minZ, int w, int h, i
     barrier(CLK_LOCAL_MEM_FENCE);
 
     // ② 锚点分区（v3.10.12.2：按列滑窗，线程 = 列 x，窗口计数只维护列和）
-#if DENS_ANCHOR_SLIDE
+#if DENS_ROW_WIN
+    {
+        const uint mask = (g >= 32) ? 0xFFFFFFFFu : ((1u << g) - 1u);
+        // v3.14.0：按行计算横向窗口计数，g 行环形缓存；每行每列只 popcount 一次。
+        //   对 r<g：colSum += hc；对 r>=g：colSum += hc - rowWin[r-g]。
+        //   第 r 行产生 anchor az=r-g+1，恰好覆盖 0..strideZ-1。
+        if (lid < strideX) {
+            const int word = lid >> 5;
+            const int shift = lid & 31;
+            const int cx = minX + ox + lid;
+            const bool xOk = (cx >= axMin && cx <= axMax);
+            const int azLo = azMin - (minZ + oz);
+            const int azHi = azMax - (minZ + oz);
+            densColCnt[lid] = 0;
+            int slot = 0;
+            if (xOk) {
+                for (int r = 0; r < strideZ + g - 1; ++r) {
+                    // 15 宽窗口可能跨 32-bit 字；shift+g>32 时合并相邻字。
+                    const uint hcv = bits[r * DENS_WORDS + word];
+                    int hc;
+                    if (shift + g <= 32) {
+                        hc = (int)popcount((hcv >> shift) & mask);
+                    } else {
+                        const uint hcv2 = bits[r * DENS_WORDS + word + 1];
+                        hc = (int)popcount(((hcv >> shift) | (hcv2 << (32 - shift))) & mask);
+                    }
+                    int cnt = densColCnt[lid];
+                    if (r < g) {
+                        cnt += hc;
+                    } else {
+                        cnt += hc - (int)densRowWin[slot][lid];
+                    }
+                    densRowWin[slot][lid] = (uchar)hc;
+                    densColCnt[lid] = cnt;
+                    if (r >= g - 1) {
+                        const int az = r - g + 1;
+                        const int cz = minZ + oz + az;
+                        if (az >= azLo && az <= azHi) {
+                            if (cnt >= thr) {
+                                if (mode == 0) {
+                                    if (hist) {
+                                        const long off2x = 2L * (long)cx + (long)(g - 1) - start2x;
+                                        const long off2z = 2L * (long)cz + (long)(g - 1) - start2z;
+                                        const long d2 = off2x * off2x + off2z * off2z;
+                                        long bucket = d2 >> bucketShift;
+                                        if (bucket > 1023L) bucket = 1023L;
+                                        atomic_inc(&hist[bucket]);
+                                    }
+                                    const uint li = atomic_inc(&lcount);
+                                    if (li < 256u) {
+                                        lhitX[li] = (uint)cx;
+                                        lhitZ[li] = (uint)cz;
+                                        lhitC[li] = (uchar)cnt;
+                                    } else {
+                                        const uint hslot = atomic_inc(counter);
+                                        if (hslot < maxHits) {
+                                            hits[hslot] = (int2)(cx, cz);
+                                            counts[hslot] = (uchar)cnt;
+                                        }
+                                    }
+                                } else {
+                                    const long off2x = 2L * (long)cx + (long)(g - 1) - start2x;
+                                    const long off2z = 2L * (long)cz + (long)(g - 1) - start2z;
+                                    const long d2 = off2x * off2x + off2z * off2z;
+                                    if (d2 <= cutoffD2) {
+                                        const uint hslot = atomic_inc(counter);
+                                        if (hslot < maxHits) {
+                                            hits[hslot] = (int2)(cx, cz);
+                                            counts[hslot] = (uchar)cnt;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (++slot == g) slot = 0;
+                }
+            }
+        }
+    }
+#elif DENS_ANCHOR_SLIDE
     {
         const uint mask = (g >= 32) ? 0xFFFFFFFFu : ((1u << g) - 1u);
         // 初始：每列 = 行 0..g-1 的窗口 popcount 之和

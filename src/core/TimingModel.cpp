@@ -306,9 +306,11 @@ BuiltinFormula builtinFormula(const TimingContext& ctx)
             f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.9e-9 : 3.7e-10;
             return f;
         }
-        // 自动预筛 / k3：GPU 全图方形预筛主导；截距≈6.19s（实测回归）
-        f.constantSec = 6.19;
-        f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.53e-9 : 1.386e-11;
+        // 自动预筛 / k3：GPU 全图方形预筛主导；v3.14 实测 kernel+阈值优化后
+        //   full-map total ≈ 143.8s（prep/plan/strict 后约 148s），half ≈ 11.4s。
+        //   C≈5.5s（含宿主收尾），a≈1.014e-11（由 half/full 两点反推）。
+        f.constantSec = 5.5;
+        f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.53e-9 : 1.014e-11;
         return f;
     }
     // 窗口搜索

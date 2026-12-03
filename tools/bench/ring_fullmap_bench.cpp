@@ -1,4 +1,4 @@
-﻿#include "core/AfkPlanner.h"
+#include "core/AfkPlanner.h"
 #include "core/BiomeMap.h"
 #include "core/SlimeEngine.h"
 #include "gpu/GpuScanAdapter.h"
@@ -67,8 +67,9 @@ int main(int argc, char** argv)
     const int baseX = std::atoi(std::getenv("RING_CX") ? std::getenv("RING_CX") : "3472965");
     const int baseZ = std::atoi(std::getenv("RING_CZ") ? std::getenv("RING_CZ") : "-13446988");
     const int64_t seed = std::strtoll(std::getenv("RING_SEED") ? std::getenv("RING_SEED") : "0", nullptr, 10);
-    const int minX = -1875000, maxX = 1875000;
-    const int minZ = -1875000, maxZ = 1875000;
+    const int rangeHalf = std::max(1, std::atoi(std::getenv("RING_HALF") ? std::getenv("RING_HALF") : "1875000"));
+    const int minX = -rangeHalf, maxX = rangeHalf;
+    const int minZ = -rangeHalf, maxZ = rangeHalf;
     const int outer = std::max(1, std::atoi(std::getenv("RING_RADIUS") ? std::getenv("RING_RADIUS") : "128"));
     const int inner = std::max(0, std::atoi(std::getenv("RING_INNER") ? std::getenv("RING_INNER") : "24"));
 
@@ -273,6 +274,12 @@ int main(int argc, char** argv)
                 }
                 o.seedCandidates.reserve(seeds.size());
                 for (const auto& s : seeds) o.seedCandidates.emplace_back(s.cx, s.cz);
+                if (const char* dump = std::getenv("RING_DUMP_SEEDS")) {
+                    std::ofstream df(dump, std::ios::binary | std::ios::trunc);
+                    if (df) {
+                        for (const auto& s : seeds) df << s.cx << "," << s.cz << "," << s.count << "\n";
+                    }
+                }
                 prescanUsed = true;
                 std::printf("prescanSeeds=%zu topN=%d maxSeeds=%d planSeeds=%d grid=%d minDensity=%.2f minSep=%d weightedSeeds=%d\n",
                             seeds.size(), topN, maxSeeds, planSeeds, gridSize,

@@ -162,7 +162,7 @@ void MainWindow::runRingSearch()
             pp.minZ = minZ;
             pp.maxZ = maxZ;
             pp.gridSize = 15;
-            pp.minDensity = 0.18;
+            pp.minDensity = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（质量三 seed 验证一致，命中量/回写下降）
             pp.bandRows = 4096;
             pp.topPerBand = 512;
             pp.maxSeeds = 4000;
@@ -551,7 +551,7 @@ void MainWindow::runRingSearch()
                 pp.minZ = minZ;
                 pp.maxZ = maxZ;
                 pp.gridSize = 15;
-                pp.minDensity = 0.18;
+                pp.minDensity = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（三 seed 质量验证一致）
                 pp.bandRows = 4096;
                 pp.topPerBand = 512;
                 pp.maxSeeds = 4000;
