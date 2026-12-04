@@ -70,3 +70,9 @@ $env:QT_QPA_PLATFORM='offscreen'; $env:SLIME_SELFTEST='1'; build\SlimeFinder.exe
 ```
 
 要求：单元测试全部通过、多人农场测试 OK、GUI 自检 `[UI315] ALL PASS`，且多人农场/单人农场/图案搜索三条路径均可运行。
+
+## 2026-12-05 完整性核查
+
+- 全目标干净重建、单元/内核/严格参考 91 项、集成测试、缓存构建/导入/分带、GPU、GUI 自检均通过。
+- 修复模式切换残留/单选回退（8bea54d）、恢复严格参考 CLI（b1ab018）、修复全量回归脚本。
+- 详细报告：`docs/research/3.15.0/integrity_audit.md`。
