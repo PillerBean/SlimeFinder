@@ -1,5 +1,8 @@
 # 系统兼容性
 
+> 当前正式发布包仅提供 **Windows x64** 构建；macOS / Linux 尚未提供官方构建
+> （内部评估见仓库 `docs/research/3.14.1/cross_platform_assessment.md`，不属于发布支持范围）。
+
 ## 支持范围
 
 SlimeFinder 当前是 **x64 Windows** 构建，基于 Qt 6.11：
