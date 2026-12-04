@@ -118,7 +118,7 @@ $cfgText = @"
     "language": "zh"
   },
   "cache": {
-    "maxSizeMB": 1024
+    "maxSizeMB": 5120
   },
   "gpu": {
     "enabled": false

@@ -7,8 +7,8 @@ int MainWindow::versionBound() const noexcept
 
 int64_t MainWindow::cacheMaxBytes() const
 {
-    // config.json: { "cache": { "maxSizeMB": 1024 } }
-    int64_t mb = 10240;
+    // config.json: { "cache": { "maxSizeMB": 5120 } }
+    int64_t mb = 5120;
     std::ifstream in(appDirPath() / kConfigFileName);
     if (in) {
         std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -118,7 +118,7 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
     // v3.13.8: use the live setting. Re-reading the old file here wrote the stale value back,
     // so "raise cache limit" / settings changes never survived a restart.
     const int cacheMB = (m_settings.cacheMaxMB > 0) ? m_settings.cacheMaxMB
-                                                    : cfgInt(path, "cache.maxSizeMB", 10240);
+                                                    : cfgInt(path, "cache.maxSizeMB", 5120);
     const char* mode = "exact";
     if (m_w && m_w->algLayeredRadio && m_w->algLayeredRadio->isChecked()) mode = "layered";
     else if (m_w && m_w->algSampleRadio && m_w->algSampleRadio->isChecked()) mode = "sample";

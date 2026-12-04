@@ -85,14 +85,17 @@ netdisk 暂存、测试 cache、开发部署重复 cache/crashes。安装目录�
 - 启动时（非自检）和每次 `saveV3Cache()` 后调用；
 - 保留 `createdAt` 顺序，最新 pack 优先保留；
 - 磁盘预算与内存预算共用同一设置，不新增 UI 开关；
+- **v3.14.1 默认值改为 5120 MB（5GB）**：新安装/无 config 时最多按 5GB 约束磁盘缓存；
+  已有 `config.json` 的显式值（如 1024）保持不变，用户可在设置页调整；
 - 已清理开发部署 `dist\SlimeFinder\cache` 4.5GB、crashes/logs。
 
 实测 prune：合成 6 个 downloaded pack（26.45MB，预算1MB）启动后 files=0，说明预算生效。
-新版本首次启动安装目录时会把 1025 个 pack 收敛到约 1GB 预算（约 220 个 pack）。
+新版本首次启动安装目录时会把 1025 个 pack 收敛到默认 5GB 或用户显式预算
+（例如配置 1024MB 时约 220 个 pack）。
 
 机械硬盘建议：
 
-- cache 预算 1024–2048MB（配置项 `cache.maxSizeMB`）；
+- 默认 5GB 已限制上限；机械硬盘可进一步在设置页降到 1024–2048MB；
 - 不要频繁清空/重建缓存；prune 只淘汰最旧 pack；
 - 安装目录与 build 分盘/定期清理 build（不参与运行）；
 - logs/crashes 不是主要占用，保留便于排障。
