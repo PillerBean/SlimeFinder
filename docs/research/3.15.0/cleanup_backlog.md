@@ -1,7 +1,9 @@
 # 3.15.0 移除后遗留清理
 
 分支：`flow-315-cleanup`  
-基线：`main` 的 3.15.0 多人农场合并提交。
+基线：`main` 的 3.15.0 多人农场合并提交（`28437cb`）。
+
+回滚准备：`backup/pre-density-cleanup` 分支固定在 `ef314ad`；本地另有 `pre-density-cleanup.bundle` 全量备份。
 
 ## 背景
 
@@ -21,21 +23,26 @@
    - `SearchOptions.gridSize / minDensity / algorithm / layerBlock / layerRatio / sampleStep / sampleExact`；
    - 需要先确认构建缓存（`buildMode`）与环形预筛的替代填充路径，再删除，避免算法调用缺失。
 
-2. **隐藏的 GUI 算法控件/配置**
-   - `matchGroup`、`algExactRadio / algLayeredRadio / algSampleRadio`；
-   - `layerBlock / layerRatio / sampleStep / sampleExact`；
-   - `currentAlgorithm()`、`updateAlgorithmPanels()`、`saveAlgorithmToConfig()`、`loadAlgorithmFromConfig()`；
-   - 相关 i18n 键、config 字段、命令/设置残留。
+2. ~~隐藏的 GUI 算法控件/配置~~ **已完成（a9aa114）**
+   - 已删除匹配算法单选/分层/采样控件、默认算法设置、algorithm config 块、命令/持久化入口；
+   - 结果区模式标题改为「图案搜索 / 单人农场 / 多人农场」。
 
-3. **旧结果文本/表分支**
-   - `Mode::Density` 专属的结果说明、日志字段、GPU 匹配分支；
-   - 确认图案搜索、环形搜索、多人农场结果不受影响。
+3. **旧结果文本/表分支（部分遗留）**
+   - 仍有 `RunInfo` 的分层/采样字段和结果文本格式化分支；
+   - 核心 `Mode::Density` / `Algorithm::Layered/Sample` 仍被缓存构建路径引用。
 
 4. **GPU 实机验收**
    - 当前开发环境未检测到 GPU；需要在有 OpenCL 设备的机器上验证多人农场 GPU 位图预取、取消、回退 CPU。
 
 5. **打包前检查**
    - 本轮禁止打包/发布；清理完成后仍需用户验收，再按发布流程处理。
+
+## 当前进度
+
+- 回滚点：`backup/pre-density-cleanup`（ef314ad）
+- GUI 算法/配置清理：`a9aa114`
+- 验证：SlimeFinder 构建、单元测试、多人农场测试、GUI `[UI315] ALL PASS` 均通过
+- 剩余：底层密度引擎替换（缓存构建依赖）与结果文本字段清理
 
 ## 验收基线
 
