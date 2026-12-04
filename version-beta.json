@@ -1,16 +1,16 @@
 {
-  "version": "3.14.0",
-  "tag": "v3.14.0",
-  "notes": "# SlimeFinder v3.14.0\n\n> **正式版资格已撤回（2026-12-04）**：因已发现的平台切换/初始地图显示问题，v3.14.0 转为预发布，\n> 请继续使用 v3.13.18 稳定版或等待 v3.14.1。以下内容保留为版本记录。\n\nv3.14.0 原计划替换 v3.13.18；现已撤回正式资格。\n\n> 自 v3.12.3 起程序只提示新版本，不会自动下载或自动安装；请手动下载 Setup.exe，核对 SHA256 后安装。\n\n## 环形密度搜索\n\n- 新增 **H1 认证式两级预筛**并作为应用默认预筛：\n  - 锚点按 4×4 分块，用 18×18 超集上界 `U`；`U < 阈值` 时整块认证跳过，否则再精算 16 个 15×15 窗口；\n  - 与基线逐窗口等价，不改变命中集；半图/全图 4000 个种子逐项一致；\n  - 全图基准（seed `-8180004378910677489`）：k3 预筛由 190.6s 降至 **128.0s**（bench，-32.8%）；GUI k3 全图实测 **134.2s**，结果 `14739 blocks / 14598.356 weight` 与基线一致。\n- 保留精确回退：非 g=15、early-stop、内核不可用或 `SLIME_RING_H1=0` 时自动走基线；不改变结果语义。\n- 预筛阈值保持 0.20；此前已验证的 6 个 seed 质量一致。\n\n## 算法选择精简\n\n- 密度搜索撤除同定位、仅作对照的「保守模式（纯暴力）」；\n- 环形扫描撤除被 k3 覆盖的「预筛精修」；\n- 旧 config/终端值自动映射：`brute` → 精确，`ring_scan=square/2` → k3；\n- 现在密度算法为：精确 / 分层 / 快速估算；环形扫描为：撒点抽取 / 环带上界复核（k3）/ 暴力遍布。\n\n## 质量认证研究\n\n- H2 β_max 认证探针保留为离线研究模式，未默认进入 GUI；\n- 全图 `T=48` 认证结果 `cert=1`（14739 > 14578）；H1+H2 组合全图 141.4s、cert=1；\n- 详见仓库 `docs/research/3.14.0/`。\n\n## 兼容性\n\n- 搜索结果语义、缓存格式与 v3.13.18 兼容；\n- H1 仅优化 GPU 预筛，CPU/early-stop/图案路径不变；\n- 旧配置中的已撤除算法会自动迁移到保留算法。\n\n## 说明\n\n- 本版没有代码签名；部分杀毒软件可能误报。\n- 请只从官方 Releases 下载，并核对 `SHA256SUMS-3.14.0.txt`。\n- 安装包已包含 Qt 运行库，无需单独安装 Qt。",
+  "version": "3.14.1",
+  "tag": "v3.14.1",
+  "notes": "# SlimeFinder v3.14.1（测试版）\n\n> 这是 **Pre-release 测试版**，不替代正式版；当前稳定版仍为 **v3.13.18**。\n> 自 v3.12.3 起程序只提示更新，不会自动下载或安装；请手动下载 `Setup.exe` 并核对同页 `SHA256SUMS-3.14.1.txt`。\n> 本版没有代码签名；请只从官方 Releases 下载并核对 SHA256。\n\n## 本版重点\n\n### 修复\n\n- 修复获取 R2 缓存清单时可能永久卡死：manifest 请求增加 60s 硬超时（可用\n  `SLIME_CACHE_MANIFEST_TIMEOUT_MS` 覆盖）、可取消；流式阶段不再逐包创建表格行，避免主线程卡顿。\n- 设置页的 GPU 占用率始终可调（未启用 GPU 时仅保存），与搜索页行为一致。\n- 修复环形/密度搜索完成时提示音不响：非图案路径现在也会在完成时播放。\n- 修复启动时从配置恢复「GPU 已启用」但从未探测、状态长期显示未检测的问题；搜索/重新勾选时探测，\n  检测失败后允许重试；待检测状态文案改为「已开启，将在开始搜索时检测」。\n- 修正已移除「预筛精修」的悬浮介绍，环形扫描悬浮文案只描述当前三档（撒点抽取/环带上界复核/暴力遍布）。\n- 修复部分情况下自动检测 GPU 失效：检测失败后重新勾选会重试，而不是永久锁定不可用。\n- 图案搜索不再显示「密度」列；密度搜索保留。结果列宽加大，坐标/距离/面积可显示更多位数。\n- 移除结果表「跳转」按钮列：点击/双击行即可跳转；最近跳转的行以常绿底色标记。\n- 修复切换平台后搜索按钮状态不一致（v3.14.1 已包含）。\n- 修复未填种子时初始地图显示 seed=0 分布（v3.14.1 已包含）。\n- 安装程序新增运行环境检查：仅 64 位 Windows、Windows 10 1809（build 17763）以上、安装盘 ≥300 MB；\n  不满足时以本地化提示拒绝安装（退出码 2/3/4）。\n\n### 优化\n\n- 搜索进行中锁定所有会改变搜索条件的控件（包括算法/图层/采样、环形扫描、模拟距离、GPU 高级项）；\n  只有完全取消/结束后恢复；环线搜索同样生效。\n- 环形尺寸双平台隔离：**Java 固定 [24,128] 方块**；**Bedrock 外沿 = 模拟距离 × 16**（4~12 区块）。\n  移除内/外环尺寸设置项；模拟距离仅 Bedrock 显示并可调，配置持久化。\n- 设置项逐项自检：GUI 自检套件覆盖设置往返、即时生效、缓存/日志/GPU/搜索参数等路径。\n\n### 新增 / 更新\n\n- **地图/群系算法更新到 2026 正式版命名**：\n  - Java 默认 **26.3**（当前正式版）；新增 26.3/26.2/26.1/1.21.11/1.21.9/1.21.6/1.21.5，旧 `1.21 WD` 显示为 1.21.4。\n  - Bedrock 版本分组补到 **26.60–26.66**（26.61–26.66 为热修，群系树沿用 26.60）。\n  - 旧 `config.json` 的 mapVersion 不重编号；旧默认 1.21.3 会一次性迁移到26.3，其他显式版本保留。\n  - Java 群系基于 MIT 的 xpple/cubiomes pinned fork；来源固件见 `third_party/cubiomes/VENDORED.md`。\n- 兼容性：Windows 10 1809+ x64 / Windows 11 x64；安装包 app-local 自带 MSVC 2015–2022 x64 运行库，\n  干净系统无需预装 VC++ redist。\n\n## 验证\n\n```text\n构建：Release 全量构建 exit 0\n单元：slime_tests --unit 全部通过\n内核：slime_kernel_tests ALL PASS\nGPU：slime_ocl_probe PASS\nGUI：offscreen 自检 全部通过\n审计：audit_corruption.py CLEAN\ni18n：1518 keys × 3 languages 通过\n打包：package_release 内嵌 GUI/unit/kernel 自检 exit 0；Setup 由 NSIS 构建\n纯净目录：仅 PATH=System32/Windows 启动干净副本成功（Qt/VC 全部 app-local）\n安装检查：NSIS 分支/静默安装/卸载 smoke 已验证（临时副本）\n```\n\n## 已知限制\n\n- 26.x 群系为社区 cubiomes fork 的逆工程结果；本版标记测试版，尚无游戏内逐位官方参考。\n- 26.4 尚未正式发布，未加入；Bedrock 26.70 需等待上游群系树。\n- 本版没有代码签名；部分杀毒软件可能误报。\n- macOS / Linux 仍未提供构建（不在本版支持范围）。",
   "assets": [
     {
-      "name": "SlimeFinder-3.14.0-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.0/SlimeFinder-3.14.0-Setup.exe",
-      "size": 18164194
+      "name": "SlimeFinder-3.14.1-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.1/SlimeFinder-3.14.1-Setup.exe",
+      "size": 18992933
     },
     {
-      "name": "SHA256SUMS-3.14.0.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.0/SHA256SUMS-3.14.0.txt",
+      "name": "SHA256SUMS-3.14.1.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.1/SHA256SUMS-3.14.1.txt",
       "size": 202
     }
   ]
