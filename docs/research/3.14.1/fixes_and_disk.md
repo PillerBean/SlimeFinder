@@ -64,9 +64,15 @@
 | 安装目录 `D:\应用\SlimeFinder` | 4576 MB | 其中 cache 4515 MB / 1025 files |
 | cache 实际内容 | 4515.75 MB | 1024 个 `downloaded/*.slmz` + index |
 | `dist\SlimeFinder` 开发部署 | 4583 MB | 曾含一份重复 cache（已清理） |
+| `dist` 下的 netdisk 打包暂存 | 16111 MB | `netdisk-8192` / `netdisk-batches-*` 历史暂存 |
+| `cache-build` 测试缓存 | 4863 MB | 生成的测试 cache，不参与运行 |
 | `build` 开发构建目录 | 529 MB | 不随安装包分发 |
 | release\3.14.0 | 17.32 MB | Setup+SHA+notes |
 | logs / crashes / prescan_cache | 0.04 / 0~6 / 0.05~0.34 MB | 不是主因 |
+
+清理后仓库总占用约 **1506 MB**（从约 22.5 GB 降下来）；删除的都是可再生成的
+netdisk 暂存、测试 cache、开发部署重复 cache/crashes。安装目录的 4.5GB 运行 cache
+会在升级到含预算修复的构建并首次启动时按 `cache.maxSizeMB` 自动收敛。
 
 根因：`cache.maxSizeMB` 只限制内存位图（`CacheManager::pruneToFit`），
 `CacheStore` 的磁盘 pack 没有预算约束；配置为 1024MB 时仍可累积 4.5GB。
