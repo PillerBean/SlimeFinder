@@ -724,14 +724,13 @@ struct PresetDef {
     int target;      // <=0=不改
     // v3.15.x：最小密度也是“结果要求”的一部分 —— 方案切换要一起恢复，
     //   否则用户改过最小密度后选其它方案，提示消失了值却没变（用户反馈）。
-    double minDensity; // <0 = 不改；密度方案 = 0.3（默认），环形方案 = 0.0
+    double minDensity; // <0 = 不改；农场方案 = 0.3（默认），环形方案 = 0.0
 };
 const PresetDef kPresetFarm[] = {
     { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, 1, -1, -1, 0.3 },
     { "ui.preset.all", "ui.preset.hint_all", false, false, 1, -1, -1, 0.3 },
     { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, 0, -1, -1, 0.3 },
     { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, 0, -1, -1, 0.3 },
-    { "ui.preset.best_ignore", "ui.preset.hint_best_ignore", false, false, 1, -1, 1, 0.3 },
     { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, 1, -1, -1, 0.3 },
     { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, 0, -1, -1, 0.3 },
     { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, 1, -1, -1, 0.3 },
@@ -773,7 +772,7 @@ void MainWindow::applySelectedPreset()
     if (!m_w || !m_w->presetCombo) return;
     const bool pattern = (m_presetPatternMode == 1);
     const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 2 : 8);
+    const int customIdx = pattern ? 3 : (ringShape ? 2 : 7);
     const int idx = m_w->presetCombo->currentIndex();
     if (idx < 0 || idx > customIdx) return;
     m_presetLastIndex = idx;
@@ -812,7 +811,7 @@ void MainWindow::updatePresetDisclaimer()
     if (!m_w || !m_w->presetCombo) return;
     const bool pattern = m_w->strictRadio && m_w->strictRadio->isChecked();
     const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 2 : 8);
+    const int customIdx = pattern ? 3 : (ringShape ? 2 : 7);
     const bool custom = m_w->presetCombo->currentIndex() == customIdx;
     if (m_w->presetDisclaimer) m_w->presetDisclaimer->setVisible(custom);
     if (custom && !m_customDisclaimerLogged) {
@@ -830,7 +829,7 @@ void MainWindow::updateAdvancedVisibility()
     }
     const bool pattern = isPatternSearch();
     const bool single = isSingleFarmMode();
-    const int customIdx = pattern ? 3 : (single ? 2 : 8);
+    const int customIdx = pattern ? 3 : (single ? 2 : 7);
     const bool custom = m_w->presetCombo && m_w->presetCombo->currentIndex() == customIdx;
     // 方形密度已移除：不再显示网格高级项
     if (m_w->lockDir) m_w->lockDir->setVisible(custom && pattern);
@@ -843,7 +842,7 @@ void MainWindow::markPresetCustom(const QString& reason)
     if (m_presetApplying || !m_w || !m_w->presetCombo) return;
     const bool pattern = (m_presetPatternMode == 1);
     const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 2 : 8);
+    const int customIdx = pattern ? 3 : (ringShape ? 2 : 7);
     if (m_w->presetCombo->currentIndex() == customIdx) return;
     m_presetApplying = true;
     m_w->presetCombo->setCurrentIndex(customIdx);
