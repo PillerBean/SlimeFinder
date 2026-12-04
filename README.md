@@ -24,7 +24,7 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **测试版 / 历史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（带 `Pre-release` 标记的是测试版；历史版本为二进制归档） |
 
-- 平台：Windows 10/11 x64；
+- 平台：Windows 10 1809+ / 11 x64；
 - **只提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或自动安装；请手动前往 Releases 下载 Setup，核对 SHA256 后安装；
 - 便携 zip 已停发；旧版本 zip 仍可从历史 Release 获取；
@@ -53,7 +53,7 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 
 ## 系统要求
 
-- Windows 10/11 x64；
+- Windows 10 1809+ / 11 x64；
 - 无需单独安装 Qt/运行库（发行包已包含所需运行时）；
 - GPU 加速需要可用的 OpenCL 驱动（AMD / NVIDIA / Intel 均可，失败自动回退 CPU）。
 

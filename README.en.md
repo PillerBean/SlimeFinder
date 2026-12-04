@@ -25,7 +25,7 @@ Results match the verified reference implementation bit-for-bit.
 | **Stable (Latest)** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
-- Platform: Windows 10/11 x64;
+- Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required);
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation.
   Download the Setup from Releases manually, verify SHA256, then install;
@@ -57,7 +57,7 @@ Results match the verified reference implementation bit-for-bit.
 
 ## System requirements
 
-- Windows 10/11 x64;
+- Windows 10 1809+ / 11 x64;
 - No separate Qt/runtime installation needed (the release package bundles required runtimes);
 - GPU acceleration requires a working OpenCL driver (AMD / NVIDIA / Intel; falls back to CPU automatically on failure).
 
