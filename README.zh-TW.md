@@ -24,11 +24,11 @@ Minecraft **Java / 基岩版史萊姆區塊查詢工具**：原生 **C++20 + Qt 
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **測試版 / 歷史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（帶 `Pre-release` 標記的是測試版；歷史版本為二進位封存） |
 
-- 平台：Windows 10/11 x64；
+- 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或自動安裝；請手動前往 Releases 下載 Setup，核對 SHA256 後安裝；
 - 免安裝 zip 已停止發佈；舊版 zip 仍可從歷史 Release 取得；
-- 具體版本以 Releases 頁面為準；目前正式版：**v3.13.18**。**v3.14.0 已撤回正式版資格**，請繼續使用 v3.13.18；**v3.14.1 測試版已發布（Pre-release，非正式版）**。**v3.12.3 已撤回正式版資格**
+- 具體版本以 Releases 頁面為準；目前正式版：**v3.13.18**。**v3.14.0 已撤回正式版資格**，請繼續使用 v3.13.18；**v3.14.1 測試版已發布（Pre-release，非正式版）**；**v3.15.0 開發中（未發布）**。**v3.12.3 已撤回正式版資格**
   （建置快取並行/儲存缺陷），已下載 3.12.3 的使用者請升級並重新建置快取。
 
 > 📦 **依版本號查找全部歷史版本：** **[開啟版本索引（依版本號排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)**
@@ -54,7 +54,7 @@ Minecraft **Java / 基岩版史萊姆區塊查詢工具**：原生 **C++20 + Qt 
 
 ## 系統需求
 
-- Windows 10/11 x64；
+- Windows 10 1809+ / 11 x64；
 - 無需單獨安裝 Qt/執行階段（發行包已包含所需執行階段）；
 - GPU 加速需要可用的 OpenCL 驅動（AMD / NVIDIA / Intel 均可，失敗自動回退 CPU）。
 

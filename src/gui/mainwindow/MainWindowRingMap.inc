@@ -247,14 +247,13 @@ void MainWindow::runRingSearch()
         const auto answer = QMessageBox::question(this, slime::ui::t("ui.ring_time_confirm_title"), body);
         if (answer != QMessageBox::Yes) return;
     }
-    // v3.5.8：环形 = 怪物生成环带 [24, 128]（过近不刷、过远消失）
-    // v3.5.18：环形内外半径可在「设置 → 高级」里精调（默认 24 / 128）
-    const int kRingInner = std::clamp(m_settings.afkRingInner, 0, 64);
-    int kRingOuter = std::clamp(m_settings.afkRingOuter, 16, 1024);
-    // v3.6.18：模拟距离会收窄环带外沿（16 格/区块）；>=8 区块时不影响默认 128
-    if (m_w->simDistance) {
-        const int simBlocks = m_w->simDistance->value() * 16;
-        if (simBlocks < kRingOuter) kRingOuter = (std::max)(kRingInner + 8, simBlocks);
+    // v3.14.1（环形双平台隔离）：Java 固定 [24,128]；Bedrock 外沿由模拟距离决定。
+    const bool ringBedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    const int kRingInner = 24;
+    int kRingOuter = 128;
+    if (ringBedrock) {
+        const int simChunks = m_w->simDistance ? std::clamp(m_w->simDistance->value(), 4, 12) : 8;
+        kRingOuter = (std::max)(kRingInner + 8, simChunks * 16);
     }
     slime::AfkPlanOptions o;
     o.area = slime::Rect{ minX, maxX, minZ, maxZ };
@@ -349,7 +348,21 @@ void MainWindow::runRingSearch()
         };
     // v3.15.x：群系权重可关（仅 Java 环形）。默认勾选 = 与旧行为完全一致；
     //   关闭后不建群系图、不设 weightAt，排序/统计退化为纯方块数口径（Bedrock 始终如此）。
-    const bool useBiomeWeight = !bedrock && (!m_w->weightBiome || m_w->weightBiome->isChecked());
+    const slime::Platform weightPlatform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
+    o.platform = weightPlatform;
+    // v3.14.1（用户要求）：群系折算默认双平台生效，移除开关。
+    //   Java/Bedrock 使用各自 spawn weight 表；Bedrock 1.18+ 与 Java 同种子群系一致。
+    //   Bedrock 1.18 以前群系生成不同，内部回退纯方块数，避免用 Java 群系算错权重。
+    bool bedrockLegacy = false;
+    if (bedrock) {
+        const QString bv = m_w->bedrockVersionCombo ? m_w->bedrockVersionCombo->currentData().toString() : QString();
+        const QStringList parts = bv.split(QLatin1Char('.'));
+        if (parts.size() >= 2 && parts[0].toInt() == 1 && parts[1].toInt() < 18) bedrockLegacy = true;
+    }
+    const bool useBiomeWeight = !bedrockLegacy;
+    if (bedrockLegacy) {
+        std::fprintf(stderr, "[环形] Bedrock 1.18 以前群系与 Java 不同：本次回退纯方块数口径\n");
+    }
     // v3.5.7：Java 版把「群系刷怪权重」一并算进去（建农场时效率优先）
     // v3.5.7：复用同一个 BiomeMap（setupGenerator 一次性 ~0.8s，反复创建会明显拖慢连续搜索）
     if (useBiomeWeight) {
@@ -391,11 +404,13 @@ void MainWindow::runRingSearch()
         struct WGridCache {
             bool valid = false;
             int versionId = -1, gs = 0, x0 = 0, z0 = 0, w = 0, h = 0;
+            int platform = 0;   // v3.14.1：Java/Bedrock 权重表不同，缓存键必须分平台
             int64_t seed = 0;
             std::vector<float> data;
         };
         static WGridCache s_wgrid;
         const bool cacheHit = s_wgrid.valid && s_wgrid.versionId == m_mapJavaVersionId && s_wgrid.seed == seed &&
+                              s_wgrid.platform == static_cast<int>(weightPlatform) &&
                               s_wgrid.gs == gs && s_wgrid.x0 == c64x0 && s_wgrid.z0 == c64z0 &&
                               s_wgrid.w == gw && s_wgrid.h == gh;
         if (cacheHit) {
@@ -403,9 +418,10 @@ void MainWindow::runRingSearch()
         } else if (gw > 0 && gh > 0 && biome->genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
             wgrid.resize(ids.size());
             for (size_t i = 0; i < ids.size(); ++i)
-                wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], slime::Platform::Java));
+                wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], weightPlatform));
             s_wgrid.valid = true;
             s_wgrid.versionId = m_mapJavaVersionId;
+            s_wgrid.platform = static_cast<int>(weightPlatform);
             s_wgrid.seed = seed;
             s_wgrid.gs = gs;
             s_wgrid.x0 = c64x0;
@@ -451,7 +467,7 @@ void MainWindow::runRingSearch()
                                      : m_settings.cacheDir.toUtf8().toStdString();
         state->appDir = appDirUtf8;
     }
-    state->gridSize = m_w->gridSize ? m_w->gridSize->value() : 5;
+    state->gridSize = 5;
     state->uiMinDensity = m_w->minDensity ? m_w->minDensity->value() : 0.3;
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
     state->requestedTopN = requestedTopN;
@@ -473,6 +489,8 @@ void MainWindow::runRingSearch()
     m_ringCancel->store(false, std::memory_order_relaxed);
     m_ringSearching = true;
     m_ringFinishDiscard = false;
+    // v3.14.1：环形搜索期间同样锁死全部搜索条件（取消后恢复）。
+    setInputsEnabled(false);
     // v3.15.x（UX-4）：环形搜索接进度体系 —— 顶部进度行（阶段/已用时）+ 底部「进度」流水。
     //   此前环形只有忙碌进度条，底部「进度」页永远空白（反馈页反而正常），用户已反馈。
     m_ringUiState = state;
@@ -518,7 +536,7 @@ void MainWindow::runRingSearch()
     // v3.15.x（flow-k3-cache）：ringCache 按值捕获 shared_ptr —— 后台线程可安全读取位图，
     //   且生命周期不再依赖 runRingSearch 的栈（pred 也持有同一份引用）。
     const auto ringRunner = [state, ringCancel, ringCache, autoPrescan, k3Mode, minX, maxX, minZ, maxZ, v,
-                             seed, pred, bedrock](const SearchOptions&,
+                             seed, pred, bedrock, weightPlatform](const SearchOptions&,
                                       const std::atomic<bool>& jobCancel,
                                       const ProgressFn&) -> SearchOutcome {
         // v3.5.26：后台降到「低于普通」优先级，避免把 UI 线程饿死（精确模式尤其明显）
@@ -659,19 +677,20 @@ void MainWindow::runRingSearch()
                         const int inner = (std::max)(0, o.innerRadius);
                         const int outer = (std::max)(1, state->ringOuter);
                         slime::BiomeMap seedBiome;
-                        const bool seedBiomeOk = !bedrock && seedBiome.init(biomeVersionForStats, seed);
-                        auto seedWeight = [&seedBiome, seedBiomeOk](int bx, int bz) -> double {
+                        const bool seedBiomeOk = state->useBiomeWeight && seedBiome.init(biomeVersionForStats, seed);
+                        auto seedWeight = [&seedBiome, seedBiomeOk, weightPlatform](int bx, int bz) -> double {
                             if (!seedBiomeOk) return 1.0;
-                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), slime::Platform::Java);
+                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), weightPlatform);
                         };
                         std::vector<std::pair<double, std::pair<int, int>>> ranked;
                         ranked.reserve(seeds.size());
                         for (const auto& sd : seeds) {
                             if (cancelRequested()) break;
                             const double a =
-                                bedrock ? static_cast<double>(sd.count)
-                                        : slime::AfkPlanner::approximateAnnulusWeight(
-                                              sd.cx, sd.cz, inner, outer, pred, seedWeight);
+                                state->useBiomeWeight
+                                    ? slime::AfkPlanner::approximateAnnulusWeight(sd.cx, sd.cz, inner, outer, pred,
+                                                                                   seedWeight)
+                                    : static_cast<double>(sd.count);
                             if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
                         }
                         const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
@@ -680,7 +699,7 @@ void MainWindow::runRingSearch()
                                               [](const auto& a, const auto& b) { return a.first > b.first; });
                             const slime::Platform platform =
                                 bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
-                            const bool useBiome = !bedrock && state->useBiomeWeight;
+                            const bool useBiome = state->useBiomeWeight;
                             slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome);
                             if (seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
@@ -815,7 +834,7 @@ void MainWindow::runRingSearch()
         //           每个线程自带一个 BiomeMap，不必每个候选都重建生成器。实现见 core（基准也复用它）。
         const slime::AfkPlanner::StrictStatsInfo info =
             slime::AfkPlanner::measureStrictForCandidates(cands, o, pred, biomeVersionForStats, seed,
-                                                          !bedrock && state->useBiomeWeight,
+                                                          state->useBiomeWeight,
                                                           ringCancel.get());
         if (ringCancel->load(std::memory_order_relaxed)) {
             ringCancelled = true;
@@ -839,7 +858,7 @@ void MainWindow::runRingSearch()
             state->phase.store(5, std::memory_order_relaxed);   // 建议挂机坐标 / 高度折算
             const auto th = std::chrono::steady_clock::now();
             const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
-            const bool useBiome = !bedrock && state->useBiomeWeight;
+            const bool useBiome = state->useBiomeWeight;
             slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome);
             if (refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
@@ -969,6 +988,7 @@ void MainWindow::runRingSearch()
         if (m_elapsedTimer) m_elapsedTimer->stop();
         if (m_streamTimer) m_streamTimer->stop();
         updateStartEnabled();
+        setInputsEnabled(true);
         if (m_w->start) m_w->start->setEnabled(true);
         if (m_w->cancel) {
             m_w->cancel->setEnabled(false);
@@ -999,6 +1019,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
 
     m_ringSearching = false;
     updateStartEnabled();
+    setInputsEnabled(true);
 
     const std::vector<slime::AfkCandidate>& cands = result->candidates;
     const slime::AfkPlanOptions& o = result->options;
@@ -1266,6 +1287,10 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     std::fprintf(stderr, "[环形] 搜索完成：候选=%zu 最优=(%d,%d) 覆盖=%lld 格 用时=%.3fs\n", cands.size(),
                  cands.empty() ? 0 : cands.front().x, cands.empty() ? 0 : cands.front().z,
                  cands.empty() ? 0LL : static_cast<long long>(cands.front().coveredBlocks), secs);
+    // v3.14.1：环形/密度等非图案搜索也应在完成时播放提示音。
+    if (m_settings.soundOnComplete) {
+        slime::SoundPlayer::playCompletionChime(m_settings.soundVolume);
+    }
 }
 
 // v3.14.5：关闭窗口 / GUI 自检共用的环形任务停止路径（两阶段取消 + 有界等待）。
@@ -1319,7 +1344,7 @@ bool MainWindow::waitForRingSearchIdle(int timeoutMs)
 }
 
 // v3.5.4：地图面板（搜索页右侧）—— 与信息栏联动
-void MainWindow::updateMapFromForm()
+void MainWindow::updateMapFromForm(bool suppressStatus)
 {
     if (!m_map || !m_w) return;
     MapPreviewWidget::Layer l = m_map->layer();
@@ -1337,7 +1362,7 @@ void MainWindow::updateMapFromForm()
         if (needSeed) {
             m_map->setPlaceholderText(slime::ui::tr(slime::ui::t("ui.0c9972317e16")));
             m_map->setLayer(l);
-            setStatus(slime::ui::tr(slime::ui::t("ui.27c2c9373f1b")));
+            if (!suppressStatus) setStatus(slime::ui::tr(slime::ui::t("ui.27c2c9373f1b")));
             return;
         }
         m_map->setPlaceholderText(QString());
@@ -1383,19 +1408,18 @@ void MainWindow::updateMapFromForm()
                  m_mapFollowChunkZ, m_map->layer().biomeAvailable ? "可用" : "不可用");
 }
 
-// v3.6.5（用户要求）：搜索条件不足时把「开始搜索」灰掉，并说明缺什么
-// v3.6.18：模拟距离提示（>=8 区块时环带不变；<8 时外沿 = 16×D）
+// v3.14.1：模拟距离只对 Bedrock 生效；Java 固定 24~128 环带。
 void MainWindow::updateSimDistanceNote()
 {
     if (!m_w || !m_w->simDistance || !m_w->simDistanceNote) return;
-    const int outerBase = std::clamp(m_settings.afkRingOuter, 16, 1024);
-    const int inner = std::clamp(m_settings.afkRingInner, 0, 64);
-    const int simBlocks = m_w->simDistance->value() * 16;
-    if (simBlocks >= outerBase) {
-        m_w->simDistanceNote->setText(slime::ui::t("ui.511104f69bef").arg(outerBase).arg(inner).arg(outerBase));
-    } else {
-        m_w->simDistanceNote->setText(slime::ui::t("ui.c2a121be1423").arg(inner).arg(simBlocks));
+    const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    if (!bedrock) {
+        m_w->simDistanceNote->setText(QString());
+        return;
     }
+    const int simChunks = std::clamp(m_w->simDistance->value(), 4, 12);
+    const int outer = (std::max)(32, simChunks * 16);
+    m_w->simDistanceNote->setText(slime::ui::t("ui.ring_sim_note").arg(simChunks).arg(24).arg(outer));
 }
 
 // v3.6.19（用户反馈）：把「开始新搜索时清空旧结果」抽成一处 ——
@@ -1406,6 +1430,7 @@ void MainWindow::clearResultsForNewSearch()
     m_lastAfk.clear();
     m_lastOutcome = SearchOutcome{};
     m_hasLastOutcome = false;
+    m_activeResultOriginal = -1;   // v3.14.1：新搜索清除常绿跳转标记
     if (m_w->resultTable) m_w->resultTable->setRowCount(0);
     if (m_resultCountLabel) m_resultCountLabel->setText(slime::ui::t("ui.a535edb5149b"));
     if (m_resultsNotice) {
@@ -1416,27 +1441,49 @@ void MainWindow::clearResultsForNewSearch()
         m_map->setResults({});
         m_map->setAfkCandidates({});
         m_map->setFocusedAfk(-1);
+        m_map->setMultiFarmOverlay(MapPreviewWidget::MultiFarmOverlay{});
     }
     if (m_w->infoStats) m_w->infoStats->setText(slime::ui::t("ui.bff5b3f4bbe4"));
     if (m_w->resultView) m_w->resultView->clear();
+    // 单人/图案搜索恢复普通结果表；多人农场在完成时再切回文本报告。
+    if (m_w->resultView) m_w->resultView->hide();
+    if (m_w->resultTable) m_w->resultTable->show();
+    m_multiPlans.clear();
     // 结果文本区在 v3.5.x 起默认折叠：清空时保持折叠状态即可
 }
 
 void MainWindow::updateStartEnabled()
 {
     if (!m_w || !m_w->start) return;
+    if (m_multiFarmSearching) { m_w->start->setEnabled(false); return; }
     if (m_running) { m_w->start->setEnabled(false); return; }
     const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
     const QString seedText = m_w->seedEdit ? m_w->seedEdit->text().trimmed() : QString();
     int64_t parsedSeed = 0;
     const bool seedOk = parseSeedForVersion(seedText, bedrock ? slime::Version::Bedrock : slime::Version::Java,
                                             &parsedSeed);
-    const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
+    const bool patternMode = isPatternSearch();
     const bool hasPattern = m_patternSet && m_pattern.activeCount() > 0;
     const bool buildMode = m_buildActive;
+    const bool multiFarm = isMultiFarmMode();
 
     QString why;
-    if (!bedrock && (seedText.isEmpty() || !seedOk)) why = slime::ui::t("ui.5344ca1e9e8b");
+    if (multiFarm) {
+        if (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
+            why = slime::ui::t("ui.multiFarm.onlyJava");
+        } else if (seedText.isEmpty() || !seedOk) {
+            why = slime::ui::t("ui.multiFarm.seedRequired");
+        } else if (!m_w->multiSearchHalf || !m_w->multiScatterHalf ||
+                   m_w->multiSearchHalf->value() <= 0 || m_w->multiScatterHalf->value() <= 0 ||
+                   m_w->multiScatterHalf->value() > m_w->multiSearchHalf->value()) {
+            why = slime::ui::t("ui.multiFarm.badHalves");
+        } else {
+            const int k = m_w->multiPortalCount ? m_w->multiPortalCount->value() : 0;
+            const int half = m_w->multiScatterHalf->value();
+            const int lattice = (2 * half) / 8 + 1;
+            if (k <= 0 || k > lattice * lattice) why = slime::ui::t("ui.multiFarm.tooManyPoints");
+        }
+    } else if (!bedrock && (seedText.isEmpty() || !seedOk)) why = slime::ui::t("ui.5344ca1e9e8b");
     else if (bedrock && !seedText.isEmpty() && !seedOk) why = slime::ui::t("ui.seed_range_bedrock").arg(seedText);
     // v3.12.3：缓存构建页不需要种子；此前这里仍要求 seed，导致选好范围/预算后
     // 「开始构建」一直灰掉。构建模式只依赖范围和预算。

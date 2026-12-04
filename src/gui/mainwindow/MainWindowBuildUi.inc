@@ -218,7 +218,7 @@ void MainWindow::buildUi()
                 m_w->bedrockVersionCombo->setItemData(static_cast<int>(i),
                     slime::ui::t("ui.bedrock_version_legacy"), Qt::ToolTipRole);
         }
-        m_w->bedrockVersionCombo->setCurrentIndex(m_w->bedrockVersionCombo->findText(QStringLiteral("1.21.60")));
+        m_w->bedrockVersionCombo->setCurrentIndex(m_w->bedrockVersionCombo->findText(QStringLiteral("26.60-26.66")));
         m_w->bedrockVersionCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         m_w->bedrockVersionCombo->setMinimumWidth(130);
         if (m_w->bedrockVersionCombo->view()) m_w->bedrockVersionCombo->view()->setMinimumWidth(160);
@@ -272,8 +272,8 @@ void MainWindow::buildUi()
 
     // ===== 一级：图案 / 密度（v3.5.18 用户要求）=====
     auto* modeRow = new QHBoxLayout();
-    m_w->strictRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ModePattern), gContent);
-    m_w->densityRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ModeDensity), gContent);
+    m_w->strictRadio = new QRadioButton(slime::ui::t("ui.searchKind.pattern"), gContent);
+    m_w->densityRadio = new QRadioButton(slime::ui::t("ui.searchKind.farm"), gContent);
     {
         auto* modeBtnGroup = new QButtonGroup(gContent);
         modeBtnGroup->addButton(m_w->strictRadio, 0);
@@ -281,8 +281,8 @@ void MainWindow::buildUi()
         m_w->modeButtonGroup = modeBtnGroup;
     }
     m_w->strictRadio->setChecked(true);
-    m_w->strictRadio->setToolTip(slime::ui::text(slime::ui::Key::ModePatternTip));
-    m_w->densityRadio->setToolTip(slime::ui::text(slime::ui::Key::ModeDensityTip));
+    m_w->strictRadio->setToolTip(slime::ui::t("ui.searchKind.patternTip"));
+    m_w->densityRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
     modeRow->addWidget(m_w->strictRadio);
     modeRow->addWidget(m_w->densityRadio);
     modeRow->addStretch();
@@ -349,12 +349,12 @@ void MainWindow::buildUi()
         auto* shapeRowLay = new QHBoxLayout(m_w->shapeRow);
         shapeRowLay->setContentsMargins(12, 0, 0, 0);
         shapeRowLay->setSpacing(6);
-        shapeRowLay->addWidget(new QLabel(slime::ui::t("ui.34a2f8af72f5"), m_w->shapeRow));
-        m_w->shapeSquareRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ShapeSquare), m_w->shapeRow);
-        m_w->shapeRingRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ShapeRing), m_w->shapeRow);
-        m_w->shapeSquareRadio->setChecked(true);
-        m_w->shapeSquareRadio->setToolTip(slime::ui::text(slime::ui::Key::ShapeSquareTip));
-        m_w->shapeRingRadio->setToolTip(slime::ui::text(slime::ui::Key::ShapeRingTip));
+        shapeRowLay->addWidget(new QLabel(slime::ui::t("ui.farmMode.label"), m_w->shapeRow));
+        m_w->shapeSquareRadio = new QRadioButton(slime::ui::t("ui.farmMode.multi"), m_w->shapeRow);
+        m_w->shapeRingRadio = new QRadioButton(slime::ui::t("ui.farmMode.single"), m_w->shapeRow);
+        m_w->shapeRingRadio->setChecked(true);
+        m_w->shapeSquareRadio->setToolTip(slime::ui::t("ui.farmMode.multiTip"));
+        m_w->shapeRingRadio->setToolTip(slime::ui::t("ui.farmMode.singleTip"));
         shapeRowLay->addWidget(m_w->shapeSquareRadio);
         shapeRowLay->addWidget(m_w->shapeRingRadio);
         shapeRowLay->addStretch();
@@ -364,6 +364,87 @@ void MainWindow::buildUi()
         m_w->shapeButtonGroup = shapeGroup;
     }
     contentLay->addWidget(m_w->shapeRow);
+
+    // ===== 多人农场（极限模式）输入面板：仅农场搜索 + 多人农场显示 =====
+    m_w->multiFarmPanel = new QWidget(gContent);
+    {
+        auto* multiLay = new QVBoxLayout(m_w->multiFarmPanel);
+        multiLay->setContentsMargins(12, 0, 6, 0);
+        multiLay->setSpacing(4);
+        auto* title = new QLabel(slime::ui::t("ui.multiFarm.title"), m_w->multiFarmPanel);
+        title->setStyleSheet(QStringLiteral("font-weight:bold;"));
+        multiLay->addWidget(title);
+
+        auto makeMultiSpin = [&](int lo, int hi, int val, QWidget* parent) {
+            auto* s = new QSpinBox(parent);
+            s->setRange(lo, hi);
+            s->setValue(val);
+            s->setGroupSeparatorShown(true);
+            s->setKeyboardTracking(false);
+            s->setMinimumWidth(90);
+            return s;
+        };
+        const int kBound = 30000000;
+        auto* centerRow = new QHBoxLayout();
+        centerRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.center"), m_w->multiFarmPanel));
+        m_w->multiCenterX = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
+        m_w->multiCenterZ = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
+        centerRow->addWidget(m_w->multiCenterX);
+        centerRow->addWidget(new QLabel(QStringLiteral("Z"), m_w->multiFarmPanel));
+        centerRow->addWidget(m_w->multiCenterZ);
+        centerRow->addStretch();
+        multiLay->addLayout(centerRow);
+
+        auto* halfRow = new QHBoxLayout();
+        halfRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.searchHalf"), m_w->multiFarmPanel));
+        m_w->multiSearchHalf = makeMultiSpin(1, 30000000, 2048, m_w->multiFarmPanel);
+        halfRow->addWidget(m_w->multiSearchHalf);
+        halfRow->addStretch();
+        multiLay->addLayout(halfRow);
+
+        auto* scatterRow = new QHBoxLayout();
+        scatterRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.scatterHalf"), m_w->multiFarmPanel));
+        m_w->multiScatterHalf = makeMultiSpin(1, 30000000, 512, m_w->multiFarmPanel);
+        scatterRow->addWidget(m_w->multiScatterHalf);
+        scatterRow->addStretch();
+        multiLay->addLayout(scatterRow);
+
+        auto* countRow = new QHBoxLayout();
+        countRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.count"), m_w->multiFarmPanel));
+        m_w->multiPortalCount = makeMultiSpin(1, 4096, 4, m_w->multiFarmPanel);
+        countRow->addWidget(m_w->multiPortalCount);
+        countRow->addStretch();
+        multiLay->addLayout(countRow);
+
+        auto* timeRow = new QHBoxLayout();
+        timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
+        m_w->multiTimeMinutes = makeMultiSpin(1, 1000000, 10, m_w->multiFarmPanel);
+        timeRow->addWidget(m_w->multiTimeMinutes);
+        m_w->multiInfiniteTime = new QCheckBox(slime::ui::t("ui.multiFarm.infinite"), m_w->multiFarmPanel);
+        timeRow->addWidget(m_w->multiInfiniteTime);
+        timeRow->addStretch();
+        multiLay->addLayout(timeRow);
+
+        m_w->multiHint = new QLabel(slime::ui::t("ui.multiFarm.hint"), m_w->multiFarmPanel);
+        m_w->multiHint->setWordWrap(true);
+        m_w->multiHint->setObjectName(QStringLiteral("topSummary"));
+        multiLay->addWidget(m_w->multiHint);
+
+        QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
+            if (m_w && m_w->multiTimeMinutes) m_w->multiTimeMinutes->setEnabled(!on);
+        });
+        QObject::connect(m_w->multiSearchHalf, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+            if (m_w && m_w->multiScatterHalf && m_w->multiScatterHalf->value() > v)
+                m_w->multiScatterHalf->setValue(v);
+            updateStartEnabled();
+        });
+        QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateStartEnabled(); });
+        QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateStartEnabled(); });
+        m_w->multiFarmPanel->setVisible(false);
+        contentLay->addWidget(m_w->multiFarmPanel);
+    }
 
     // ---------- ② 搜索方式：环形 = 环形扫描四档；图案 / 正方形密度 = 匹配算法 ----------
     auto* gSearchMethod = new QGroupBox(slime::ui::t("ui.search_method_group"), groupsHost);
@@ -608,109 +689,36 @@ void MainWindow::buildUi()
     }
     requirementsLay->addWidget(m_w->densityThresholdRow);
 
-    // 自定义方案才显示：正方形网格等高级项（环形/图案模式整块隐藏）
-    m_w->densityAdvanced = new QWidget(gRequirements);
-    auto* advancedLay = new QVBoxLayout(m_w->densityAdvanced);
-    advancedLay->setContentsMargins(12, 0, 6, 0);
-    advancedLay->setSpacing(4);    // 正方形专属：网格大小
-    m_w->squareOpts = new QWidget(m_w->densityAdvanced);
-    auto* squareLay = new QVBoxLayout(m_w->squareOpts);
-    squareLay->setContentsMargins(0, 0, 0, 0);
-    squareLay->setSpacing(4);
-    auto* densRow = new QHBoxLayout();
-    densRow->addWidget(new QLabel(slime::ui::t("ui.28e8f6817207"), m_w->squareOpts));
-    m_w->gridSize = new QSpinBox(m_w->squareOpts);
-    m_w->gridSize->setRange(1, 512);
-    m_w->gridSize->setValue(5);
-    m_w->gridSize->setToolTip(slime::ui::t("ui.830890653be7"));
-    densRow->addWidget(m_w->gridSize);
-    densRow->addStretch();
-    squareLay->addLayout(densRow);
-    m_w->squareOpts->setVisible(true);
-    advancedLay->addWidget(m_w->squareOpts);
-    requirementsLay->addWidget(m_w->densityAdvanced);
+    // v3.15.0：方形密度专属高级项（正方形网格）已移除。
 
-    // 环形专属选项：模拟距离 / 环形内/外半径 / 群系权重（仅环形形状可见；属于结果要求）
+    // 环形专属选项：仅基岩版显示「模拟距离」；Java 环带固定 [24,128]。
+    // v3.14.1：移除内/外环尺寸设置项，环带由平台规则推导。
     m_w->ringOpts = new QWidget(gRequirements);
     auto* ringLay = new QVBoxLayout(m_w->ringOpts);
     ringLay->setContentsMargins(6, 0, 6, 0);
     ringLay->setSpacing(4);
-    // v3.6.18（用户要求）：模拟距离（区块）—— 刷怪只发生在模拟距离内（16 格/区块），
-    //   16×D < 128 时环带外沿会被收窄；>=8 区块（128 格）时与默认环带一致。
-    auto* simRow = new QHBoxLayout();
-    simRow->addWidget(new QLabel(slime::ui::t("ui.73aa02598560"), m_w->ringOpts));
-    m_w->simDistance = new QSpinBox(m_w->ringOpts);
-    m_w->simDistance->setRange(2, 32);
-    m_w->simDistance->setValue(12);
-    // 单位写在框外（项目规则：输入框内不放单位）
-    m_w->simDistance->setToolTip(
-        slime::ui::t("ui.4855e48a8f7a"));
+    m_w->simDistanceRow = new QWidget(m_w->ringOpts);
+    auto* simRow = new QHBoxLayout(m_w->simDistanceRow);
+    simRow->setContentsMargins(0, 0, 0, 0);
+    simRow->addWidget(new QLabel(slime::ui::t("ui.73aa02598560"), m_w->simDistanceRow));
+    m_w->simDistance = new QSpinBox(m_w->simDistanceRow);
+    // Bedrock 模拟距离实际可调范围 4~12 区块；外沿 = 模拟距离 × 16 格。
+    m_w->simDistance->setRange(4, 12);
+    m_w->simDistance->setValue(std::clamp(m_settings.bedrockSimulationDistance, 4, 12));
+    m_w->simDistance->setToolTip(slime::ui::t("ui.4855e48a8f7a"));
     simRow->addWidget(m_w->simDistance);
-    simRow->addWidget(new QLabel(slime::ui::t("ui.3da82d85c5de"), m_w->ringOpts));
-    m_w->simDistanceNote = new QLabel(QString(), m_w->ringOpts);
+    simRow->addWidget(new QLabel(slime::ui::t("ui.3da82d85c5de"), m_w->simDistanceRow));
+    m_w->simDistanceNote = new QLabel(QString(), m_w->simDistanceRow);
     m_w->simDistanceNote->setObjectName(QStringLiteral("simDistanceNote"));
     simRow->addWidget(m_w->simDistanceNote, 1);
-    ringLay->addLayout(simRow);
-    QObject::connect(m_w->simDistance, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                     [this](int) { updateSimDistanceNote(); });
+    ringLay->addWidget(m_w->simDistanceRow);
+    QObject::connect(m_w->simDistance, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+        m_settings.bedrockSimulationDistance = std::clamp(value, 4, 12);
+        scheduleConfigWrite();
+        updateSimDistanceNote();
+    });
     updateSimDistanceNote();
 
-    // v3.15.x（第二阶段）：环形内/外半径 —— 从「设置 → 高级」迁移到搜索页环形选项。
-    //   m_settings.afkRingInner/Outer 仍是唯一数据源（runRingSearch 直接读），这里只做双向同步。
-    {
-        auto* innerRow = new QHBoxLayout();
-        innerRow->addWidget(new QLabel(slime::ui::text(slime::ui::Key::RingInner), m_w->ringOpts));
-        m_w->ringInner = new QSpinBox(m_w->ringOpts);
-        m_w->ringInner->setRange(0, 64);
-        m_w->ringInner->setValue(24);
-        m_w->ringInner->setToolTip(slime::ui::text(slime::ui::Key::RingInnerTip));
-        innerRow->addWidget(m_w->ringInner);
-        innerRow->addWidget(new QLabel(slime::ui::t("ui.452463f58021"), m_w->ringOpts));
-        innerRow->addStretch();
-        ringLay->addLayout(innerRow);
-
-        auto* outerRow = new QHBoxLayout();
-        outerRow->addWidget(new QLabel(slime::ui::text(slime::ui::Key::RingOuter), m_w->ringOpts));
-        m_w->ringOuter = new QSpinBox(m_w->ringOpts);
-        m_w->ringOuter->setRange(16, 1024);
-        m_w->ringOuter->setValue(128);
-        m_w->ringOuter->setToolTip(slime::ui::text(slime::ui::Key::RingOuterTip));
-        outerRow->addWidget(m_w->ringOuter);
-        outerRow->addWidget(new QLabel(slime::ui::t("ui.452463f58021"), m_w->ringOpts));
-        outerRow->addStretch();
-        ringLay->addLayout(outerRow);
-
-        // 内外联动：外半径至少比内半径大 8 格（与 runRingSearch 的模拟距离兜底口径一致）
-        const auto applyRingRadius = [this](bool innerEdited) {
-            if (!m_w || !m_w->ringInner || !m_w->ringOuter) return;
-            int in = m_w->ringInner->value();
-            int out = m_w->ringOuter->value();
-            if (out < in + 8) {
-                if (innerEdited) out = in + 8;
-                else in = out - 8;
-            }
-            {
-                QSignalBlocker bi(m_w->ringInner);
-                QSignalBlocker bo(m_w->ringOuter);
-                m_w->ringInner->setValue(in);
-                m_w->ringOuter->setValue(out);
-            }
-            m_settings.afkRingInner = in;
-            m_settings.afkRingOuter = out;
-            scheduleConfigWrite();
-            updateSimDistanceNote();   // 外沿可能因半径变化而改变提示
-        };
-        QObject::connect(m_w->ringInner, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [applyRingRadius](int) { applyRingRadius(true); });
-        QObject::connect(m_w->ringOuter, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [applyRingRadius](int) { applyRingRadius(false); });
-    }
-
-    // v3.15.x（第二阶段）：群系权重开关 —— 仅 Java + 环形可编辑；默认勾选 = 现有行为。
-    m_w->weightBiome = new QCheckBox(slime::ui::t("ui.weight_biome"), m_w->ringOpts);
-    m_w->weightBiome->setChecked(true);
-    m_w->weightBiome->setToolTip(slime::ui::t("ui.weight_biome_tip"));
-    ringLay->addWidget(m_w->weightBiome);
     m_w->ringOpts->setVisible(false);
     requirementsLay->addWidget(m_w->ringOpts);
 
@@ -1035,6 +1043,8 @@ void MainWindow::buildUi()
         m_map = new MapPreviewWidget(m_mapPanel);
         m_map->setObjectName(QStringLiteral("searchMap"));
         m_map->setMinimumHeight(160);
+        // v3.14.1：首帧在未填种子时先显示占位提示，避免默认 seed=0 的地图闪现。
+        m_map->setPlaceholderText(slime::ui::tr(slime::ui::t("ui.0c9972317e16")));
         mapLay->addWidget(m_map, 1);
         m_mapPlaceholder = new QLabel(slime::ui::t("ui.7cb53520e436"), m_mapPanel);
         m_mapPlaceholder->setObjectName(QStringLiteral("mapPanelPlaceholder"));
@@ -1106,22 +1116,22 @@ void MainWindow::buildUi()
         m_w->resultTable = new QTableWidget(m_resultPane);
         auto* tb = m_w->resultTable;
         tb->setObjectName(QStringLiteral("resultTable"));
-        tb->setColumnCount(7);
-        // v3.15.x（UX-3）：X/Y/Z 合并为一列「建议挂机坐标」（只占一格）；非环形模式显示「坐标 X/Z」。
-        //   列序：# / 建议坐标 / 距离 / 密度(覆盖) / 有效格 · 总权重(仅环形) / 定位 / 传送。
+        tb->setColumnCount(6);
+        // v3.14.1：移除「跳转」按钮列，点击行即可跳转；
+        //   列序：# / 建议坐标 / 距离 / 密度(仅密度/环形) / 有效格·总权重(仅环形) / 传送。
         tb->setHorizontalHeaderLabels({ slime::ui::t("ui.db669ff2ab99"),
                                         slime::ui::t("ui.result_afk_coord_header"),
                                         slime::ui::t("ui.b3480678b68e"), slime::ui::t("ui.f90554a29e42"),
-                                        slime::ui::t("ui.3592ccaf66db"), QStringLiteral(""),
+                                        slime::ui::t("ui.3592ccaf66db"),
                                         slime::ui::t("ui.tp_command_header") });
-        tb->setColumnWidth(0, 38);
-        tb->setColumnWidth(1, 132);
-        tb->setColumnWidth(2, 50);
-        tb->setColumnWidth(3, 50);
-        tb->setColumnWidth(4, 60);
-        tb->setColumnWidth(5, 50);
-        tb->setColumnWidth(6, 56);
-        tb->setColumnHidden(4, true);   // v3.5.9：仅环形模式显示「有效格 · 总权重」
+        // 留足数字宽度（坐标/距离/密度/面积都可能有 7~10 位），窄窗口仍可横向滚动。
+        tb->setColumnWidth(0, 44);
+        tb->setColumnWidth(1, 170);
+        tb->setColumnWidth(2, 92);
+        tb->setColumnWidth(3, 92);
+        tb->setColumnWidth(4, 132);
+        tb->setColumnWidth(5, 112);
+        tb->setColumnHidden(4, true);   // 仅环形模式显示「有效格 · 总权重」
         tb->verticalHeader()->setVisible(false);
         tb->setAlternatingRowColors(true);
         tb->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -1130,6 +1140,7 @@ void MainWindow::buildUi()
         tb->horizontalHeader()->setSortIndicatorShown(true);
         tb->setSortingEnabled(true);
         tb->horizontalHeader()->setStretchLastSection(true);
+        tb->horizontalHeader()->setMinimumSectionSize(40);
         static OneDecimalDelegate oneDecimal;
         tb->setItemDelegateForColumn(2, &oneDecimal);
         tb->setItemDelegateForColumn(3, &oneDecimal);
@@ -1144,31 +1155,9 @@ void MainWindow::buildUi()
         resLay->addWidget(m_resultSpacer, 1);
 
         connect(m_resultToggle, &QToolButton::clicked, this, [this]() { toggleResultPane(); });
-        connect(tb, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
-            if (!m_w || !m_w->resultTable) return;
-            const auto* idxItem = m_w->resultTable->item(row, 0);
-            const int original = idxItem ? idxItem->data(Qt::UserRole).toInt() : -1;
-            if (!m_lastAfk.empty() && original >= 0 && original < static_cast<int>(m_lastAfk.size())) {
-                focusAfkCandidate(original);
-                return;
-            }
-            const auto* coord = m_w->resultTable->item(row, 1);
-            if (m_map && idxItem) m_map->setFocusedResult(original);
-            if (!coord) return;
-            const int bx = coord->data(Qt::UserRole + 1).toInt();
-            const int bz = coord->data(Qt::UserRole + 3).toInt();
-            focusMapOnChunk(bx >= 0 ? bx >> 4 : -((-bx + 15) >> 4), bz >= 0 ? bz >> 4 : -((-bz + 15) >> 4));
-        });
-        // v3.5.10：点结果行 = 选中该环形候选（地图只画这一条环，并联动脉动选中行）
-        connect(tb, &QTableWidget::cellClicked, this, [this](int row, int) {
-            if (!m_w || !m_w->resultTable || row < 0) return;
-            const auto* idxItem = m_w->resultTable->item(row, 0);
-            const int original = idxItem ? idxItem->data(Qt::UserRole).toInt() : -1;
-            if (!m_lastAfk.empty() && original >= 0 && original < static_cast<int>(m_lastAfk.size()))
-                focusAfkCandidate(original);
-            else if (m_map)
-                m_map->setFocusedResult(original);
-        });
+        // v3.14.1：点击/双击结果行即跳转；最近跳转行以常绿底色标记。
+        connect(tb, &QTableWidget::cellClicked, this, [this](int row, int) { activateResultRow(row); });
+        connect(tb, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { activateResultRow(row); });
     }
     m_rightSplit->addWidget(m_resultPane);
     m_rightSplit->setStretchFactor(0, 1);
@@ -1376,6 +1365,8 @@ void MainWindow::buildUi()
     // v3.6.5：条件变化时刷新「开始搜索」可用状态
     if (m_w->seedEdit)
         connect(m_w->seedEdit, &QLineEdit::textChanged, this, [this](const QString&) { updateStartEnabled(); });
+    if (m_w->javaRadio)
+        connect(m_w->javaRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     if (m_w->strictRadio)
         connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     connect(m_w->bedrockRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });

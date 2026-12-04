@@ -39,6 +39,8 @@ public:
 
     // 方块坐标处的群系 id（scale: 1 / 4 / 16 / 64，越小越精细；1 最慢）
     int biomeAt(int blockX, int blockZ, int scale = 4) const;
+    // v3.16.x：指定方块 Y 的群系查询（多人农场固定最低层权重用）
+    int biomeAtY(int blockX, int blockY, int blockZ, int scale = 1) const;
 
     // 批量采样（地图渲染用）：以 (blockX, blockZ) 为左上角，取 wCells×hCells 个 scale 网格的群系 id
     bool genArea(int scale, int blockX, int blockZ, int wCells, int hCells, std::vector<int>& out) const;

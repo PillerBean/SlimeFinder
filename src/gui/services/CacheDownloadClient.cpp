@@ -11,8 +11,10 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include "i18n/UiText.h"
 
@@ -99,6 +101,28 @@ int findPacksArray(const QByteArray& body, int from)
     const int bracket = body.indexOf('[', key);
     return bracket >= 0 ? bracket + 1 : -1;
 }
+
+// 修复 manifest 卡死：manifest 请求的硬超时。QNetworkRequest::setTransferTimeout 只覆盖“无数据”
+// 的空闲时间，服务端持续慢速输出时仍可能永久不结束，所以再加一个总时长上限。
+// 测试可用 SLIME_CACHE_MANIFEST_TIMEOUT_MS 覆盖（单位毫秒，必须 > 0）。
+int manifestTimeoutMs()
+{
+    bool ok = false;
+    const int fromEnv = qEnvironmentVariableIntValue("SLIME_CACHE_MANIFEST_TIMEOUT_MS", &ok);
+    if (ok && fromEnv > 0) return fromEnv;
+    return 60000;
+}
+
+QString manifestTimeoutError(int timeoutMs)
+{
+    return slime::ui::t("ui.cache.download.error.manifestTimeout")
+        .arg(QString::number(static_cast<double>(timeoutMs) / 1000.0, 'f', 1));
+}
+
+QString manifestCancelledError()
+{
+    return slime::ui::t("ui.cache.download.error.manifestCancelled");
+}
 } // namespace
 
 CacheDownloadClient::CacheDownloadClient(QObject* parent)
@@ -152,35 +176,92 @@ QString CacheDownloadClient::netdiskUrl()
 void CacheDownloadClient::fetchManifest(const QUrl& manifestUrl, ManifestCallback done)
 {
     if (!manifestUrl.isValid() || manifestUrl.isEmpty()) {
+        m_manifestTimedOut = false;
+        m_manifestCancelled = false;
         done(false, slime::ui::t("ui.cache.download.error.sourceMissing"), {});
         return;
     }
+
+    // 单次请求状态：保证 done 恰好回调一次（解析完成、硬超时、取消、网络错误共用）。
+    struct State {
+        bool reported = false;
+        bool timedOut = false;
+        bool cancelled = false;
+    };
+    auto st = std::make_shared<State>();
+    const int timeoutMs = manifestTimeoutMs();
+    const quint64 serial = ++m_manifestRequestSerial;
+    m_manifestTimedOut = false;
+    m_manifestCancelled = false;
+    m_manifestCancelRequested = false;
+
     QNetworkRequest req(manifestUrl);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setRawHeader("User-Agent", "SlimeFinder/3.12.3");
-    req.setTransferTimeout(30000);
+    // 禁用 Qt 的空闲 transfer timeout：manifest 的总时长硬超时由本函数的 QTimer 统一负责，
+    // 避免两套超时竞争（不同 Qt 版本 transfer timeout 的错误码不一致，可能触发不必要的重试）。
+    req.setTransferTimeout(0);
     auto* reply = m_net->get(req);
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, manifestUrl, done]() {
+    m_manifestReply = reply;
+    const QPointer<QNetworkReply> replyGuard(reply);
+
+    const auto report = [this, st, serial, done, replyGuard](bool ok, const QString& error,
+                                                             const QVector<RemoteCachePack>& packs) {
+        if (st->reported) return;
+        st->reported = true;
+        if (replyGuard && m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+        if (serial == m_manifestRequestSerial) {
+            m_manifestTimedOut = st->timedOut;
+            m_manifestCancelled = st->cancelled;
+        }
+        if (done) done(ok, error, packs);
+    };
+
+    QTimer::singleShot(timeoutMs, this, [this, replyGuard, st, report, timeoutMs]() {
+        if (!replyGuard) return;
+        if (st->reported) {
+            // 逻辑上已结束，但服务端可能仍挂着连接：顺手回收。
+            if (m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+            if (replyGuard->isRunning()) replyGuard->abort();
+            return;
+        }
+        st->timedOut = true;
+        if (m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+        replyGuard->abort();
+        report(false, manifestTimeoutError(timeoutMs), {});
+    });
+
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, manifestUrl, st, report, timeoutMs]() {
+        if (m_manifestReply == reply) m_manifestReply = nullptr;
         reply->deleteLater();
         const QByteArray quota = reply->rawHeader("x-slimefinder-quota");
         m_quotaWarning = quota == "warn" ? QStringLiteral("warn")
                          : quota == "exhausted" ? QStringLiteral("exhausted")
                                                  : QString();
+        if (st->reported) return;
         if (reply->error() != QNetworkReply::NoError) {
-            done(false, normalizedError(reply), {});
+            if (m_manifestCancelRequested) st->cancelled = true;
+            if (st->timedOut) { report(false, manifestTimeoutError(timeoutMs), {}); return; }
+            if (st->cancelled) { report(false, manifestCancelledError(), {}); return; }
+            if (reply->error() == QNetworkReply::TimeoutError) {
+                st->timedOut = true;
+                report(false, manifestTimeoutError(timeoutMs), {});
+                return;
+            }
+            report(false, normalizedError(reply), {});
             return;
         }
         const QByteArray body = reply->readAll();
         QJsonParseError parseErr{};
         const QJsonDocument doc = QJsonDocument::fromJson(body, &parseErr);
         if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
-            done(false, slime::ui::t("ui.cache.download.error.manifestJson"), {});
+            report(false, slime::ui::t("ui.cache.download.error.manifestJson"), {});
             return;
         }
         const QJsonObject root = doc.object();
         const int format = root.value(QStringLiteral("formatVersion")).toInt(0);
         if (format != 3) {
-            done(false, slime::ui::t("ui.cache.download.error.manifestVersion"), {});
+            report(false, slime::ui::t("ui.cache.download.error.manifestVersion"), {});
             return;
         }
         QVector<RemoteCachePack> packs;
@@ -197,7 +278,7 @@ void CacheDownloadClient::fetchManifest(const QUrl& manifestUrl, ManifestCallbac
             if (a.minZ != b.minZ) return a.minZ < b.minZ;
             return a.minX < b.minX;
         });
-        done(true, {}, packs);
+        report(true, {}, packs);
     });
 }
 
@@ -205,27 +286,68 @@ void CacheDownloadClient::fetchManifestStream(const QUrl& manifestUrl, StreamHea
                                                StreamPackCallback onPack, StreamDoneCallback done)
 {
     if (!manifestUrl.isValid() || manifestUrl.isEmpty()) {
+        m_manifestTimedOut = false;
+        m_manifestCancelled = false;
         done(false, slime::ui::t("ui.cache.download.error.sourceMissing"));
         return;
     }
+
+    // 单次请求状态：保证 done 恰好回调一次（解析完成、硬超时、取消、网络错误共用）。
     struct State {
         QByteArray body;
         int pos = 0;
         int total = 0;
         bool headerSent = false;
         bool packsStarted = false;
-        bool finished = false;
-        bool failed = false;
+        bool reported = false;
+        bool timedOut = false;
+        bool cancelled = false;
     };
     auto st = std::make_shared<State>();
+    const int timeoutMs = manifestTimeoutMs();
+    const quint64 serial = ++m_manifestRequestSerial;
+    m_manifestTimedOut = false;
+    m_manifestCancelled = false;
+    m_manifestCancelRequested = false;
+
     QNetworkRequest req(manifestUrl);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setRawHeader("User-Agent", "SlimeFinder/3.12.3");
-    req.setTransferTimeout(30000);
+    // 禁用 Qt 的空闲 transfer timeout：manifest 的总时长硬超时由本函数的 QTimer 统一负责，
+    // 避免两套超时竞争（不同 Qt 版本 transfer timeout 的错误码不一致，可能触发不必要的重试）。
+    req.setTransferTimeout(0);
     auto* reply = m_net->get(req);
+    m_manifestReply = reply;
+    const QPointer<QNetworkReply> replyGuard(reply);
 
-    const auto process = [this, st, manifestUrl, header, onPack, done, reply]() {
-        if (st->finished) return;
+    const auto report = [this, st, serial, done, replyGuard](bool ok, const QString& error) {
+        if (st->reported) return;
+        st->reported = true;
+        if (replyGuard && m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+        if (serial == m_manifestRequestSerial) {
+            m_manifestTimedOut = st->timedOut;
+            m_manifestCancelled = st->cancelled;
+        }
+        if (done) done(ok, error);
+    };
+
+    // 总时长硬超时：即使服务端持续慢速输出（transfer timeout 不触发），到点也会 abort。
+    QTimer::singleShot(timeoutMs, this, [this, replyGuard, st, report, timeoutMs]() {
+        if (!replyGuard) return;
+        if (st->reported) {
+            // 逻辑上已结束，但服务端可能仍挂着连接：顺手回收。
+            if (m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+            if (replyGuard->isRunning()) replyGuard->abort();
+            return;
+        }
+        st->timedOut = true;
+        if (m_manifestReply == replyGuard.data()) m_manifestReply = nullptr;
+        replyGuard->abort();
+        report(false, manifestTimeoutError(timeoutMs));
+    });
+
+    const auto process = [this, st, manifestUrl, header, onPack, report]() {
+        if (st->reported) return;
         if (!st->headerSent) {
             const int key = st->body.indexOf("\"totalPacks\"");
             if (key < 0) return;
@@ -253,8 +375,7 @@ void CacheDownloadClient::fetchManifestStream(const QUrl& manifestUrl, StreamHea
                 c = st->body.at(st->pos);
             }
             if (c == ']') {
-                st->finished = true;
-                if (done) done(true, {});
+                report(true, {});
                 return;
             }
             if (c != '{') return;
@@ -273,29 +394,43 @@ void CacheDownloadClient::fetchManifestStream(const QUrl& manifestUrl, StreamHea
     };
 
     QObject::connect(reply, &QNetworkReply::readyRead, this, [reply, st, process]() {
+        if (st->reported) return;
         st->body += reply->readAll();
         process();
     });
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, st, process, done]() {
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, st, report, process, timeoutMs]() {
+        if (m_manifestReply == reply) m_manifestReply = nullptr;
         reply->deleteLater();
         const QByteArray quota = reply->rawHeader("x-slimefinder-quota");
         m_quotaWarning = quota == "warn" ? QStringLiteral("warn")
                          : quota == "exhausted" ? QStringLiteral("exhausted")
                                                  : QString();
-        if (st->finished) return;
+        if (st->reported) return;
         if (reply->error() != QNetworkReply::NoError) {
-            st->finished = true;
-            st->failed = true;
-            done(false, normalizedError(reply));
+            if (m_manifestCancelRequested) st->cancelled = true;
+            if (st->timedOut) { report(false, manifestTimeoutError(timeoutMs)); return; }
+            if (st->cancelled) { report(false, manifestCancelledError()); return; }
+            if (reply->error() == QNetworkReply::TimeoutError) {
+                st->timedOut = true;
+                report(false, manifestTimeoutError(timeoutMs));
+                return;
+            }
+            report(false, normalizedError(reply));
             return;
         }
         st->body += reply->readAll();
         process();
-        if (!st->finished) {
-            st->finished = true;
-            done(false, slime::ui::t("ui.cache.download.error.streamInterrupted"));
-        }
+        if (!st->reported) report(false, slime::ui::t("ui.cache.download.error.streamInterrupted"));
     });
+}
+
+void CacheDownloadClient::cancelManifestFetch()
+{
+    if (!m_manifestReply) return;
+    m_manifestCancelRequested = true;
+    QNetworkReply* reply = m_manifestReply;
+    m_manifestReply = nullptr;
+    reply->abort();
 }
 
 void CacheDownloadClient::downloadPack(const QUrl& packUrl, const RemoteCachePack& pack,

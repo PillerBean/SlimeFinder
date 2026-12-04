@@ -202,7 +202,7 @@ LONG WINAPI crashVeH(PEXCEPTION_POINTERS ep)
 namespace {
 // v3.3.3（任务书 2.1）：版本号单一来源 —— 界面显示名、日志文件头、窗口标题均取此常量。
 // 同时由 src/platform/windows/app.rc 写入 exe 的 VERSIONINFO（属性 → 详细信息 → 文件版本 3.3.3）。
-constexpr const char* kVersion = "v3.14.0";
+constexpr const char* kVersion = "v3.15.0";
 } // namespace
 
 namespace {
@@ -267,7 +267,7 @@ int main(int argc, char* argv[])
     app.setQuitOnLastWindowClosed(true);
     slime::ui::initTextCatalog();
     QApplication::setApplicationName(QStringLiteral("史莱姆区块查找器"));
-    QApplication::setApplicationVersion(QStringLiteral("3.14.0")); // v3.4.0
+    QApplication::setApplicationVersion(QStringLiteral("3.15.0")); // v3.4.0
     QApplication::setApplicationDisplayName(QStringLiteral("史莱姆区块查找器 %1").arg(QLatin1String(kVersion)));
     QApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     app.setWindowIcon(makeAppIcon());
@@ -332,10 +332,19 @@ int main(int argc, char* argv[])
     std::fprintf(stderr, "[boot] after showWithMode\n");
 
     // v3.15.x（质量验证）：无界面全图环形搜索探针（env 驱动；不进入正常 UI 循环）
+    if (qEnvironmentVariableIsSet("SLIME_MULTI_PROBE")) {
+        const int rc = window.runMultiFarmProbe();
+        slime::IncidentLog::sessionEndClean();
+        std::fflush(nullptr);
+        // 探针模式跳过 QApplication/窗口析构：部分驱动/地图线程析构较慢，避免测试超时。
+        std::_Exit(rc);
+    }
+
     if (qEnvironmentVariableIsSet("SLIME_RING_PROBE")) {
         const int rc = window.runRingProbe();
         slime::IncidentLog::sessionEndClean();
-        return rc;
+        std::fflush(nullptr);
+        std::_Exit(rc);
     }
 
     // 无界面自检模式：SLIME_SELFTEST=1 ./SlimeFinder.exe
@@ -343,7 +352,8 @@ int main(int argc, char* argv[])
     if (st && std::string(st) == "1") {
         const int rc = window.runSelfTest();
         slime::IncidentLog::sessionEndClean();
-        return rc;
+        std::fflush(nullptr);
+        std::_Exit(rc);
     }
     const int rc = app.exec();
     slime::IncidentLog::sessionEndClean(); // 正常退出：清掉会话标记

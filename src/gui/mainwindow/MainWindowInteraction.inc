@@ -371,7 +371,6 @@ QString MainWindow::commandHelp(const QString& cmd) const
         { QStringLiteral("stop"), slime::ui::t("ui.facc5e3a4732") },
         { QStringLiteral("smart"), slime::ui::t("ui.1149d8a99ff3") },
         { QStringLiteral("lock"), slime::ui::t("ui.0ed032ec9e84") },
-        { QStringLiteral("grid"), slime::ui::t("ui.f119374add58") },
         { QStringLiteral("density"), slime::ui::t("ui.071d3bf971b4") },
         { QStringLiteral("threads"), slime::ui::t("ui.e7258f9fd682") },
         { QStringLiteral("build"), slime::ui::t("ui.d6769ff1ecde") },
@@ -392,11 +391,11 @@ QStringList MainWindow::settingKeys() const
 {
     return {
         QStringLiteral("theme"), QStringLiteral("language"),
-        QStringLiteral("search_mode"), QStringLiteral("search_algorithm"),
-        QStringLiteral("search_grid"), QStringLiteral("search_density"),
+        QStringLiteral("search_mode"),
+        QStringLiteral("search_density"),
         QStringLiteral("search_ignore_threshold"), QStringLiteral("search_lock_direction"),
         QStringLiteral("result_target"), QStringLiteral("result_stop"), QStringLiteral("result_smart"),
-        QStringLiteral("ring_inner"), QStringLiteral("ring_outer"), QStringLiteral("ring_scan"),
+        QStringLiteral("ring_scan"),
         QStringLiteral("ring_sim_distance"),
         QStringLiteral("cache_enabled"),
         QStringLiteral("gpu_enabled"), QStringLiteral("gpu_stream"), QStringLiteral("gpu_self_optimize"),
@@ -415,18 +414,14 @@ QString MainWindow::settingAllowed(const QString& key) const
         { QStringLiteral("theme"), QStringLiteral("light|dark|system") },
         { QStringLiteral("language"), QStringLiteral("zh|zh-TW|en") },
         { QStringLiteral("search_mode"), QStringLiteral("strict|density") },
-        { QStringLiteral("search_algorithm"), QStringLiteral("exact|layered|sample|brute") },
-        { QStringLiteral("search_grid"), QStringLiteral("1..512") },
         { QStringLiteral("search_density"), QStringLiteral("0.0..1.0") },
         { QStringLiteral("search_ignore_threshold"), QStringLiteral("on|off") },
         { QStringLiteral("search_lock_direction"), QStringLiteral("on|off") },
         { QStringLiteral("result_target"), QStringLiteral("1..1000000") },
         { QStringLiteral("result_stop"), QStringLiteral("on|off") },
         { QStringLiteral("result_smart"), QStringLiteral("on|off") },
-        { QStringLiteral("ring_inner"), QStringLiteral("0..64") },
-        { QStringLiteral("ring_outer"), QStringLiteral("16..1024") },
-        { QStringLiteral("ring_scan"), QStringLiteral("fast|square|k3|exact") },
-        { QStringLiteral("ring_sim_distance"), QStringLiteral("0..64") },
+        { QStringLiteral("ring_scan"), QStringLiteral("fast|k3|exact") },
+        { QStringLiteral("ring_sim_distance"), QStringLiteral("4..12") },
         { QStringLiteral("cache_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_stream"), QStringLiteral("on|off") },
@@ -454,15 +449,12 @@ QString MainWindow::settingCurrent(const QString& key) const
                                                         : currentAlgorithm() == Algorithm::Sample ? QStringLiteral("sample")
                                                         : currentAlgorithm() == Algorithm::Brute ? QStringLiteral("brute")
                                                                                                  : QStringLiteral("exact");
-    if (key == QLatin1String("search_grid")) return QString::number(m_w->gridSize->value());
     if (key == QLatin1String("search_density")) return QString::number(m_w->minDensity->value(), 'f', 3);
     if (key == QLatin1String("search_ignore_threshold")) return yn(m_w->ignoreThreshold->isChecked());
     if (key == QLatin1String("search_lock_direction")) return yn(m_w->lockDir->isChecked());
     if (key == QLatin1String("result_target")) return QString::number(m_w->targetCount->value());
     if (key == QLatin1String("result_stop")) return yn(m_w->stopAtTarget->isChecked());
     if (key == QLatin1String("result_smart")) return yn(m_w->smartRange->isChecked());
-    if (key == QLatin1String("ring_inner")) return QString::number(m_settings.afkRingInner);
-    if (key == QLatin1String("ring_outer")) return QString::number(m_settings.afkRingOuter);
     if (key == QLatin1String("ring_scan")) {
         const int d = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
         return d == 3 ? QStringLiteral("k3") : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
@@ -521,10 +513,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         else if (v == QLatin1String("sample")) m_w->algSampleRadio->setChecked(true);
         else return QString();
         updateAlgorithmPanels(); saveAlgorithmToConfig();
-    } else if (key == QLatin1String("search_grid")) {
-        bool nOk = false; const int n = v.toInt(&nOk);
-        if (!nOk || n < 1 || n > 512) return QString();
-        m_w->gridSize->setValue(n);
     } else if (key == QLatin1String("search_density")) {
         bool nOk = false; const double n = v.toDouble(&nOk);
         if (!nOk || n < 0.0 || n > 1.0) return QString();
@@ -540,13 +528,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (!parseBool(&b)) return QString(); m_w->stopAtTarget->setChecked(b);
     } else if (key == QLatin1String("result_smart")) {
         if (!parseBool(&b)) return QString(); m_w->smartRange->setChecked(b);
-    } else if (key == QLatin1String("ring_inner") || key == QLatin1String("ring_outer")) {
-        bool nOk = false; const int n = v.toInt(&nOk);
-        const bool inner = key == QLatin1String("ring_inner");
-        if (!nOk || (inner ? (n < 0 || n > 64) : (n < 16 || n > 1024))) return QString();
-        AppSettings s = m_settings;
-        if (inner) s.afkRingInner = n; else s.afkRingOuter = n;
-        applyApp(s);
     } else if (key == QLatin1String("ring_scan")) {
         const QString l = v.toLower();
         const int data = l == QLatin1String("square") || l == QLatin1String("k3") ? 3
@@ -556,7 +537,9 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
     } else if (key == QLatin1String("ring_sim_distance")) {
         bool nOk = false; const int n = v.toInt(&nOk);
-        if (!nOk || n < 0 || n > 64) return QString(); m_w->simDistance->setValue(n);
+        if (!nOk || n < 4 || n > 12) return QString();
+        m_w->simDistance->setValue(n);
+        m_settings.bedrockSimulationDistance = n;
     } else if (key == QLatin1String("cache_enabled")) {
         if (!parseBool(&b)) return QString(); m_w->useCache->setChecked(b);
     } else if (key == QLatin1String("gpu_enabled")) {
@@ -726,7 +709,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
     //   静默"成功"会让用户以为设置生效了。要改参数请先 `build off` 回到搜索模式。
     if (buildModeActive()) {
         static const QStringList kSearchOnly = {
-            QStringLiteral("mode"),    QStringLiteral("target"), QStringLiteral("grid"),
+            QStringLiteral("mode"),    QStringLiteral("target"),
             QStringLiteral("density"), QStringLiteral("stop"),   QStringLiteral("smart"),
             QStringLiteral("lock"),    QStringLiteral("threads")
         };
@@ -744,7 +727,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             { QStringLiteral("stop"), QStringLiteral("result_stop") },
             { QStringLiteral("smart"), QStringLiteral("result_smart") },
             { QStringLiteral("lock"), QStringLiteral("search_lock_direction") },
-            { QStringLiteral("grid"), QStringLiteral("search_grid") },
             { QStringLiteral("density"), QStringLiteral("search_density") },
             { QStringLiteral("threads"), QStringLiteral("threads") },
             { QStringLiteral("target"), QStringLiteral("result_target") }
@@ -837,14 +819,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         box->setChecked(v == QLatin1String("on"));
         onModeChanged();
         return slime::ui::t("ui.23935bb28c3c").arg(label, box->isChecked() ? slime::ui::t("ui.256783b7d4ea") : slime::ui::t("ui.6c14bd7f6f9e"));
-    }
-    if (c == QLatin1String("grid")) {
-        if (args.isEmpty()) return slime::ui::t("ui.3b566a78f727").arg(m_w->gridSize->value());
-        bool Ok = false;
-        const int n = args[0].toInt(&Ok);
-        if (!Ok || n < 1 || n > 512) return slime::ui::t("ui.a81d88d7e1e9");
-        m_w->gridSize->setValue(n);
-        return slime::ui::t("ui.fae3f47b7eee").arg(m_w->gridSize->value());
     }
     if (c == QLatin1String("density")) {
         if (args.isEmpty()) return slime::ui::t("ui.b55699ba275b").arg(m_w->minDensity->value(), 0, 'f', 3);
@@ -1109,7 +1083,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             return slime::ui::t("ui.9b9c5e47b569")
                 .arg(m_w->densityRadio->isChecked() ? slime::ui::t("ui.c1ae1cee6679") : slime::ui::t("ui.bcf402e061a7"))
                 .arg(alg)
-                .arg(m_w->gridSize->value())
                 .arg(m_w->minDensity->value(), 0, 'f', 3)
                 .arg(m_w->threads->value());
         }

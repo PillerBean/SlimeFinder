@@ -17,7 +17,7 @@ if(MSVC)
 endif()
 
 # ---------------------------------------------------------------- cubiomes（MIT）：群系生成
-# 来源：https://github.com/Cubitect/cubiomes（MIT License，见 third_party/cubiomes/LICENSE）
+# 来源：Cubitect/cubiomes + xpple/cubiomes fork（MIT，见 third_party/cubiomes/VENDORED.md）
 # 用途：v3.5.2 地图彩色预览（Java 1.0~1.21 群系）与后续「群系权重」数据基础。
 # 注：基岩版群系暂不支持（cubiomes 不提供），地图只画史莱姆区块。
 add_library(cubiomes STATIC
@@ -26,7 +26,8 @@ add_library(cubiomes STATIC
     third_party/cubiomes/generator.c
     third_party/cubiomes/layers.c
     third_party/cubiomes/noise.c
-    third_party/cubiomes/util.c)
+    third_party/cubiomes/util.c
+    third_party/cubiomes/xrms.c)
 target_include_directories(cubiomes SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cubiomes)
 target_compile_definitions(cubiomes PRIVATE _CRT_SECURE_NO_WARNINGS)
 if(MSVC)
@@ -87,7 +88,8 @@ add_library(slime_core STATIC
     src/core/SearchReport.cpp
     src/core/SearchJob.cpp
     src/core/MemoryBudget.cpp
-    src/core/AfkPlanner.cpp   # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
+    src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
+    src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
@@ -463,6 +465,16 @@ if(MSVC)
     target_compile_options(slime_homogeneous_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
+# v3.15.0: multiplayer farm core tests
+add_executable(slime_multi_farm_tests
+    tests/integration/multi_farm_test.cpp
+)
+target_include_directories(slime_multi_farm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_tests PRIVATE /utf-8)
+endif()
 add_executable(slime_afk_cancel_tests
     tests/integration/afk_cancel_test.cpp
 )

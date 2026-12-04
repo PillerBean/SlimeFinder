@@ -236,7 +236,7 @@ SlimeFinder/
 
 ### 6.3 缓存策略持久化与容量
 - 启动自动加载（原有）；增量合并后自动保存（原有）；
-- `config.json`：`cache.maxSizeMB`（默认 1024，1~1M MB），首次运行自动生成；
+- `config.json`：`cache.maxSizeMB`（默认 5120，1~1M MB；磁盘/内存预算），首次运行自动生成；
 - 保存前 `CacheManager::pruneToFit(maxBytes)`：按加入顺序丢弃最旧 range，
   并仅保留仍被现存 range 覆盖的条目——被丢弃区域的“非史莱姆=不在集合”语义同步撤销，
   保留区域的覆盖与判定语义不变（单元测试 [10] 验证）。

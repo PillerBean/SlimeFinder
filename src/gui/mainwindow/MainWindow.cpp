@@ -196,7 +196,7 @@ constexpr int kMaxCards = 2000; // 结果卡片上限（复制结果仍包含全
 // v3.6.6（用户反馈「匹配数/列表数/展示数不一致」）：三者统一使用同一个展示上限，
 //   避免「统计行说显示前 2000 条、表格只画 500 行」这类互相矛盾的数字。
 constexpr int kResultDisplayCap = 500;
-constexpr const char* kAppVersion = "v3.14.0";
+constexpr const char* kAppVersion = "v3.15.0";
 // v3.4.8（用户要求：缓存构建独立成导航条一项）：左导航/页面栈的一一对应表
 //   索引 = 页面索引 = 导航项索引；值 = 图标种类（0 搜索 / 1 缓存构建 / 2 设置）
 constexpr int kNavCount = 3; // v3.10.12.13：移除更新历史，导航 3 项
@@ -756,11 +756,8 @@ struct MainWindow::Widgets {
     QCheckBox* lockDir = nullptr;
     QPushButton* drawPattern = nullptr;   // 旧弹窗入口（保留成员避免牵连其它代码）
     slime::PatternEditorPanel* inlinePattern = nullptr;   // v3.5.18：内嵌图案编辑器
-    QWidget* squareOpts = nullptr;        // v3.5.18：正方形专属选项容器
     QWidget* ringOpts = nullptr;          // v3.5.18：环形专属选项容器
     QLabel* patternInfo = nullptr;
-    QWidget* densityAdvanced = nullptr;   // 自定义方案才显示：正方形网格
-    QSpinBox* gridSize = nullptr;
     QDoubleSpinBox* minDensity = nullptr;
     QCheckBox* ignoreThreshold = nullptr;   // v3.9.12：最优候选模式（忽略阈值）
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
@@ -782,8 +779,19 @@ struct MainWindow::Widgets {
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
     QRadioButton* shapeRingRadio = nullptr;   // v3.5.6：区域形状=环形覆盖
     QComboBox* ringScanCombo = nullptr;       // v3.5.17：环形扫描模式（快速粗扫 / 精确逐区块）
-    QSpinBox* simDistance = nullptr;          // v3.6.18：模拟距离（区块），影响环带外沿
-    QLabel* simDistanceNote = nullptr;        // 生效/不生效提示
+    QSpinBox* simDistance = nullptr;          // 基岩模拟距离（区块），决定环带外沿
+    QLabel* simDistanceNote = nullptr;        // 生效范围提示
+    QWidget* simDistanceRow = nullptr;        // 整行（仅基岩版可见）
+    // v3.16.x 多人农场（极限模式）
+    QWidget* multiFarmPanel = nullptr;
+    QSpinBox* multiCenterX = nullptr;
+    QSpinBox* multiCenterZ = nullptr;
+    QSpinBox* multiSearchHalf = nullptr;      // 大方形 1/2 边长（格）
+    QSpinBox* multiScatterHalf = nullptr;     // 小方形 1/2 边长（格）
+    QSpinBox* multiPortalCount = nullptr;     // 撒点数 K
+    QSpinBox* multiTimeMinutes = nullptr;     // 时间预算（分钟）
+    QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
+    QLabel* multiHint = nullptr;
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）
@@ -870,11 +878,6 @@ struct MainWindow::Widgets {
     QWidget* densityThresholdRow = nullptr;   // ③：最低密度 + 忽略阈值行（仅密度模式可见）
     QWidget* ringScanRow = nullptr;           // ②：环形扫描方式行（仅环形形状可见）
     QLabel* memoryBudgetLabel = nullptr;      // ④：RAM 预算摘要（只读）
-
-    // v3.15.x（第二阶段）：环形内外半径 + 群系权重
-    QSpinBox* ringInner = nullptr;
-    QSpinBox* ringOuter = nullptr;
-    QCheckBox* weightBiome = nullptr;
 };
 
 // ---------------- 构造 ----------------
@@ -915,16 +918,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                                   : slime::ui::Language::Chinese);
     }
     buildUi();
+    // v3.14.1：无配置时默认使用当前最新正式版地图/群系（Java 26.3）。
+    m_mapJavaVersionId = slime::defaultJavaVersionId();
     // v3.4.11：设置页在这里是「默认值」状态，等 loadAppSettings() 之后统一收敛一次（见下）
 
-    // v3.1.0：缓存容量配置 config.json（不存在则创建默认值 10240 MB）
+    // v3.1.0：缓存容量配置 config.json（不存在则创建默认值 5120 MB）
     // v3.2.1：GPU 开关（默认关闭——避免无 OpenCL 驱动环境自动触发 GPU 初始化）
     const std::filesystem::path cfgPath = appDirPath() / kConfigFileName;
     std::error_code ec;
     if (!std::filesystem::exists(cfgPath, ec)) {
         std::ofstream out(cfgPath);
         if (out) {
-            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 10240\n  },\n  \"gpu\": {\n    \"enabled\": false\n  },\n"
+            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  },\n"
                    "  \"algorithm\": {\n    \"mode\": \"exact\",\n    \"layerBlock\": 16,\n"
                    "    \"layerRatio\": 1.0,\n    \"sampleStep\": 8,\n    \"sampleExact\": false\n  }\n}\n";
         }
@@ -961,6 +966,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
+    // v3.14.1（机械硬盘）：cache.maxSizeMB 过去只约束内存位图，磁盘 pack 可无限增长。
+    //   启动时按同一预算淘汰最旧的 local pack；下载包不自动删。
+    if (m_cacheStore && qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) {
+        std::string pruneErr;
+        const int pruned = m_cacheStore->pruneToFit(cacheMaxBytes(), &pruneErr);
+        if (pruned > 0) {
+            Logger::info("磁盘缓存预算：淘汰 " + std::to_string(pruned) + " 个旧 cache pack");
+        } else if (pruned < 0) {
+            Logger::warning("磁盘缓存预算淘汰失败: " + pruneErr);
+        }
+    }
     // v3.15.x：初始化本机耗时样本（只本地保存，不联网）
     {
         auto& timingModel = slime::TimingModel::instance();
@@ -977,6 +993,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     syncRingRadiusFromSettings();   // v3.15.x：config 里的环形内外半径 → 搜索页 B 组控件
     updateStartEnabled();   // v3.6.5：初始按条件决定是否可开始
     applyLanguage();   // v3.5.27：按当前语言把界面文案统一改写一遍
+    updateMapFromForm(true);   // v3.14.1：未填种子时强制显示占位提示，避免初始地图显示 seed=0 分布
     checkGpuCrashLoopOnStartup();   // v3.6.2：上次若死在 GPU 驱动上，自动关 GPU
     startLanguageWatch();           // v3.6.4：英文模式下持续修正运行时文本
     // v3.5.26：把持久化的群系版本同步到下拉框（无 UI 信号环路）
@@ -1173,6 +1190,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
+    // v3.15.0：多人农场后台线程必须先收口（取消 + join），再销毁成员。
+    stopMultiFarmForShutdown();
     // v3.14.5（flow-ring-async）：环形 SearchJob 必须在成员销毁前收口 ——
     //   工作线程会读 m_ringCancel / m_gpuScan，SearchJob 析构时的 join 若发生在这两个成员
     //   销毁之后就是 use-after-free（成员按声明逆序析构，m_ringJob 声明得比它们早）。
@@ -1305,8 +1324,11 @@ void MainWindow::updateGpuBenchmarkUi()
 #include "MainWindowInteraction.inc"
 #include "MainWindowServices.inc"
 #include "MainWindowSearchResults.inc"
+#include "MainWindowMultiFarm.inc"
 void MainWindow::closeEvent(QCloseEvent* ev)
 {
+    // v3.15.0：多人农场关闭时先取消并等待核心安全返回。
+    if (m_multiFarmSearching) stopMultiFarmForShutdown();
     // v3.14.5（flow-ring-async）：环形规划在后台 SearchJob 中运行。
     //   关闭时先两阶段取消（m_ringCancel + requestCancel），再做 5s 有界等待：
     //   * 到 Finished 才允许关闭；
@@ -1353,7 +1375,7 @@ static bool selftestArea(const char* area)
     return false;
 }
 
-#include "MainWindowSelfTest.inc"
+#include "MainWindowSelfTest315.inc"
 
 } // namespace slime
 

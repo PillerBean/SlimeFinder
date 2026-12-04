@@ -35,11 +35,13 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "core/CacheManager.h"
 #include "core/MemoryBudget.h"
 #include "cache/CacheStore.h"
+#include "core/MultiFarmPlanner.h"
 #include "core/SearchTask.h"
 #include "core/SlimeEngine.h"
 #include "core/TimingModel.h"   // v3.15.x：本机耗时函数拟合
@@ -102,6 +104,8 @@ public:
 
     // v3.15.x（质量验证）：无界面“全图环形搜索”探针（env 驱动，输出最终候选表，供质量对照）。
     int runRingProbe();
+    int runMultiFarmProbe();
+    int runSelfTest315();
 
     // v3.3.4（任务书 2.4）：命令终端宿主 —— 命令执行与搜索线程独立，立即生效（可插队）
     QString runCommand(const QString& cmd, const QStringList& args) override;
@@ -127,7 +131,6 @@ private slots:
     void updateCacheStatusUi();
     void updateMemoryBudgetUi();   // v3.15.x：搜索页 C 组 RAM 预算摘要（只读）
     void syncRingRadiusFromSettings();    // v3.15.x：m_settings 环形内外半径 → 搜索页控件
-    void updateRingWeightBiomeEnabled();  // v3.15.x：群系权重开关仅 Java + 环形可编辑
     void showContact();
     void showCredits();   // v3.7.5：鸣谢名单
     void showTelemetryDialog();   // v3.10.12.12：匿名统计说明/开关
@@ -257,9 +260,19 @@ private:
     bool waitForRingSearchIdle(int timeoutMs);   // GUI 自检：泵事件直到环形任务结束
     void showRingInterimResults();                // v3.15.x：消费渐进式中间候选并刷新结果列表
     void updateSearchShapeEnabled(); // v3.5.6：环形模式下置灰无关选项
+    // v3.16.x：搜索大类 / 农场子模式
+    bool isPatternSearch() const;
+    bool isFarmSearch() const;
+    bool isSingleFarmMode() const;
+    bool isMultiFarmMode() const;
+    void runMultiFarmSearch();
+    void onMultiFarmFinished(const MultiFarmResult& result);
+    void stopMultiFarmForShutdown();
     void toggleResultPane();
     void adjustMapSquare();
     void fillResultTable();
+    void activateResultRow(int row);          // v3.14.1：点击结果行统一跳转+常绿标记
+    void applyResultRowHighlight();           // 重绘当前/最近跳转行
     int64_t m_resultTextTotal = 0; // 当前结果文本中的结果条数（供复制全部命令使用）
     // v3.3.3：结果排序（只改显示顺序，不改变结果集合与复制内容）
     void applyResultSort();
@@ -283,7 +296,7 @@ private:
     // v3.2.1：GPU 加速（默认关闭，完全由用户勾选控制；不可用自动回退 CPU）
     bool gpuEnabledFromConfig() const;          // 读取 config.json 的 gpu.enabled（缺省 false）
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
-    void ensureGpuScanOnce();                   // 勾选时初始化并检测一次
+    void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
     void onGpuCheckChanged(Qt::CheckState state);
     void updateGpuStatusUi();                   // 状态文本（未启用/检测中/可用/不可用）
     // v3.3.6（任务书 Bug 2）：彻底移除临界值；GPU 相关只剩「设备信息 + 实测吞吐 + 提醒文案」
@@ -448,6 +461,7 @@ private:
     QPoint m_resultClickPos;
     int m_mapFollowChunkX = 0;
     int m_mapFollowChunkZ = 0;
+    int m_activeResultOriginal = -1;   // v3.14.1：最近跳转的原始结果序号（常绿行）
     bool m_mapViewInitialised = false;
     bool m_pendingShowMode = false;   // v3.5.20：窗口尚未显示时的待办全屏
     QAction* m_toolBarSpacerAction = nullptr;
@@ -471,10 +485,15 @@ private:
     // v3.15.x（UX-4）：正在运行的环形任务（GUI 线程只读 phase，用于顶部进度行/底部进度流水）。
     RingSearchResultPtr m_ringUiState;
     bool m_ringSearching = false;             // v3.10.12.11：环形搜索（含预筛）进行中
+    // v3.15.0：多人农场后台搜索状态
+    bool m_multiFarmSearching = false;
+    std::atomic<bool> m_multiFarmCancel{ false };
+    std::thread m_multiThread;
+    std::vector<MultiFarmPlan> m_multiPlans;
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器
     QPushButton* m_mapIconBtn = nullptr;   // v3.6.1：左栏图标条里的地图开关
-    void updateMapFromForm();
+    void updateMapFromForm(bool suppressStatus = false);
     void toggleMapPanel();
     void focusMapOnChunk(int chunkX, int chunkZ);
     void focusAfkCandidate(int index);   // v3.5.10：选中环形候选（只显示该环）

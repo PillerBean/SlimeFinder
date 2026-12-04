@@ -13,7 +13,7 @@ QString MainWindow::successProbabilityText(int64_t areaX, int64_t areaZ) const
     opt.minZ = 0;
     opt.maxX = static_cast<int>((std::max)(int64_t{0}, areaX - 1));
     opt.maxZ = static_cast<int>((std::max)(int64_t{0}, areaZ - 1));
-    opt.gridSize = (std::max)(1, m_w->gridSize ? m_w->gridSize->value() : 5);
+    opt.gridSize = 1;
     opt.minDensity = (std::max)(0.0, (std::min)(1.0, m_w->minDensity ? m_w->minDensity->value() : 0.0));
     opt.pattern = m_pattern;
     opt.directionLocked = m_w->lockDir && m_w->lockDir->isChecked();
@@ -124,16 +124,20 @@ void MainWindow::startSearch()
         return;
     }
 
-    // v3.10.12.12：只有密度模式下的「环形覆盖」形状才走环形搜索。
-    //   修复：从环形切到图案后，shapeRingRadio 仍保持 checked（面板只是隐藏），
-    //   旧逻辑会继续调用 runRingSearch，导致图案模式搜出环形结果。
-    const bool patternModeNow = m_w && m_w->strictRadio && m_w->strictRadio->isChecked();
-    if (!buildModeActive() && !patternModeNow && m_w && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked()) {
-        runRingSearch();
-        return;
-    }
-    if (!buildModeActive() && patternModeNow && m_w && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked()) {
-        addFeedback(1, slime::ui::t("ui.strict_ring_ignored"));
+    // v3.16.x：搜索大类 = 图案搜索 / 农场搜索；农场分为单人（环形）与多人（新）
+    if (!buildModeActive()) {
+        if (isMultiFarmMode()) {
+            runMultiFarmSearch();
+            return;
+        }
+        if (isSingleFarmMode()) {
+            runRingSearch();
+            return;
+        }
+        if (!isPatternSearch()) {
+            addFeedback(1, slime::ui::t("ui.multiFarm.onlyJava"));
+            return;
+        }
     }
 
     SearchOptions opt;
@@ -142,10 +146,11 @@ void MainWindow::startSearch()
     opt.maxX = m_w->maxX->value();
     opt.minZ = m_w->minZ->value();
     opt.maxZ = m_w->maxZ->value();
-    opt.mode = m_w->densityRadio->isChecked() ? Mode::Density : Mode::Strict;
+    // 方形密度已移除；普通搜索路径只剩图案搜索（严格图案）。
+    opt.mode = Mode::Strict;
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.gridSize = m_w->gridSize->value();
-    opt.minDensity = m_w->minDensity->value();
+    opt.gridSize = 1;
+    opt.minDensity = 0.0;
     opt.startX = m_w->startX->value();
     opt.startZ = m_w->startZ->value();
     opt.targetCount = m_w->targetCount->value();
@@ -732,7 +737,6 @@ void MainWindow::updateBuildHintUi()
         static_cast<QWidget*>(m_w->seedEdit),         // v3.4.8：构建不需要种子（基岩版判定与种子无关）
         static_cast<QWidget*>(m_w->lockDir)           // v3.4.8：构建不做匹配 ⇒ 方向锁定同样无关
     };
-    if (m_w->gridSize) irrelevant << m_w->gridSize;          // 网格/密度：只服务匹配阶段
     if (m_w->minDensity) irrelevant << m_w->minDensity;
     if (m_w->drawPattern) irrelevant << m_w->drawPattern; // 图案绘制入口：只服务严格匹配
     for (QWidget* w : irrelevant) {
@@ -946,7 +950,7 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     opt.buildMode = true;
     opt.algorithm = Algorithm::Exact;
     opt.mode = Mode::Density;   // 判定路径与密度搜索共用填充（不做匹配）
-    opt.gridSize = (std::max)(1, m_w->gridSize ? m_w->gridSize->value() : 5);
+    opt.gridSize = 1;
     opt.stopAtTarget = false;
     opt.smartRange = false;
     opt.targetCount = 1;
@@ -1173,6 +1177,15 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
 
 void MainWindow::cancelSearch()
 {
+    // v3.15.0：多人农场后台任务取消：只置位，核心保证返回当前已知最优后收尾。
+    if (m_multiFarmSearching) {
+        m_multiFarmCancel.store(true, std::memory_order_relaxed);
+        if (m_w && m_w->cancel) m_w->cancel->setEnabled(false);
+        if (m_w && m_w->progressInfo)
+            m_w->progressInfo->setText(QStringLiteral("多人农场：取消中，正在返回已知最优…"));
+        setStatus(QStringLiteral("多人农场取消中…"));
+        return;
+    }
     // v3.14.5（flow-ring-async）：环形规划在后台 SearchJob 中运行 —— 取消按钮只做
     //   两阶段取消（置标志 + requestCancel），立即返回；结果收尾统一由 finishRingSearch 完成。
     if (m_ringSearching || m_ringJob.active()) {
@@ -1357,7 +1370,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
                                 QStringLiteral("/slime_bedrock_biome_query.exe");
             const QString version = m_w->bedrockVersionCombo
                                         ? m_w->bedrockVersionCombo->currentData().toString()
-                                        : QStringLiteral("1.21.60");
+                                        : QStringLiteral("26.60");
             const auto fr = slime::BedrockRiverFilter::filter(
                 out.results, info.options.worldSeed, version, exe);
             if (!fr.executed) {

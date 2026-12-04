@@ -36,9 +36,11 @@ int afkBaseYForVersion(int javaVersionId, bool bedrock) noexcept
 
 HeightRefiner::HeightRefiner(Version version, int64_t seed, int javaVersionId,
                              Platform platform, bool useBiome)
-    : m_version(version), m_seed(seed)
+    : m_version(version), m_platform(platform), m_seed(seed)
 {
-    m_useBiome = useBiome && platform == Platform::Java && version == Version::Java;
+    // v3.14.1：群系权重改为双平台默认；Bedrock 1.18+ 与 Java 同种子群系一致，
+    // 旧版 Bedrock 由调用方传入 useBiome=false 回退纯方块数。
+    m_useBiome = useBiome;
     m_valid = true;
     if (m_useBiome) m_valid = m_biome.init(javaVersionId, seed);
 }
@@ -104,7 +106,7 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
             if (!SlimeEngine::isSlimeChunk(m_version, m_seed, cx, cz)) continue;
             double w = 1.0;
             if (m_useBiome) {
-                w = spawnWeight(m_biome.biomeAt(wx, wz), Platform::Java);
+                w = spawnWeight(m_biome.biomeAt(wx, wz), m_platform);
                 if (w <= 0.0) continue;
             }
             blocks.push_back(LocalBlock{ dx, dz, w });

@@ -59,6 +59,17 @@ public:
     void setPlaceholderText(const QString& t) { if (m_placeholder == t) return; m_placeholder = t; update(); }
     QString placeholderText() const { return m_placeholder; }
     bool setBiomeSource(int versionId, int64_t seed);
+    // v3.15.0：多人农场覆盖显示（大/小方形、K 个窗口、映射中心、工具人）
+    struct MultiFarmOverlay {
+        bool active = false;
+        QRect bigRect;
+        QRect smallRect;
+        std::vector<QRect> windows;
+        std::vector<QPoint> portalCenters;
+        std::vector<QPoint> tools;
+    };
+    void setMultiFarmOverlay(const MultiFarmOverlay& o);
+    MultiFarmOverlay multiFarmOverlay() const { return m_multiFarm; }
     // v3.5.21：标记当前群系是否来自「基岩版按 Java 同种子推导」（1.18+ 两版群系一致）
     void setBiomeParityNote(bool bedrockParity) { m_biomeParity = bedrockParity; }
     bool biomeParityNote() const noexcept { return m_biomeParity; }
@@ -134,6 +145,7 @@ private:
     int m_hoverCellKey = 0;
     QString m_placeholder;   // v3.5.28：居中占位提示
     bool m_biomeParity = false;   // v3.5.21：基岩版群系（按 Java 同种子推导）
+    MultiFarmOverlay m_multiFarm;
     int m_hoverBiome = -1;
 
     // v3.6.13：内存分块缓存（128x128 格/块，按最近使用淘汰）

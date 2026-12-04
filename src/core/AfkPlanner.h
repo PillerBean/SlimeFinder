@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/SlimeEngine.h" // Rect / Version
+#include "core/SpawnWeights.h" // Platform（v3.14.1：双平台群系权重）
 
 namespace slime {
 
@@ -54,6 +55,7 @@ struct AfkPlanOptions {
     Rect area;                  // 候选挂机点范围（区块坐标，含边界）
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
     int innerRadius = 0;        // v3.5.8 内半径：过近不刷（环形模式由 UI 传 24；0 = 整圆）
+    Platform platform = Platform::Java; // v3.14.1：群系权重表平台（Java/Bedrock 差异）
     double minDensity = 0.0;    // v3.5.8 最小密度（环带内覆盖率 0~1），低于此值的候选被过滤
     int topN = 5;               // 返回前 N 个
     int minSeparation = 24;     // 候选点之间的最小间距（方块），避免给出几乎重合的点

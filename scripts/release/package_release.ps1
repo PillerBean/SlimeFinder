@@ -22,7 +22,7 @@
 
 param(
     [string]$Repo = "",
-    [string]$Version = "3.14.0",
+    [string]$Version = "3.15.0",
     [string]$QtDir = "C:\Qt\6.11.2\msvc2022_64",
     [switch]$SkipSelfTest
 )
@@ -63,6 +63,40 @@ if (Test-Path $windeployqt) {
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 } else {
     Write-Warning "windeployqt not found: $windeployqt"
+}
+
+# v3.14.1 (compatibility): deploy the MSVC 2015-2022 x64 runtime app-locally.
+# Qt 6 requires Windows 10 1809+, but a clean Windows 10 install may not have
+# the VC++ redistributable; the exe imports MSVCP140/VCRUNTIME140/VCOMP140.
+# Copying the redistributable DLLs makes the package self-contained (no admin
+# VC++ redist install required). VCToolsRedistDir is preferred; System32 is a
+# safe fallback because these runtime DLLs are binary-compatible side-by-side.
+$runtimeDlls = @(
+    "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+    "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+    "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll",
+    "concrt140.dll", "vcomp140.dll"
+)
+$runtimeSources = @()
+if (-not [string]::IsNullOrWhiteSpace($env:VCToolsRedistDir)) {
+    $runtimeSources += (Join-Path $env:VCToolsRedistDir "x64")
+}
+$runtimeSources += (Join-Path $env:SystemRoot "System32")
+$runtimeCopied = 0
+foreach ($dll in $runtimeDlls) {
+    $srcDll = $null
+    foreach ($base in $runtimeSources) {
+        $candidate = Join-Path $base $dll
+        if (Test-Path $candidate) { $srcDll = $candidate; break }
+    }
+    if ($srcDll) {
+        Copy-Item $srcDll (Join-Path $distDir $dll) -Force
+        ++$runtimeCopied
+    }
+}
+Write-Host ("  + MSVC runtime DLLs: {0}/{1}" -f $runtimeCopied, $runtimeDlls.Count)
+if ($runtimeCopied -lt $runtimeDlls.Count) {
+    Write-Warning "some MSVC runtime DLLs were not found; clean Windows 10 may require VC++ 2015-2022 Redistributable x64"
 }
 
 # v3.5.12：必须带上 offscreen/minimal 平台插件。windeployqt 有时只部署 qwindows，
@@ -118,7 +152,7 @@ $cfgText = @"
     "language": "zh"
   },
   "cache": {
-    "maxSizeMB": 1024
+    "maxSizeMB": 5120
   },
   "gpu": {
     "enabled": false

@@ -15,12 +15,18 @@ requires a separate written license from the copyright holder.
 
 Third-party components
 ----------------------
-- cubiomes (https://github.com/Cubitect/cubiomes): MIT License,
-  see third_party/cubiomes/LICENSE.
+- cubiomes (https://github.com/Cubitect/cubiomes, MIT): original project.
+  v3.14.1 vendored a pinned subset of the MIT-licensed xpple/cubiomes fork
+  (https://github.com/xpple/cubiomes, commit d7321b4892b59efb08a704c233a8e34c44207bc9)
+  for Minecraft Java up to 26.3; see third_party/cubiomes/VENDORED.md and LICENSE.
 - cubiomes-bedrock (https://github.com/FragrantResult186/cubiomes-bedrock): MIT License,
   see third_party/cubiomes-bedrock/LICENSE.
   Used only by the isolated Bedrock biome query tool; not linked with the Java
   cubiomes library in the main application.
+- miniz (https://github.com/richgel999/miniz): MIT / public domain,
+  vendored at third_party/miniz (see third_party/miniz/README.md).
+- zstd (https://github.com/facebook/zstd): BSD-3-Clause (or GPLv2),
+  vendored at third_party/zstd (see third_party/zstd/LICENSE).
 - OpenCL-Headers (Khronos Group): Apache License 2.0.
 - Qt 6 (used by the prebuilt Windows binaries): LGPLv3 / GPLv3 / commercial;
   see the Qt distribution for details.

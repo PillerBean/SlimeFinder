@@ -24,11 +24,11 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **测试版 / 历史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（带 `Pre-release` 标记的是测试版；历史版本为二进制归档） |
 
-- 平台：Windows 10/11 x64；
+- 平台：Windows 10 1809+ / 11 x64；
 - **只提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或自动安装；请手动前往 Releases 下载 Setup，核对 SHA256 后安装；
 - 便携 zip 已停发；旧版本 zip 仍可从历史 Release 获取；
-- 具体版本以 Releases 页面为准；当前正式版：**v3.13.18**。**v3.14.0 已撤回正式版资格**，请继续使用 v3.13.18；**v3.14.1 测试版已发布（Pre-release，非正式版）**。**v3.12.3 已撤回正式版资格**（构建缓存并发/保存缺陷），已下载 3.12.3 的用户请升级并重新构建缓存。
+- 具体版本以 Releases 页面为准；当前正式版：**v3.13.18**。**v3.14.0 已撤回正式版资格**，请继续使用 v3.13.18；**v3.14.1 测试版已发布（Pre-release，非正式版）**；**v3.15.0 开发中（未发布）**。**v3.12.3 已撤回正式版资格**（构建缓存并发/保存缺陷），已下载 3.12.3 的用户请升级并重新构建缓存。
 
 > 📦 **按版本查找全部历史版本**：**[打开版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)**
 > GitHub Releases 页面按发布时间排序（补传历史后会乱序），版本索引按版本号从新到旧排列。
@@ -53,7 +53,7 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 
 ## 系统要求
 
-- Windows 10/11 x64；
+- Windows 10 1809+ / 11 x64；
 - 无需单独安装 Qt/运行库（发行包已包含所需运行时）；
 - GPU 加速需要可用的 OpenCL 驱动（AMD / NVIDIA / Intel 均可，失败自动回退 CPU）。
 

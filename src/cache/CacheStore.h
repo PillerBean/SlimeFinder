@@ -71,6 +71,11 @@ public:
     // 删除全部本地/下载 pack 和索引（清空 v3 缓存）。
     bool clearAll(std::string* err = nullptr);
 
+    // v3.14.1（机械硬盘磁盘占用）：按 cache.maxSizeMB 约束 pack 磁盘总量。
+    //   按 createdAt 从旧到新淘汰 local/downloaded pack，直到总压缩字节 ≤ maxBytes；
+    //   下载包与本地包都计入预算（用户可用「清空缓存」显式清空）。返回删除数量；失败返回 -1。
+    int pruneToFit(int64_t maxBytes, std::string* err = nullptr);
+
     // 按覆盖范围查找包含该坐标的 pack；返回 nullptr 表示没有缓存覆盖。
     const CachePackEntry* findContaining(int32_t x, int32_t z) const noexcept;
 

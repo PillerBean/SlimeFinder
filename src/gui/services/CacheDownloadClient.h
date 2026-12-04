@@ -10,6 +10,7 @@
 #include <functional>
 
 class QNetworkAccessManager;
+class QNetworkReply;
 
 struct RemoteCachePack {
     QString file;
@@ -52,6 +53,17 @@ public:
     void fetchManifestStream(const QUrl& manifestUrl, StreamHeaderCallback header,
                              StreamPackCallback onPack, StreamDoneCallback done);
 
+    // 修复 manifest 卡死：manifest 请求的硬超时/取消。
+    // 超时（默认 60s，可用环境变量 SLIME_CACHE_MANIFEST_TIMEOUT_MS 覆盖）会 abort
+    // QNetworkReply 并以本地化错误回调 done，保证调用方一定能收尾、不会永久卡住。
+    // cancelManifestFetch() 立即中止当前请求（流式/普通 manifest 均适用），
+    // 请求会以失败回调结束，lastManifestCancelled() 为 true；无活动请求时无操作。
+    void cancelManifestFetch();
+    bool isManifestFetchActive() const { return m_manifestReply != nullptr; }
+    // 最近一次 manifest 请求的结束原因（每次开始新请求时重置）。
+    bool lastManifestTimedOut() const { return m_manifestTimedOut; }
+    bool lastManifestCancelled() const { return m_manifestCancelled; }
+
     // packUrl 已由 manifest 解析；destPath 为最终 .slmz 路径，内部写 .part 后再校验/替换。
     void downloadPack(const QUrl& packUrl, const RemoteCachePack& pack, const QString& destPath,
                       DownloadCallback done, DownloadProgress progress = {});
@@ -67,4 +79,11 @@ public:
 private:
     QNetworkAccessManager* m_net = nullptr;
     QString m_quotaWarning;
+
+    // 当前活动的 manifest 请求（流式或普通），用于超时与用户取消；请求结束时清空。
+    QNetworkReply* m_manifestReply = nullptr;
+    bool m_manifestTimedOut = false;
+    bool m_manifestCancelled = false;
+    bool m_manifestCancelRequested = false;
+    quint64 m_manifestRequestSerial = 0;
 };
