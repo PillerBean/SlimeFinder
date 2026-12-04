@@ -79,11 +79,6 @@ QString MainWindow::timingPredictionText(const slime::SearchOptions& opt) const
     RunInfo info;
     info.version = opt.version;
     info.mode = opt.mode;
-    info.algorithm = opt.algorithm;
-    info.layerBlock = opt.layerBlock;
-    info.layerRatio = opt.layerRatio;
-    info.sampleStep = opt.sampleStep;
-    info.sampleExact = opt.sampleExact;
     info.gridSizeUsed = opt.gridSize;
     info.minDensityUsed = opt.minDensity;
     info.options = opt;
@@ -468,11 +463,6 @@ void MainWindow::startSearch()
     RunInfo info;
     info.version = opt.version;
     info.mode = opt.mode;
-    info.algorithm = opt.algorithm;
-    info.layerBlock = opt.layerBlock;
-    info.layerRatio = opt.layerRatio;
-    info.sampleStep = opt.sampleStep;
-    info.sampleExact = opt.sampleExact;
     info.gridSizeUsed = opt.gridSize;
     info.minDensityUsed = opt.minDensity;
     info.options = opt;
@@ -570,7 +560,6 @@ void MainWindow::startSearch()
     const slime::Mode runMode = opt.mode;
     const slime::Algorithm runAlg = opt.algorithm;
     m_runMode = runMode; // v3.3.7.2：供取消/完成/出错等后续路径复用同一口径
-    m_runAlg = runAlg;
 
     m_task.startReport(
         opt,
@@ -959,7 +948,6 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     m_buildRunInfo.mergeCacheAfter = false;
     m_buildRunInfo.region = m_buildBands.front();
     m_buildRunInfo.mode = opt.mode;
-    m_buildRunInfo.algorithm = opt.algorithm;
     addFeedback(2, slime::ui::tr(slime::ui::t("ui.9e975f02353a"))
                        .arg(total)
                        .arg(m_buildBands.size()));
@@ -986,7 +974,6 @@ void MainWindow::launchBuildBand()
     };
     const int runId = ++m_runId;
     m_runMode = opt.mode;
-    m_runAlg = opt.algorithm;
     m_task.resetBuildCounters();
     m_task.startReport(
         opt,
@@ -1299,10 +1286,6 @@ slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOpti
     ctx.workChunks = areaChunks;
     // 抽样算法的实际扫描量 ≈ 面积 / sampleStep²（与 stats.scannedChunks 同量纲）；
     // 精确/分层算法实测 scannedChunks≈面积，不要用引擎估算的 evalChunks（分层会含额外重叠）。
-    if (opt.algorithm == slime::Algorithm::Sample) {
-        const int step = info.sampleStep > 0 ? info.sampleStep : 8;
-        ctx.workChunks = (std::max)(int64_t{ 1 }, areaChunks / (static_cast<int64_t>(step) * step));
-    }
     ctx.targetCount = info.targetCount;
     ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
     return ctx;
@@ -1323,7 +1306,7 @@ void MainWindow::recordWindowTimingSample(const slime::SearchReport& report, con
     sample.ctx.kind = slime::TimingKind::Window;
     sample.ctx.version = info.version;
     sample.ctx.mode = info.mode;
-    sample.ctx.algorithm = info.algorithm;
+    sample.ctx.algorithm = slime::Algorithm::Exact;
     const bool gpuUsed = report.gpuScanUsed || report.gpuMatchUsed;
     sample.ctx.sourceClass = gpuUsed ? 1 : 0;
     sample.ctx.gpuUsed = gpuUsed;
@@ -1400,7 +1383,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     if (out.cancelled) {
         m_w->progress->setValue(0);
         m_w->progressInfo->setText(slime::ui::t("ui.14c0ffe017c1").arg(m_streamScanned));
-        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(5, m_runMode, m_runAlg));
+        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(5, m_runMode, Algorithm::Exact));
         setStatus(slime::ui::tr(slime::ui::t("ui.a5ffdc95eeb0")));
         Logger::info("搜索已取消");
         // v3.3.6（任务书 调整 3）：取消也留一条流水记录；并按设置播放结束提示音
@@ -1421,7 +1404,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     }
     if (!out.ok) {
         m_w->progressInfo->setText(slime::ui::t("ui.b859c7be7501"));
-        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(6, m_runMode, m_runAlg));
+        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(6, m_runMode, Algorithm::Exact));
         setStatus(slime::ui::tr(slime::ui::t("ui.72b0bb777554")));
         if (m_progressStream) {
             m_progressStream->appendRawLine(slime::ui::t("ui.a5514476787e")
@@ -1548,7 +1531,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     // v3.3.4（任务书 2.1）：进度行/状态栏 —— 阶段短语 + 统计信息（v3.3.7：去重）
     // v3.3.7.2（任务书步骤 5 / F-3）：完成态也用**真实扫描数 / 引擎口径总数**，
     // 不再把 scannedChunks 同时当分子与分母（旧实现永远显示 100.0%，掩盖真实口径）。
-    if (m_w->progressStage) m_w->progressStage->setText(progressStageName(3, m_runMode, m_runAlg));
+    if (m_w->progressStage) m_w->progressStage->setText(progressStageName(3, m_runMode, Algorithm::Exact));
     if (m_w->progressInfo) {
         m_w->progressInfo->setText(progressStatsText(out.stats.scannedChunks, displayTotalChunks(), 0.0,
                                                      static_cast<int64_t>(out.results.size())));
@@ -1574,7 +1557,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     // 「搜索完成：共 N 条…」覆盖，属于无效赋值并让「最终显示什么」不可预期。
     if (m_w->progressStage) {
         // v3.3.7（P1-5）：阶段只放短语；条数放状态栏统计（避免同一信息两处显示）
-        m_w->progressStage->setText(progressStageName(4, m_runMode, m_runAlg));
+        m_w->progressStage->setText(progressStageName(4, m_runMode, Algorithm::Exact));
     }
     if (m_w->progressInfo) {
         m_w->progressInfo->setText(slime::ui::t("ui.1a9adb67ce4c")
@@ -1658,10 +1641,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
                  (out.stoppedEarly ? " [提前停止]" : ""));
     if (m_telemetry && !info.options.buildMode) {
         const QString mode = (info.mode == Mode::Strict) ? QStringLiteral("pattern") : QStringLiteral("density");
-        const QString alg = (info.algorithm == Algorithm::Layered) ? QStringLiteral("layered")
-                            : (info.algorithm == Algorithm::Sample) ? QStringLiteral("sample")
-                            : (info.algorithm == Algorithm::Brute) ? QStringLiteral("brute")
-                                                                   : QStringLiteral("exact");
+        const QString alg = QStringLiteral("exact");
         QJsonObject st;
         st.insert(QStringLiteral("grid_size"), info.gridSizeUsed);
         st.insert(QStringLiteral("min_density"), info.minDensityUsed);
@@ -1755,19 +1735,8 @@ QString MainWindow::describeResultsText(const SearchOutcome& out, const RunInfo&
                 .arg(cps / 10000.0, 0, 'f', 1);
 
     // v3.3.0（4.2）：当前使用模式 + 非精确模式提示（复制文本同步标注）
-    const bool nonExact = (info.mode == Mode::Density && info.algorithm != Algorithm::Exact);
-    text += slime::ui::t("ui.ffc148b2f7ea").arg(algorithmDisplayName(info.algorithm));
-    if (nonExact) {
-        text += slime::ui::t("ui.9fa83b53428b");
-    }
+    text += slime::ui::t("ui.ffc148b2f7ea").arg(algorithmDisplayName(Algorithm::Exact));
     text += QLatin1Char('\n');
-    if (nonExact && out.windowsSkipped > 0) {
-        const double rate = 100.0 * static_cast<double>(out.windowsSkipped) /
-                            static_cast<double>(out.windowsSkipped + out.stats.windowsEvaluated);
-        text += slime::ui::t("ui.f1e3a7cbc2ce")
-                    .arg(out.windowsSkipped)
-                    .arg(rate, 0, 'f', 1);
-    }
 
     if (out.results.empty()) {
         text += slime::ui::t("ui.967e134f508e");
@@ -1828,10 +1797,10 @@ void MainWindow::populateResultText(const SearchOutcome& out, const RunInfo& inf
                 .arg(totalS, 0, 'f', 3)
                 .arg(out.stats.threadsUsed)
                 .arg(cps / 10000.0, 0, 'f', 1);
-    text += slime::ui::t("ui.7db8f96b7d21").arg(algorithmDisplayName(info.algorithm));
-    if (info.mode == Mode::Density && info.algorithm != Algorithm::Exact) {
-        QString warn = slime::ui::t("ui.ecacdc495bdf").arg(algorithmDisplayName(info.algorithm));
-        if (info.algorithm == Algorithm::Sample) {
+    text += slime::ui::t("ui.7db8f96b7d21").arg(algorithmDisplayName(Algorithm::Exact));
+    if (info.mode == Mode::Density && Algorithm::Exact != Algorithm::Exact) {
+        QString warn = slime::ui::t("ui.ecacdc495bdf").arg(algorithmDisplayName(Algorithm::Exact));
+        if (Algorithm::Exact == Algorithm::Sample) {
             warn += slime::ui::t("ui.d8733f657313");
         }
         warn += slime::ui::t("ui.f6576484b989");
@@ -1922,7 +1891,7 @@ void MainWindow::populateResultText(const SearchOutcome& out, const RunInfo& inf
                           .arg(out.stats.scannedChunks)
                           .arg(totalS, 0, 'f', 3)
                           .arg(info.mode == Mode::Strict ? slime::ui::tr(slime::ui::t("ui.b977e67d75f8"))
-                                                         : algorithmDisplayName(info.algorithm))
+                                                         : algorithmDisplayName(Algorithm::Exact))
                           .arg(out.ignoredThreshold
                                    ? slime::ui::t("ui.1ba425cc935b")
                                    : QString());
@@ -2097,14 +2066,7 @@ void MainWindow::writePerformanceLog(const SearchOutcome& out, const RunInfo& in
                                     : 0.0;
         std::string modeText = (info.mode == Mode::Strict) ? "严格图案" : "密度";
         // v3.3.4：同时写出中文显示名与机器可读键（如 快速估算模式(sample)），便于脚本解析
-        std::string algText = (info.mode == Mode::Strict)
-                                  ? std::string("exact")
-                                  : (algorithmDisplayName(info.algorithm).toStdString() + "(" +
-                                     std::string(info.algorithm == Algorithm::Layered  ? "layered"
-                                                 : info.algorithm == Algorithm::Sample ? "sample"
-                                                 : info.algorithm == Algorithm::Brute  ? "brute"
-                                                                                       : "exact") +
-                                     ")");
+        std::string algText = "exact";
         log << "日期 " << buf << " | 开始 " << fmtClock(startMs) << " | 结束 " << fmtClock(endMs) << " | 耗时 "
             << static_cast<long long>(out.stats.totalMs) << " ms | 扫描区块 " << out.stats.scannedChunks
             << " | 匹配结果 " << out.totalFound << " | 平均速度 " << static_cast<long long>(cps)
@@ -2112,14 +2074,9 @@ void MainWindow::writePerformanceLog(const SearchOutcome& out, const RunInfo& in
             << " | 模式 " << modeText << " | 算法 " << algText;
         if (info.mode == Mode::Density) {
             log << " | 参数 网格=" << info.gridSizeUsed << " 阈值=" << info.minDensityUsed;
-            if (info.algorithm == Algorithm::Layered) {
-                log << " 分层级别=" << info.layerBlock << " 阈值比例=" << info.layerRatio;
-            } else if (info.algorithm == Algorithm::Sample) {
-                log << " 采样间隔=" << info.sampleStep << " 精算采样=" << (info.sampleExact ? 1 : 0);
-            }
             log << " | 剪枝跳过率 " << static_cast<int>(skipRate * 1000.0 + 0.5) / 10.0 << "%"
                 << "（跳过 " << out.windowsSkipped << " / 评估 " << out.stats.windowsEvaluated << "）";
-            if (info.algorithm != Algorithm::Exact) {
+            if (Algorithm::Exact != Algorithm::Exact) {
                 int64_t exactFound = -1;
                 if (crossCheckExact(info.options, out.totalFound, &exactFound) && exactFound >= 0) {
                     const qlonglong diff = static_cast<qlonglong>(out.totalFound) - exactFound;

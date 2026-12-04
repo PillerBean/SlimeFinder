@@ -326,12 +326,12 @@ int MainWindow::runRingProbe()
         const double actualMs = m_lastOutcome.stats.totalMs;
         std::fprintf(stderr,
                      "[SEARCHPROBE] done finished=%d actual_ms=%.1f actual_s=%.2f results=%zu "
-                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d mode=%d alg=%d\n",
+                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d mode=%d\n",
                      finished ? 1 : 0, actualMs, actualMs / 1000.0, m_lastOutcome.results.size(),
                      static_cast<long long>(m_lastOutcome.stats.scannedChunks),
                      m_lastOutcome.totalFound, m_lastOutcome.gpuScanUsed ? 1 : 0,
                      m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0,
-                     static_cast<int>(m_lastInfo.mode), static_cast<int>(m_lastInfo.algorithm));
+                     static_cast<int>(m_lastInfo.mode));
         return finished ? 0 : 1;
     }
     if (m_w->densityRadio) m_w->densityRadio->setChecked(true);

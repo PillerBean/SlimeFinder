@@ -188,11 +188,6 @@ private:
     struct RunInfo {
         Version version = Version::Java;
         Mode mode = Mode::Strict;
-        Algorithm algorithm = Algorithm::Exact; // v3.3.0：本次搜索算法（日志/结果标注）
-        int layerBlock = 16;                     // v3.3.0：分层级别
-        double layerRatio = 1.0;                 // v3.3.0：分层阈值比例
-        int sampleStep = 8;                      // v3.3.0：采样间隔
-        bool sampleExact = false;                // v3.3.0：精算采样
         int gridSizeUsed = 5;                    // v3.3.0：本次搜索网格（性能日志）
         double minDensityUsed = 0.3;             // v3.3.0：本次搜索阈值（性能日志）
         SearchOptions options;                   // v3.3.0：完整选项（性能日志做精确模式对照）
@@ -518,7 +513,6 @@ private:
     int64_t displayTotalChunks() const;
     // v3.3.7.2（任务书 1.4）：本次运行的模式/算法 —— 阶段文案按它们分派（密度=匹配密度、估算=估算）
     slime::Mode m_runMode = slime::Mode::Strict;
-    slime::Algorithm m_runAlg = slime::Algorithm::Exact;
     bool m_gpuReminderShown = false;  // v3.3.6：启用 GPU 时是否已推送「不一定更快」提醒（自检用）
     bool m_largeRangeWarned = false;  // v3.3.6：大范围阈值分支是否被走到（自检用）
     bool m_settingsDialogOpened = false; // v3.3.6：工具栏 [⚙ 设置] 点击是否进入设置入口（自检用）

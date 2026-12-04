@@ -1203,7 +1203,6 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     RunInfo info;
     info.version = result->version;
     info.mode = Mode::Density;
-    info.algorithm = Algorithm::Exact;
     info.startX = result->startX;
     info.startZ = result->startZ;
     info.region = result->region;
@@ -1784,7 +1783,6 @@ void MainWindow::showRingInterimResults()
     RunInfo info;
     info.version = m_ringUiState->version;
     info.mode = slime::Mode::Density;
-    info.algorithm = slime::Algorithm::Exact;
     info.startX = m_ringUiState->startX;
     info.startZ = m_ringUiState->startZ;
     info.region = m_ringUiState->region;
