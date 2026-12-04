@@ -1735,7 +1735,7 @@ void MainWindow::toggleLogging()
     if (slime::LogBus::enabled()) {
         // 关闭：停止记录、flush 并关闭文件；日志栏恢复默认提示
         slime::LogBus::setMode(slime::LogMode::Off);
-        saveAlgorithmToConfig(); // 写回 config.json 的 log.mode = off
+        saveUiStateToConfig(); // 写回 config.json 的 log.mode = off
         if (m_logPanel) m_logPanel->refreshFromBus();
         updateLogMenuText();
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.0035e24be638")));

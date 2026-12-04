@@ -193,11 +193,11 @@ void MainWindow::startSearch()
     opt.cpuLimitPercent = std::clamp(m_settings.cpuLimitPercent, 10, 100);
     m_lastEffectiveThreads = opt.threads; // v3.3.9（二）：供自检核对「CPU 上限确实收敛了线程数」
     // v3.3.0：搜索算法（分层/估算/保守仅在密度搜索下生效；引擎侧对误配做兜底）
-    opt.algorithm = (opt.mode == Mode::Density) ? currentAlgorithm() : Algorithm::Exact;
-    opt.layerBlock = m_w->layerBlock->currentData().toInt();
-    opt.layerRatio = m_w->layerRatio->value();
-    opt.sampleStep = m_w->sampleStep->value();
-    opt.sampleExact = m_w->sampleExact->isChecked();
+    opt.algorithm = Algorithm::Exact;
+    opt.layerBlock = 16;
+    opt.layerRatio = 1.0;
+    opt.sampleStep = 8;
+    opt.sampleExact = false;
 
     // 启动前边界兜底（v3.1.0）
     const int bound = versionBound();
@@ -731,9 +731,6 @@ void MainWindow::updateBuildHintUi()
         static_cast<QWidget*>(m_w->stopAtTarget),     // 结果筛选：构建不产出结果
         static_cast<QWidget*>(m_w->targetCount),
         static_cast<QWidget*>(m_w->smartRange),
-        static_cast<QWidget*>(m_w->algExactRadio),    // 算法：构建固定用精确判定
-        static_cast<QWidget*>(m_w->algLayeredRadio),
-        static_cast<QWidget*>(m_w->algSampleRadio),
         static_cast<QWidget*>(m_w->seedEdit),         // v3.4.8：构建不需要种子（基岩版判定与种子无关）
         static_cast<QWidget*>(m_w->lockDir)           // v3.4.8：构建不做匹配 ⇒ 方向锁定同样无关
     };

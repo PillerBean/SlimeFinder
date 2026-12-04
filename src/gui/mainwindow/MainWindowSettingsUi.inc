@@ -16,8 +16,6 @@ void MainWindow::loadAppSettings()
     s.wheelAdjust = cfgBool(path, "settings.wheelAdjust", s.wheelAdjust);
     s.rememberWindow = cfgBool(path, "settings.rememberWindow", s.rememberWindow);
     s.autoRestart = cfgBool(path, "settings.autoRestart", s.autoRestart);
-    s.defaultAlgorithm = QString::fromStdString(cfgString(path, "settings.defaultAlgorithm",
-                                                          s.defaultAlgorithm.toStdString()));
     s.defaultThreads = cfgInt(path, "settings.defaultThreads", s.defaultThreads);
     s.defaultTargetCount = cfgInt(path, "settings.defaultTargetCount", s.defaultTargetCount);
     s.defaultPreset = QString::fromStdString(cfgString(path, "settings.defaultPreset",
@@ -194,12 +192,6 @@ void MainWindow::applyAppSettings(const AppSettings& s)
             QSignalBlocker block(m_w->allowHomogeneous);
             m_w->allowHomogeneous->setChecked(s.allowHomogeneousResults);
             applied << slime::ui::t("ui.allow_homogeneous_label");
-        }
-        if (old.defaultAlgorithm != s.defaultAlgorithm) {
-            if (s.defaultAlgorithm == QLatin1String("layered") && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
-            else if (s.defaultAlgorithm == QLatin1String("sample") && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
-            else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
-            applied << slime::ui::t("ui.73ccaa710a1a");
         }
         if (old.defaultPreset != s.defaultPreset && s.defaultPreset != QLatin1String("none")) {
             const QString pv = s.defaultPreset;
@@ -427,7 +419,7 @@ void MainWindow::showEnableLogDialog()
     if (mode == slime::LogMode::Off) mode = slime::LogMode::Brief;
     if (!::showEnableLogDialog(this, &mode)) return; // 用户取消
     slime::LogBus::setMode(mode);
-    saveAlgorithmToConfig(); // 写回 config.json（含 log.mode）
+    saveUiStateToConfig(); // 写回 config.json（含 log.mode）
     if (m_logPanel) m_logPanel->refreshFromBus();
     const QString name = QString::fromUtf8(slime::LogBus::modeName(mode));
     addFeedback(3, slime::ui::tr(slime::ui::t("ui.b1533230c471")).arg(name));
@@ -824,11 +816,6 @@ void MainWindow::applySelectedPreset()
     if (m_w->smartRange) m_w->smartRange->setChecked(pd.smart);
     if (pd.lockDir >= 0 && m_w->lockDir) m_w->lockDir->setChecked(pd.lockDir != 0);
     if (pd.target > 0 && m_w->targetCount) m_w->targetCount->setValue(pd.target);
-    switch (pd.algorithm) {
-    case 1: if (m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true); break;
-    case 2: if (m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true); break;
-    default: if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true); break;
-    }
     m_presetApplying = false;
     applyResultConflicts();
 
@@ -913,7 +900,6 @@ void MainWindow::updateSearchShapeEnabled()
     if (m_w->ringOpts) m_w->ringOpts->setVisible(single);
     if (m_w->ringScanRow) m_w->ringScanRow->setVisible(single);
     // 方形密度已移除：匹配算法块不再出现在任何模式。
-    if (m_w->matchGroup) m_w->matchGroup->setVisible(false);
     if (m_w->smartRange) {
         m_w->smartRange->setVisible(false);
         m_w->smartRange->setEnabled(false);
@@ -924,6 +910,15 @@ void MainWindow::updateSearchShapeEnabled()
     const bool bedrockVersion = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
     if (m_w->simDistanceRow) m_w->simDistanceRow->setVisible(single && bedrockVersion);
     updateSimDistanceNote();
+
+    // v3.15.0：结果区模式标注只显示新的搜索大类/子模式。
+    if (m_w->modeHeader) {
+        const QString modeName = multi ? slime::ui::t("ui.farmMode.multi")
+                                       : (single ? slime::ui::t("ui.farmMode.single")
+                                                 : slime::ui::t("ui.searchKind.pattern"));
+        m_w->modeHeader->setText(slime::ui::t("ui.ff768c1de692").arg(modeName));
+    }
+    if (m_w->modeWarn) m_w->modeWarn->setVisible(false);
 
     if (m_w->presetCombo && !multi) {
         const int expectedPresetCount = pattern ? 4 : 3;

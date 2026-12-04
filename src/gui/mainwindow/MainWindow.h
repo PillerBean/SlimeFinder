@@ -282,12 +282,9 @@ private:
     int64_t cacheMaxBytes() const;
     void writePerformanceLog(const SearchOutcome& out, const RunInfo& info) const;
     // v3.3.0：算法模式（精确/分层/快速估算；v3.14 撤除保守对照）
-    Algorithm currentAlgorithm() const;
-    void updateAlgorithmPanels();      // 依当前算法启用/禁用参数控件并刷新提示
-    void loadAlgorithmFromConfig();    // 读取 config.json 的 algorithm 块
-    void saveAlgorithmToConfig();      // 写回 config.json（保留其它配置块）
-    void writeConfigFile(bool gpuEnabled, const QStringList& terminalHistory); // 整体写回
+    void saveUiStateToConfig();        // 写回 config.json（保留其它配置块）
     QString algorithmDisplayName(Algorithm a) const;
+    void writeConfigFile(bool gpuEnabled, const QStringList& terminalHistory); // 整体写回
     // v3.3.0：界面截图（SLIME_SHOT=<前缀> 时自检过程中输出，便于核对文字是否被遮挡）
     void saveWindowShot(const QString& prefix, const QString& tag);
     void reserveWrappedHeight(QLabel* label); // 依据文本与可用宽度预留换行高度（防裁剪）

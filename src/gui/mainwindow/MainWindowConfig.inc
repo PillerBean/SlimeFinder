@@ -119,13 +119,6 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
     // so "raise cache limit" / settings changes never survived a restart.
     const int cacheMB = (m_settings.cacheMaxMB > 0) ? m_settings.cacheMaxMB
                                                     : cfgInt(path, "cache.maxSizeMB", 5120);
-    const char* mode = "exact";
-    if (m_w && m_w->algLayeredRadio && m_w->algLayeredRadio->isChecked()) mode = "layered";
-    else if (m_w && m_w->algSampleRadio && m_w->algSampleRadio->isChecked()) mode = "sample";
-    const int layerBlock = (m_w && m_w->layerBlock) ? m_w->layerBlock->currentData().toInt() : 16;
-    const double layerRatio = (m_w && m_w->layerRatio) ? m_w->layerRatio->value() : 1.0;
-    const int sampleStep = (m_w && m_w->sampleStep) ? m_w->sampleStep->value() : 8;
-    const bool sampleExact = (m_w && m_w->sampleExact) && m_w->sampleExact->isChecked();
     const QString seed = (m_w && m_w->seedEdit) ? m_w->seedEdit->text().trimmed() : QString();
     const int targetCount = (m_w && m_w->targetCount) ? m_w->targetCount->value() : 1;
     const char* logModeName = "off";
@@ -142,13 +135,6 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "  \"cache\": {\n    \"maxSizeMB\": " << cacheMB << "\n  },\n"
         << "  \"gpu\": {\n    \"enabled\": " << (gpuEnabled ? "true" : "false") << "\n  },\n"
         << "  \"log\": {\n    \"mode\": \"" << logModeName << "\"\n  },\n"
-        << "  \"algorithm\": {\n"
-        << "    \"mode\": \"" << mode << "\",\n"
-        << "    \"layerBlock\": " << layerBlock << ",\n"
-        << "    \"layerRatio\": " << layerRatio << ",\n"
-        << "    \"sampleStep\": " << sampleStep << ",\n"
-        << "    \"sampleExact\": " << (sampleExact ? "true" : "false") << "\n"
-        << "  },\n"
         << "  \"terminal\": {\n    \"history\": [";
     for (int i = 0; i < terminalHistory.size(); ++i) {
         out << (i ? ", " : "") << "\"" << jsonEscapeUtf8(terminalHistory[i]) << "\"";
@@ -159,7 +145,6 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"wheelAdjust\": " << (m_settings.wheelAdjust ? "true" : "false") << ",\n"
         << "    \"rememberWindow\": " << (m_settings.rememberWindow ? "true" : "false") << ",\n"
         << "    \"autoRestart\": " << (m_settings.autoRestart ? "true" : "false") << ",\n"
-        << "    \"defaultAlgorithm\": \"" << jsonEscapeUtf8(m_settings.defaultAlgorithm) << "\",\n"
         << "    \"defaultThreads\": " << m_settings.defaultThreads << ",\n"
         << "    \"defaultTargetCount\": " << m_settings.defaultTargetCount << ",\n"
         << "    \"defaultPreset\": \"" << jsonEscapeUtf8(m_settings.defaultPreset) << "\",\n"
@@ -369,7 +354,6 @@ void MainWindow::applyInlineThemeColors()
 {
     const bool dark = darkTheme();
     const QString note = dark ? QStringLiteral("#9aa0a6") : QStringLiteral("#767676");
-    if (m_w->algSummary) m_w->algSummary->setStyleSheet(QStringLiteral("color:%1;").arg(note));
     if (m_w->infoStats) m_w->infoStats->setStyleSheet(QStringLiteral("color:%1;").arg(note));
     if (m_w->modeWarn) {
         m_w->modeWarn->setStyleSheet(dark

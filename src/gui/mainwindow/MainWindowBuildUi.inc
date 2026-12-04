@@ -471,82 +471,8 @@ void MainWindow::buildUi()
     m_w->ringScanRow->setVisible(false);
     searchMethodLay->addWidget(m_w->ringScanRow);
 
-    // ---- 匹配方式（搜索算法四模式与参数；图案 / 正方形密度显示，环形隐藏）----
-    auto* gMatch = new QGroupBox(slime::ui::t("ui.6a05dbdc884c"), groupsHost);
-    m_w->matchGroup = gMatch; // v3.5.6：环形模式下整组置灰
-    auto* algLay = new QVBoxLayout(gMatch);
-    algLay->setContentsMargins(6, 6, 6, 6);
-    algLay->addWidget(new QLabel(slime::ui::t("ui.a3ff0ef4b1d2"), gMatch));
-    // v3.6.0：算法对图案/密度两种模式都生效；环形模式有独立的快速/精确扫描（组内另有说明）
-    if (auto* algLbl = qobject_cast<QLabel*>(algLay->itemAt(algLay->count() - 1)->widget()))
-        algLbl->setToolTip(slime::ui::t("ui.deabcae2b7ea"));
-    m_w->algExactRadio = new QRadioButton(slime::ui::t("ui.c0639e939430"), gMatch);
-    m_w->algLayeredRadio = new QRadioButton(slime::ui::t("ui.d9cacedddc49"), gMatch);
-    m_w->algSampleRadio = new QRadioButton(slime::ui::t("ui.8c7ae92e09a8"), gMatch);
-    m_w->algExactRadio->setToolTip(slime::ui::t("ui.af1eb6b5f9dc"));
-    m_w->algLayeredRadio->setToolTip(slime::ui::t("ui.d423affec19f"));
-    m_w->algSampleRadio->setToolTip(slime::ui::t("ui.4460ce315bf8"));
-    m_w->algExactRadio->setChecked(true);
-    algLay->addWidget(m_w->algExactRadio);
-    // v3.9.11：用户手动改动「会改变结果」的开关 ⇒ 方案变自定义
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
-        QObject::connect(r, &QRadioButton::toggled, this,
-                         [this](bool on) { if (on) markPresetCustom(slime::ui::t("ui.60f424bf4ef4")); });
-    }
-    algLay->addWidget(m_w->algLayeredRadio);
-    algLay->addWidget(m_w->algSampleRadio);
-
-    // v3.3.4：分层/采样参数各拆两行（原单行最小宽 ~400px）
-    auto* layerRow = new QHBoxLayout();
-    layerRow->setContentsMargins(12, 0, 0, 0);
-    layerRow->addWidget(new QLabel(slime::ui::t("ui.a82ed5c3e01c"), gMatch));
-    m_w->layerBlock = new QComboBox(gMatch);
-    m_w->layerBlock->addItem(QStringLiteral("16×16"), 16);
-    m_w->layerBlock->addItem(QStringLiteral("32×32"), 32);
-    m_w->layerBlock->addItem(QStringLiteral("64×64"), 64);
-    m_w->layerBlock->setCurrentIndex(0);
-    layerRow->addWidget(m_w->layerBlock);
-    layerRow->addStretch();
-    algLay->addLayout(layerRow);
-    auto* layerRow2 = new QHBoxLayout();
-    layerRow2->setContentsMargins(12, 0, 0, 0);
-    layerRow2->addWidget(new QLabel(slime::ui::t("ui.004c3be7d3e3"), gMatch));
-    m_w->layerRatio = new QDoubleSpinBox(gMatch);
-    m_w->layerRatio->setRange(0.2, 2.0);
-    m_w->layerRatio->setDecimals(2);
-    m_w->layerRatio->setSingleStep(0.1);
-    m_w->layerRatio->setValue(1.0);
-    // v3.4.12（用户要求）：单位从输入框里拿出来 ⇒ 框后单独放「×」标签
-    m_w->layerRatio->setToolTip(slime::ui::t("ui.e5a8256a3033"));
-    layerRow2->addWidget(m_w->layerRatio);
-    layerRow2->addStretch();
-    algLay->addLayout(layerRow2);
-
-    auto* sampleRow = new QHBoxLayout();
-    sampleRow->setContentsMargins(12, 0, 0, 0);
-    sampleRow->addWidget(new QLabel(slime::ui::t("ui.005b17520be0"), gMatch));
-    m_w->sampleStep = new QSpinBox(gMatch);
-    m_w->sampleStep->setRange(2, 64);
-    m_w->sampleStep->setValue(8);
-    m_w->sampleStep->setToolTip(slime::ui::t("ui.e33742fb2823"));
-    sampleRow->addWidget(m_w->sampleStep);
-    sampleRow->addStretch();
-    algLay->addLayout(sampleRow);
-    auto* sampleRow2 = new QHBoxLayout();
-    sampleRow2->setContentsMargins(12, 0, 0, 0);
-    m_w->sampleExact = new QCheckBox(slime::ui::t("ui.64feeab104d9"), gMatch);
-    m_w->sampleExact->setToolTip(slime::ui::t("ui.c8e19ae76760"));
-    sampleRow2->addWidget(m_w->sampleExact);
-    sampleRow2->addStretch();
-    algLay->addLayout(sampleRow2);
-
-    m_w->algSummary = new QLabel(gMatch);
-    m_w->algSummary->setWordWrap(true);
-    m_w->algSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_w->algSummary->setStyleSheet(QStringLiteral("color:%1;").arg(darkTheme() ? "#9aa0a6" : "#767676"));
-    m_w->algSummary->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    algLay->addWidget(m_w->algSummary);
-    searchMethodLay->addWidget(gMatch);   // 匹配方式 → ② 搜索方式
+    // v3.15.0：旧密度匹配算法/分层/采样 UI 已删除。
+   // 匹配方式 → ② 搜索方式
 
     // ---------- ③ 结果要求：搜索范围 / 密度阈值 / 正方形网格 / 环形选项 / 停止与数量 ----------
     //   整组始终可见；方案冲突只用控件自身可用性表达（applyResultConflicts），不再整组收起。
@@ -1428,27 +1354,7 @@ void MainWindow::buildUi()
     connect(m_w->cancel, &QPushButton::clicked, this, &MainWindow::cancelSearch);
     connect(m_w->gpuCheck, &QCheckBox::checkStateChanged, this, &MainWindow::onGpuCheckChanged);
 
-    // 算法模式切换（仅密度搜索可用；参数即时保存到 config.json）
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
-        connect(r, &QRadioButton::toggled, this, [this](bool on) {
-            if (!on) return;
-            updateAlgorithmPanels();
-            saveAlgorithmToConfig();
-        });
-    }
-    connect(m_w->layerBlock, &QComboBox::currentIndexChanged, this, [this](int) { saveAlgorithmToConfig(); });
-    connect(m_w->layerRatio, &QDoubleSpinBox::valueChanged, this, [this](double) {
-        updateAlgorithmPanels();
-        saveAlgorithmToConfig();
-    });
-    connect(m_w->sampleStep, &QSpinBox::valueChanged, this, [this](int) {
-        updateAlgorithmPanels();
-        saveAlgorithmToConfig();
-    });
-    connect(m_w->sampleExact, &QCheckBox::toggled, this, [this](bool) {
-        updateAlgorithmPanels();
-        saveAlgorithmToConfig();
-    });
+    // v3.15.0：旧密度算法切换连接已删除。
 
     connect(m_w->presetNear, &QPushButton::clicked, this, [this]() {
         m_wholeMapConfirmed = false;

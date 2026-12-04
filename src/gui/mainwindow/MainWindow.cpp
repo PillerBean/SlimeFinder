@@ -771,10 +771,6 @@ struct MainWindow::Widgets {
     QCheckBox* gpuAutoCheck = nullptr;      // v3.10.9：启动时自动检测
 
     // v3.3.0：搜索算法（精确/分层/快速估算；v3.14 起撤除同定位的暴力对照模式）
-    QRadioButton* algExactRadio = nullptr;
-    QRadioButton* algLayeredRadio = nullptr;
-    QRadioButton* algSampleRadio = nullptr;
-    QGroupBox* matchGroup = nullptr;   // v3.5.6：匹配方式组（环形时禁用）
     QRadioButton* algRingRadio = nullptr; // v3.5.5：环形覆盖（与其它算法并列）
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
     QRadioButton* shapeRingRadio = nullptr;   // v3.5.6：区域形状=环形覆盖
@@ -795,11 +791,6 @@ struct MainWindow::Widgets {
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）
-    QComboBox* layerBlock = nullptr;
-    QDoubleSpinBox* layerRatio = nullptr;
-    QSpinBox* sampleStep = nullptr;
-    QCheckBox* sampleExact = nullptr;
-    QLabel* algSummary = nullptr;
     QLabel* modeHeader = nullptr;  // 结果区：“当前使用模式：…”
     QLabel* modeWarn = nullptr;    // 结果区：非精确模式警告条
 
@@ -929,9 +920,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     if (!std::filesystem::exists(cfgPath, ec)) {
         std::ofstream out(cfgPath);
         if (out) {
-            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  },\n"
-                   "  \"algorithm\": {\n    \"mode\": \"exact\",\n    \"layerBlock\": 16,\n"
-                   "    \"layerRatio\": 1.0,\n    \"sampleStep\": 8,\n    \"sampleExact\": false\n  }\n}\n";
+            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  }\n}\n";
         }
     }
     // v3.2.1：读取 config.json 的 gpu.enabled 并同步到复选框（不触发写回）
@@ -941,7 +930,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         m_loadingConfig = false;
     }
     // v3.3.0：读取 config.json 的 algorithm 块（模式/分层参数/采样参数）
-    loadAlgorithmFromConfig();
     // 说明：主进程启动阶段【完全不接触 OpenCL】（无/异常驱动环境下 LoadLibrary 级原生
     // 崩溃无法被 C++ 异常捕获）；GPU 可用性仅在用户勾选启用时检测一次（ensureGpuScanOnce）。
     // v3.5.20：F11 在全屏方式之间切换（无边框全屏 / 窗口最大化）
@@ -1039,12 +1027,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         slime::IncidentLog::note("检测到上次会话异常结束，已在界面提示用户：" + prev);
     }
     // 主界面初始值 = 设置界面的默认值（两者共享同一份 config.json）
-    if (!m_settings.defaultAlgorithm.isEmpty()) {
-        if (m_settings.defaultAlgorithm == QLatin1String("layered")) m_w->algLayeredRadio->setChecked(true);
-        else if (m_settings.defaultAlgorithm == QLatin1String("sample")) m_w->algSampleRadio->setChecked(true);
-        else m_w->algExactRadio->setChecked(true);
-        updateAlgorithmPanels();
-    }
     if (m_settings.defaultThreads > 0) m_w->threads->setValue(m_settings.defaultThreads);
     if (m_settings.defaultTargetCount > 0) m_w->targetCount->setValue(m_settings.defaultTargetCount);
     if (m_settings.defaultStopAtTarget) m_w->stopAtTarget->setChecked(true);
@@ -1351,8 +1333,6 @@ void MainWindow::closeEvent(QCloseEvent* ev)
     }
     // v3.3.5（优化 5 / 5.1）：主界面当前的搜索相关选项自动成为下次默认值；
     // 窗口尺寸与位置按「窗口大小记忆」开关保存（均写入同一份 config.json）。
-    m_settings.defaultAlgorithm = QString::fromStdString(
-        cfgString(appDirPath() / kConfigFileName, "algorithm.mode", "exact"));
     m_settings.defaultThreads = m_w->threads->value();
     m_settings.defaultTargetCount = m_w->targetCount->value();
     m_settings.defaultStopAtTarget = m_w->stopAtTarget->isChecked();

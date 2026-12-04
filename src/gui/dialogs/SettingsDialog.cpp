@@ -332,14 +332,6 @@ QWidget* SettingsDialog::buildSearchPage()
         QGridLayout* form = addGroup(lay, page, slime::ui::t("ui.d93919c37b61"), 96);
         int row = 0;
 
-        // 默认搜索模式
-        m_defaultAlgorithm = new QComboBox(page);
-        m_defaultAlgorithm->addItem(slime::ui::t("ui.73b75d28b4b7"), QStringLiteral("exact"));
-        m_defaultAlgorithm->addItem(slime::ui::t("ui.f18c79796e88"), QStringLiteral("layered"));
-        m_defaultAlgorithm->addItem(slime::ui::t("ui.dcee497c44dd"), QStringLiteral("sample"));
-        row = addOptionRow(form, row, slime::ui::t("ui.f554286784b2"), m_defaultAlgorithm,
-                           slime::ui::t("ui.f78a372beebf"));
-
         // 默认线程数（值 0 = 自动：全部逻辑核心；其后为 1..64 的具体数值）
         m_defaultThreads = new QComboBox(page);
         m_defaultThreads->addItem(slime::ui::t("ui.429bd0d9ada1"), 0);
@@ -808,7 +800,6 @@ AppSettings SettingsDialog::factoryDefaults()
     s.soundOnComplete = false;
     s.soundVolume = 70;
     // ---- 搜索 ----
-    s.defaultAlgorithm = QStringLiteral("exact");
     s.defaultThreads = 0;
     s.defaultTargetCount = 1;
     s.defaultPreset = QStringLiteral("none");
@@ -858,10 +849,6 @@ AppSettings SettingsDialog::currentValues() const
     s.soundOnComplete = m_soundOnComplete->isChecked();
     s.soundVolume = m_soundVolume->value();
     // ---- 搜索（下拉框取 itemData 里的字符串值，找不到时回落到出厂值）----
-    s.defaultAlgorithm = m_defaultAlgorithm->currentData().toString();
-    if (s.defaultAlgorithm.isEmpty()) {
-        s.defaultAlgorithm = QStringLiteral("exact");
-    }
     s.defaultThreads = m_defaultThreads->currentData().toInt(); // 0 = 自动
     s.defaultTargetCount = m_defaultTargetCount->value();
     s.defaultPreset = m_defaultPreset->currentData().toString();
@@ -919,7 +906,6 @@ void SettingsDialog::setValues(const AppSettings& s)
 
     // ---- 搜索：按值查下标，未知值一律回落到出厂默认项，保证界面始终有合法选中项 ----
     const AppSettings def = factoryDefaults();
-    selectComboData(m_defaultAlgorithm, s.defaultAlgorithm, def.defaultAlgorithm);
     selectComboData(m_defaultThreads, QString::number(s.defaultThreads), QString::number(def.defaultThreads));
     m_defaultTargetCount->setValue(s.defaultTargetCount);
     selectComboData(m_defaultPreset, s.defaultPreset, def.defaultPreset);

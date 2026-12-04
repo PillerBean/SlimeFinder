@@ -288,9 +288,6 @@ int MainWindow::runRingProbe()
         }
         const char* algName = std::getenv("SLIME_PROBE_ALG");
         const std::string alg = algName ? algName : "exact";
-        if (alg == "layered" && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
-        else if (alg == "sample" && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
-        else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
         const int threads = envInt("SLIME_PROBE_THREADS", 0);
         if (m_w->threads && threads > 0) m_w->threads->setValue(threads);
         const int scTarget = envInt("SLIME_PROBE_TARGET", 1);

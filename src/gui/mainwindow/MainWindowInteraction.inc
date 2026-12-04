@@ -445,10 +445,6 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("theme")) return slime::ThemeManager::modeToString(slime::ThemeManager::instance().mode());
     if (key == QLatin1String("language")) return m_settings.language;
     if (key == QLatin1String("search_mode")) return m_w->densityRadio->isChecked() ? QStringLiteral("density") : QStringLiteral("strict");
-    if (key == QLatin1String("search_algorithm")) return currentAlgorithm() == Algorithm::Layered ? QStringLiteral("layered")
-                                                        : currentAlgorithm() == Algorithm::Sample ? QStringLiteral("sample")
-                                                        : currentAlgorithm() == Algorithm::Brute ? QStringLiteral("brute")
-                                                                                                 : QStringLiteral("exact");
     if (key == QLatin1String("search_density")) return QString::number(m_w->minDensity->value(), 'f', 3);
     if (key == QLatin1String("search_ignore_threshold")) return yn(m_w->ignoreThreshold->isChecked());
     if (key == QLatin1String("search_lock_direction")) return yn(m_w->lockDir->isChecked());
@@ -507,12 +503,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (v == QLatin1String("strict")) m_w->strictRadio->setChecked(true);
         else if (v == QLatin1String("density")) m_w->densityRadio->setChecked(true);
         else return QString();
-    } else if (key == QLatin1String("search_algorithm")) {
-        if (v == QLatin1String("exact") || v == QLatin1String("brute")) m_w->algExactRadio->setChecked(true);
-        else if (v == QLatin1String("layered")) m_w->algLayeredRadio->setChecked(true);
-        else if (v == QLatin1String("sample")) m_w->algSampleRadio->setChecked(true);
-        else return QString();
-        updateAlgorithmPanels(); saveAlgorithmToConfig();
     } else if (key == QLatin1String("search_density")) {
         bool nOk = false; const double n = v.toDouble(&nOk);
         if (!nOk || n < 0.0 || n > 1.0) return QString();
@@ -744,11 +734,9 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         }
         if (c == QLatin1String("mode") && !args.isEmpty()) {
             const QString v = args[0].toLower();
-            const QString key = (v == QLatin1String("strict") || v == QLatin1String("density"))
-                                    ? QStringLiteral("search_mode")
-                                    : QStringLiteral("search_algorithm");
-            const QString out = runSettingCommand(QStringList{ key, v });
-            return out + slime::ui::t("ui.cmd_deprecated").arg(c, QStringLiteral("setting ") + key);
+            if (v != QLatin1String("strict") && v != QLatin1String("density")) return QString();
+            const QString out = runSettingCommand(QStringList{ QStringLiteral("search_mode"), v });
+            return out + slime::ui::t("ui.cmd_deprecated").arg(c, QStringLiteral("setting search_mode"));
         }
     }
     if (c == QLatin1String("help")) {        QString out = slime::ui::t("ui.b43c9cc77dd4").arg(commandNames().size());
@@ -947,7 +935,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
                                                                : slime::ui::t("ui.ab6e15ae13ad"));
         }
         m_w->seedEdit->setText(args.join(QLatin1Char(' ')).trimmed());
-        saveAlgorithmToConfig();
+        saveUiStateToConfig();
         bool Ok = true;
         m_w->seedEdit->text().trimmed().toLongLong(&Ok);
         return slime::ui::t("ui.27a21d4c6a3f")
@@ -1079,7 +1067,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
     }
     if (c == QLatin1String("mode")) {
         if (args.isEmpty()) {
-            QString alg = algorithmDisplayName(currentAlgorithm());
+            const QString alg = slime::ui::t("ui.73b75d28b4b7");
             return slime::ui::t("ui.9b9c5e47b569")
                 .arg(m_w->densityRadio->isChecked() ? slime::ui::t("ui.c1ae1cee6679") : slime::ui::t("ui.bcf402e061a7"))
                 .arg(alg)
@@ -1089,9 +1077,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         const QString m = args[0].toLower();
         if (m == QLatin1String("strict")) { m_w->strictRadio->setChecked(true); return slime::ui::t("ui.11102a93f46d"); }
         if (m == QLatin1String("density")) { m_w->densityRadio->setChecked(true); return slime::ui::t("ui.177ed434899d"); }
-        if (m == QLatin1String("exact") || m == QLatin1String("brute")) { m_w->algExactRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.ef9cef28a00b"); }
-        if (m == QLatin1String("layered")) { m_w->algLayeredRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.11a64fcd4eb1"); }
-        if (m == QLatin1String("sample")) { m_w->algSampleRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.b0b3d366b535"); }
         return slime::ui::t("ui.f165abcfb21a").arg(m);
     }
     if (c == QLatin1String("search")) {
@@ -1143,7 +1128,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             .arg(elapsed, 0, 'f', 1)
             .arg(m_w->bedrockRadio->isChecked() ? slime::ui::t("ui.618fd37c0c01") : slime::ui::t("ui.8accf0fe2eed"))
             .arg(m_w->densityRadio->isChecked() ? slime::ui::t("ui.c1ae1cee6679") : slime::ui::t("ui.bcf402e061a7"))
-            .arg(algorithmDisplayName(currentAlgorithm()))
+            .arg(slime::ui::t("ui.73b75d28b4b7"))
             .arg(m_w->minX->value()).arg(m_w->maxX->value())
             .arg(m_w->minZ->value()).arg(m_w->maxZ->value())
             .arg(m_w->startX->value()).arg(m_w->startZ->value())
@@ -1183,7 +1168,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         const int n = args[0].toInt(&Ok);
         if (!Ok || n < 1) return slime::ui::t("ui.fcf3f575ff23");
         m_w->targetCount->setValue(n);
-        saveAlgorithmToConfig();
+        saveUiStateToConfig();
         return slime::ui::t("ui.bb5ec70c5ba6").arg(n);
     }
     if (c == QLatin1String("result")) {

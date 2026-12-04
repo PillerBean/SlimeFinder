@@ -223,8 +223,6 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
         m_w->threads, m_w->gpuCheck,
         // v3.14.1：搜索期间锁定所有会改变搜索条件/结果的控件。
-        m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio,
-        m_w->layerBlock, m_w->layerRatio, m_w->sampleStep, m_w->sampleExact,
         m_w->shapeSquareRadio, m_w->shapeRingRadio,
         m_w->ringScanCombo, m_w->simDistance,
         m_w->gpuStreamCheck, m_w->gpuSelfOptCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
@@ -368,7 +366,6 @@ void MainWindow::resizeEvent(QResizeEvent* ev)
     // v3.5.5：让地图尽量呈正方形
     QMainWindow::resizeEvent(ev);
     if (!m_w) return;
-    reserveWrappedHeight(m_w->algSummary);
     reserveWrappedHeight(m_w->modeWarn);
 }
 
@@ -381,7 +378,6 @@ void MainWindow::onModeChanged(){
     if (m_w->strictPanel) m_w->strictPanel->setVisible(strict);
     if (m_w->shapeRow) m_w->shapeRow->setVisible(!strict);
     if (m_w->densityThresholdRow) m_w->densityThresholdRow->setVisible(!strict);
-    updateAlgorithmPanels(); // v3.3.0：算法选择仅在密度搜索下可用
     updateStartEnabled();    // v3.6.6：模式/形状切换后同步按钮状态
     if (strict) {
         if (!m_patternSet) {
@@ -395,109 +391,16 @@ void MainWindow::onModeChanged(){
     }
 }
 
-// ---------------- v3.3.0：搜索算法（精确/分层/快速估算；v3.14 撤除保守） ----------------
+// v3.15.0：旧密度算法选择器/分层/采样配置已删除。
 
-Algorithm MainWindow::currentAlgorithm() const
+QString MainWindow::algorithmDisplayName(Algorithm) const
 {
-    if (m_w->algLayeredRadio->isChecked()) return Algorithm::Layered;
-    if (m_w->algSampleRadio->isChecked()) return Algorithm::Sample;
-    return Algorithm::Exact;
+    // 旧密度算法选择已删除；结果文本统一标注“精确（严格判定）”。
+    return slime::ui::t("ui.73b75d28b4b7");
 }
 
-QString MainWindow::algorithmDisplayName(Algorithm a) const
-{
-    switch (a) {
-    case Algorithm::Layered: return slime::ui::t("ui.f18c79796e88");
-    case Algorithm::Sample: return m_w->sampleExact->isChecked() ? slime::ui::t("ui.144cdf9f8727")
-                                                                 : slime::ui::t("ui.dcee497c44dd");
-    case Algorithm::Brute: return slime::ui::t("ui.9e6092059b8f");
-    default: return slime::ui::t("ui.73b75d28b4b7");
-    }
-}
-
-void MainWindow::updateAlgorithmPanels()
-{
-    const bool density = m_w->densityRadio->isChecked();
-    const Algorithm a = currentAlgorithm();
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
-        r->setEnabled(density);
-    }
-    m_w->layerBlock->setEnabled(density && a == Algorithm::Layered);
-    m_w->layerRatio->setEnabled(density && a == Algorithm::Layered);
-    m_w->sampleStep->setEnabled(density && a == Algorithm::Sample);
-    m_w->sampleExact->setEnabled(density && a == Algorithm::Sample);
-
-    QString s;
-    if (!density) {
-        s = slime::ui::t("ui.b71ec532ab48");
-        m_w->modeHeader->setText(slime::ui::t("ui.bae48f65f9fa"));
-        m_w->modeWarn->setVisible(false);
-        m_w->algSummary->setText(s);
-        reserveWrappedHeight(m_w->algSummary);
-        return;
-    }
-    switch (a) {
-    case Algorithm::Layered: {
-        const int L = m_w->layerBlock->currentData().toInt();
-        const double ratio = m_w->layerRatio->value();
-        s = slime::ui::t("ui.73f5c24734d4").arg(L).arg(ratio, 0, 'f', 2);
-        s += ratio <= 1.0 ? slime::ui::t("ui.6ea4024321e7")
-                          : slime::ui::t("ui.fd577c7fa771");
-        s += slime::ui::t("ui.feadac842a8d");
-        m_w->modeWarn->setText(slime::ui::t("ui.581cf6954a19")
-                                   .arg(ratio, 0, 'f', 2));
-        m_w->modeWarn->setVisible(ratio > 1.0);
-        break;
-    }
-    case Algorithm::Sample: {
-        const int S = m_w->sampleStep->value();
-        if (m_w->sampleExact->isChecked()) {
-            s = slime::ui::t("ui.fe9d0cfe9720")
-                    .arg(S).arg(S * S);
-        } else {
-            s = slime::ui::t("ui.b44e55bc1f8b")
-                    .arg(S).arg(S * S).arg(S);
-        }
-        m_w->modeWarn->setText(slime::ui::t("ui.c96ac97198bb"));
-        m_w->modeWarn->setVisible(true);
-        break;
-    }
-    case Algorithm::Brute:
-        s = slime::ui::t("ui.c32ad66a6dd5");
-        m_w->modeWarn->setVisible(false);
-        break;
-    default:
-        s = slime::ui::t("ui.6ac84b6b4c00");
-        m_w->modeWarn->setVisible(false);
-        break;
-    }
-    m_w->algSummary->setText(s);
-    reserveWrappedHeight(m_w->algSummary);
-    reserveWrappedHeight(m_w->modeWarn);
-    m_w->modeHeader->setText(slime::ui::t("ui.ff768c1de692").arg(algorithmDisplayName(a)));
-}
-
-// config.json 算法块读写（键名扁平，沿用本项目自写 JSON 的极简解析）
-void MainWindow::loadAlgorithmFromConfig()
-{
-    const auto path = appDirPath() / kConfigFileName;
-    const std::string mode = cfgString(path, "algorithm.mode", "exact");
-    m_loadingConfig = true;
-    if (mode == "layered") m_w->algLayeredRadio->setChecked(true);
-    else if (mode == "sample") m_w->algSampleRadio->setChecked(true);
-    else m_w->algExactRadio->setChecked(true);
-
-    const int lb = cfgInt(path, "algorithm.layerBlock", 16);
-    int idx = m_w->layerBlock->findData(lb);
-    m_w->layerBlock->setCurrentIndex(idx >= 0 ? idx : 0);
-    m_w->layerRatio->setValue(cfgDouble(path, "algorithm.layerRatio", 1.0));
-    m_w->sampleStep->setValue(cfgInt(path, "algorithm.sampleStep", 8));
-    m_w->sampleExact->setChecked(cfgBool(path, "algorithm.sampleExact", false));
-    m_loadingConfig = false;
-    updateAlgorithmPanels();
-}
-
-void MainWindow::saveAlgorithmToConfig()
+// v3.15.0：只保存当前界面/设置状态；旧算法块不再写入。
+void MainWindow::saveUiStateToConfig()
 {
     if (m_loadingConfig) return;
     writeConfigFile(cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false),
@@ -640,11 +543,11 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     if (opt.ignoreThreshold) { opt.stopAtTarget = false; opt.smartRange = false; }
     opt.smartRange = m_w->smartRange->isChecked();
     // v3.4.8：整图估算原来漏了搜索算法与分层/采样参数 ⇒ 估算永远按「精确」算，与实际要跑的算法不符
-    opt.algorithm = (opt.mode == Mode::Density) ? currentAlgorithm() : Algorithm::Exact;
-    opt.layerBlock = m_w->layerBlock->currentData().toInt();
-    opt.layerRatio = m_w->layerRatio->value();
-    opt.sampleStep = m_w->sampleStep->value();
-    opt.sampleExact = m_w->sampleExact->isChecked();
+    opt.algorithm = Algorithm::Exact;
+    opt.layerBlock = 16;
+    opt.layerRatio = 1.0;
+    opt.sampleStep = 8;
+    opt.sampleExact = false;
     opt.threads = m_w->threads->value();
     // v3.3.9（任务书 2.2）：CPU 占用率上限（按逻辑核心折算线程数）
     {
