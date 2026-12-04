@@ -351,9 +351,11 @@ int main(int argc, char** argv)
             base.version = version;
             base.worldSeed = seed;
             base.minX = x; base.maxX = x + w - 1; base.minZ = z; base.maxZ = z + h - 1;
-            base.mode = slime::Mode::Density;
-            base.gridSize = 2;
-            base.minDensity = 0.5;
+            // v3.15.0：方形密度已删除 —— 2×2 全绿图案（约 1% 命中）
+            base.pattern = slime::Pattern(2, 2);
+            for (int r = 0; r < 2; ++r)
+                for (int c = 0; c < 2; ++c) base.pattern.set(r, c, slime::CellState::Green);
+            base.directionLocked = true;
             base.targetCount = 50; // UI 现实口径（最近 N 个结果）
             base.threads = 0; // CPU 参照用全部核心（GPU 最优对照）
             slime::SearchOptions g = base;
@@ -368,7 +370,7 @@ int main(int argc, char** argv)
                     const auto& a = rc.results[i];
                     const auto& b = rg.results[i];
                     if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ ||
-                        a.maxZ != b.maxZ || a.density != b.density) {
+                        a.maxZ != b.maxZ) {
                         eq = false;
                         break;
                     }
@@ -380,10 +382,10 @@ int main(int argc, char** argv)
                         rg.results.size(), eq ? "是" : "否");
             if (!eq) ++failCount;
         };
-        compareEngine("Java 密度 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
-        compareEngine("基岩密度 4096x4096", slime::Version::Bedrock, 0, -2048, -2048, 4096, 4096);
+        compareEngine("Java 图案 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
+        compareEngine("基岩图案 4096x4096", slime::Version::Bedrock, 0, -2048, -2048, 4096, 4096);
         if (longBench) {
-            compareEngine("基岩密度 8192x8192", slime::Version::Bedrock, 0, -4096, -4096, 8192, 8192);
+            compareEngine("基岩图案 8192x8192", slime::Version::Bedrock, 0, -4096, -4096, 8192, 8192);
         }
     }
 

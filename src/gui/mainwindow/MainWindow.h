@@ -187,9 +187,6 @@ private:
     QString applySetting(const QString& key, const QString& value, bool* ok);
     struct RunInfo {
         Version version = Version::Java;
-        Mode mode = Mode::Strict;
-        int gridSizeUsed = 5;                    // v3.3.0：本次搜索网格（性能日志）
-        double minDensityUsed = 0.3;             // v3.3.0：本次搜索阈值（性能日志）
         SearchOptions options;                   // v3.3.0：完整选项（性能日志做精确模式对照）
         Rect region;
         int64_t targetCount = 1;                 // v3.3.4：默认 1（任务书 4.3）
@@ -233,7 +230,7 @@ private:
     void applySelectedPreset();
     void markPresetCustom(const QString& reason);
     bool m_presetApplying = false;
-    int m_presetPatternMode = -1;   // -1 未初始化；0 密度；1 图案
+    int m_presetPatternMode = -1;   // -1 未初始化；0 农场搜索；1 图案搜索
     int m_presetLastIndex = 0;
     // v3.3.4：结果以文本形式显示在右侧 QTextEdit（可选中、可右键复制命令）
     void populateResultText(const SearchOutcome& out, const RunInfo& info);
@@ -509,8 +506,6 @@ private:
     int64_t m_runTotalChunks = 0;     // v3.3.6：本次搜索范围区块总数（流水推算用）
     // v3.3.7.2（任务书 1.2）：界面显示用的总扫描量 —— 与引擎 liveScanned 同源（引擎未公开时退回区域区块数）
     int64_t displayTotalChunks() const;
-    // v3.3.7.2（任务书 1.4）：本次运行的模式/算法 —— 阶段文案按它们分派（密度=匹配密度、估算=估算）
-    slime::Mode m_runMode = slime::Mode::Strict;
     bool m_gpuReminderShown = false;  // v3.3.6：启用 GPU 时是否已推送「不一定更快」提醒（自检用）
     bool m_largeRangeWarned = false;  // v3.3.6：大范围阈值分支是否被走到（自检用）
     bool m_settingsDialogOpened = false; // v3.3.6：工具栏 [⚙ 设置] 点击是否进入设置入口（自检用）

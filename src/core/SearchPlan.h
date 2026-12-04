@@ -24,18 +24,10 @@ struct SearchPlan {
     int64_t startX = 0;
     int64_t startZ = 0;
 
-    // 模式与目标
-    Mode mode = Mode::Strict;   // 与 SearchOptions 默认一致（UI 预设会显式设为密度）
+    // 结果目标
     int64_t targetCount = 50;
     bool stopAtTarget = false; // 达到目标数量即停（无损）
     bool smartRange = false;   // 由近及远
-
-    // 密度模式
-    int gridSize = 5;
-    double minDensity = 0.3;
-    // 最优候选模式（3.9.12 落地）：忽略阈值，按密度取最优 N 个。
-    // 引擎侧在 3.9.10 尚未消费该字段；UI 先按「冲突裁决」置灰阈值/早停。
-    bool ignoreThreshold = false;
 
     // 图案模式（严格匹配；无匹配要求开关）
     Pattern pattern;
@@ -114,15 +106,11 @@ inline SearchOptions toOptions(const SearchPlan& plan, const RuntimeEnv& env) no
     o.maxZ = plan.maxZ;
     o.startX = plan.startX;
     o.startZ = plan.startZ;
-    o.mode = plan.mode;
     o.targetCount = plan.targetCount;
     o.stopAtTarget = plan.stopAtTarget;
     o.smartRange = plan.smartRange;
-    o.gridSize = plan.gridSize;
-    o.minDensity = plan.minDensity;
     o.pattern = plan.pattern;
     o.directionLocked = plan.directionLocked;
-    o.ignoreThreshold = plan.ignoreThreshold;
     return o;
 }
 

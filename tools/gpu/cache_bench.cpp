@@ -1,4 +1,4 @@
-﻿#include <atomic>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -50,9 +50,14 @@ int main(int argc, char** argv)
     opt.maxX = region.maxX;
     opt.minZ = region.minZ;
     opt.maxZ = region.maxZ;
-    opt.mode = slime::Mode::Density;
-    opt.gridSize = 2;
-    opt.minDensity = 0.5;
+    // v3.15.0：方形密度已删除 —— 用 2×2 全绿图案驱动判定扫描
+    {
+        slime::Pattern pat(2, 2);
+        for (int r = 0; r < 2; ++r)
+            for (int c = 0; c < 2; ++c) pat.set(r, c, slime::CellState::Green);
+        opt.pattern = pat;
+        opt.directionLocked = true;
+    }
     opt.targetCount = 50;
     opt.threads = 0;
     opt.useCache = !(argc > 1 && std::string(argv[1]) == "nocache");

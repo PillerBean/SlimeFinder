@@ -22,9 +22,11 @@ int main()
             o.maxX = side / 2 - 1;
             o.minZ = -(side / 2);
             o.maxZ = side / 2 - 1;
-            o.mode = slime::Mode::Density;
-            o.gridSize = 5;
-            o.minDensity = 0.3;
+            // v3.15.0：方形密度已删除 —— 2×2 全绿图案
+            o.pattern = slime::Pattern(2, 2);
+            for (int r = 0; r < 2; ++r)
+                for (int c = 0; c < 2; ++c) o.pattern.set(r, c, slime::CellState::Green);
+            o.directionLocked = true;
             o.targetCount = 200000;
             o.threads = threads;
             for (int rep = 0; rep < 10; ++rep) {

@@ -30,9 +30,11 @@ int main(int argc, char** argv)
     slime::SearchOptions opt;
     opt.version = slime::Version::Bedrock;
     opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
-    opt.mode = slime::Mode::Density;
-    opt.gridSize = 5;
-    opt.minDensity = 0.2;
+    // v3.15.0：方形密度已删除 —— 2×2 全绿图案
+    opt.pattern = slime::Pattern(2, 2);
+    for (int r = 0; r < 2; ++r)
+        for (int c = 0; c < 2; ++c) opt.pattern.set(r, c, slime::CellState::Green);
+    opt.directionLocked = true;
     opt.threads = 1;
     opt.targetCount = 10;
     opt.useCache = true;

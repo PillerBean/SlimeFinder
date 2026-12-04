@@ -447,23 +447,7 @@ if(MSVC)
     target_compile_options(slime_memory_budget_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
-add_executable(slime_gpu_resume_tests
-    tests/integration/gpu_resume_test.cpp
-)
-target_include_directories(slime_gpu_resume_tests PRIVATE \/src)
-target_link_libraries(slime_gpu_resume_tests PRIVATE slime_core slime_gpu)
-if(MSVC)
-    target_compile_options(slime_gpu_resume_tests PRIVATE /utf-8 /EHsc /permissive-)
-endif()
 
-add_executable(slime_homogeneous_tests
-    tests/integration/homogeneous_test.cpp
-)
-target_include_directories(slime_homogeneous_tests PRIVATE \/src)
-target_link_libraries(slime_homogeneous_tests PRIVATE slime_core)
-if(MSVC)
-    target_compile_options(slime_homogeneous_tests PRIVATE /utf-8 /EHsc /permissive-)
-endif()
 
 # v3.15.0: multiplayer farm core tests
 add_executable(slime_multi_farm_tests
@@ -484,23 +468,7 @@ if(MSVC)
     target_compile_options(slime_afk_cancel_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
-add_executable(slime_gpu_cap_real_tests
-    tests/integration/gpu_cap_real_test.cpp
-)
-target_include_directories(slime_gpu_cap_real_tests PRIVATE \/src)
-target_link_libraries(slime_gpu_cap_real_tests PRIVATE slime_core slime_gpu)
-if(MSVC)
-    target_compile_options(slime_gpu_cap_real_tests PRIVATE /utf-8 /EHsc /permissive-)
-endif()
 
-add_executable(slime_gpu_truncation_tests
-    tests/integration/gpu_truncation_test.cpp
-)
-target_include_directories(slime_gpu_truncation_tests PRIVATE \/src)
-target_link_libraries(slime_gpu_truncation_tests PRIVATE slime_core)
-if(MSVC)
-    target_compile_options(slime_gpu_truncation_tests PRIVATE /utf-8 /EHsc /permissive-)
-endif()
 
 add_executable(slime_hit_estimate_tests
     tests/integration/hit_estimate_test.cpp

@@ -1,8 +1,7 @@
-// Benchmark full search modes, including scan + matching.
+// Benchmark strict-pattern search (scan + matching).
 //
-// Modes reported:
-//   pattern (2x2 all-green), density exact, density layered,
-//   density sample (estimate), density sample-exact, density brute.
+// v3.15.0: square-density/algorithm modes were removed from the engine; only the
+// strict pattern path remains (CPU vs GPU scan).
 // CPU/GPU are compared where the engine supports GPU matching.
 #include "core/SlimeEngine.h"
 #include "gpu/GpuScanAdapter.h"
@@ -28,7 +27,6 @@ struct Row {
     double bestMs = 1e100;
     double statsTotalMs = 0.0;
     double statsScanMs = 0.0;
-    double statsSlideMs = 0.0;
     double statsFillMs = 0.0;
     int64_t chunks = 0;
     int64_t found = 0;
@@ -38,7 +36,7 @@ struct Row {
     std::string error;
 };
 
-slime::SearchOptions baseOptions(slime::Version version, slime::Mode mode)
+slime::SearchOptions baseOptions(slime::Version version)
 {
     slime::SearchOptions o;
     o.version = version;
@@ -47,9 +45,6 @@ slime::SearchOptions baseOptions(slime::Version version, slime::Mode mode)
     o.maxX = gSide / 2 - 1;
     o.minZ = -(gSide / 2);
     o.maxZ = gSide / 2 - 1;
-    o.mode = mode;
-    o.gridSize = 5;
-    o.minDensity = 0.3;
     o.targetCount = 200000;
     if (const char* t = std::getenv("SLIME_BENCH_TARGET")) {
         const int v = std::atoi(t);
@@ -91,7 +86,6 @@ Row runOne(const std::string& mode, const std::string& backend, const slime::Sea
             row.bestMs = ms;
             row.statsTotalMs = out.stats.totalMs;
             row.statsScanMs = out.stats.scanMs;
-            row.statsSlideMs = out.stats.slideWindowMs;
             row.statsFillMs = out.stats.fillMs;
         }
     }
@@ -109,9 +103,9 @@ void print(const Row& r)
     const double statsScan = std::max(0.0, std::min(statsTotal, r.statsScanMs));
     const double matchMs = std::max(0.0, statsTotal - statsScan);
     const double matchPct = statsTotal > 0.0 ? matchMs * 100.0 / statsTotal : 0.0;
-    std::printf("%-24s %-5s %9.2f ms  %9.2f 亿/s  scan=%5.2f ms  match=%5.2f ms (%4.1f%%)  slide=%5.2f  fill=%5.2f  found=%-7lld gpu=%d/%d\n",
+    std::printf("%-24s %-5s %9.2f ms  %9.2f 亿/s  scan=%5.2f ms  match=%5.2f ms (%4.1f%%)  fill=%5.2f  found=%-7lld gpu=%d/%d\n",
                 r.mode.c_str(), r.backend.c_str(), r.bestMs, rate / 1e8,
-                statsScan, matchMs, matchPct, r.statsSlideMs, r.statsFillMs,
+                statsScan, matchMs, matchPct, r.statsFillMs,
                 static_cast<long long>(r.found), r.gpuScan ? 1 : 0, r.gpuMatch ? 1 : 0);
 }
 
@@ -147,16 +141,11 @@ int main()
     for (slime::Version version : { slime::Version::Java, slime::Version::Bedrock }) {
         const std::string v = version == slime::Version::Java ? "Java-" : "Bedrock-";
         {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Strict);
+            slime::SearchOptions o = baseOptions(version);
             o.pattern = p2;
             o.directionLocked = true;
             print(runOne(v + "pattern", "CPU", o, nullptr));
             if (gpu) print(runOne(v + "pattern", "GPU", o, gpu.get()));
-        }
-        {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density);
-            print(runOne(v + "density-exact", "CPU", o, nullptr));
-            if (gpu) print(runOne(v + "density-exact", "GPU", o, gpu.get()));
         }
     }
     return 0;

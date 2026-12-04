@@ -207,7 +207,7 @@ constexpr int kPageSettings = 2;
 constexpr const char* kContactEmail = "liguodong1209@163.com";
 // v3.10.12.12：匿名统计的搜索事件（只含用户主动开启后同意的字段）
 QJsonObject buildTelemetrySearch(const QString& seed, bool bedrock, const QString& mode,
-                                 const QString& algorithm, const QString& ringScan,
+                                 const QString& ringScan,
                                  const Rect& region, int64_t startX, int64_t startZ,
                                  const QJsonObject& settings, const SearchOutcome& out, bool gpuUsed)
 {
@@ -215,7 +215,6 @@ QJsonObject buildTelemetrySearch(const QString& seed, bool bedrock, const QStrin
     s.insert(QStringLiteral("seed"), seed);
     s.insert(QStringLiteral("edition"), bedrock ? QStringLiteral("bedrock") : QStringLiteral("java"));
     s.insert(QStringLiteral("mode"), mode);
-    s.insert(QStringLiteral("algorithm"), algorithm);
     s.insert(QStringLiteral("ring_scan"), ringScan);
     QJsonObject range;
     range.insert(QStringLiteral("min_x"), region.minX);
@@ -248,19 +247,13 @@ QJsonObject buildTelemetrySearch(const QString& seed, bool bedrock, const QStrin
     QJsonObject results;
     results.insert(QStringLiteral("count"), static_cast<int>(out.results.size()));
     results.insert(QStringLiteral("total_found"), static_cast<double>(out.totalFound));
-    results.insert(QStringLiteral("value_kind"), QStringLiteral("percent"));
     QJsonArray top;
-    double best = 0.0;
     for (size_t i = 0; i < out.results.size() && i < 5; ++i) {
-        const double v = static_cast<double>(out.results[i].density) * 100.0;
-        if (i == 0) best = v;
         QJsonObject r;
         r.insert(QStringLiteral("x"), out.results[i].minX);
         r.insert(QStringLiteral("z"), out.results[i].minZ);
-        r.insert(QStringLiteral("value"), v);
         top.append(r);
     }
-    results.insert(QStringLiteral("best_value"), best);
     if (!out.results.empty()) {
         results.insert(QStringLiteral("best_x"), out.results.front().minX);
         results.insert(QStringLiteral("best_z"), out.results.front().minZ);
@@ -599,15 +592,14 @@ LegacyCacheMigration migrateLegacyCachesOnce(const std::filesystem::path& dir, i
 // 百分比只由 progressPercent 显示；预计剩余只由状态栏 progressEta 显示。
 // v3.3.7.2（任务书 1.4）：阶段短语**按模式与算法分派** ——
 // 密度模式的第二阶段是「密度匹配（窗口统计）」，不是「匹配图案」；快速估算走「估算」措辞。
-QString progressStageName(int stage, slime::Mode mode)
+QString progressStageName(int stage)
 {
-    const bool density = (mode == slime::Mode::Density);
     switch (stage) {
     case 0: return slime::ui::t("ui.b0894e1c9f9a");
     case 1:
-        return density ? slime::ui::t("ui.c7709064a72b") : slime::ui::t("ui.6df614a8dce8");
+        return slime::ui::t("ui.6df614a8dce8");
     case 2:
-        return density ? slime::ui::t("ui.1e28c06fde93") : slime::ui::t("ui.5b0b37bab0a8");
+        return slime::ui::t("ui.5b0b37bab0a8");
     case 3: return slime::ui::t("ui.0133025c537b");
     case 4: return slime::ui::t("ui.8174d1168fce");
     case 5: return slime::ui::t("ui.a5ffdc95eeb0");
@@ -743,19 +735,16 @@ struct MainWindow::Widgets {
     slime::PatternEditorPanel* inlinePattern = nullptr;   // v3.5.18：内嵌图案编辑器
     QWidget* ringOpts = nullptr;          // v3.5.18：环形专属选项容器
     QLabel* patternInfo = nullptr;
-    QDoubleSpinBox* minDensity = nullptr;
-    QCheckBox* ignoreThreshold = nullptr;   // v3.9.12：最优候选模式（忽略阈值）
+    QDoubleSpinBox* minDensity = nullptr;   // 农场搜索：环带覆盖率下限
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
     QLabel* presetDisclaimer = nullptr;     // v3.10.9：自定义方案速度声明
     QGroupBox* resultGroup = nullptr;       // v3.15.x：B 内的「结果要求」子分组（始终可见）
     QToolButton* gpuAdvBtn = nullptr;       // v3.10.9：GPU 设置展开按钮
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
     QCheckBox* gpuStreamCheck = nullptr;    // v3.10.9：图案 GPU 流式
-    QCheckBox* gpuSelfOptCheck = nullptr;   // v3.10.11.1：结果自优化（提前停止）
     QSpinBox* gpuLimitSpin = nullptr;       // v3.10.9：GPU 占用率上限
     QCheckBox* gpuAutoCheck = nullptr;      // v3.10.9：启动时自动检测
 
-    // v3.3.0：搜索算法（精确/分层/快速估算；v3.14 起撤除同定位的暴力对照模式）
     QRadioButton* algRingRadio = nullptr; // v3.5.5：环形覆盖（与其它算法并列）
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
     QRadioButton* shapeRingRadio = nullptr;   // v3.5.6：区域形状=环形覆盖
@@ -914,7 +903,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         m_w->gpuCheck->setChecked(gpuEnabledFromConfig());
         m_loadingConfig = false;
     }
-    // v3.3.0：读取 config.json 的 algorithm 块（模式/分层参数/采样参数）
+    // v3.15.0：旧算法配置块（mode/layer/sample）已删除，不再读取。
     // 说明：主进程启动阶段【完全不接触 OpenCL】（无/异常驱动环境下 LoadLibrary 级原生
     // 崩溃无法被 C++ 异常捕获）；GPU 可用性仅在用户勾选启用时检测一次（ensureGpuScanOnce）。
     // v3.5.20：F11 在全屏方式之间切换（无边框全屏 / 窗口最大化）

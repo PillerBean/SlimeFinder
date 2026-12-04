@@ -10,7 +10,6 @@ int main()
     opt.maxX = 255;
     opt.minZ = -256;
     opt.maxZ = 255;
-    opt.mode = slime::Mode::Strict;
     opt.pattern = slime::Pattern(1, 1);
     opt.pattern.set(0, 0, slime::CellState::Green);
     opt.directionLocked = true;
@@ -28,14 +27,6 @@ int main()
                 none.hitRate);
     if (!none.ok || none.hitRate <= 0.0) return 1;
 
-    opt.mode = slime::Mode::Density;
-    opt.gridSize = 5;
-    opt.minDensity = 0.3;
-    const auto dense = slime::SlimeEngine::estimateHits(opt);
-    std::printf("density candidates=%lld estimated=%lld rate=%.3f\n",
-                static_cast<long long>(dense.candidateWindows), static_cast<long long>(dense.estimatedHits),
-                dense.hitRate);
-    if (!dense.ok || dense.estimatedHits < 0) return 1;
     std::printf("HIT-ESTIMATE OK\n");
     return 0;
 }

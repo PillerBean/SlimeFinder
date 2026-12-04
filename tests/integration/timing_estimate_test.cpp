@@ -13,9 +13,11 @@ int main()
     opt.maxX = 16383;
     opt.minZ = 0;
     opt.maxZ = 16383;
-    opt.mode = slime::Mode::Density;
-    opt.gridSize = 5;
-    opt.minDensity = 0.3;
+    // v3.15.0：方形密度已删除 —— 2×2 全绿图案
+    opt.pattern = slime::Pattern(2, 2);
+    for (int r = 0; r < 2; ++r)
+        for (int c = 0; c < 2; ++c) opt.pattern.set(r, c, slime::CellState::Green);
+    opt.directionLocked = true;
     opt.targetCount = 1;
     opt.stopAtTarget = false;
     opt.threads = 4;

@@ -24,12 +24,10 @@ struct MainWindow::RingSearchResult {
     int spanZ = 0;
     int startX = 0;
     int startZ = 0;
-    int gridSize = 5;
     int targetCount = 1;
     int requestedTopN = 1;
     bool allowHomogeneousResults = false;
     int simDistance = 0;
-    double uiMinDensity = 0.0;
     bool autoPrescan = false;
     bool bedrock = false;
     bool useBiomeWeight = true;   // v3.15.x：Java 环形是否按群系权重（默认开 = 旧行为）
@@ -192,7 +190,6 @@ void MainWindow::runRingSearch()
         slime::TimingContext tc;
         tc.kind = slime::TimingKind::Ring;
         tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
-        tc.mode = slime::Mode::Strict;
         tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
         tc.variant = predictMode;
         tc.gpuUsed = tc.sourceClass == 1;
@@ -466,8 +463,6 @@ void MainWindow::runRingSearch()
                                      : m_settings.cacheDir.toUtf8().toStdString();
         state->appDir = appDirUtf8;
     }
-    state->gridSize = 5;
-    state->uiMinDensity = m_w->minDensity ? m_w->minDensity->value() : 0.3;
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
     state->requestedTopN = requestedTopN;
     // v3.15.x（P1）：结果同质化现在由搜索页「结果要求」里的可见开关决定（方案预设会同步勾选）。
@@ -1146,7 +1141,6 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.appVersion = kAppVersion;
         sample.ctx.kind = slime::TimingKind::Ring;
         sample.ctx.version = result->version;
-        sample.ctx.mode = slime::Mode::Strict;
         sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
         sample.ctx.variant = result->k3Used ? 3
                                             : (result->autoPrescan ? 2
@@ -1179,7 +1173,6 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         slime::MatchResult r;
         r.minX = r.maxX = (cd.x >= 0 ? cd.x / 16 : -((-cd.x + 15) / 16));
         r.minZ = r.maxZ = (cd.z >= 0 ? cd.z / 16 : -((-cd.z + 15) / 16));
-        r.density = cd.coveragePercent / 100.0;
         out.results.push_back(r);
     }
     out.totalFound = static_cast<int>(cands.size());
@@ -1200,12 +1193,9 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     out.stats.scanMs = secs * 1000.0;
     RunInfo info;
     info.version = result->version;
-    info.mode = Mode::Strict;
     info.startX = result->startX;
     info.startZ = result->startZ;
     info.region = result->region;
-    info.gridSizeUsed = result->gridSize;
-    info.minDensityUsed = result->uiMinDensity;
     info.targetCount = result->targetCount;
     m_lastOutcome = out;
     m_lastInfo = info;
@@ -1224,7 +1214,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         const QString seedStr = result->bedrock ? QString()
                                                 : QString::number(result->seed);
         const QJsonObject search = buildTelemetrySearch(
-            seedStr, result->bedrock, QStringLiteral("ring"), QStringLiteral("exact"), ringMode,
+            seedStr, result->bedrock, QStringLiteral("ring"), ringMode,
             info.region, result->startX, result->startZ, st, out, result->gpuScanEnabled);
         m_telemetry->reportSearchDetailed(
             QString::fromLatin1(kAppVersion),
@@ -1774,18 +1764,14 @@ void MainWindow::showRingInterimResults()
         slime::MatchResult r;
         r.minX = r.maxX = (cd.x >= 0 ? cd.x / 16 : -((-cd.x + 15) / 16));
         r.minZ = r.maxZ = (cd.z >= 0 ? cd.z / 16 : -((-cd.z + 15) / 16));
-        r.density = cd.coveragePercent / 100.0;
         out.results.push_back(r);
     }
     out.totalFound = static_cast<int>(interim.size());
     RunInfo info;
     info.version = m_ringUiState->version;
-    info.mode = slime::Mode::Strict;
     info.startX = m_ringUiState->startX;
     info.startZ = m_ringUiState->startZ;
     info.region = m_ringUiState->region;
-    info.gridSizeUsed = m_ringUiState->gridSize;
-    info.minDensityUsed = m_ringUiState->uiMinDensity;
     info.targetCount = m_ringUiState->targetCount;
     m_lastOutcome = out;
     m_lastInfo = info;

@@ -365,12 +365,6 @@ QWidget* SettingsDialog::buildSearchPage()
         slime::ui::t("ui.d1712c9a5036"),
         page);
     m_gpuPatternStream->setToolTip(slime::ui::t("ui.dfb54fcfc94b"));
-    // v3.10.11.1：结果自优化（默认关；只影响速度与"已保留数量"统计，结果内容不变）
-    m_gpuResultSelfOptimize = new QCheckBox(
-        slime::ui::t("ui.a62e0463529b"), page);
-    m_gpuResultSelfOptimize->setToolTip(slime::ui::t("ui.17d74c302717"));
-        row = addOptionRow(form, row, QString(), m_gpuResultSelfOptimize,
-                           slime::ui::t("ui.d46582642f1b"));
         row = addOptionRow(form, row, QString(), m_gpuPatternStream,
                            slime::ui::t("ui.bf4c59f8fc39"));
         row = addOptionRow(form, row, QString(), m_defaultGpu,
@@ -857,7 +851,6 @@ AppSettings SettingsDialog::currentValues() const
     }
     s.defaultGpu = m_defaultGpu->isChecked();
     s.gpuPatternStream = m_gpuPatternStream && m_gpuPatternStream->isChecked();
-    s.gpuResultSelfOptimize = m_gpuResultSelfOptimize && m_gpuResultSelfOptimize->isChecked();
     s.defaultStopAtTarget = m_defaultStopAtTarget->isChecked();
     s.showGpuReminder = m_showGpuReminder->isChecked();
     s.largeRangeWarnChunks = m_largeRangeWarn->value();
@@ -911,7 +904,6 @@ void SettingsDialog::setValues(const AppSettings& s)
     selectComboData(m_defaultPreset, s.defaultPreset, def.defaultPreset);
     m_defaultGpu->setChecked(s.defaultGpu);
     if (m_gpuPatternStream) m_gpuPatternStream->setChecked(s.gpuPatternStream);
-    if (m_gpuResultSelfOptimize) m_gpuResultSelfOptimize->setChecked(s.gpuResultSelfOptimize);
     m_defaultStopAtTarget->setChecked(s.defaultStopAtTarget);
     m_showGpuReminder->setChecked(s.showGpuReminder);
     m_largeRangeWarn->setValue(s.largeRangeWarnChunks);

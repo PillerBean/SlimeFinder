@@ -48,14 +48,6 @@ namespace slime {
 namespace {
 
 // v3.6.16：Java 扫描是否走 AVX2 内核（运行期检测一次；SLIME_FASTJAVA=0 可强制标量对照）
-// v3.6.18：密度滑窗是否走 SIMD 批量计数
-const bool kUseSimdDensitySums = []
-{
-    const char* e = std::getenv("SLIME_DENS_SIMD");
-    if (e && *e == '0') return false;
-    return cpuHasAvx2();
-}();
-
 // v3.6.20：SLIME_PROFILE=1 时的行内核计时（rdtsc 周期数）
 // v3.7.1：GPU 回读的「每区块 1 字节」→ 64 位位图字。
 //   标量写法每区块要一次移位+或（串行依赖），实测 0.97 ns/区块、占了 GPU 路径 60% 时间；
@@ -109,10 +101,6 @@ const bool kScanProfileOn = []
     return e && *e == '1';
 }();
 std::atomic<int64_t> g_profKernelCycles{ 0 };
-// v3.8.0：密度匹配阶段细分（vertSum 维护 vs 窗口计数/命中收集）
-std::atomic<int64_t> g_profDensVertCycles{ 0 };
-std::atomic<int64_t> g_profDensMaskCycles{ 0 };
-std::atomic<int64_t> g_profDensRows{ 0 };
 std::atomic<int64_t> g_profHits{ 0 };
 std::atomic<int64_t> g_profPruned{ 0 };
 std::atomic<int64_t> g_profKernelChunks{ 0 };
@@ -535,7 +523,6 @@ struct Scored {
     double dist = 0.0;
     int64_t rank = 0;
     int64_t d2 = 0;   // v3.8.0：2×偏移的整数平方距离，用于「不可能进榜」的廉价剪枝
-    int count = 0;    // v3.10.10.3：窗口内史莱姆数（忽略阈值模式按计数排序）
 };
 
 inline bool betterThan(const Scored& a, const Scored& b) noexcept
@@ -548,33 +535,14 @@ inline bool betterThan(const Scored& a, const Scored& b) noexcept
 // 以 betterThan 作为堆比较子时，堆顶 = 比较序最大者 = 当前最差者。
 class TopNHeap {
 public:
-    explicit TopNHeap(int64_t cap, bool byCount = false, bool dedupeQuality = false)
-        : m_cap(std::max<int64_t>(1, cap)), m_byCount(byCount), m_dedupe(dedupeQuality)
+    explicit TopNHeap(int64_t cap) : m_cap(std::max<int64_t>(1, cap))
     {
         m_v.reserve(static_cast<size_t>(std::min<int64_t>(m_cap, 1 << 20)));
-        if (m_dedupe) m_unique.reserve(static_cast<size_t>(std::min<int64_t>(m_cap * 4, 1 << 20)));
     }
 
-    bool byCount() const noexcept { return m_byCount; }
-    bool betterEq(const Scored& a, const Scored& b) const noexcept
-    {
-        if (!m_byCount) return betterThan(a, b);
-        if (a.count != b.count) return a.count > b.count;
-        if (a.d2 != b.d2) return a.d2 < b.d2;
-        return a.rank < b.rank;
-    }
+    bool betterEq(const Scored& a, const Scored& b) const noexcept { return betterThan(a, b); }
     void push(const Scored& s)
     {
-        if (m_dedupe) {
-            const int key = s.count;
-            auto it = m_unique.find(key);
-            if (it == m_unique.end()) {
-                m_unique.emplace(key, s);
-            } else if (betterEq(s, it->second)) {
-                it->second = s;
-            }
-            return;
-        }
         auto cmp = [this](const Scored& a, const Scored& b) { return betterEq(a, b); };
         if (static_cast<int64_t>(m_v.size()) < m_cap) {
             m_v.push_back(s);
@@ -587,41 +555,17 @@ public:
     }
     double worstDist() const noexcept
     {
-        if (m_dedupe) {
-            if (m_unique.empty()) return std::numeric_limits<double>::infinity();
-            const Scored* w = &m_unique.begin()->second;
-            for (const auto& kv : m_unique)
-                if (betterEq(*w, kv.second)) w = &kv.second;
-            return w->dist;
-        }
         return m_v.empty() ? std::numeric_limits<double>::infinity() : m_v.front().dist;
     }
     // v3.8.0：当前最差者的整数平方距离（INT64_MAX = 还没满，无需剪枝）
     int64_t worstD2() const noexcept
     {
-        if (m_dedupe) {
-            if (m_unique.empty()) return std::numeric_limits<int64_t>::max();
-            const Scored* w = &m_unique.begin()->second;
-            for (const auto& kv : m_unique)
-                if (betterEq(*w, kv.second)) w = &kv.second;
-            return w->d2;
-        }
         return m_v.empty() ? std::numeric_limits<int64_t>::max() : m_v.front().d2;
     }
-    bool full() const noexcept
-    {
-        return m_dedupe ? static_cast<int64_t>(m_unique.size()) >= m_cap
-                        : static_cast<int64_t>(m_v.size()) >= m_cap;
-    }
+    bool full() const noexcept { return static_cast<int64_t>(m_v.size()) >= m_cap; }
     std::vector<Scored> sorted() const
     {
-        std::vector<Scored> r;
-        if (m_dedupe) {
-            r.reserve(m_unique.size());
-            for (const auto& kv : m_unique) r.push_back(kv.second);
-        } else {
-            r = m_v;
-        }
+        std::vector<Scored> r = m_v;
         auto cmp = [this](const Scored& a, const Scored& b) { return betterEq(a, b); };
         std::sort(r.begin(), r.end(), cmp);
         return r;
@@ -629,12 +573,8 @@ public:
 
 private:
     int64_t m_cap;
-    bool m_byCount = false;
-    bool m_dedupe = false;
     std::vector<Scored> m_v;
-    std::unordered_map<int, Scored> m_unique;
 };
-
 // 图案旋转变体（含掩码预计算）
 struct VariantMasks {
     int rows = 0, cols = 0;
@@ -671,7 +611,6 @@ inline VariantMasks makeVariant(const Pattern& p)
 // 图案/模式在各变体中的最大窗口行高（决定 z 分块重叠）
 inline int64_t windowRowsMax(const SearchOptions& o) noexcept
 {
-    if (o.mode == Mode::Density) return o.gridSize;
     int64_t h = o.pattern.rows();
     if (!o.directionLocked) h = std::max<int64_t>(h, o.pattern.cols()); // 旋转后行数 = 列数
     return h;
@@ -766,11 +705,7 @@ inline ChunkPlan chunkPlanFor(int64_t H, int64_t wpr, int64_t hMax, int64_t capO
 inline int64_t windowsTotalFor(const SearchOptions& o, int64_t W, int64_t H) noexcept
 {
     int64_t total = 0;
-    if (o.mode == Mode::Density) {
-        const int64_t nAx = std::max<int64_t>(0, W - o.gridSize + 1);
-        const int64_t nAz = std::max<int64_t>(0, H - o.gridSize + 1);
-        total = nAx * nAz;
-    } else {
+    {
         const Pattern p0 = o.pattern;
         std::vector<Pattern> pats;
         pats.push_back(p0);
@@ -1290,13 +1225,6 @@ void SlimeEngine::fillSlimeRowBedrock(int cz, int cx0, int n, uint8_t* out) noex
     }
 }
 
-bool SlimeEngine::densityWindowMeets(int slimeCount, int gridSize, double minDensity, const float* /*biomeWeight*/) noexcept
-{
-    if (gridSize <= 0) return false;
-    if (minDensity <= 0.0) return true; // 阈值为 0：所有窗口均满足
-    return static_cast<double>(slimeCount) / static_cast<double>(static_cast<int64_t>(gridSize) * gridSize) >= minDensity;
-}
-
 // ============================ 校验 ============================
 
 std::string SlimeEngine::validate(const SearchOptions& o) noexcept
@@ -1325,16 +1253,8 @@ std::string SlimeEngine::validate(const SearchOptions& o) noexcept
     if (o.targetCount <= 0) {
         return "目标数量必须为正整数。";
     }
-    if (o.mode == Mode::Density) {
-        if (o.gridSize <= 0) return "网格大小必须为正整数。";
-        if (o.minDensity < 0.0 || o.minDensity > 1.0) return "密度阈值必须在 0~1 之间。";
-        if (o.gridSize > 512) return "网格大小不能超过 512。";
-    } else if (o.mode == Mode::Strict) {
-        if (o.pattern.empty()) return "图案为空，请先绘制图案。";
-        if (o.pattern.rows() > 64 || o.pattern.cols() > 64) return "图案过大（行列不能超过 64）。";
-    } else {
-        return "未知搜索模式。";
-    }
+    if (o.pattern.empty()) return "图案为空，请先绘制图案。";
+    if (o.pattern.rows() > 64 || o.pattern.cols() > 64) return "图案过大（行列不能超过 64）。";
     return std::string();
 }
 
@@ -1346,7 +1266,6 @@ void SlimeEngine::run(const SearchOptions& optIn,
                       SearchOutcome& out) const noexcept
 {
     SearchOptions normalized = optIn;
-    const int64_t requestedTarget = normalized.targetCount;
     const SearchOptions& opt = normalized;
 
     // v3.3.7.2（任务书步骤 2 / P1-D）：经典路径也给出 cpu.sample / search.summary，
@@ -1362,7 +1281,6 @@ void SlimeEngine::run(const SearchOptions& optIn,
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPat0).count();
         };
         double tVariantMs = 0.0, tMatchMs = 0.0, tDedupeMs = 0.0;
-        const bool strict0 = (opt.mode == Mode::Strict);
         const int64_t x0p = opt.minX, z0p = opt.minZ;
         const int64_t Wp = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
         const int64_t Hp = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
@@ -1377,7 +1295,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
         if (const char* patGpu = std::getenv("SLIME_GPU_PATTERN")) {
             // v3.10.12.3：仅单变体（方向锁定）走 GPU 图案流式 —— 旋转模式实测 1043 ms(CPU) vs
             //   2260 ms(GPU)：4 个变体 × 流式调用 + 跨变体去重反而更慢，直接回退 CPU。
-            if (*patGpu == '1' && amdPatternGpu && strict0 && opt.directionLocked && !opt.useCache &&
+            if (*patGpu == '1' && amdPatternGpu && opt.directionLocked && !opt.useCache &&
                 !opt.buildMode && opt.gpuScan && opt.gpuScan->available() &&
                 totalChunksP >= patternGpuMinChunks) {
                 std::vector<VariantMasks> gpuVariants;
@@ -1445,7 +1363,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         std::string gerr;
                         const double mBefore = patMs();
                         bool mOk = opt.gpuScan->matchPattern(pp, cancel, gpuRes, &gerr);
-                        if (mOk && gpuTruncated && opt.allowHomogeneousResults) {
+                        if (mOk && gpuTruncated) {
                             mOk = false;   // exact nearest N cannot be guaranteed from a capped hit set
                             gerr = "GPU hit cap exceeded; exact mode falls back to CPU";
                         }
@@ -1522,22 +1440,6 @@ void SlimeEngine::run(const SearchOptions& optIn,
     }
 
     runImpl(opt, cancel, progress, out, true);
-    // v3.14.6: optional quality deduplication. With the switch off, "nearest N"
-    // means nearest N distinct density qualities (may return fewer than N).
-    if (out.ok && !opt.allowHomogeneousResults && !opt.ignoreThreshold && opt.mode == Mode::Density) {
-        std::unordered_set<int> seen;
-        std::vector<MatchResult> kept;
-        kept.reserve(out.results.size());
-        for (const MatchResult& r : out.results) {
-            const int q = static_cast<int>(std::lround(static_cast<double>(r.density) * 1000.0));
-            if (!seen.insert(q).second) continue;
-            kept.push_back(r);
-        }
-        if (requestedTarget > 0 && static_cast<int64_t>(kept.size()) > requestedTarget) {
-            kept.resize(static_cast<size_t>(requestedTarget));
-        }
-        out.results.swap(kept);
-    }
     // 分块路径已在自己的收尾处写 search.summary（块级事件在那里），这里只在经典路径补一份
     if (out.chunkedPath) return;
     double cpuEnd = 0.0, cpuAllEnd = 0.0, wsEnd = 0.0;
@@ -1551,479 +1453,17 @@ void SlimeEngine::run(const SearchOptions& optIn,
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "classic chunks=1 pruned=0 scanned=%lld/%lld results=%zu total=%.0fms scan=%.0fms "
-                  "match=%.0fms fill=%.0fms slideWindow=%.0fms rowsPerChunk=%lld cacheHitPoints=%lld cpuEnd=%.1f%% cpuAllEnd=%.0f%% cores=%d wsPeak=%.0fMB "
+                  "match=%.0fms fill=%.0fms rowsPerChunk=%lld cacheHitPoints=%lld cpuEnd=%.1f%% cpuAllEnd=%.0f%% cores=%d wsPeak=%.0fMB "
                   "conc=%d cacheWrite=0",
                   static_cast<long long>(out.stats.scannedChunks),
                   static_cast<long long>(opt.liveTotal ? opt.liveTotal->load(std::memory_order_relaxed) : 0),
                   out.results.size(), out.stats.totalMs, out.stats.scanMs, out.stats.matchMs,
-                  out.stats.fillMs, out.stats.slideWindowMs,
+                  out.stats.fillMs,
                   static_cast<long long>(opt.maxZ - opt.minZ + 1), out.cacheHitPoints,
                   sampled ? cpuEnd : 0.0, sampled ? cpuAllEnd : 0.0, slime::perf::logicalCores(), peakMB,
                   out.stats.threadsUsed);
     slime::perf::searchSummary(buf);
 }
-
-// ===================== v3.9.12：最优候选模式（CPU 经典路径） =====================
-//   语义：忽略 minDensity，按「窗口内史莱姆区块数」从高到低返回 targetCount 个窗口；
-//         并列时按距起点距离升序、再按光栅序（与 TopN 的 dist/rank 语义一致，可复现）。
-//   说明：v1 仅在经典路径实现（大区域请缩小范围）；结果里 density = count / g² 供展示。
-//   与「提前停止 / 智能范围 / GPU 流式 / 缓存」正交：本模式不使用它们。
-// v3.10.10.1：最小密度 = 0 时所有窗口都满足阈值 ⇒ 引擎本应返回「离起点最近的 N 个窗口」。
-//   旧实现仍完整扫描+匹配（20000² 约 950 ms，GPU 还会因命中上限回退 CPU）。
-//   这里直接解析地取最近的 N 个窗口，再只为这 N 个窗口统计密度（O(N·g²) 次判定），
-//   结果与完整路径逐条一致（同 d2 → 同 rank 平局序）。
-void SlimeEngine::runZeroThresholdFast(const SearchOptions& opt, const std::atomic<bool>& cancel,
-                                       const ProgressFn& progress, SearchOutcome& out) const noexcept
-{
-    using clock = std::chrono::steady_clock;
-    const auto t0 = clock::now();
-    const auto elapsedMs = [&t0]() {
-        return std::chrono::duration<double, std::milli>(clock::now() - t0).count();
-    };
-    const int64_t x0 = opt.minX, z0 = opt.minZ;
-    const int64_t W = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
-    const int64_t H = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
-    const int g = (std::max)(1, opt.gridSize);
-    const int64_t totalChunks = W * H;
-    out.stats.scannedChunks = totalChunks;
-    out.stats.threadsUsed = 1;
-    if (W < g || H < g) {
-        out.ok = true;
-        out.stats.totalMs = elapsedMs();
-        if (progress) progress(1.0, false, 0.0, 0.0);
-        return;
-    }
-    const int64_t axMin = x0, axMax = x0 + W - g;
-    const int64_t azMin = z0, azMax = z0 + H - g;
-    const int64_t nAx = axMax - axMin + 1, nAz = azMax - azMin + 1;
-    const int64_t total = nAx * nAz;
-    const int64_t N = std::clamp<int64_t>(opt.targetCount, 1, total);
-
-    struct Cand {
-        int64_t ax = 0, az = 0, d2 = 0, rank = 0;
-    };
-    std::vector<Cand> picked;
-    const auto consider = [&](int64_t ax, int64_t az) {
-        if (ax < axMin || ax > axMax || az < azMin || az > azMax) return;
-        Cand c;
-        c.ax = ax;
-        c.az = az;
-        // 与引擎 recordMatchAt 完全同口径：offsets = ax*2 + (g-1) - 2*start（偶数 g 保留 .5）
-        const int64_t dx = 2 * ax + (g - 1) - 2 * static_cast<int64_t>(opt.startX);
-        const int64_t dz = 2 * az + (g - 1) - 2 * static_cast<int64_t>(opt.startZ);
-        c.d2 = dx * dx + dz * dz;
-        c.rank = (ax - axMin) * nAz + (az - azMin);   // 与经典路径 rank 口径一致
-        picked.push_back(c);
-    };
-    const auto cmp = [](const Cand& a, const Cand& b) {
-        if (a.d2 != b.d2) return a.d2 < b.d2;
-        return a.rank < b.rank;
-    };
-
-    if (total <= N || total <= 1000000) {
-        picked.reserve(static_cast<size_t>(total));
-        for (int64_t az = azMin; az <= azMax; ++az)
-            for (int64_t ax = axMin; ax <= axMax; ++ax) consider(ax, az);
-    } else {
-        // 以「离起点最近的合法锚点中心」为原点做方形扩张，直到覆盖的合法锚点 ≥ N。
-        // 证明要点：对处在区域外的起点，方形外沿向远离起点方向单增 ⇒ 方形外的锚点 d2 必然更大。
-        const int64_t half = (g - 1) / 2;
-        const int64_t c0ax = std::clamp<int64_t>(opt.startX - half, axMin, axMax);
-        const int64_t c0az = std::clamp<int64_t>(opt.startZ - half, azMin, azMax);
-        int64_t M = static_cast<int64_t>(std::ceil(std::sqrt(static_cast<double>(N)))) + 2;
-        const int64_t maxM = (std::max)(axMax - axMin, azMax - azMin) + 2;
-        for (;;) {
-            picked.clear();
-            for (int64_t i = -M; i <= M; ++i) {
-                for (int64_t j = -M; j <= M; ++j) consider(c0ax + i, c0az + j);
-            }
-            if (static_cast<int64_t>(picked.size()) >= N || M >= maxM) break;
-            M = (std::min)(maxM, M * 2);
-        }
-    }
-    if (cancel.load(std::memory_order_relaxed)) {
-        out.cancelled = true;
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    if (static_cast<int64_t>(picked.size()) > N) {
-        std::nth_element(picked.begin(), picked.begin() + static_cast<std::ptrdiff_t>(N), picked.end(), cmp);
-        picked.resize(static_cast<size_t>(N));
-    }
-    std::sort(picked.begin(), picked.end(), cmp);
-
-    // 只为选中的窗口统计密度：按 z 行批量判定整行（Java / 基岩都有 O(n) 行内核）。
-    int64_t bx0 = INT64_MAX, bx1 = INT64_MIN, bz0 = INT64_MAX, bz1 = INT64_MIN;
-    for (const Cand& c : picked) {
-        bx0 = (std::min)(bx0, c.ax);
-        bx1 = (std::max)(bx1, c.ax + g - 1);
-        bz0 = (std::min)(bz0, c.az);
-        bz1 = (std::max)(bz1, c.az + g - 1);
-    }
-    if (picked.empty()) {
-        out.ok = true;
-        out.stats.totalMs = elapsedMs();
-        if (progress) progress(1.0, false, 0.0, 0.0);
-        return;
-    }
-    const int64_t bw = bx1 - bx0 + 1;
-    const int64_t bh = bz1 - bz0 + 1;
-    std::vector<std::vector<uint8_t>> rows(static_cast<size_t>(bh));
-    for (int64_t r = 0; r < bh; ++r) {
-        rows[static_cast<size_t>(r)].resize(static_cast<size_t>(bw));
-        const int64_t z = bz0 + r;
-        if (opt.version == Version::Bedrock) {
-            fillSlimeRowBedrock(static_cast<int>(z), static_cast<int>(bx0), static_cast<int>(bw),
-                                rows[static_cast<size_t>(r)].data());
-        } else {
-            fillSlimeRowJava(opt.worldSeed, static_cast<int>(z), static_cast<int>(bx0),
-                             static_cast<int>(bw), rows[static_cast<size_t>(r)].data());
-        }
-        if ((r & 63) == 0 && cancel.load(std::memory_order_relaxed)) break;
-    }
-    // v3.13.8：取消时 rows 可能只填了一部分，不能用半张位图算密度并返回成功。
-    if (cancel.load(std::memory_order_relaxed)) {
-        out.cancelled = true;
-        out.ok = false;
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    out.results.reserve(picked.size());
-    for (const Cand& c : picked) {
-        int count = 0;
-        for (int dz = 0; dz < g; ++dz) {
-            const uint8_t* row = rows[static_cast<size_t>(c.az - bz0 + dz)].data();
-            const int64_t off = c.ax - bx0;
-            for (int dx = 0; dx < g; ++dx)
-                if (row[off + dx]) ++count;
-        }
-        MatchResult m;
-        m.minX = c.ax;
-        m.maxX = c.ax + g - 1;
-        m.minZ = c.az;
-        m.maxZ = c.az + g - 1;
-        m.density = static_cast<float>(count) / static_cast<float>(g * g);
-        out.results.push_back(m);
-    }
-    out.totalFound = total;
-    if (cancel.load(std::memory_order_relaxed)) {
-        out.cancelled = true;
-        out.ok = false;
-        out.results.clear();
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    out.ok = true;
-    out.stoppedEarly = false;
-    out.stats.windowsEvaluated = total;
-    out.stats.totalMs = elapsedMs();
-    if (progress) progress(1.0, false, 0.0, 0.0);
-}
-
-void SlimeEngine::runBestDensity(const SearchOptions& opt, const std::atomic<bool>& cancel,
-                                 const ProgressFn& progress, SearchOutcome& out) const noexcept
-{
-    using clock = std::chrono::steady_clock;
-    const auto t0 = clock::now();
-    const auto elapsedMs = [&t0]() {
-        return std::chrono::duration<double, std::milli>(clock::now() - t0).count();
-    };
-    const int64_t x0 = opt.minX, z0 = opt.minZ;
-    const int64_t W = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
-    const int64_t H = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
-    const int g = (std::max)(1, opt.gridSize);
-    if (W < g || H < g) {
-        out.ok = false;
-        out.error = "搜索范围小于窗口尺寸。";
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    BitGrid grid;
-    if (!grid.init(x0, z0, W, H)) {
-        out.ok = false;
-        out.error = "内存不足，无法分配区块位图，请缩小范围。";
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-
-    // 填充位图：按行并行（每行写自己的位图范围，互不重叠）；判定用引擎统一的 isSlimeChunk。
-    const int64_t totalChunks = W * H;
-    int nthreadsBest = opt.threads;
-#ifdef _OPENMP
-    if (nthreadsBest <= 0) nthreadsBest = omp_get_num_procs();
-    nthreadsBest = std::clamp(nthreadsBest, 1, 1024);
-    omp_set_num_threads(nthreadsBest);
-#else
-    nthreadsBest = 1;
-#endif
-    std::atomic<bool> fillCancel{ false };
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 8)
-#endif
-    for (int64_t r = 0; r < H; ++r) {
-        if (cancel.load(std::memory_order_relaxed) || fillCancel.load(std::memory_order_relaxed)) continue;
-        const int64_t z = z0 + r;
-        const int64_t wprRow = grid.wordsPerRow();
-        uint64_t* rowBits = grid.rowBits(z);
-        if (opt.version == Version::Java) {
-            // v3.10.12.6：与正常扫描共用 fastjava 的 64 区块位掩码内核，直接把结果写成位图字。
-            //   旧路径（fillSlimeRowJava + 逐字节打包）20k² 填充约 245 ms，是「最优 N 个」的最大头。
-            if (kUseFastJava && kUseScanFastPath) {
-                const uint64_t rowBase = javaRowBase(opt.worldSeed, static_cast<int32_t>(z));
-                for (int64_t w = 0; w < wprRow; ++w) {
-                    const int64_t bit = w * 64;
-                    const int64_t n = (std::min)(int64_t{ 64 }, W - bit);
-                    uint64_t mask = fastjava::slimeMask64(rowBase, static_cast<int32_t>(x0 + bit));
-                    if (n < 64) mask &= ((1ULL << n) - 1ULL);
-                    rowBits[w] = mask;
-                }
-                continue;
-            }
-            // 回退路径（SLIME_FASTJAVA=0 / 无 AVX2 环境）：整行批量内核 + 逐字节打包
-            static thread_local std::vector<uint8_t> rowBytes;
-            if (static_cast<int64_t>(rowBytes.size()) < W) rowBytes.resize(static_cast<size_t>(W));
-            fillSlimeRowJava(opt.worldSeed, static_cast<int>(z), static_cast<int>(x0), static_cast<int>(W),
-                             rowBytes.data());
-            if (wprRow < W) {
-                for (int64_t w = 0; w < wprRow; ++w) {
-                    uint64_t acc = 0;
-                    const int64_t base = w * 64;
-                    for (int b = 0; b < 64 && base + b < W; ++b) {
-                        if (rowBytes[static_cast<size_t>(base + b)]) acc |= (1ULL << b);
-                    }
-                    rowBits[w] = acc;
-                }
-            } else {
-                int64_t bit = 0;
-                for (int64_t w = 0; w < wprRow; ++w) {
-                    uint64_t acc = 0;
-                    for (int b = 0; b < 64 && bit < W; ++b, ++bit) {
-                        if (rowBytes[static_cast<size_t>(bit)]) acc |= (1ULL << b);
-                    }
-                    rowBits[w] = acc;
-                }
-            }
-        } else {
-            // v3.10.10.1：基岩版改用 AVX2 批量 MT19937 行内核（此前逐区块调用慢 1~2 个数量级）
-            static thread_local std::vector<uint8_t> bedRow;
-            if (static_cast<int64_t>(bedRow.size()) < W) bedRow.resize(static_cast<size_t>(W));
-            fillSlimeRowBedrock(static_cast<int>(z), static_cast<int>(x0), static_cast<int>(W), bedRow.data());
-            const int64_t wprB = grid.wordsPerRow();
-            for (int64_t w = 0; w < wprB; ++w) {
-                uint64_t acc = 0;
-                const int64_t base = w * 64;
-                for (int b = 0; b < 64 && base + b < W; ++b) {
-                    if (bedRow[static_cast<size_t>(base + b)]) acc |= (1ULL << b);
-                }
-                rowBits[w] = acc;
-            }
-        }
-    }
-    if (cancel.load(std::memory_order_relaxed)) {
-        out.cancelled = true;
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    // v3.10.3：把本块已扫描区块计入实时计数（分块最优候选模式的统计/进度可见）
-    if (opt.liveScanned) opt.liveScanned->fetch_add(totalChunks, std::memory_order_relaxed);
-    if (progress) progress(0.5, true, 0.0, 0.0);
-    const double fillMs = elapsedMs();
-
-    struct BestCand {
-        int count = 0;
-        int64_t d2 = 0;
-        int64_t rank = 0;
-        int64_t x = 0;
-        int64_t z = 0;
-    };
-    const auto better = [](const BestCand& a, const BestCand& b) {
-        if (a.count != b.count) return a.count > b.count;      // 计数高者优先
-        if (a.d2 != b.d2) return a.d2 < b.d2;                  // 并列 → 距起点近者优先
-        return a.rank < b.rank;                                // 再并列 → 光栅序
-    };
-    const int64_t N = (std::max)(int64_t{ 1 }, opt.targetCount);
-    const int64_t anchorRows = H - g + 1;
-    const int64_t anchorCols = W - g + 1;
-    const int64_t half = (g - 1) / 2;
-    std::atomic<int64_t> evaluated{ 0 };
-    std::vector<std::vector<BestCand>> threadWinners(static_cast<size_t>(nthreadsBest));
-
-    // v3.10.12.7：按 g 选择列和类型 —— g ≤ 180 时列和 ≤ g（窗口计数 ≤ g² ≤ 32761）可用 int16，
-    //   把「垂直和更新 + 窗口计数」的内存流量减半（20k² 选择阶段约 214 ms，已经贴近内存带宽下限）。
-    const auto runSelect = [&](auto* typeTag, int tid) {
-        using VT = std::remove_pointer_t<decltype(typeTag)>;
-        const int nt = (std::max)(1, static_cast<int>(threadWinners.size()));
-        std::priority_queue<BestCand, std::vector<BestCand>, decltype(better)> heap(better);
-        std::vector<VT> vertSum(static_cast<size_t>(W), 0);
-        std::vector<VT> blk(2048);   // 分块计数缓冲（每线程复用）
-        const int64_t r0 = anchorRows * tid / nt;
-        const int64_t r1 = anchorRows * (tid + 1) / nt;
-        int64_t localEval = 0;
-        if (r1 > r0) {
-            // 初始化本段第一窗口的 g 行列和
-            for (int rr = 0; rr < g; ++rr) {
-                const uint64_t* row = grid.rowBits(z0 + r0 + rr);
-                const int64_t wprI = grid.wordsPerRow();
-                int64_t x = 0;
-                for (int64_t w = 0; w < wprI; ++w) {
-                    const uint64_t v = row[w];
-                    const int64_t cnt = (std::min)(int64_t{ 64 }, W - x);
-                    for (int64_t b = 0; b < cnt; ++b, ++x) {
-                        if ((v >> b) & 1ULL) ++vertSum[static_cast<size_t>(x)];
-                    }
-                }
-            }
-            for (int64_t az = r0; az < r1; ++az) {
-                if (cancel.load(std::memory_order_relaxed)) break;
-                int win = 0;
-                for (int k = 0; k < g; ++k) win += static_cast<int>(vertSum[static_cast<size_t>(k)]);
-                constexpr int64_t kBlk = 2048;
-                for (int64_t base = 0; base < anchorCols; base += kBlk) {
-                    const int64_t n = (std::min)(kBlk, anchorCols - base);
-                    int wmax = 0;
-                    int wcur = win;
-                    for (int64_t i = 0; i < n; ++i) {
-                        blk[static_cast<size_t>(i)] = static_cast<VT>(wcur);
-                        if (wcur > wmax) wmax = wcur;
-                        const int64_t ax = base + i;
-                        if (ax + g < W) {
-                            wcur += static_cast<int>(vertSum[static_cast<size_t>(ax + g)]);
-                            wcur -= static_cast<int>(vertSum[static_cast<size_t>(ax)]);
-                        }
-                    }
-                    win = wcur;
-                    localEval += n;
-                    const bool full = static_cast<int64_t>(heap.size()) >= N;
-                    if (full && wmax < heap.top().count) continue;   // 整块都进不了榜
-                    for (int64_t i = 0; i < n; ++i) {
-                        const int winCnt = static_cast<int>(blk[static_cast<size_t>(i)]);
-                        const int64_t ax = base + i;
-                        bool worth = false;
-                        if (static_cast<int64_t>(heap.size()) < N) {
-                            worth = true;
-                        } else {
-                            const BestCand& top = heap.top();
-                            if (winCnt > top.count) {
-                                worth = true;
-                            } else if (winCnt == top.count) {
-                                BestCand c;
-                                c.count = winCnt;
-                                const int64_t cx = x0 + ax + half;
-                                const int64_t cz = z0 + az + half;
-                                const int64_t dx = cx - opt.startX;
-                                const int64_t dz = cz - opt.startZ;
-                                c.d2 = dx * dx + dz * dz;
-                                c.rank = az * W + ax;
-                                c.x = x0 + ax;
-                                c.z = z0 + az;
-                                if (better(c, top)) {
-                                    heap.pop();
-                                    heap.push(c);
-                                }
-                            }
-                        }
-                        if (worth) {
-                            BestCand c;
-                            c.count = winCnt;
-                            const int64_t cx = x0 + ax + half;
-                            const int64_t cz = z0 + az + half;
-                            const int64_t dx = cx - opt.startX;
-                            const int64_t dz = cz - opt.startZ;
-                            c.d2 = dx * dx + dz * dz;
-                            c.rank = az * W + ax;
-                            c.x = x0 + ax;
-                            c.z = z0 + az;
-                            if (static_cast<int64_t>(heap.size()) < N) {
-                                heap.push(c);
-                            } else if (better(c, heap.top())) {
-                                heap.pop();
-                                heap.push(c);
-                            }
-                        }
-                    }
-                }
-                if (az + 1 < r1) {
-                    const int64_t zOut = z0 + az;
-                    const int64_t zIn = z0 + az + g;
-                    const uint64_t* rowOut = grid.rowBits(zOut);
-                    const uint64_t* rowIn = grid.rowBits(zIn);
-                    const int64_t wprL = grid.wordsPerRow();
-                    int64_t x = 0;
-                    for (int64_t w = 0; w < wprL; ++w) {
-                        const uint64_t o = rowOut[w];
-                        const uint64_t i = rowIn[w];
-                        const int64_t cnt = (std::min)(int64_t{ 64 }, W - x);
-                        for (int64_t b = 0; b < cnt; ++b, ++x) {
-                            if ((o >> b) & 1ULL) --vertSum[static_cast<size_t>(x)];
-                            if ((i >> b) & 1ULL) ++vertSum[static_cast<size_t>(x)];
-                        }
-                    }
-                }
-            }
-        }
-        auto& w = threadWinners[static_cast<size_t>(tid)];
-        w.reserve(static_cast<size_t>(heap.size()));
-        while (!heap.empty()) {
-            w.push_back(heap.top());
-            heap.pop();
-        }
-        evaluated.fetch_add(localEval, std::memory_order_relaxed);
-    };
-
-#ifdef _OPENMP
-#pragma omp parallel num_threads(nthreadsBest)
-#endif
-    {
-#ifdef _OPENMP
-        const int tid = omp_get_thread_num();
-#else
-        const int tid = 0;
-#endif
-        // v3.10.12.7 实测：int16 列和在 20k² 上 223 ms vs int32 214 ms（无收益，可能受指令/填充开销限制）
-        //   ⇒ 仍统一用 int32；模板保留便于将来换更宽类型。
-        runSelect(static_cast<int32_t*>(nullptr), tid);
-    }
-
-    // 合并各线程 TopN（总数 ≤ 线程数 × N，很小），再取全局前 N。
-    // v3.13.8：取消后不得把部分 TopN 当成功结果返回（旧版只 break，随后仍 out.ok=true）。
-    if (cancel.load(std::memory_order_relaxed)) {
-        out.cancelled = true;
-        out.ok = false;
-        out.stats.totalMs = elapsedMs();
-        return;
-    }
-    std::vector<BestCand> winners;
-    for (const auto& w : threadWinners) winners.insert(winners.end(), w.begin(), w.end());
-    std::sort(winners.begin(), winners.end(), better);
-    if (static_cast<int64_t>(winners.size()) > N) winners.resize(static_cast<size_t>(N));
-    for (const BestCand& c : winners) {
-        MatchResult m;
-        m.minX = c.x;
-        m.maxX = c.x + g - 1;
-        m.minZ = c.z;
-        m.maxZ = c.z + g - 1;
-        m.density = static_cast<float>(c.count) / static_cast<float>(g * g);
-        out.results.push_back(m);
-    }
-    const double ms = elapsedMs();
-    if (std::getenv("SLIME_DEBUG")) {
-        std::fprintf(stderr, "[best] W=%lld H=%lld fill %.1f ms | select %.1f ms | total %.1f ms | threads %d\n",
-                     (long long)W, (long long)H, fillMs, ms - fillMs, ms, nthreadsBest);
-        std::fflush(stderr);
-    }
-    const int64_t evaluatedTotal = evaluated.load(std::memory_order_relaxed);
-    out.totalFound = evaluatedTotal;
-    out.ok = true;
-    out.stoppedEarly = false;
-    out.stats.threadsUsed = 1;
-    out.stats.scannedChunks = totalChunks;
-    out.stats.scanMs = ms;
-    out.stats.matchMs = ms;
-    out.stats.windowsEvaluated = evaluatedTotal;
-    out.stats.totalMs = ms;
-    if (progress) progress(1.0, false, 0.0, 0.0);
-}
-
 void SlimeEngine::runImpl(const SearchOptions& opt,
                           const std::atomic<bool>& cancel,
                           const ProgressFn& progress,
@@ -2044,8 +1484,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
 
     const Version version = opt.version;
     const int64_t worldSeed = opt.worldSeed;
-    // 模式语义在函数开头统一确定（扫描阶段与匹配阶段共用）。
-    const bool strict = (opt.mode == Mode::Strict);
     const bool useCache = (version == Version::Bedrock) && opt.useCache && (opt.cache != nullptr);
     if (std::getenv("SLIME_DEBUG")) {
         std::fprintf(stderr, "[engine] runImpl start cache=%d\n", useCache ? 1 : 0);
@@ -2067,33 +1505,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     const int64_t H = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
     const int64_t totalChunks = W * H;
 
-    // v3.9.12 / v3.10.3：最优候选模式（忽略阈值取最优 N 个）
-    //   小区域：经典单次（runBestDensity）；
-    //   大区域：走分块路径 —— 每块由子 runImpl 走 runBestDensity（该块最优 N），
-    //   父层按 (密度降序, 距离升序, 光栅序) 合并 ⇒ 结果与「设定范围」一致（不再受经典范围限制）。
-    if (opt.ignoreThreshold && !strict && !opt.buildMode) {
-        const int64_t wordEstBest = gridWordsEstimate(W, H);
-        if (!allowChunk || wordEstBest <= kClassicWordsLimit) {
-            runBestDensity(opt, cancel, progress, out);
-            out.ignoredThreshold = true;
-            return;
-        }
-        // 交给下方分块路径
-    }
-    if (opt.ignoreThreshold && !strict && !opt.buildMode) {
-        out.ignoredThreshold = true;
-        // 继续走普通密度路径（matching 内部 detectCountMode）
-    }
-
-    // v3.10.10.1：最小密度 = 0 时全部窗口有效 ⇒ 最近 N 个窗口可直接解析求出（快路径）。
-    //   SLIME_NO_FAST0=1 可关闭（回归/A-B 对比用）。
-    if (!strict && !opt.buildMode && opt.mode == Mode::Density && !opt.ignoreThreshold && opt.minDensity <= 0.0 &&
-        !std::getenv("SLIME_NO_FAST0")) {
-        runZeroThresholdFast(opt, cancel, progress, out);
-        out.ignoredThreshold = false;
-        return;
-    }
-
     // v3.1.1：整图级/超大区域 → 有界内存的 z 分块执行（结果与单次路径一致）
     const int64_t wordEst = gridWordsEstimate(W, H);
     if (allowChunk && (wordEst > kClassicWordsLimit || forceChunkedEnv() || opt.buildMode ||
@@ -2101,7 +1512,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                     // 启用提前停止且带缓存时也走分块路径（否则中小范围永远走经典路径、特性永不触发）
                     (opt.stopAtTarget && opt.useCache && opt.cache != nullptr))) {
         runChunked(opt, cancel, progress, out);
-        if (opt.ignoreThreshold && !strict && !opt.buildMode) out.ignoredThreshold = true;
         return;
     }
 
@@ -2113,295 +1523,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
 #else
     nthreads = 1;
 #endif
-
-    // ---- 1a. v3.3.1（任务书 3.2）：GPU 密度匹配（可选增强） ----
-    //
-    // 条件：密度模式 + 精确算法 + 非智能范围 + 未启用提前停止 + 未使用基岩缓存
-    //       （缓存读写需要逐区块位图，GPU 匹配内核只回传命中窗口）+ 已注入且可用 GPU + 区域达阈值。
-    // 语义：GPU 返回**全部**命中（实现若因返回上限无法完整返回则返回 false），引擎按与 CPU
-    //       完全相同的 (距离, rank) 序入堆 → 结果与 CPU 精确模式逐位一致；失败自动回退下方 CPU 路径。
-    // 环境变量 SLIME_GPU_MATCH=0 可单独关闭「GPU 密度匹配」而保留 GPU 判定扫描（排障/对照用）。
-    const char* gpuMatchEnv = std::getenv("SLIME_GPU_MATCH");
-    const bool gpuMatchAllowed = !(gpuMatchEnv && *gpuMatchEnv == '0');
-    // v3.9.6：GPU 流式匹配现在也支持「智能范围 / 提前停止」——按锚点行带由近到远分批派发，
-    //   每批后按与 CPU 相同的无损下界判停（结果仍为全局最近 N）。
-    const bool gpuMatchWanted = gpuMatchAllowed && opt.mode == Mode::Density &&
-                                !(version == Version::Bedrock && useCache) && opt.gpuScan &&
-                                opt.gpuScan->available() && totalChunks >= gpuMinChunksForDevice(opt);
-    if (gpuMatchWanted) {
-        DensityMatchParams gp;
-        gp.version = version;
-        gp.worldSeed = worldSeed;
-        gp.gridSize = std::max(1, opt.gridSize);
-        gp.axMin = x0;
-        gp.axMax = x0 + W - gp.gridSize;      // 窗口不越界（与 CPU 锚点范围一致）
-        gp.azMin = z0;
-        // v3.1.1 分块路径：本块只负责 [start, start+anchorStep-1] 的锚点行（避免跨块重复评估）
-        gp.azMax = std::min<int64_t>(z0 + H - gp.gridSize, g_anchorMaxAZ);
-        gp.minDensity = opt.minDensity;
-        // v3.8.1：流式匹配每命中只占 12 字节，上限放宽到 400 万（超过则回退 CPU 保证语义）
-        // v3.10.12.8 实测：小区域把上限降到 200 万对耗时无可测收益（差异在噪声内），保持 400 万。
-        int64_t gpuCap =
-            (std::min)(int64_t{ 8000000 }, (std::max)(int64_t{ 4000000 }, opt.targetCount * 1000));
-        if (opt.gpuHostBudgetBytes > 0) {
-            gpuCap = (std::max)(int64_t{ 256 }, (std::min)(gpuCap, opt.gpuHostBudgetBytes / 32));
-        }
-        gp.maxResults = gpuCap;
-        gp.startX = opt.startX;
-        gp.startZ = opt.startZ;
-        // v3.10.12.1：GPU 只回传「最近的 keep 个」(d2,rank) 候选，最终 TopN 一定在其中；
-        //   之前 200×target（20k² 时 1 万条）会把大量命中回传给宿主做二次排序。
-        int64_t keepCandidates =
-            (std::min)(int64_t{ 200000 }, (std::max)(int64_t{ 256 }, opt.targetCount * 4));
-        if (opt.gpuHostBudgetBytes > 0) {
-            keepCandidates = (std::min)(keepCandidates,
-                                        (std::max)(int64_t{ 256 }, opt.gpuHostBudgetBytes / 64));
-        }
-        gp.keepCandidates = keepCandidates;
-        bool gpuTruncated = false;
-        gp.outTruncated = &gpuTruncated;
-        // v3.10.11.1：结果自优化（用户开关）——仅密度精确 GPU 流式匹配生效
-        gp.earlyStop = opt.gpuResultSelfOptimize;
-        gp.earlyStopTarget = opt.targetCount;
-        int64_t gpuTotalFound = 0;
-        gp.outTotalFound = &gpuTotalFound;
-        if (gp.axMax >= gp.axMin && gp.azMax >= gp.azMin) {
-            std::vector<MatchResult> gpuResults;
-            std::string gerr;
-            GpuPhaseMark gpuMatchPhase(opt.livePhase, 3);   // v3.10.3：GUI 显示「GPU 匹配」
-            if (progress) progress(kScanFrac0, true, 0.0, 0.0);
-            const auto tMd0 = std::chrono::steady_clock::now();
-
-            // v3.9.6：智能范围/提前停止 时按行带由近到远派发；凑够目标数且剩余带不可能更近即停。
-            const int64_t bandRowsTotal = gp.azMax - gp.azMin + 1;
-            // v3.9.6：行带分批只在区域足够大时启用（小块走单次派发，避免多次派发开销）：
-            //   分块路径里每块都分批会让中等区域反而变慢（实测 12000² 单次更快）。
-            // v3.9.8：行带分批只在「仅提前停止」时启用；与智能范围组合时实测有并列距离选取差异，
-            //   改为一次派发全量（结果与 CPU 完全一致，牺牲一点早停收益）。
-            // v3.9.8（正确性兜底）：行带分批派发暂时关闭 —— 实测在部分区域与 CPU 的最近 N 名单
-            //   存在并列距离选取差异；先保证 GPU 一次派发全量的结果与 CPU 完全一致。
-            // v3.10.2 曾对大区域一律行带派发以提供进度；v3.10.4（用户反馈：降速副作用明显）：
-            //   **恢复为只在使用「提前停止」时行带派发** —— 普通 GPU 搜索回到单次全量派发，
-            //   避免每带排序/合并与命中上限导致的额外开销或整体回退 CPU。
-            //   ⇒ GPU 搜索期间进度条可能长时间停在 0（单次派发无法上报中间进度），完成后直接到 100%。
-            // v3.10.5：提前停止时（含智能范围）都按行带由近到远派发，才能在凑够 N 后停下；
-            //   无早停时保持单次全量派发（速度优先）。
-            const bool bandForProgress = opt.mode == Mode::Density && bandRowsTotal >= 4096 &&
-                                         (opt.stopAtTarget || !opt.allowHomogeneousResults);
-            bool gpuBandFailed = false;
-            bool bandTruncated = false;
-            if (bandForProgress) {
-                const int64_t rowLo = gp.azMin, rowHi = gp.azMax;
-                const int64_t rowCount = rowHi - rowLo + 1;
-                const int64_t maxBands = (std::min)(int64_t{ 256 }, (std::max)(int64_t{ 1 }, rowCount / 4096));
-                int64_t bandH = (std::max)(int64_t{ 256 }, rowCount / maxBands);
-                std::vector<std::pair<double, std::pair<int64_t, int64_t>>> bands;
-                for (int64_t lo = rowLo; lo <= rowHi; lo += bandH) {
-                    const int64_t hi = (std::min)(rowHi, lo + bandH - 1);
-                    double d = 0.0;
-                    if (opt.startZ < lo) d = static_cast<double>(lo - opt.startZ);
-                    else if (opt.startZ > hi) d = static_cast<double>(opt.startZ - hi);
-                    bands.push_back({ d, { lo, hi } });
-                }
-                std::stable_sort(bands.begin(), bands.end(),
-                                 [](const auto& a, const auto& b) { return a.first < b.first; });
-                TopNHeap bandHeap(opt.targetCount, false, opt.mode == Mode::Density && !opt.ignoreThreshold && !opt.allowHomogeneousResults);
-                int64_t bandTotal = 0;
-                bool bandOk = true;
-                bool bandStopped = false;
-                double lastL = 0.0;
-                for (size_t bi = 0; bi < bands.size(); ++bi) {
-                    if (cancel.load(std::memory_order_relaxed)) break;
-                    DensityMatchParams bp = gp;
-                    bp.azMin = bands[bi].second.first;
-                    bp.azMax = bands[bi].second.second;
-                    int64_t partTotal = 0;
-                    bp.outTotalFound = &partTotal;
-                    bp.outTruncated = &bandTruncated;
-                    std::vector<MatchResult> part;
-                    if (!opt.gpuScan->matchDensity(bp, cancel, part, &gerr)) {
-                        bandOk = false;
-                        gpuBandFailed = true;
-                        break;
-                    }
-                    if (bandTruncated && opt.allowHomogeneousResults) {
-                        bandOk = false;   // exact mode: do not accept a partial band
-                        gpuBandFailed = true;
-                        break;
-                    }
-                    bandTotal += partTotal > 0 ? partTotal : static_cast<int64_t>(part.size());
-                    // v3.9.9：按 (d2, z, x) 排序后再入堆 —— GPU 命中顺序由原子计数决定（每次运行不同），
-                    //   并列距离时的 TopN 裁决会不确定；排序后与 CPU 光栅顺序一致、可复现。
-                    std::sort(part.begin(), part.end(), [&](const MatchResult& a, const MatchResult& b) {
-                        const int64_t ax2 = 2 * static_cast<int64_t>(a.minX) + (gp.gridSize - 1) -
-                                            2 * static_cast<int64_t>(opt.startX);
-                        const int64_t az2 = 2 * static_cast<int64_t>(a.minZ) + (gp.gridSize - 1) -
-                                            2 * static_cast<int64_t>(opt.startZ);
-                        const int64_t bx2 = 2 * static_cast<int64_t>(b.minX) + (gp.gridSize - 1) -
-                                            2 * static_cast<int64_t>(opt.startX);
-                        const int64_t bz2 = 2 * static_cast<int64_t>(b.minZ) + (gp.gridSize - 1) -
-                                            2 * static_cast<int64_t>(opt.startZ);
-                        const int64_t da = ax2 * ax2 + az2 * az2, db = bx2 * bx2 + bz2 * bz2;
-                        if (da != db) return da < db;
-                        if (a.minZ != b.minZ) return a.minZ < b.minZ;
-                        return a.minX < b.minX;
-                    });
-                    for (const MatchResult& m : part) {
-                        const int64_t off2x = 2 * static_cast<int64_t>(m.minX) + (gp.gridSize - 1) -
-                                              2 * static_cast<int64_t>(opt.startX);
-                        const int64_t off2z = 2 * static_cast<int64_t>(m.minZ) + (gp.gridSize - 1) -
-                                              2 * static_cast<int64_t>(opt.startZ);
-                        const int64_t d2 = off2x * off2x + off2z * off2z;
-                        if (bandHeap.full() && d2 > bandHeap.worstD2()) continue;
-                        Scored s;
-                        s.m = m;
-                        s.d2 = d2;
-                        s.dist = 0.5 * std::sqrt(static_cast<double>(d2));
-                        s.count = static_cast<int>(std::lround(m.density * static_cast<float>(gp.gridSize) * gp.gridSize));
-                        bandHeap.push(s);
-                    }
-                    // v3.10.2：真实扫描量（本带覆盖 blocked 数）+ 速率 + 预计剩余，让 GPU 干活可见
-                    const int64_t bandChunks =
-                        static_cast<int64_t>(bands[bi].second.second - bands[bi].second.first + 1) * W;
-                    if (opt.liveScanned) opt.liveScanned->fetch_add(bandChunks, std::memory_order_relaxed);
-                    if (opt.liveTotal && allowChunk) opt.liveTotal->store(totalChunks, std::memory_order_relaxed);
-                    if (progress) {
-                        const double frac = static_cast<double>(bi + 1) / static_cast<double>(bands.size());
-                        const double elSec = elapsedMs() / 1000.0;
-                        const double doneChunks =
-                            static_cast<double>(bi + 1) * static_cast<double>(bandRowsTotal) /
-                            static_cast<double>(bands.size()) * static_cast<double>(W);
-                        const double rate = elSec > 0.01 ? doneChunks / elSec : 0.0;
-                        const double eta = rate > 1.0 ? (static_cast<double>(totalChunks) - doneChunks) / rate : 0.0;
-                        progress(kScanFrac0 + (kMatchFrac1 - kScanFrac0) * frac, true, rate, eta);
-                    }
-                    if (opt.stopAtTarget && bandHeap.full() && bi + 1 < bands.size()) {
-                        lastL = std::numeric_limits<double>::infinity();
-                        for (size_t rj = bi + 1; rj < bands.size(); ++rj) {
-                            // v3.9.8：排名距离按「窗口中心」计，锚点要映射到中心再算下界
-                            //   （漏掉这一步会让下界偏大 (g-1)/2，提前停止会丢掉更近的结果）
-                            const double half = (gp.gridSize - 1) * 0.5;
-                            lastL = (std::min)(lastL,
-                                               distToRect(static_cast<double>(opt.startX),
-                                                          static_cast<double>(opt.startZ),
-                                                          static_cast<double>(gp.axMin) + half,
-                                                          static_cast<double>(gp.axMax) + half,
-                                                          static_cast<double>(bands[rj].second.first) + half,
-                                                          static_cast<double>(bands[rj].second.second) + half));
-                        }
-                        const double margin = gp.gridSize * 0.5 + 1.0;
-                        if (bandHeap.worstDist() + margin <= lastL) {
-                            bandStopped = true;
-                            break;   // 留余量，避开并列/边界歧义
-                        }
-                    }
-                }
-                if (bandOk && !cancel.load(std::memory_order_relaxed)) {
-                    out.gpuMatchUsed = true;
-                    out.stats.scanMs = elapsedMs();
-                    out.stats.threadsUsed = nthreads;
-                    out.stats.scannedChunks = totalChunks;
-                    for (const Scored& s : bandHeap.sorted()) out.results.push_back(s.m);
-                    // 与 CPU 提前停止口径一致：达成目标后 totalFound = 实际返回的 N，
-                    // 而不是“本带累计命中数”（否则会出现 target=10、显示 20 万）。
-                    out.totalFound = bandStopped ? static_cast<int64_t>(out.results.size()) : bandTotal;
-                    out.truncated = bandTruncated;
-                    out.stoppedEarly = bandStopped;
-                    out.stats.matchMs = elapsedMs();
-                    out.stats.totalMs = out.stats.matchMs;
-                    if (progress) progress(kMatchFrac1, false, 0.0, 0.0);
-                    out.ok = true;
-                    return;
-                }
-                if (bandOk && cancel.load(std::memory_order_relaxed)) {
-                    out.cancelled = true;
-                    out.stats.totalMs = elapsedMs();
-                    return;
-                }
-                if (std::getenv("SLIME_DEBUG")) {
-                    std::fprintf(stderr, "[engine] GPU 行带匹配失败，回退 CPU：%s\n", gerr.c_str());
-                    std::fflush(stderr);
-                }
-            }
-            // v3.13.8: after a banded attempt failed, do NOT re-dispatch the whole region to GPU;
-            // the previous bands were already billed, so go straight to the CPU fallback.
-            bool gpuOk = !gpuBandFailed &&
-                               opt.gpuScan->matchDensity(gp, cancel, gpuResults, &gerr);
-            if (gpuOk && gpuTruncated && opt.allowHomogeneousResults) {
-                gpuOk = false;   // exact mode: fall back to CPU rather than return a partial nearest-N
-                gerr = "GPU hit cap exceeded; exact mode falls back to CPU";
-            }
-            const auto tMd1 = std::chrono::steady_clock::now();
-            if (gpuOk) {
-                out.gpuMatchUsed = true;
-                out.truncated = gpuTruncated;
-                // v3.10.4：单次派发没有中间进度 ⇒ 完成时一次性补记「已扫描区块数」，
-                //   保证结果统计/过程摘要不出现「扫描 0 区块」的误导。
-                if (opt.liveScanned) opt.liveScanned->fetch_add(totalChunks, std::memory_order_relaxed);
-                if (opt.liveTotal && allowChunk) opt.liveTotal->store(totalChunks, std::memory_order_relaxed);
-                if (cancel.load(std::memory_order_relaxed)) {
-                    out.cancelled = true;
-                    out.stats.totalMs = elapsedMs();
-                    return;
-                }
-                out.stats.scanMs = elapsedMs();
-                out.stats.threadsUsed = nthreads;
-                out.stats.scannedChunks = totalChunks;
-                const auto tConv0 = std::chrono::steady_clock::now();
-                TopNHeap heap(opt.targetCount, false,
-                              opt.mode == Mode::Density && !opt.ignoreThreshold && !opt.allowHomogeneousResults);
-                const int64_t nAz = gp.azMax - gp.azMin + 1;
-                for (const MatchResult& m : gpuResults) {
-                    // v3.8.1：先用整数平方距离判断能否进榜（命中可能上百万，逐次 hypot + 堆操作很贵）
-                    const int64_t off2x = 2 * static_cast<int64_t>(m.minX) + (gp.gridSize - 1) -
-                                          2 * static_cast<int64_t>(opt.startX);
-                    const int64_t off2z = 2 * static_cast<int64_t>(m.minZ) + (gp.gridSize - 1) -
-                                          2 * static_cast<int64_t>(opt.startZ);
-                    const int64_t d2 = off2x * off2x + off2z * off2z;
-                    if (heap.full() && d2 > heap.worstD2()) continue;
-                    const double dist = 0.5 * std::sqrt(static_cast<double>(d2));
-                    const int64_t rank = (m.minX - gp.axMin) * nAz + (m.minZ - gp.azMin);
-                    Scored s{ m, dist, rank, d2, 0 };
-                    s.count = static_cast<int>(std::lround(m.density * static_cast<float>(gp.gridSize) * gp.gridSize));
-                    heap.push(s);
-                }
-                const auto tConv1 = std::chrono::steady_clock::now();
-                for (const Scored& s : heap.sorted()) out.results.push_back(s.m);
-                out.totalFound = gpuTotalFound > 0 ? gpuTotalFound
-                                                   : static_cast<int64_t>(gpuResults.size());
-                if (std::getenv("SLIME_DEBUG")) {
-                    const auto ms = [](auto a, auto b) {
-                        return std::chrono::duration<double, std::milli>(b - a).count();
-                    };
-                    std::fprintf(stderr,
-                                 "[engine] GPU 密度匹配：matchDensity %.2f ms | 结果转换+入堆 %.2f ms | "
-                                 "命中 %zu（锚点域 x[%lld,%lld] z[%lld,%lld]，g=%d）\n",
-                                 ms(tMd0, tMd1), ms(tConv0, tConv1), gpuResults.size(),
-                                 static_cast<long long>(gp.axMin), static_cast<long long>(gp.axMax),
-                                 static_cast<long long>(gp.azMin), static_cast<long long>(gp.azMax),
-                                 gp.gridSize);
-                }
-                out.stoppedEarly = false;
-                out.stats.matchMs = elapsedMs();
-                out.stats.totalMs = out.stats.matchMs;
-                if (progress) progress(kMatchFrac1, false, 0.0, 0.0);
-                out.ok = true;
-                if (std::getenv("SLIME_DEBUG")) {
-                    std::fprintf(stderr, "[engine] GPU 密度匹配完成：命中 %lld，显示 %zu\n",
-                                 static_cast<long long>(out.totalFound), out.results.size());
-                    std::fflush(stderr);
-                }
-                return;
-            }
-            if (out.gpuFallbackReason.empty() && !gerr.empty()) {
-                out.gpuFallbackReason = "匹配：" + gerr;
-            }
-            if (std::getenv("SLIME_DEBUG")) {
-                std::fprintf(stderr, "[engine] GPU 密度匹配不可用，回退 CPU：%s\n", gerr.c_str());
-                std::fflush(stderr);
-            }
-        }
-    }
 
     // ---- 1. 扫描阶段：生成区块位图 ----
     BitGrid grid;
@@ -2503,7 +1624,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     // v3.10.10.2：图案模式（GPU 图案流式默认关）在中小区域用 GPU 扫描反而更慢
     //   （20k²：110 vs 89 ms；40k² 基本持平；100k² 起 GPU 明显占优 2125 vs 2711 ms）。
     //   因此图案模式仅在区域 ≥ 3e9 区块时启用 GPU 扫描；密度模式不受影响。
-    const bool patternGpuScanOk = (opt.mode != Mode::Strict) || totalChunks >= 3000000000LL;
+    const bool patternGpuScanOk = totalChunks >= 3000000000LL;
     std::vector<uint8_t> gpuCompletedRows;
     if (!bitmapReused && !opt.buildMode && opt.gpuScan && opt.gpuScan->available() && patternGpuScanOk &&
         totalChunks >= gpuMinChunksForDevice(opt)) {
@@ -2801,14 +1922,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                      out.stats.scannedChunks > 0 ? out.stats.scanMs * 1e6 / static_cast<double>(out.stats.scannedChunks) : 0.0);
         g_profKernelCycles.store(0, std::memory_order_relaxed);
         {
-            const int64_t mc = g_profDensMaskCycles.load(std::memory_order_relaxed);
-            const int64_t rows = g_profDensRows.load(std::memory_order_relaxed);
-            if (rows > 0) {
-                std::fprintf(stderr, "[profile] 密度匹配（行内向量段）: %lld 行，共 %.2f ms 线程时间，平均 %.2f us/行\n",
-                             static_cast<long long>(rows), mc / 4.4e6, mc / 4.4e3 / static_cast<double>(rows));
-            }
-            g_profDensMaskCycles.store(0, std::memory_order_relaxed);
-            g_profDensRows.store(0, std::memory_order_relaxed);
             std::fprintf(stderr, "[profile] 命中记录：入榜 %lld 次，剪枝 %lld 次\n",
                          static_cast<long long>(g_profHits.load(std::memory_order_relaxed)),
                          static_cast<long long>(g_profPruned.load(std::memory_order_relaxed)));
@@ -2866,16 +1979,14 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         return;
     }
 
-    // ---- 2. 匹配阶段 ----
+    // ---- 2. 匹配阶段（严格图案） ----
     std::vector<VariantMasks> variants;
-    if (strict) {
-        variants.push_back(makeVariant(opt.pattern));
-        if (!opt.directionLocked) {
-            Pattern p = opt.pattern;
-            for (int i = 0; i < 3; ++i) {
-                p = p.rotated();
-                variants.push_back(makeVariant(p));
-            }
+    variants.push_back(makeVariant(opt.pattern));
+    if (!opt.directionLocked) {
+        Pattern p = opt.pattern;
+        for (int i = 0; i < 3; ++i) {
+            p = p.rotated();
+            variants.push_back(makeVariant(p));
         }
     }
 
@@ -2894,24 +2005,14 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         totalWindows += d.nAx * d.nAz;
         dims.push_back(d);
     };
-    if (strict) {
-        for (const auto& v : variants) addDims(v.cols, v.rows);
-    } else {
-        addDims(opt.gridSize, opt.gridSize);
-    }
+    for (const auto& v : variants) addDims(v.cols, v.rows);
 
     Emitter matchEm(progress, kMatchFrac0, kMatchFrac1, false);
-    // v3.10.10.3：忽略阈值（最优 N 个）在精确密度模式下复用本内核（计数 TopN，AVX2/多线程/分块）
-    const bool countMode = false;   // v3.10.10.3 试验已回退（保留占位避免误用）
-    TopNHeap heap(opt.targetCount, false,
-                  opt.mode == Mode::Density && !opt.ignoreThreshold && !opt.allowHomogeneousResults);
-    const double effectiveMinDensity = opt.minDensity;
+    TopNHeap heap(opt.targetCount);
     bool earlyStop = false;
     // v3.10.5（用户反馈：数量够就停没生效）：提前停止只有在「先扫近处」时才有意义。
-    //   用户没勾「由近及远」时，这里自动按距离排序行（仅影响扫描顺序，结果仍为最近 N）。
-    // v3.10.10.2：图案模式仅按用户勾选「由近及远」排序行 —— 自动排序会禁掉图案 AVX2 快路径
-    //   （stop+smart 时 20k² 从 92 ms 劣化到 858 ms）。密度模式保持自动（提前停止需要近处优先）。
-    const bool smartOrder = opt.smartRange || (opt.stopAtTarget && !strict);
+    // v3.10.10.2：图案模式仅按用户勾选「由近及远」排序行 —— 自动排序会禁掉图案 AVX2 快路径。
+    const bool smartOrder = opt.smartRange;
     std::atomic<int64_t> winDone{ 0 };
 
     // 去重集合（仅旋转模式需要；哈希集避免 O(n²) 线性查找）
@@ -2939,16 +2040,13 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     int64_t variantBase = 0;
     int64_t globalWinDone = 0;
     int64_t totalFound = 0;
-    int64_t totalSkipped = 0; // v3.3.0：被剪枝/未采样而未评估的窗口数（分层/估算模式）
-    // v3.3.8.1（任务书 1.1）：缓存优先阶段凑够目标数后「立即停」是否触发
-    int64_t slideUsTotal = 0; // v3.3.8（E3）：跨变体累加的滑窗耗时（微秒）
 
     for (size_t vi = 0; vi < dims.size() && !earlyStop; ++vi) {
-        if (strict && variants[vi].allIgnore) { variantBase += dims[vi].nAx * dims[vi].nAz; continue; }
+        if (variants[vi].allIgnore) { variantBase += dims[vi].nAx * dims[vi].nAz; continue; }
         const AD& d = dims[vi];
         if (d.nAx <= 0 || d.nAz <= 0) { variantBase += 0; continue; }
-        const int wSize = strict ? variants[vi].cols : opt.gridSize;
-        const int hSize = strict ? variants[vi].rows : opt.gridSize;
+        const int wSize = variants[vi].cols;
+        const int hSize = variants[vi].rows;
 
         // 锚点空间起点（窗口中心对准查询起点）
         const double sxA = static_cast<double>(opt.startX) - (wSize - 1) / 2.0;
@@ -2962,11 +2060,10 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
             if (az <= g_anchorMaxAZ) azRows.push_back(az);
         }
         // 严格图案 + 提前停止时保持「逐行按距离」排序（行带排序会改变提前停止的截断点，
-        //   与参考实现的最近 N 名不一致；密度模式已实测一致）。
-        if (smartOrder && !(strict && opt.stopAtTarget)) {
-            // v3.9.2：智能范围按「行带」排序（带高 = stopBlockRows()，与滑窗块严格对齐）。
-            //   带内连续升序 ⇒ 滑窗路径可用；带间按「带到起点的距离」由近到远。
-            //   注意：滑窗路径要求「每个块内行号连续」，所以带高必须与滑窗块大小一致。
+        //   与参考实现的最近 N 名不一致）。
+        if (smartOrder && !opt.stopAtTarget) {
+            // v3.9.2：智能范围按「行带」排序（带高 = smartBandRows()，与滑窗块严格对齐）。
+            //   带内连续升序 ⇒ 行带内可直接推进；带间按「带到起点的距离」由近到远。
             const int64_t smartBand = smartBandRows();
             std::vector<std::pair<double, std::vector<int64_t>>> bands;
             for (size_t i = 0; i < azRows.size(); i += static_cast<size_t>(smartBand)) {
@@ -2989,53 +2086,8 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         const auto windowsDoneRow = d.nAx;
         bool rowCancelled = false;
 
-        // 整数门限 densNeed = ceil(minDensity·g²)（仅密度模式）
-        const bool fastDensity = !strict;
-        int densNeed = 0;
-        int densThr = 0;   // v3.8.0：与 densityWindowMeets 严格等价的整数门限（命中 ⟺ 计数 ≥ densThr）
-        if (fastDensity) {
-            const double t = effectiveMinDensity * static_cast<double>(opt.gridSize) *
-                             static_cast<double>(opt.gridSize);
-            densNeed = static_cast<int>(std::ceil(t));
-            // 浮点判定是「计数单调」的（计数越大越容易满足），因此存在唯一整数门限：
-            //   直接扫描 0..g² 找到第一个满足 densityWindowMeets 的计数，之后全部用整数比较，
-            //   既省掉每个候选的浮点调用，也让 SIMD 掩码门限可以取到恰好精确的值。
-            const int g2 = opt.gridSize * opt.gridSize;
-            densThr = g2;
-            for (int c = 0; c <= g2; ++c) {
-                if (densityWindowMeets(c, opt.gridSize, effectiveMinDensity)) {
-                    densThr = c;
-                    break;
-                }
-            }
-        }
-        int64_t variantSkipped = 0;
-
-        // v3.2.0：单行全部锚点窗口的评估；结果推入调用方提供的堆（并行时线程局部）。
-        // 语义与 v3.2.1 完全一致：匹配计数含被堆容量拒绝的窗口；旋转去重仅顺序路径使用。
-        // v3.3.0：窗口评估提取为带 az 参数的公共 lambda，供逐行路径与滑动块共用。
-        const auto evalWindowAt = [&](int64_t az, int64_t xa, int preCount) -> bool {
-            if (strict) {
-                const VariantMasks& v = variants[vi];
-                for (int rr = 0; rr < v.rows; ++rr) {
-                    const uint64_t seg = grid.segmentBits(az + rr, xa, v.cols);
-                    if ((seg & v.enf[static_cast<size_t>(rr)]) != v.grn[static_cast<size_t>(rr)]) return false;
-                }
-                return true;
-            } else {
-                const int g = opt.gridSize;
-                int cnt = preCount;
-                if (cnt < 0) {
-                    cnt = 0;
-                    for (int rr = 0; rr < g; ++rr) cnt += grid.countBits(az + rr, xa, g);
-                }
-                if (fastDensity) return cnt >= densThr;   // v3.8.0：精确整数门限
-                return densityWindowMeets(cnt, g, effectiveMinDensity);
-            }
-        };
-
         // v3.3.6（任务书 三/调整 3）：实时命中计数（relaxed 原子自增，不参与判定）
-        // v3.8.0：改成线程本地累加 + 每 4096 次批量提交 —— 命中密集时原来每个命中都要打一次
+        // v3.8.0：改成线程本地累加 + 每 64 次批量提交 —— 命中密集时原来每个命中都要打一次
         //   全局原子变量，12 线程会互相踩缓存行（实测命中成本 ~125 ns 的主要来源之一）。
         int64_t livePending = 0;
         const auto bumpLiveMatches = [&]() {
@@ -3046,31 +2098,21 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                 livePending = 0;
             }
         };
-        const auto flushLiveMatches = [&]() {
-            if (opt.liveMatches && livePending != 0) {
-                opt.liveMatches->fetch_add(livePending, std::memory_order_relaxed);
-                livePending = 0;
-            }
-        };
 
         // v3.8.0：命中记录路径重写（原实现每次命中约 125 ns，是命中密集场景的主要成本）：
         //   1) 先用「整数平方距离」判断能不能进榜，不能就直接返回（省掉 hypot / MatchResult / 堆操作）；
         //   2) hypot 只在真正要入堆时算；
         //   3) 实时命中计数改线程本地批量提交（见 bumpLiveMatches）。
-        const auto recordMatchAt = [&](int64_t az, int64_t xa, TopNHeap& h, int64_t& foundCnt, int preCount,
-                                       float densityOverride = -1.0f) {
-            // v3.10.10.3：计数模式沿用 runBestDensity 的平局口径（光栅 z 优先）
-            const int64_t rank = h.byCount()
-                                     ? (az - d.azMin) * d.nAx + (xa - d.axMin)
-                                     : variantBase + (xa - d.axMin) * d.nAz + (az - d.azMin);
+        const auto recordMatchAt = [&](int64_t az, int64_t xa, TopNHeap& h, int64_t& foundCnt) {
+            const int64_t rank = variantBase + (xa - d.axMin) * d.nAz + (az - d.azMin);
             // 候选窗口中心相对起点的 2 倍偏移（一定是整数：中心带 .0 或 .5）
             const int64_t off2x = static_cast<int64_t>(xa * 2 + (wSize - 1)) -
                                   2 * static_cast<int64_t>(opt.startX);
             const int64_t off2z = static_cast<int64_t>(az * 2 + (hSize - 1)) -
                                   2 * static_cast<int64_t>(opt.startZ);
             const int64_t d2 = off2x * off2x + off2z * off2z;
-            const bool dedupe = strict && !opt.directionLocked;
-            if (!h.byCount() && !dedupe && h.full() && d2 > h.worstD2()) {
+            const bool dedupe = !opt.directionLocked;
+            if (!dedupe && h.full() && d2 > h.worstD2()) {
                 ++foundCnt;          // 不影响命中总数统计
                 bumpLiveMatches();
                 if (kScanProfileOn) g_profPruned.fetch_add(1, std::memory_order_relaxed);
@@ -3083,19 +2125,8 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
             mr.maxX = static_cast<int>(xa + wSize - 1);
             mr.minZ = static_cast<int>(az);
             mr.maxZ = static_cast<int>(az + hSize - 1);
-            if (densityOverride >= 0.0f) {
-                mr.density = densityOverride; // v3.3.0：估算模式（采样估计密度）
-            } else if (!strict) {
-                int cnt = preCount;
-                if (cnt < 0) {
-                    cnt = 0;
-                    for (int rr = 0; rr < hSize; ++rr) cnt += grid.countBits(az + rr, xa, wSize);
-                }
-                mr.density = static_cast<float>(cnt) / static_cast<float>(static_cast<int64_t>(wSize) * wSize);
-            }
-            Scored sc{ mr, dist, rank, d2, 0 };
-            sc.count = static_cast<int>(std::lround(mr.density * static_cast<float>(wSize) * wSize));
-            if (!strict || opt.directionLocked) {
+            Scored sc{ mr, dist, rank, d2 };
+            if (opt.directionLocked) {
                 h.push(sc);
                 ++foundCnt;
                 bumpLiveMatches();
@@ -3109,9 +2140,14 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
             }
         };
 
-        const auto emitMatchAt = [&](int64_t az, int64_t xa, TopNHeap& h, int64_t& foundCnt, int preCount) {
-            if (!evalWindowAt(az, xa, preCount)) return;
-            recordMatchAt(az, xa, h, foundCnt, preCount);
+        // 单行内逐锚点判定（智能范围路径用；逐行按距离由内向外）
+        const auto emitMatchAt = [&](int64_t az, int64_t xa, TopNHeap& h, int64_t& foundCnt) {
+            const VariantMasks& v = variants[vi];
+            for (int rr = 0; rr < v.rows; ++rr) {
+                const uint64_t seg = grid.segmentBits(az + rr, xa, v.cols);
+                if ((seg & v.enf[static_cast<size_t>(rr)]) != v.grn[static_cast<size_t>(rr)]) return;
+            }
+            recordMatchAt(az, xa, h, foundCnt);
         };
 
         // v3.3.0（3.2）：严格匹配 AVX2 位并行 —— 行内 4 个连续窗口一次判定。
@@ -3120,7 +2156,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         // 因此默认按图案特征自适应，可用 SLIME_AVX2_STRICT=0/1 强制。
         const bool avx2 = cpuHasAvx2();
         const bool strictSimdOk = [&]() {
-            if (!(strict && avx2 && !smartOrder)) return false;
+            if (!(avx2 && !smartOrder)) return false;
             const char* env = std::getenv("SLIME_AVX2_STRICT");
             // 默认关闭：标量内联路径带“首个不符行即退出”的早退，实测普遍快于 SIMD 批处理；
             // 仅在显式要求（=1）时启用 SIMD（用于特定图案/对照测试）。
@@ -3142,7 +2178,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
             strictRowAvx2(rp, v.enf.data(), v.grn.data(), rows, wpr, static_cast<int>(x0),
                           static_cast<int>(d.axMin), static_cast<int>(d.axMax), colMask, tFlags.data());
             for (size_t i = 0; i < nFlags; ++i) {
-                if (tFlags[i]) recordMatchAt(az, d.axMin + static_cast<int64_t>(i), h, foundCnt, -1);
+                if (tFlags[i]) recordMatchAt(az, d.axMin + static_cast<int64_t>(i), h, foundCnt);
             }
         };
         // v3.3.0（3.2 之二）：严格匹配「字级位并行」判定 —— 一次 64 个锚点。
@@ -3156,8 +2192,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         const bool bitsStrictOk = [&]() {
             // v3.10.12.2：允许「由近及远」排序下也走字级位并行快路径 —— 它按行独立评估，
             //   与行顺序无关；旧限制导致图案 + 智能范围从 ~92 ms 掉到 ~557 ms。
-            if (!strict) return false;
-            if (!strict) return false;
             const VariantMasks& v = variants[vi];
             if (v.cols > 64 || v.rows < 1 || v.rows > 64) return false;
             if (v.allIgnore) return false;
@@ -3277,346 +2311,55 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                 while (acc) {
                     const int b = std::countr_zero(acc);
                     const int64_t xa = x0 + (w << 6) + b;
-                    recordMatchAt(az, xa, h, foundCnt, -1);
+                    recordMatchAt(az, xa, h, foundCnt);
                     acc &= acc - 1;
                 }
             }
         };
-        // v3.3.1（任务书 3.1）：AVX2 批量窗口密度计数内核（一次算出一整行锚点的 g×g 计数）。
-        // 用于「无滑动资格」的密度路径（提前停止 / 分层未剪枝段等）——此前每锚点 g 次 countBits。
-        // 内核与朴素实现逐位一致（kernel_selftest 全量比对），回退时自动走原逻辑。
-        // SLIME_DENS_KERNEL=0 可关闭本优化（同机 A/B 对照用）。
-        const char* densKernelEnv = std::getenv("SLIME_DENS_KERNEL");
-        const bool densKernelOk = !strict && opt.gridSize >= 1 && opt.gridSize <= 512 &&
-                                  !(densKernelEnv && *densKernelEnv == '0');
-        static thread_local std::vector<uint32_t> tRowCounts;
-        const int64_t rowAnchorCount = d.axMax - d.axMin + 1;
-        const auto fillRowCounts = [&](int64_t az) -> const uint32_t* {
-            if (!densKernelOk || rowAnchorCount <= 0) return nullptr;
-            const int g = opt.gridSize;
-            // v3.6.16：门限 = g²（即最小密度 1.0，要求窗口内全是史莱姆区块）时，
-            //   不需要逐窗计数 —— g 行纵向 AND + g 列横向 AND 即可，实测快 20~30 倍。
-            //   结果与通用路径逐位一致（命中窗计数恒为 g²，其余为 0）。
-            if (fastDensity && densThr == g * g) {
-                if (static_cast<int64_t>(tRowCounts.size()) < rowAnchorCount) {
-                    tRowCounts.resize(static_cast<size_t>(rowAnchorCount));
-                }
-                std::fill(tRowCounts.begin(), tRowCounts.begin() + rowAnchorCount, 0u);
-                static thread_local std::vector<uint64_t> tAnd;
-                const int64_t wpr = static_cast<int64_t>(grid.wordsPerRow());
-                if (static_cast<int64_t>(tAnd.size()) < wpr) tAnd.resize(static_cast<size_t>(wpr));
-                for (int64_t w = 0; w < wpr; ++w) {
-                    uint64_t v = ~0ULL;
-                    for (int rr = 0; rr < g; ++rr) v &= grid.rowBits(az + rr)[w];
-                    tAnd[static_cast<size_t>(w)] = v;
-                }
-                const int64_t relBase = d.axMin - x0;              // 锚点在位图中的起始位
-                const int64_t wFirst = relBase >> 6;
-                const int64_t wLast = (relBase + rowAnchorCount - 1) >> 6;
-                for (int64_t w = wFirst; w <= wLast; ++w) {
-                    const uint64_t cur = tAnd[static_cast<size_t>(w)];
-                    const uint64_t nxt = (w + 1 < wpr) ? tAnd[static_cast<size_t>(w + 1)] : 0ULL;
-                    uint64_t res = cur;
-                    for (int dc = 1; dc < g; ++dc) res &= (cur >> dc) | (nxt << (64 - dc));
-                    while (res) {
-                        const int bit = static_cast<int>(std::countr_zero(res));
-                        res &= res - 1;
-                        const int64_t xa = x0 + w * 64 + bit;
-                        const int64_t idx = xa - d.axMin;
-                        if (idx >= 0 && idx < rowAnchorCount) tRowCounts[static_cast<size_t>(idx)] = static_cast<uint32_t>(g * g);
-                    }
-                }
-                // v3.6.16：SLIME_DENS_VERIFY=1 时与通用计数逐锚点比对（排查用，默认关）
-                static const bool verifyAll = []
-                {
-                    const char* e = std::getenv("SLIME_DENS_VERIFY");
-                    return e && *e == '1';
-                }();
-                if (verifyAll) {
-                    std::vector<uint32_t> ref(static_cast<size_t>(rowAnchorCount), 0u);
-                    if (!densityWindowCountsAvx2(nullptr, g, static_cast<int64_t>(grid.wordsPerRow()),
-                                                 d.axMin - x0, d.axMax - x0, nullptr)) {
-                        // 传 nullptr 的调用会返回 false，这里改用逐窗标量统计
-                        for (int64_t i = 0; i < rowAnchorCount; ++i) {
-                            uint32_t c = 0;
-                            const int64_t xa = d.axMin + i;
-                            for (int rr = 0; rr < g; ++rr) c += static_cast<uint32_t>(grid.countBits(az + rr, xa, g));
-                            ref[static_cast<size_t>(i)] = c;
-                        }
-                        int bad = 0;
-                        for (int64_t i = 0; i < rowAnchorCount; ++i) {
-                            const uint32_t a = tRowCounts[static_cast<size_t>(i)];
-                            const uint32_t b = (ref[static_cast<size_t>(i)] == static_cast<uint32_t>(g * g))
-                                                   ? static_cast<uint32_t>(g * g) : 0u;
-                            if (a != b) ++bad;
-                        }
-                        if (bad > 0) std::fprintf(stderr, "[dens-verify] 行 az=%lld 不一致 %d 个锚点\n",
-                                                  static_cast<long long>(az), bad);
-                    }
-                }
-                return tRowCounts.data();
-            }
-            if (static_cast<int64_t>(tRowCounts.size()) < rowAnchorCount) {
-                tRowCounts.resize(static_cast<size_t>(rowAnchorCount));
-            }
-            const uint64_t* rows[512];
-            for (int rr = 0; rr < g; ++rr) rows[rr] = grid.rowBits(az + rr);
-            if (!densityWindowCountsAvx2(rows, g, static_cast<int64_t>(grid.wordsPerRow()),
-                                         d.axMin - x0, d.axMax - x0, tRowCounts.data())) {
-                return nullptr;
-            }
-            return tRowCounts.data();
-        };
 
-        const auto evalRow = [&](int64_t az, TopNHeap& h, int64_t& foundCnt, int64_t& skipped) {
+        const auto evalRow = [&](int64_t az, TopNHeap& h, int64_t& foundCnt) {
             int64_t inRow = 0;
-            if (strict) {
-                const VariantMasks& v = variants[vi];
-                const int rows = v.rows;
-                const int cols = v.cols;
-                const uint64_t* enf = v.enf.data();
-                const uint64_t* grn = v.grn.data();
-                if (smartOrder) {
-                    // 智能范围（中心向两侧）：保留通用路径
-                    int64_t lo = std::max(d.axMin, static_cast<int64_t>(std::llround(sxA)));
-                    int64_t hi = lo;
-                    emitMatchAt(az, lo, h, foundCnt, -1);
-                    ++inRow;
-                    while (hi < d.axMax || lo > d.axMin) {
-                        if (hi < d.axMax) { ++hi; emitMatchAt(az, hi, h, foundCnt, -1); ++inRow; }
-                        if (lo > d.axMin) { --lo; emitMatchAt(az, lo, h, foundCnt, -1); ++inRow; }
-                        if ((inRow & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) break;
-                    }
-                } else {
-                    // 光栅顺序：行内联判定（命中才记录，避免逐窗函数调用开销）
-                    for (int64_t xa = d.axMin; xa <= d.axMax; ++xa) {
-                        bool ok = true;
-                        for (int rr = 0; rr < rows; ++rr) {
-                            const uint64_t seg = grid.segmentBits(az + rr, xa, cols);
-                            if ((seg & enf[rr]) != grn[rr]) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                        if (ok) recordMatchAt(az, xa, h, foundCnt, -1);
-                        if ((++inRow & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) break;
-                    }
-                }
-            } else if (smartOrder) {
+            const VariantMasks& v = variants[vi];
+            const int rows = v.rows;
+            const int cols = v.cols;
+            const uint64_t* enf = v.enf.data();
+            const uint64_t* grn = v.grn.data();
+            if (smartOrder) {
+                // 智能范围（中心向两侧）：保留通用路径
                 int64_t lo = std::max(d.axMin, static_cast<int64_t>(std::llround(sxA)));
                 int64_t hi = lo;
-                emitMatchAt(az, lo, h, foundCnt, -1);
+                emitMatchAt(az, lo, h, foundCnt);
                 ++inRow;
                 while (hi < d.axMax || lo > d.axMin) {
-                    if (hi < d.axMax) { ++hi; emitMatchAt(az, hi, h, foundCnt, -1); ++inRow; }
-                    if (lo > d.axMin) { --lo; emitMatchAt(az, lo, h, foundCnt, -1); ++inRow; }
+                    if (hi < d.axMax) { ++hi; emitMatchAt(az, hi, h, foundCnt); ++inRow; }
+                    if (lo > d.axMin) { --lo; emitMatchAt(az, lo, h, foundCnt); ++inRow; }
                     if ((inRow & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) break;
                 }
             } else {
-                // 精确模式（无滑动资格：智能范围/提前停止）——整数快路径，判定结果与浮点一致
-                // v3.3.1：优先使用 AVX2 批量计数内核（回退逐窗 countBits），结果逐位一致
-                const int g = opt.gridSize;
-                const uint32_t* rowCnts = fillRowCounts(az);
+                // 光栅顺序：行内联判定（命中才记录，避免逐窗函数调用开销）
                 for (int64_t xa = d.axMin; xa <= d.axMax; ++xa) {
-                    int cnt = 0;
-                    if (rowCnts) {
-                        cnt = static_cast<int>(rowCnts[xa - d.axMin]);
-                    } else {
-                        for (int rr = 0; rr < g; ++rr) cnt += grid.countBits(az + rr, xa, g);
+                    bool ok = true;
+                    for (int rr = 0; rr < rows; ++rr) {
+                        const uint64_t seg = grid.segmentBits(az + rr, xa, cols);
+                        if ((seg & enf[rr]) != grn[rr]) {
+                            ok = false;
+                            break;
+                        }
                     }
-                    const bool hit =
-                        fastDensity ? (cnt >= densNeed + 2 ||
-                                       (cnt > densNeed - 2 && densityWindowMeets(cnt, g, effectiveMinDensity)))
-                                    : densityWindowMeets(cnt, g, effectiveMinDensity);
-                    if (hit) recordMatchAt(az, xa, h, foundCnt, cnt);
+                    if (ok) recordMatchAt(az, xa, h, foundCnt);
                     if ((++inRow & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) break;
                 }
             }
         };
 
-        const auto evalRowSel = [&](int64_t az, TopNHeap& h, int64_t& foundCnt, int64_t& skipped) {
+        const auto evalRowSel = [&](int64_t az, TopNHeap& h, int64_t& foundCnt) {
             if (bitsStrictOk) {
                 evalStrictRowBits(az, h, foundCnt); // v3.3.0：字级位并行（一次 64 锚点）
             } else if (strictSimdOk) {
                 evalStrictRowSimd(az, h, foundCnt);
             } else {
-                evalRow(az, h, foundCnt, skipped);
+                evalRow(az, h, foundCnt);
             }
-        };
-
-        // v3.3.0（3.1）：密度精确模式的行块滑动 —— 维护“列垂直和”vertSum（长度 W，
-        // 每行摊销 O(W) 更新），窗口计数 O(1) 递推；结果与逐窗统计 100% 一致。
-        // 仅用于光栅顺序（smartRange 由中心向外，不适用）且非提前停止路径。
-        const bool slideOk = !strict;   // v3.9.2：智能范围已按行带排序，带内连续 ⇒ 滑窗可用
-        const auto evalDensityBlock = [&](size_t rowBegin, size_t rowEnd, TopNHeap& h, int64_t& foundCnt,
-                                          bool report, int64_t& doneWin) {
-            if (rowBegin >= rowEnd) return;
-            const int K = opt.gridSize; // 1..512（validate 保证）
-            const int wprI = static_cast<int>(grid.wordsPerRow());
-            const int64_t az0 = azRows[rowBegin];
-            // v3.6.16：门限 = K²（最小密度 1.0，窗口必须全是史莱姆区块）时，
-            //   不需要 vertSum 滑窗计数 —— K 行纵向 AND + K 列横向 AND 直接出命中，
-            //   实测比滑窗快 20 倍以上（探针 B1）。结果与滑窗路径逐位一致。
-            const bool allSetFast = fastDensity && densNeed == K * K;
-            if (allSetFast) {
-                const int64_t relA0 = d.axMin - x0;
-                const int64_t wFirst = relA0 >> 6;
-                const int64_t wLast = (relA0 + (d.axMax - d.axMin)) >> 6;
-                int64_t inRowAll = 0;
-                for (size_t ri = rowBegin; ri < rowEnd; ++ri) {
-                    const int64_t az = azRows[ri];
-                    for (int64_t w = wFirst; w <= wLast; ++w) {
-                        uint64_t v = ~0ULL;
-                        uint64_t vn = ~0ULL;
-                        for (int rr = 0; rr < K; ++rr) {
-                            const uint64_t* row = grid.rowBits(az + rr);
-                            v &= row[w];
-                            if (w + 1 < wprI) vn &= row[w + 1];
-                        }
-                        uint64_t res = v;
-                        for (int dc = 1; dc < K; ++dc) {
-                            res &= (dc >= 64) ? 0ULL : ((v >> dc) | ((w + 1 < wprI) ? (vn << (64 - dc)) : 0ULL));
-                        }
-                        while (res) {
-                            const int bit = static_cast<int>(std::countr_zero(res));
-                            res &= res - 1;
-                            const int64_t xa = x0 + w * 64 + bit;
-                            if (xa < d.axMin || xa > d.axMax) continue;
-                            recordMatchAt(az, xa, h, foundCnt, K * K);
-                            ++inRowAll;
-                        }
-                    }
-                    if ((inRowAll & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) return;
-                    if (report) {
-                        doneWin += windowsDoneRow;
-                        reportWin(doneWin);
-                    }
-                }
-                return;
-            }
-            // vertSum 覆盖整字宽（wpr*64 ≥ W）+ 窗口右边界余量（AVX2 行更新按整字处理）
-            std::vector<int> vertSum(static_cast<size_t>(wprI) * 64 + static_cast<size_t>(K) + 8, 0);
-            for (int rr = 0; rr < K; ++rr) {
-                const int64_t rz = az0 + rr;
-                for (int64_t rx = 0; rx < W; ++rx) {
-                    if (grid.isSlime(x0 + rx, rz)) ++vertSum[static_cast<size_t>(rx)];
-                }
-            }
-            const int64_t rxA0 = d.axMin - x0;
-            int64_t inRow = 0;
-            for (size_t ri = rowBegin; ri < rowEnd; ++ri) {
-                const int64_t az = azRows[ri];
-                if (ri > rowBegin) {
-                    const int64_t rzNew = az + K - 1; // 新进入行
-                    if (avx2) {
-                        // v3.3.0（3.2）：整字 AVX2 行差分（位展开查表）
-                        const uint64_t* newRow = grid.rowBits(rzNew);
-                        const uint64_t* oldRow = (az > z0) ? grid.rowBits(az - 1) : nullptr;
-                        vertSumDiffAvx2(vertSum.data(), newRow, oldRow, wprI, static_cast<int>(W), 0);
-                    } else if (az > z0) {
-                        const int64_t rzOld = az - 1; // 离开行
-                        for (int64_t rx = 0; rx < W; ++rx) {
-                            const int add = grid.isSlime(x0 + rx, rzNew) ? 1 : 0;
-                            const int sub = grid.isSlime(x0 + rx, rzOld) ? 1 : 0;
-                            vertSum[static_cast<size_t>(rx)] += add - sub;
-                        }
-                    } else {
-                        for (int64_t rx = 0; rx < W; ++rx) {
-                            if (grid.isSlime(x0 + rx, rzNew)) ++vertSum[static_cast<size_t>(rx)];
-                        }
-                    }
-                }
-                // 窗口扫描：v3.6.18 改成「SIMD 批量算窗口计数 + 只遍历候选」——
-                //   一次 8 个锚点，先比 densNeed-2 出候选掩码，再对候选做精确判定（含 ±2 浮点回退），
-                //   语义与标量滑窗逐位一致。AVX2 不可用或 K 过大时回退原标量滑窗。
-                const int64_t nAnchors = d.axMax - d.axMin + 1;
-                bool simdDone = false;
-                const unsigned long long tDens0 = kScanProfileOn ? __rdtsc() : 0ULL;
-                if (kUseSimdDensitySums && nAnchors >= 8 && fastDensity) {
-                    // v3.7.7：SIMD 直接出「候选位掩码」，不再落 count*4 字节的中间数组
-                    //   （1 亿锚点 = 400 MB 写+读，实测这层带宽就是匹配阶段的主要成本）。
-                    static thread_local std::vector<uint64_t> tMask;
-                    const int64_t words = (nAnchors + 63) / 64;
-                    if (static_cast<int64_t>(tMask.size()) < words) {
-                        tMask.resize(static_cast<size_t>(words));
-                    }
-                    if (densityHitMaskAvx2(vertSum.data() + rxA0, nAnchors, K, densThr - 1, tMask.data(),
-                                           words)) {
-                        simdDone = true;
-                        for (int64_t w = 0; w < words; ++w) {
-                            uint64_t m = tMask[static_cast<size_t>(w)];
-                            while (m) {
-                                const int b = std::countr_zero(m);
-                                m &= m - 1;
-                                const int64_t i = w * 64 + b;
-                                if (i >= nAnchors) break;
-                                // 命中很少：这里重算窗口和（K 次加法）比落数组便宜
-                                int total = 0;
-                                for (int c = 0; c < K; ++c) total += vertSum[static_cast<size_t>(rxA0 + i + c)];
-                                if (total >= densThr) recordMatchAt(az, d.axMin + i, h, foundCnt, total);
-                            }
-                        }
-                        inRow += nAnchors;
-                        if (kScanProfileOn) {
-                            g_profDensMaskCycles.fetch_add(static_cast<int64_t>(__rdtsc() - tDens0),
-                                                           std::memory_order_relaxed);
-                            g_profDensRows.fetch_add(1, std::memory_order_relaxed);
-                        }
-                        if (cancel.load(std::memory_order_relaxed)) return;
-                    }
-                } else if (kUseSimdDensitySums && nAnchors >= 8) {
-                    static thread_local std::vector<int32_t> tSums;
-                    if (static_cast<int64_t>(tSums.size()) < nAnchors) {
-                        tSums.resize(static_cast<size_t>(nAnchors));
-                    }
-                    if (densityWindowSumsAvx2(vertSum.data() + rxA0, nAnchors, K, tSums.data())) {
-                        simdDone = true;
-                        for (int64_t i = 0; i < nAnchors; ++i) {
-                            const int total = static_cast<int>(tSums[static_cast<size_t>(i)]);
-                            if (densityWindowMeets(total, K, effectiveMinDensity)) {
-                                recordMatchAt(az, d.axMin + i, h, foundCnt, total);
-                            }
-                        }
-                        inRow += nAnchors;
-                        if (cancel.load(std::memory_order_relaxed)) return;
-                    }
-                }
-                if (!simdDone) {
-                    int total = 0;
-                    for (int c = 0; c < K; ++c) total += vertSum[static_cast<size_t>(rxA0 + c)];
-                    int64_t xa = d.axMin;
-                    for (;;) {
-                        const bool hit = fastDensity
-                                             ? (total >= densNeed + 2 ||
-                                                (total > densNeed - 2 &&
-                                                 densityWindowMeets(total, K, effectiveMinDensity)))
-                                             : densityWindowMeets(total, K, effectiveMinDensity);
-                        if (hit) recordMatchAt(az, xa, h, foundCnt, total);
-                        ++inRow;
-                        if ((inRow & 0x3FFF) == 0 && cancel.load(std::memory_order_relaxed)) return;
-                        if (xa == d.axMax) break;
-                        total += vertSum[static_cast<size_t>(rxA0 + (xa - x0) + K)] -
-                                 vertSum[static_cast<size_t>(rxA0 + (xa - x0))];
-                        ++xa;
-                    }
-                }
-                if (report) {
-                    doneWin += windowsDoneRow;
-                    reportWin(doneWin);
-                }
-            }
-        };
-
-        // v3.3.8（任务 6 / E3）：密度滑窗路径的**独立计时**（多线程下用原子累加微秒）。
-        // 两个调用点都改走本包装，保证 slideWindowMs 覆盖整段滑窗（含 vertSum 初始化与行差分）。
-        std::atomic<int64_t> slideUsAccum{ 0 };
-        const auto evalDensityBlockTimed = [&](size_t rowBegin, size_t rowEnd, TopNHeap& h, int64_t& foundCnt,
-                                               bool report, int64_t& doneWin) {
-            const auto s0 = clock::now();
-            evalDensityBlock(rowBegin, rowEnd, h, foundCnt, report, doneWin);
-            const int64_t us =
-                std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - s0).count();
-            slideUsAccum.fetch_add(us, std::memory_order_relaxed);
         };
 
         // v3.2.0：行并行匹配。v3.9.3：允许与提前停止同时使用 —— 单位（行块）分批并行，
@@ -3625,29 +2368,22 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                                 static_cast<int64_t>(azRows.size()) >= static_cast<int64_t>(nthreads) * 2;
         if (parallelOk) {
             const int nw = static_cast<int>(std::min<int64_t>(nthreads, azRows.size()));
-            // v3.9.2：智能范围的行已按「带」重排，一个滑窗块必须正好是一条带（否则跨带行号跳变会算错）
-            // v3.10.10.2：非滑窗（图案）路径此前 blockRows=1 ⇒ 早停批次=线程数(8) 时产生数千次
+            // v3.10.10.2：图案路径此前 blockRows=1 ⇒ 早停批次=线程数(8) 时产生数千次
             //   建堆/合并（20k² 图案 stop：92 ms → 785 ms）。早停时按 64 行一个单元分批。
-            const int64_t blockRows =
-                slideOk ? (smartOrder ? smartBandRows() : 256) : (opt.stopAtTarget ? 64 : 1);
+            const int64_t blockRows = opt.stopAtTarget ? 64 : 1;
             const int64_t nUnits = (static_cast<int64_t>(azRows.size()) + blockRows - 1) / blockRows;
             int64_t uBegin = 0;
             int64_t evaluatedRows = 0;
             // v3.9.6.1：只有「提前停止」才需要分批（每批一次判停）。否则一次并行跑完，
             //   避免每批新建/合并堆的开销（严格图案匹配 1.5 → 163 ms 的回归就是它造成的）。
-            // v3.10.5：早停时每批只跑 ≤2 个行块（约 512 行）就判停一次；此前一批=nw 个块
-            //   （8 线程≈2048 行），小区域会「一批跑完全部」⇒ 提前停止永远不触发。
-            // v3.10.6（用户反馈：修改后比 3.10.1 还慢）：恢复「每批 = 线程数 个行块」的并行度。
-            //   v3.10.5 的 ≤2 行块把 CPU 早停搜索压到 1~2 线程 ⇒ 明显降速。
+            // v3.10.6（用户反馈）：恢复「每批 = 线程数 个行块」的并行度。
             const int64_t batchUnits = opt.stopAtTarget ? static_cast<int64_t>(nw) : nUnits;
             while (uBegin < nUnits && !earlyStop) {
                 const int64_t uEnd = (std::min)(nUnits, uBegin + batchUnits);
                 std::vector<TopNHeap> heaps;
                 heaps.reserve(static_cast<size_t>(nw));
-                for (int w = 0; w < nw; ++w) heaps.emplace_back(opt.targetCount, false,
-                                                            opt.mode == Mode::Density && !opt.ignoreThreshold && !opt.allowHomogeneousResults);
+                for (int w = 0; w < nw; ++w) heaps.emplace_back(opt.targetCount);
                 std::vector<int64_t> found(static_cast<size_t>(nw), 0);
-                std::vector<int64_t> skippedPer(static_cast<size_t>(nw), 0);
                 std::atomic<int64_t> nextU{ uBegin };
                 {
                     std::vector<std::thread> pool;
@@ -3656,7 +2392,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                         pool.emplace_back([&, w]() {
                             TopNHeap& h = heaps[static_cast<size_t>(w)];
                             int64_t f = 0;
-                            int64_t sk = 0;
                             for (;;) {
                                 if (cancel.load(std::memory_order_relaxed)) break;
                                 const int64_t u = nextU.fetch_add(1, std::memory_order_relaxed);
@@ -3664,18 +2399,11 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                                 const int64_t rb = u * blockRows;
                                 const int64_t re = (std::min)(static_cast<int64_t>(azRows.size()),
                                                               rb + blockRows);
-                                if (slideOk) {
-                                    int64_t dummy = 0;
-                                    evalDensityBlockTimed(static_cast<size_t>(rb), static_cast<size_t>(re), h, f,
-                                                          false, dummy);
-                                } else {
-                                    for (int64_t i = rb; i < re; ++i) {
-                                        evalRowSel(azRows[static_cast<size_t>(i)], h, f, sk);
-                                    }
+                                for (int64_t i = rb; i < re; ++i) {
+                                    evalRowSel(azRows[static_cast<size_t>(i)], h, f);
                                 }
                             }
                             found[static_cast<size_t>(w)] = f;
-                            skippedPer[static_cast<size_t>(w)] = sk;
                         });
                     }
                     for (auto& th : pool) th.join();
@@ -3686,7 +2414,6 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                 }
                 for (int w = 0; w < nw; ++w) {
                     totalFound += found[static_cast<size_t>(w)];
-                    variantSkipped += skippedPer[static_cast<size_t>(w)];
                     for (const Scored& s : heaps[static_cast<size_t>(w)].sorted()) heap.push(s);
                 }
                 const int64_t rowsDone = (std::min)(static_cast<int64_t>(azRows.size()), uEnd * blockRows);
@@ -3718,59 +2445,18 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                              static_cast<long long>(evaluatedRows), earlyStop ? 1 : 0);
                 std::fflush(stderr);
             }
-        } else if (slideOk) {
-            // v3.3.0：顺序滑动的整段（一次 vertSum 初始化 + 行块滑动）
-            // v3.4.8（用户实测：勾选「达到目标数量即停止」后没有任何提速）：原来**整段一次跑完**，
-            // 提前停止判定永远轮不到 ⇒ 特性形同虚设。改为按行小块推进，每块后用与逐行路径
-            // 完全相同的无损下界判定（下界成立 ⇒ 剩余窗口不可能优于当前第 N 名 ⇒ 可以停）。
-            // 结果与不提前停止逐位一致（单元测试「提前停止结果 = 完整结果最近 N 个」继续成立）。
-            const int64_t stopRows = stopBlockRows(); // v3.4.11：集中常量（可用 SLIME_STOP_BLOCK_ROWS 覆盖）
-            for (int64_t rb = 0; rb < static_cast<int64_t>(azRows.size()) && !earlyStop;
-                 rb += stopRows) {
-                if (cancel.load(std::memory_order_relaxed)) { rowCancelled = true; break; }
-                const int64_t re = std::min<int64_t>(static_cast<int64_t>(azRows.size()),
-                                                     rb + stopRows);
-                evalDensityBlockTimed(static_cast<size_t>(rb), static_cast<size_t>(re), heap, totalFound,
-                                      true, globalWinDone);
-                if (cancel.load(std::memory_order_relaxed)) { rowCancelled = true; break; }
-                // v3.4.8：不再要求 dims.size() == 1 —— 该判定只约束**当前变体剩余窗口**能否进入
-                // 全局 TopN 堆，与后续变体无关；提前停止当前变式不会漏掉任何「全局最近 N」的结果。
-                if (opt.stopAtTarget && heap.full()) {
-                    const double nth = heap.worstDist();
-                    double L = std::numeric_limits<double>::infinity();
-                    if (re < static_cast<int64_t>(azRows.size())) {
-                        if (!smartOrder) {
-                            // 光栅：尚未处理的行构成连续 z 段（azRows 升序）
-                            L = distToRect(sxA, szA, static_cast<double>(d.axMin),
-                                           static_cast<double>(d.axMax),
-                                           static_cast<double>(azRows[static_cast<size_t>(re)]),
-                                           static_cast<double>(azRows.back()));
-                        } else {
-                            // v3.9.2：行带排序后逐行单调性不成立 ⇒ 直接取剩余行的最小行距（每次带边界算一次）
-                            L = std::numeric_limits<double>::infinity();
-                            for (size_t rr = static_cast<size_t>(re); rr < azRows.size(); ++rr) {
-                                const double dd = std::fabs(static_cast<double>(azRows[rr]) - szA);
-                                if (dd < L) L = dd;
-                            }
-                        }
-                    }
-                    if (nth <= L) earlyStop = true;
-                }
-            }
         } else {
             for (size_t rowIdx = 0; rowIdx < azRows.size(); ++rowIdx) {
                 if (cancel.load(std::memory_order_relaxed)) { rowCancelled = true; break; }
                 const int64_t az = azRows[rowIdx];
-                evalRowSel(az, heap, totalFound, variantSkipped);
+                evalRowSel(az, heap, totalFound);
                 if (cancel.load(std::memory_order_relaxed)) { rowCancelled = true; break; }
 
                 globalWinDone += windowsDoneRow;
                 reportWin(globalWinDone);
 
                 // 提前停止判定：剩余窗口不可能优于当前第 N 个。
-                // 仅单变体（方向锁定/密度）时可精确停止——旋转模式中后续变体
-                // 可能包含更近的窗口，因此不提前停止（结果仍为全局最优）。
-                // v3.4.8：同上，去掉 dims.size()==1 限制（严格模式四向旋转同样可无损提前停止）
+                // v3.4.8：去掉 dims.size()==1 限制（严格模式四向旋转同样可无损提前停止）
                 if (opt.stopAtTarget && heap.full() && !earlyStop) {
                     const double nth = heap.worstDist();
                     double L = std::numeric_limits<double>::infinity();
@@ -3788,21 +2474,15 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
                     if (nth <= L) earlyStop = true;
                 }
                 // v3.4.8（用户实测：本选项没有效果）：判定成立就**立刻跳出本变体的行循环**。
-                // 旧代码只把 earlyStop 置真、却继续把剩下的行全部评估完（单变体时更是完全没用），
-                // 于是「提前停止」只剩一个标志位。
                 if (earlyStop) break;
             }
         }
         if (rowCancelled) break;
 
         variantBase += d.nAx * d.nAz;
-        totalSkipped += variantSkipped;
-        slideUsTotal += slideUsAccum.load(std::memory_order_relaxed);
     }
 
     out.stats.matchMs = elapsedMs();
-    out.stats.slideWindowMs = static_cast<double>(slideUsTotal) / 1000.0; // v3.3.8（E3）
-    out.windowsSkipped = totalSkipped;
 
     if (cancel.load(std::memory_order_relaxed)) {
         out.cancelled = true;
@@ -3863,10 +2543,8 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     // 界面若用后者当分母，扫描完成时会算出 >100%。
     if (opt.liveTotal) opt.liveTotal->store(totalEvals, std::memory_order_relaxed);
     // 窗口几何（跨块剪枝用：窗口中心的可达范围）
-    const int64_t winW = (opt.mode == Mode::Density) ? std::max<int64_t>(1, opt.gridSize)
-                                                     : std::max<int64_t>(1, opt.pattern.cols());
-    const int64_t winH = (opt.mode == Mode::Density) ? std::max<int64_t>(1, opt.gridSize)
-                                                     : std::max<int64_t>(1, opt.pattern.rows());
+    const int64_t winW = std::max<int64_t>(1, opt.pattern.cols());
+    const int64_t winH = std::max<int64_t>(1, opt.pattern.rows());
 
     // 块几何
     struct ChunkGeom { int64_t start = 0, rows = 0, winRows = 0; };
@@ -3887,23 +2565,14 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     }
     const int64_t nChunks = static_cast<int64_t>(chunks.size());
 
-    // 全局收集：普通模式按 (dist, minX, minZ) 保留最近 N；
-    // v3.10.3 最优候选模式按 (密度降序, dist 升序, minZ, minX) 合并各块结果。
+    // 全局收集：按 (dist, minX, minZ) 保留最近 N。
     struct BestEntry {
         MatchResult m;
         double dist = 0.0;
-        float density = 0.0f;
     };
     std::vector<BestEntry> best;
     best.reserve(static_cast<size_t>(std::min<int64_t>(opt.targetCount, 1 << 20)));
-    const bool bestByDensity = opt.ignoreThreshold;
-    const auto better = [bestByDensity](const BestEntry& a, const BestEntry& b) {
-        if (bestByDensity) {
-            if (a.density != b.density) return a.density > b.density;
-            if (a.dist != b.dist) return a.dist < b.dist;
-            if (a.m.minZ != b.m.minZ) return a.m.minZ < b.m.minZ;
-            return a.m.minX < b.m.minX;
-        }
+    const auto better = [](const BestEntry& a, const BestEntry& b) {
         if (a.dist != b.dist) return a.dist < b.dist;
         if (a.m.minX != b.m.minX) return a.m.minX < b.m.minX;
         return a.m.minZ < b.m.minZ;
@@ -3911,7 +2580,6 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     std::mutex mu;
     std::atomic<int64_t> totalFound{ 0 };
     std::atomic<int64_t> windowsDone{ 0 };
-    std::atomic<int64_t> skippedDone{ 0 }; // v3.3.0：剪枝跳过窗口数（分层/估算）
     std::atomic<bool> anyError{ false };
     // v3.3.7（任务书 P0-1，B 方案）：全局第 N 名距离 + 已剪枝块数（只增不减 → 安全）
     std::atomic<double> globalWorstDist{ std::numeric_limits<double>::infinity() };
@@ -3930,9 +2598,8 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     std::atomic<int64_t> perfPruneDrops{ 0 };
     // v3.3.8（任务 1 / ④′ 修复方案 B）：因「本块 0 新增条目」而跳过覆盖声明的块数
     std::atomic<int64_t> perfHollowSkips{ 0 };
-    // v3.3.8（任务 6 / E3）：跨块累加的「填充 / 密度滑窗」耗时（微秒）
+    // v3.3.8（任务 6 / E3）：跨块累加的填充耗时（微秒）
     std::atomic<int64_t> perfFillUs{ 0 };
-    std::atomic<int64_t> perfSlideUs{ 0 };
     std::atomic<int64_t> perfCacheHitPoints{ 0 }; // v3.3.8：因缓存位图省掉的填充点数
     std::atomic<int64_t> perfLastSampleMs{ 0 };
     std::atomic<int64_t> perfCpuCount{ 0 };
@@ -4261,10 +2928,8 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
         }
         runImpl(sub, cancel, subProgress, so, false);
         g_anchorMaxAZ = INT64_MAX; // 恢复（本线程）
-        // v3.3.8（任务 6 / E3）：跨块累加「填充 / 密度滑窗」耗时（每块内部两者是分开的）
+        // v3.3.8（任务 6 / E3）：跨块累加填充耗时
         perfFillUs.fetch_add(static_cast<int64_t>(so.stats.fillMs * 1000.0), std::memory_order_relaxed);
-        perfSlideUs.fetch_add(static_cast<int64_t>(so.stats.slideWindowMs * 1000.0),
-                              std::memory_order_relaxed);
         perfCacheHitPoints.fetch_add(so.cacheHitPoints, std::memory_order_relaxed);
         slime::perf::chunkEnd(ci, static_cast<int64_t>(elapsedMs()) - perfChunk0,
                               so.stats.scannedChunks, static_cast<int64_t>(so.results.size()),
@@ -4300,11 +2965,10 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
                 const double cz = (static_cast<double>(r.minZ) + r.maxZ) / 2.0;
                 const double d = std::hypot(cx - static_cast<double>(opt.startX),
                                            cz - static_cast<double>(opt.startZ));
-                pushBest(BestEntry{ r, d, r.density });
+                pushBest(BestEntry{ r, d });
             }
             totalFound.fetch_add(so.totalFound, std::memory_order_relaxed);
             windowsDone.fetch_add(so.stats.windowsEvaluated, std::memory_order_relaxed);
-            skippedDone.fetch_add(so.windowsSkipped, std::memory_order_relaxed);
 
             // v3.3.7（任务书 P0-1，B 方案）：堆满后维护「全局第 N 名距离」，供跨块剪枝使用。
             // 该值只会随更优结果变小 → 剪枝判定用陈旧值也是保守的（不会误跳）。
@@ -4589,13 +3253,11 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     // 无计数器时退回计划扫描量 totalEvals（旧口径）。
     out.stats.scannedChunks = opt.liveScanned ? opt.liveScanned->load(std::memory_order_relaxed) : totalEvals;
     out.stats.windowsEvaluated = windowsDone.load(std::memory_order_relaxed);
-    out.windowsSkipped = skippedDone.load(std::memory_order_relaxed);
     out.stats.threadsUsed = conc;
     out.stats.totalMs = elapsedMs();
     out.stats.scanMs = elapsedMs(); // 分块路径扫描/匹配交错，合并报告为总耗时
-    // v3.3.8（任务 6 / E3）：填充与密度滑窗的**分列**耗时（跨块累加；每块内部两者本就是分开的）
+    // v3.3.8（任务 6 / E3）：填充耗时（跨块累加）
     out.stats.fillMs = static_cast<double>(perfFillUs.load(std::memory_order_relaxed)) / 1000.0;
-    out.stats.slideWindowMs = static_cast<double>(perfSlideUs.load(std::memory_order_relaxed)) / 1000.0;
     out.cacheHitPoints = perfCacheHitPoints.load(std::memory_order_relaxed);
     out.cacheFillSkipped = out.cacheHitPoints > 0;
     // v3.3.7（任务书 P0-1，B 方案）：剪枝统计（>0 表示跨块提前停止生效，结果仍为全局最近 N）
@@ -4637,7 +3299,7 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
                       "chunks=%lld pruned=%lld scanned=%lld/%lld results=%zu total=%.0fms merge=%lldms "
                       "mergeCalls=%lld prune=%lldms drops=%lld lockWaitMax=%lldms cacheLockWaitMax=%lldms "
                       "cpuAvg=%.1f%% wsPeak=%.0fMB "
-                      "conc=%d cacheWrite=%d hollowSkips=%lld fill=%.0fms slideWindow=%.0fms rowsPerChunk=%lld cacheHitPoints=%lld cacheFirst=%d/%lld cacheStop=%d mergeQueueWaitMax=%lldms mergeMode=%s",
+                      "conc=%d cacheWrite=%d hollowSkips=%lld fill=%.0fms rowsPerChunk=%lld cacheHitPoints=%lld cacheFirst=%d/%lld cacheStop=%d mergeQueueWaitMax=%lldms mergeMode=%s",
                       static_cast<long long>(nChunks), static_cast<long long>(out.chunksPruned),
                       static_cast<long long>(out.stats.scannedChunks), static_cast<long long>(totalEvals),
                       out.results.size(), out.stats.totalMs, static_cast<long long>(mergeTotal),
@@ -4647,7 +3309,7 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
                       static_cast<long long>(perfCacheWaitMax.load(std::memory_order_relaxed)), cpuAvg, peakMB,
                       conc, collectCacheChunks ? 1 : 0,
                       static_cast<long long>(perfHollowSkips.load(std::memory_order_relaxed)),
-                      out.stats.fillMs, out.stats.slideWindowMs,
+                      out.stats.fillMs,
                       static_cast<long long>(plan.dataRowsCap),
                       // v3.3.8.1：缓存相关统计（此前格式串追加了字段却没补实参 ⇒ C4473 警告 + 读到野值）
                       static_cast<long long>(out.cacheHitPoints), out.cacheFirstOrder ? 1 : 0,
@@ -4681,9 +3343,8 @@ HitEstimate SlimeEngine::estimateHits(const SearchOptions& opt, int maxSamples) 
     const int64_t H = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
     if (W <= 0 || H <= 0) return est;
 
-    const bool strict = (opt.mode == Mode::Strict);
-    const int64_t winRows = strict ? opt.pattern.rows() : opt.gridSize;
-    const int64_t winCols = strict ? opt.pattern.cols() : opt.gridSize;
+    const int64_t winRows = opt.pattern.rows();
+    const int64_t winCols = opt.pattern.cols();
     if (winRows <= 0 || winCols <= 0) return est;
     const int64_t candX = W - winCols + 1;
     const int64_t candZ = H - winRows + 1;
@@ -4691,10 +3352,10 @@ HitEstimate SlimeEngine::estimateHits(const SearchOptions& opt, int maxSamples) 
         est.ok = true;
         return est;
     }
-    const int variants = strict && !opt.directionLocked ? 4 : 1;
+    const int variants = !opt.directionLocked ? 4 : 1;
     est.candidateWindows = candX * candZ * variants;
 
-    // Keep the estimator cheap even for a 512x512 density window: at most ~1M cell tests.
+    // Keep the estimator cheap even for large patterns: at most ~1M cell tests.
     const int64_t windowCells = winRows * winCols;
     const int maxByCells = static_cast<int>((std::max)(int64_t{ 1 }, int64_t{ 1 } << 20) / windowCells);
     maxSamples = (std::max)(1, (std::min)(maxSamples, maxByCells));
@@ -4707,28 +3368,17 @@ HitEstimate SlimeEngine::estimateHits(const SearchOptions& opt, int maxSamples) 
         const int64_t az = candZ <= 1 ? opt.minZ : opt.minZ + (static_cast<int64_t>(iz) * (candZ - 1)) / (nz - 1);
         for (int ix = 0; ix < nx; ++ix) {
             const int64_t ax = candX <= 1 ? opt.minX : opt.minX + (static_cast<int64_t>(ix) * (candX - 1)) / (nx - 1);
-            bool hit = false;
-            if (strict) {
-                hit = true;
-                for (int r = 0; r < opt.pattern.rows() && hit; ++r) {
-                    for (int c = 0; c < opt.pattern.cols(); ++c) {
-                        const CellState st = opt.pattern.at(r, c);
-                        if (st == CellState::Ignore) continue;
-                        const bool slime = isSlimeChunk(opt.version, opt.worldSeed, ax + c, az + r);
-                        if ((st == CellState::Green && !slime) || (st == CellState::White && slime)) {
-                            hit = false;
-                            break;
-                        }
+            bool hit = true;
+            for (int r = 0; r < opt.pattern.rows() && hit; ++r) {
+                for (int c = 0; c < opt.pattern.cols(); ++c) {
+                    const CellState st = opt.pattern.at(r, c);
+                    if (st == CellState::Ignore) continue;
+                    const bool slime = isSlimeChunk(opt.version, opt.worldSeed, ax + c, az + r);
+                    if ((st == CellState::Green && !slime) || (st == CellState::White && slime)) {
+                        hit = false;
+                        break;
                     }
                 }
-            } else {
-                int count = 0;
-                for (int r = 0; r < opt.gridSize; ++r) {
-                    for (int c = 0; c < opt.gridSize; ++c) {
-                        if (isSlimeChunk(opt.version, opt.worldSeed, ax + c, az + r)) ++count;
-                    }
-                }
-                hit = densityWindowMeets(count, opt.gridSize, opt.minDensity, nullptr);
             }
             ++sampled;
             if (hit) ++hits;
@@ -4764,21 +3414,17 @@ std::unordered_map<std::string, TimingCalibration> g_timingCalibration;
 std::string makeTimingKey(const SearchOptions& o, int threads, bool gpuScanUsed)
 {
     int green = 0, white = 0;
-    if (o.mode == Mode::Strict) {
-        for (int r = 0; r < o.pattern.rows(); ++r)
-            for (int c = 0; c < o.pattern.cols(); ++c) {
-                const CellState st = o.pattern.at(r, c);
-                if (st == CellState::Green) ++green;
-                else if (st == CellState::White) ++white;
-            }
-    }
+    for (int r = 0; r < o.pattern.rows(); ++r)
+        for (int c = 0; c < o.pattern.cols(); ++c) {
+            const CellState st = o.pattern.at(r, c);
+            if (st == CellState::Green) ++green;
+            else if (st == CellState::White) ++white;
+        }
     std::ostringstream s;
-    s << static_cast<int>(o.version) << '|' << static_cast<int>(o.mode) << '|'
-      << o.gridSize << '|'
-      << static_cast<int>(std::lround(o.minDensity * 1000.0)) << '|'
+    s << static_cast<int>(o.version) << '|'
       << o.pattern.rows() << 'x' << o.pattern.cols() << ':' << green << ',' << white << '|'
       << (o.directionLocked ? 1 : 0) << (o.stopAtTarget ? 1 : 0) << (o.smartRange ? 1 : 0)
-      << (o.ignoreThreshold ? 1 : 0) << (o.useCache ? 1 : 0)
+      << (o.useCache ? 1 : 0)
       << (o.gpuScan ? 1 : 0) << (gpuScanUsed ? 1 : 0) << (o.buildMode ? 1 : 0) << '|'
       << threads << '|' << o.targetCount;
     return s.str();
@@ -4882,8 +3528,8 @@ bool SlimeEngine::estimateSearch(const SearchOptions& opt, int threads, SearchEs
     // 样本区域（小块实测速率：扫描按当前判定；匹配按当前模式/图案）
     const int64_t sw = std::min<int64_t>(W, 1024);
     const int64_t sh = std::min<int64_t>(H, 1024);
-    const int64_t needW = (opt.mode == Mode::Density) ? opt.gridSize : opt.pattern.cols();
-    const int64_t needH = (opt.mode == Mode::Density) ? opt.gridSize : opt.pattern.rows();
+    const int64_t needW = opt.pattern.cols();
+    const int64_t needH = opt.pattern.rows();
     if (sw < needW || sh < needH) return false; // 样本不足以评估匹配速率
 
     SearchOptions sample = opt;
@@ -5024,8 +3670,8 @@ bool SlimeEngine::estimateSearch(const SearchOptions& opt, int threads, SearchEs
         double corr = 4.5;
         if (threads == 1) corr = 1.0;
         else if (threads > 1 && threads <= 8) corr = 2.3;
-        else if (opt.mode == Mode::Strict) corr = 2.6;
         else if (opt.stopAtTarget) corr = 1.5;
+        else corr = 2.6;
         est.scanWallSec *= corr;
         est.matchWallSec *= corr;
         est.totalSec = est.scanWallSec + est.matchWallSec;
@@ -5055,12 +3701,7 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
     }
 
     const int bandSize = std::max(16, optIn.cacheBandSize);
-    int halo = 1;
-    if (optIn.mode == Mode::Strict) {
-        halo = std::max({ optIn.pattern.rows(), optIn.pattern.cols(), 1 });
-    } else {
-        halo = std::max(optIn.gridSize, 1);
-    }
+    int halo = std::max({ optIn.pattern.rows(), optIn.pattern.cols(), 1 });
     halo = std::max(2, halo + 1); // 安全余量：旋转/窗口边界都覆盖
 
     const int64_t x0 = optIn.minX, x1 = optIn.maxX;
@@ -5075,7 +3716,6 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
     if (optIn.liveTotal) optIn.liveTotal->store(totalChunks, std::memory_order_relaxed);
     const bool safeSingleBand = (totalBands == 1) && (totalChunks <= 4LL * 1024 * 1024);
 
-    const bool byDensity = optIn.ignoreThreshold; // 最优候选：结果按窗口史莱姆数排序
     const auto dist2 = [&](const MatchResult& r) {
         // 与引擎 TopNHeap 同口径：窗口中心的 2×偏移平方距离。
         const int64_t wSize = static_cast<int64_t>(r.maxX) - r.minX + 1;
@@ -5087,9 +3727,6 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
         return off2x * off2x + off2z * off2z;
     };
     const auto better = [&](const MatchResult& a, const MatchResult& b) {
-        if (byDensity) {
-            if (a.density != b.density) return a.density > b.density;
-        }
         const auto da = dist2(a), db = dist2(b);
         if (da != db) return da < db;
         // 与引擎光栅 rank 同口径：X 主序、Z 次序。
@@ -5230,7 +3867,6 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
             if (out.gpuFallbackReason.empty() && !bo.gpuFallbackReason.empty()) {
                 out.gpuFallbackReason = bo.gpuFallbackReason;
             }
-            out.windowsSkipped += bo.windowsSkipped;
             out.hitCacheBudget = out.hitCacheBudget || bo.hitCacheBudget;
             scanned += bo.stats.scannedChunks;
             windows += bo.stats.windowsEvaluated;
@@ -5257,7 +3893,7 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
                 if (it == merged.end() || better(r, it->second)) merged[key] = r;
             }
 
-            if (optIn.stopAtTarget && spatialStop && !byDensity && optIn.targetCount > 0 &&
+            if (optIn.stopAtTarget && spatialStop && optIn.targetCount > 0 &&
                 static_cast<int64_t>(merged.size()) >= optIn.targetCount && bandPos + 1 < bands.size()) {
                 std::vector<MatchResult> top;
                 top.reserve(merged.size());
@@ -5265,9 +3901,7 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
                 std::sort(top.begin(), top.end(), better);
                 top.resize(static_cast<size_t>(optIn.targetCount));
                 const double worst = 0.5 * std::sqrt(static_cast<double>(dist2(top.back())));
-                const int winMax = (optIn.mode == Mode::Density)
-                                       ? (std::max)(1, optIn.gridSize)
-                                       : (std::max)(optIn.pattern.rows(), optIn.pattern.cols());
+                const int winMax = (std::max)(optIn.pattern.rows(), optIn.pattern.cols());
                 const double margin = winMax * 0.5 + 2.0;
                 if (worst + margin <= bands[bandPos + 1].distance) {
                     stoppedEarly = true;
@@ -5300,7 +3934,6 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
     }
 
     out.ok = true;
-    out.ignoredThreshold = byDensity;
     // v3.14.4: totalFound is the unique in-region hit count, before targetCount truncation.
     const int64_t uniqueFound = static_cast<int64_t>(merged.size());
     out.results = std::move(results);

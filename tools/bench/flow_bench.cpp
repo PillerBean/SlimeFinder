@@ -23,7 +23,7 @@ struct Timed {
     int64_t total = 0;
 };
 
-slime::SearchOptions makeOptions(slime::Version version, slime::Mode mode, int side, int target)
+slime::SearchOptions makeOptions(slime::Version version, int side, int target)
 {
     slime::SearchOptions o;
     o.version = version;
@@ -32,18 +32,14 @@ slime::SearchOptions makeOptions(slime::Version version, slime::Mode mode, int s
     o.maxX = side / 2 - 1;
     o.minZ = -side / 2;
     o.maxZ = side / 2 - 1;
-    o.mode = mode;
-    o.gridSize = 5;
-    o.minDensity = 0.3;
     o.targetCount = target;
     o.threads = 8;
     o.directionLocked = true;
-    if (mode == slime::Mode::Strict) {
-        slime::Pattern p(2, 2);
-        for (int r = 0; r < 2; ++r)
-            for (int c = 0; c < 2; ++c) p.set(r, c, slime::CellState::Green);
-        o.pattern = p;
-    }
+    // v3.15.0：方形密度已删除 —— 2×2 全绿图案（约 1% 命中）
+    slime::Pattern p(2, 2);
+    for (int r = 0; r < 2; ++r)
+        for (int c = 0; c < 2; ++c) p.set(r, c, slime::CellState::Green);
+    o.pattern = p;
     return o;
 }
 
@@ -154,20 +150,17 @@ void benchCancel(const slime::SearchOptions& opt)
 
 int main()
 {
-    _putenv_s("SLIME_GPU_MATCH", "0");
     _putenv_s("SLIME_GPU_PATTERN", "0");
     int samples = 15;
     if (const char* e = std::getenv("FLOW_BENCH_SAMPLES")) {
         const int v = std::atoi(e);
         if (v >= 3 && v <= 201) samples = v;
     }
-    benchCase("Java pattern 2048", makeOptions(slime::Version::Java, slime::Mode::Strict, 2048, 50), samples);
-    benchCase("Java density 2048", makeOptions(slime::Version::Java, slime::Mode::Density, 2048, 50), samples);
-    benchCase("Bedrock density 1024", makeOptions(slime::Version::Bedrock, slime::Mode::Density, 1024, 50),
-              samples);
-    benchCase("Bedrock density 2048", makeOptions(slime::Version::Bedrock, slime::Mode::Density, 2048, 50),
-              samples);
-    benchCancel(makeOptions(slime::Version::Bedrock, slime::Mode::Density, 4096, 200));
+    benchCase("Java pattern 2048", makeOptions(slime::Version::Java, 2048, 50), samples);
+    benchCase("Java pattern 4096", makeOptions(slime::Version::Java, 4096, 50), samples);
+    benchCase("Bedrock pattern 1024", makeOptions(slime::Version::Bedrock, 1024, 50), samples);
+    benchCase("Bedrock pattern 2048", makeOptions(slime::Version::Bedrock, 2048, 50), samples);
+    benchCancel(makeOptions(slime::Version::Bedrock, 4096, 200));
     std::printf("FLOWBENCH DONE\n");
     return 0;
 }

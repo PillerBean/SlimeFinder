@@ -15,8 +15,6 @@ struct HitProbability {
     double probabilityAtLeastOne = 0.0;
     int green = 0;
     int white = 0;
-    int gridSize = 0;
-    double minDensity = 0.0;
     bool directionUnion = false;     // 图案四方向联合近似
 };
 

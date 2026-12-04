@@ -286,8 +286,6 @@ int MainWindow::runRingProbe()
         } else if (m_w->densityRadio) {
             m_w->densityRadio->setChecked(true);
         }
-        const char* algName = std::getenv("SLIME_PROBE_ALG");
-        const std::string alg = algName ? algName : "exact";
         const int threads = envInt("SLIME_PROBE_THREADS", 0);
         if (m_w->threads && threads > 0) m_w->threads->setValue(threads);
         const int scTarget = envInt("SLIME_PROBE_TARGET", 1);
@@ -307,10 +305,10 @@ int MainWindow::runRingProbe()
         if (m_w->maxZ) m_w->maxZ->setValue(range);
         const int timeout = envInt("SLIME_PROBE_TIMEOUT_MS", 600000);
         std::fprintf(stderr,
-                     "[SEARCHPROBE] start version=%s seed=%s ui=%s alg=%s range=%d threads=%d target=%d "
+                     "[SEARCHPROBE] start version=%s seed=%s ui=%s range=%d threads=%d target=%d "
                      "gpu=%d cache=%d timeout_ms=%d\n",
-                     probeBedrock ? "bedrock" : "java", seed, strictMode ? "strict" : "density",
-                     alg.c_str(), range, m_w->threads ? m_w->threads->value() : 0,
+                     probeBedrock ? "bedrock" : "java", seed, strictMode ? "pattern" : "farm",
+                     range, m_w->threads ? m_w->threads->value() : 0,
                      m_w->targetCount ? m_w->targetCount->value() : 0, gpuWanted ? 1 : 0,
                      useCache ? 1 : 0, timeout);
         startSearch();
@@ -326,12 +324,11 @@ int MainWindow::runRingProbe()
         const double actualMs = m_lastOutcome.stats.totalMs;
         std::fprintf(stderr,
                      "[SEARCHPROBE] done finished=%d actual_ms=%.1f actual_s=%.2f results=%zu "
-                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d mode=%d\n",
+                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d\n",
                      finished ? 1 : 0, actualMs, actualMs / 1000.0, m_lastOutcome.results.size(),
                      static_cast<long long>(m_lastOutcome.stats.scannedChunks),
                      m_lastOutcome.totalFound, m_lastOutcome.gpuScanUsed ? 1 : 0,
-                     m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0,
-                     static_cast<int>(m_lastInfo.mode));
+                     m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0);
         return finished ? 0 : 1;
     }
     if (m_w->densityRadio) m_w->densityRadio->setChecked(true);

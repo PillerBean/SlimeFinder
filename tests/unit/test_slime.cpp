@@ -59,12 +59,11 @@ static std::string usage()
 {
     return
         "用法:\n"
-        "  扫描: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> [--threads N]\n"
-        "  严格: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> 1 <patfile> <lock> [--threads N]\n"
-        "  密度: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> 2 <grid> <density> [--threads N]\n"
-        "  GUI序: slime_tests --near <version> <seed> <minX> <maxX> <minZ> <maxZ> <mode> [mode 参数] <startX> <startZ> <N> [--smart] [--stop] [--threads N]\n"
-        "  测试: slime_tests --unit\n"
-        "  基准: slime_tests --bench\n";
+        "  测试: slime_tests --unit [组号]\n"
+        "  扫描/基准: slime_tests --bench\n"
+        "  环形基准: slime_tests --bench-ring [参数]\n"
+        "  耗时模型诊断: slime_tests --bench-timing [samples.tsv]\n"
+        "  （v3.15.0：方形密度搜索及其命令行参考模式已删除；引擎只支持严格图案搜索）\n";
 }
 
 static int findThreads(int argc, char** argv)
@@ -152,131 +151,20 @@ static SearchOutcome runOnce(const SearchOptions& opt, std::atomic<bool>* cancel
     return out;
 }
 
+
+// v3.15.0：方形密度搜索已删除 —— 用全绿图案表达等价的窗口匹配，
+// 行数同时决定分块重叠行数（hMax = pattern.rows()）。
+static Pattern solidPattern(int rows, int cols)
+{
+    Pattern p(rows, cols);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) p.set(r, c, CellState::Green);
+    return p;
+}
+
 // ===================== 参考兼容模式 =====================
 
-static int cmdReference(const std::vector<std::string>& a, int threads)
-{
-    size_t idx = 0;
-    Version version;
-    int64_t seed;
-    int minX, maxX, minZ, maxZ;
-    if (!parseCommon(a, idx, version, seed, minX, maxX, minZ, maxZ)) {
-        std::cerr << usage();
-        return 2;
-    }
-    const int mode = (idx < a.size()) ? std::stoi(a[idx++]) : 0;
-
-    if (mode == 0) {
-        // 扫描全部史莱姆区块（排序输出，与参考一致）
-        std::set<std::pair<int, int>> out;
-        for (int z = minZ; z <= maxZ; ++z) {
-            for (int x = minX; x <= maxX; ++x) {
-                if (SlimeEngine::isSlimeChunk(version, seed, x, z)) out.emplace(x, z);
-            }
-        }
-        for (const auto& p : out) std::cout << p.first << ' ' << p.second << '\n';
-        return 0;
-    }
-    if (mode == 1) {
-        if (a.size() - idx < 2) { std::cerr << usage(); return 2; }
-        const std::string patFile = a[idx];
-        const bool lock = std::stoi(a[idx + 1]) != 0;
-        idx += 2;
-        Pattern pat;
-        std::string err;
-        if (!readPatternFile(patFile, pat, err)) { std::cerr << err << '\n'; return 2; }
-        SearchOptions opt;
-        opt.version = version; opt.worldSeed = seed;
-        opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
-        opt.mode = Mode::Strict; opt.pattern = pat; opt.directionLocked = lock;
-        opt.targetCount = INT64_MAX; opt.threads = threads;
-        SearchOutcome r = runOnce(opt);
-        if (!r.ok) { std::cerr << r.error << '\n'; return 3; }
-        for (const MatchResult& m : r.results) {
-            std::cout << m.minX << ' ' << m.maxX << ' ' << m.minZ << ' ' << m.maxZ << '\n';
-        }
-        return 0;
-    }
-    if (mode == 2) {
-        if (a.size() - idx < 2) { std::cerr << usage(); return 2; }
-        const int grid = std::stoi(a[idx]);
-        const double thr = std::stod(a[idx + 1]);
-        SearchOptions opt;
-        opt.version = version; opt.worldSeed = seed;
-        opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
-        opt.mode = Mode::Density; opt.gridSize = grid; opt.minDensity = thr;
-        opt.targetCount = INT64_MAX; opt.threads = threads;
-        SearchOutcome r = runOnce(opt);
-        if (!r.ok) { std::cerr << r.error << '\n'; return 3; }
-        for (const MatchResult& m : r.results) {
-            std::cout << m.minX << ' ' << m.maxX << ' ' << m.minZ << ' ' << m.maxZ << ' ' << m.density << '\n';
-        }
-        return 0;
-    }
-    std::cerr << "未知 mode\n";
-    return 2;
-}
-
-// ===================== GUI 等价列表 =====================
-
-static int cmdNear(const std::vector<std::string>& a, int threads)
-{
-    // --near <version> <seed> <minX> <maxX> <minZ> <maxZ> <mode> [patfile lock | grid thr] <startX> <startZ> <N> [--smart] [--stop]
-    size_t idx = 0;
-    Version version;
-    int64_t seed;
-    int minX, maxX, minZ, maxZ;
-    if (!parseCommon(a, idx, version, seed, minX, maxX, minZ, maxZ)) return 2;
-    if (idx >= a.size()) return 2;
-    const int mode = std::stoi(a[idx++]);
-
-    SearchOptions opt;
-    opt.version = version;
-    opt.worldSeed = seed;
-    opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
-    opt.mode = (mode == 2) ? Mode::Density : Mode::Strict;
-    opt.threads = threads;
-
-    if (opt.mode == Mode::Strict) {
-        if (a.size() - idx < 2) return 2;
-        Pattern pat;
-        std::string err;
-        if (!readPatternFile(a[idx], pat, err)) { std::cerr << err << '\n'; return 2; }
-        opt.pattern = pat;
-        opt.directionLocked = std::stoi(a[idx + 1]) != 0;
-        idx += 2;
-    } else {
-        if (a.size() - idx < 2) return 2;
-        opt.gridSize = std::stoi(a[idx]);
-        opt.minDensity = std::stod(a[idx + 1]);
-        idx += 2;
-    }
-    if (a.size() - idx < 3) return 2;
-    opt.startX = std::stoll(a[idx]);
-    opt.startZ = std::stoll(a[idx + 1]);
-    opt.targetCount = std::stoll(a[idx + 2]);
-    idx += 3;
-    for (; idx < a.size(); ++idx) {
-        if (a[idx] == "--smart") opt.smartRange = true;
-        else if (a[idx] == "--stop") opt.stopAtTarget = true;
-    }
-
-    SearchOutcome r = runOnce(opt);
-    if (!r.ok) { std::cerr << r.error << '\n'; return 3; }
-    std::cout.precision(12); // 足够精度，供脚本与 Python 计算的 double 距离比对
-    for (const MatchResult& m : r.results) {
-        const double cx = (static_cast<double>(m.minX) + m.maxX) / 2.0;
-        const double cz = (static_cast<double>(m.minZ) + m.maxZ) / 2.0;
-        const double dist = std::hypot(cx - static_cast<double>(opt.startX), cz - static_cast<double>(opt.startZ));
-        std::cout << dist << ' ' << m.minX << ' ' << m.maxX << ' ' << m.minZ << ' ' << m.maxZ;
-        if (mode == 2) std::cout << ' ' << m.density;
-        std::cout << '\n';
-    }
-    return 0;
-}
-
-// ===================== 单元测试 =====================
-
+// 单元测试断言（失败累计，最后统一返回非零退出码）
 static int g_failures = 0;
 #define CHECK(cond, msg)                                                     \
     do {                                                                     \
@@ -332,149 +220,6 @@ static void testJavaRandomParity()
 }
 
 // 朴素逐格验证（直接调用 isSlimeChunk 独立于引擎位图路径）
-static void testModesAgainstNaive()
-{
-    std::printf("[3] 密度/严格匹配与朴素逐窗验证…\n");
-    std::mt19937_64 rng(7);
-    const int64_t seeds[] = { 0, 1, -1, 123456789, -987654321987654321LL };
-    for (int64_t seed : seeds) {
-        // 区域 +-80，检查几个 grid/阈值组合
-        for (int grid : { 3, 5 }) {
-            for (double thr : { 0.1, 0.3, 0.55 }) {
-                SearchOptions opt;
-                opt.version = Version::Java;
-                opt.worldSeed = seed;
-                opt.minX = -80; opt.maxX = 80; opt.minZ = -80; opt.maxZ = 80;
-                opt.mode = Mode::Density; opt.gridSize = grid; opt.minDensity = thr;
-                opt.targetCount = INT64_MAX;
-                opt.threads = 1;
-                SearchOutcome r = runOnce(opt);
-                CHECK(r.ok, "密度搜索成功");
-                std::set<std::tuple<int, int, int, int>> got;
-                for (const MatchResult& m : r.results) {
-                    got.emplace(m.minX, m.maxX, m.minZ, m.maxZ);
-                    const int exp = m.density >= 0.0f && m.density <= 1.0f;
-                    CHECK(exp, "密度范围");
-                }
-                // 朴素：每窗口直接数格子
-                std::set<std::tuple<int, int, int, int>> want;
-                for (int x0 = -80; x0 <= 80 - grid + 1; ++x0) {
-                    for (int z0 = -80; z0 <= 80 - grid + 1; ++z0) {
-                        int cnt = 0;
-                        for (int dx = 0; dx < grid; ++dx)
-                            for (int dz = 0; dz < grid; ++dz)
-                                if (SlimeEngine::isSlimeChunk(Version::Java, seed, x0 + dx, z0 + dz)) ++cnt;
-                        if (static_cast<double>(cnt) / (grid * grid) >= thr) {
-                            want.emplace(x0, x0 + grid - 1, z0, z0 + grid - 1);
-                        }
-                    }
-                }
-                CHECK(got == want, "密度窗口集合一致");
-                if (got != want) {
-                    std::printf("    seed=%lld grid=%d thr=%.2f got=%zu want=%zu\n",
-                                static_cast<long long>(seed), grid, thr, got.size(), want.size());
-                }
-            }
-        }
-        // 严格：2x2 全绿、含白色格、含忽略格
-        {
-            Pattern p(2, 2);
-            for (int r = 0; r < 2; ++r)
-                for (int c = 0; c < 2; ++c) p.set(r, c, CellState::Green);
-            SearchOptions opt;
-            opt.version = Version::Java; opt.worldSeed = seed;
-            opt.minX = -120; opt.maxX = 120; opt.minZ = -120; opt.maxZ = 120;
-            opt.mode = Mode::Strict; opt.pattern = p; opt.directionLocked = true;
-            opt.targetCount = INT64_MAX; opt.threads = 1;
-            SearchOutcome r = runOnce(opt);
-            CHECK(r.ok, "严格匹配成功");
-            std::set<std::pair<int, int>> anchors;
-            for (const MatchResult& m : r.results) {
-                anchors.emplace(m.minX, m.minZ);
-                // 窗口内 4 格必须全为史莱姆
-                for (int dx = 0; dx < 2; ++dx)
-                    for (int dz = 0; dz < 2; ++dz)
-                        CHECK(SlimeEngine::isSlimeChunk(Version::Java, seed, m.minX + dx, m.minZ + dz),
-                              "2x2 窗口全为史莱姆");
-            }
-            std::set<std::pair<int, int>> wantA;
-            for (int x0 = -120; x0 <= 119; ++x0)
-                for (int z0 = -120; z0 <= 119; ++z0) {
-                    bool all = true;
-                    for (int dx = 0; dx < 2 && all; ++dx)
-                        for (int dz = 0; dz < 2 && all; ++dz)
-                            if (!SlimeEngine::isSlimeChunk(Version::Java, seed, x0 + dx, z0 + dz)) all = false;
-                    if (all) wantA.emplace(x0, z0);
-                }
-            CHECK(anchors == wantA, "2x2 全绿锚点集合一致");
-        }
-    }
-    (void)rng;
-}
-
-static void testOrderingAndEarlyStop()
-{
-    std::printf("[4] 排序/智能螺旋/提前停止 与完整扫描一致性…\n");
-    std::mt19937_64 rng(99);
-    for (int iter = 0; iter < 6; ++iter) {
-        const int64_t seed = static_cast<int64_t>(rng() % 1000000000LL);
-        // 密度模式（匹配数量足够多才能检验提前停止）
-        for (int smart : { 0, 1 }) {
-            SearchOptions base;
-            base.version = Version::Java; base.worldSeed = seed;
-            base.minX = -250; base.maxX = 250; base.minZ = -250; base.maxZ = 250;
-            base.mode = Mode::Density; base.gridSize = 4; base.minDensity = 0.2;
-            base.startX = (smart ? 31 : 0);
-            base.startZ = (smart ? -17 : 0);
-            base.targetCount = 40;
-            base.smartRange = (smart == 1);
-            base.threads = 1;
-
-            SearchOptions full = base;
-            full.stopAtTarget = false;
-            SearchOutcome rFull = runOnce(full);
-            CHECK(rFull.ok, "完整密度搜索成功");
-
-            SearchOptions stop = base;
-            stop.stopAtTarget = true;
-            SearchOutcome rStop = runOnce(stop);
-            CHECK(rStop.ok, "提前停止搜索成功");
-
-            const auto trunc = [](const SearchOutcome& o) {
-                std::vector<std::tuple<int, int, int, int, int>> v;
-                for (const MatchResult& m : o.results)
-                    v.emplace_back(static_cast<int>(m.density * 100000 + 0.5), m.minX, m.maxX, m.minZ, m.maxZ);
-                return v;
-            };
-            const auto head = [](const std::vector<std::tuple<int, int, int, int, int>>& v, size_t n) {
-                std::vector<std::tuple<int, int, int, int, int>> h(v.begin(), v.begin() + std::min(n, v.size()));
-                return h;
-            };
-            CHECK(trunc(rStop) == head(trunc(rFull), 40), "提前停止结果 = 完整结果最近 N 个");
-            if (trunc(rStop) != head(trunc(rFull), 40)) {
-                std::printf("    iter=%d smart=%d full=%zu stop=%zu\n", iter, smart,
-                            rFull.results.size(), rStop.results.size());
-            }
-            // 智能螺旋与光栅结果一致
-            SearchOptions raster = base;
-            raster.smartRange = false;
-            raster.stopAtTarget = false;
-            SearchOutcome rRaster = runOnce(raster);
-            const bool equal = trunc(rRaster) == trunc(rFull);
-            CHECK(equal, "螺旋顺序与光栅顺序结果一致");
-            if (!equal) {
-                std::printf("    MISMATCH iter=%d smart=%d seed=%lld full=%zu raster=%zu stop=%zu\n",
-                            iter, smart, static_cast<long long>(seed),
-                            rFull.results.size(), rRaster.results.size(), rStop.results.size());
-            }
-            if (smart == 1 && rStop.stoppedEarly) {
-                CHECK(!rFull.results.empty(), "提前停止发生在有结果时");
-            }
-        }
-    }
-    (void)rng;
-}
-
 static void testCacheFlow()
 {
     std::printf("[5] 缓存合并/覆盖/存取一致性…\n");
@@ -483,7 +228,8 @@ static void testCacheFlow()
     base.version = Version::Bedrock;
     base.worldSeed = 0;
     base.minX = x0; base.maxX = x1; base.minZ = z0; base.maxZ = z1;
-    base.mode = Mode::Density; base.gridSize = 5; base.minDensity = 0.28;
+    base.pattern = solidPattern(5, 5);
+    base.directionLocked = true;
     base.startX = 0; base.startZ = 0;
     base.targetCount = 300;
     base.threads = 1;
@@ -497,7 +243,7 @@ static void testCacheFlow()
     Rect r1{ -300, 0, -300, 0 };
     SearchOptions sub = base;
     sub.minX = r1.minX; sub.maxX = r1.maxX; sub.minZ = r1.minZ; sub.maxZ = r1.maxZ;
-    sub.mode = Mode::Strict; // 无所谓，只用于产生网格扫描数据（缓存通过 merge 手工构造）
+    // 无所谓，只用于产生网格扫描数据（缓存通过 merge 手工构造）
     sub.targetCount = 1;
     // v3.3.9（任务书 1.1/1.2）：缓存**只由构建模式写入**（搜索只读 ⇒ 不再产出条目）
     {
@@ -593,9 +339,8 @@ static void testCancel()
     opt.worldSeed = 12345;
     opt.minX = -1000000; opt.maxX = 1000000; opt.minZ = -5000; opt.maxZ = 5000; // 约 2e10*? 实际 2e7*1e4? 见下
     opt.minX = -200000; opt.maxX = 200000; opt.minZ = -1000; opt.maxZ = 1000; // 4e5*2001 = 8e8 区块
-    opt.mode = Mode::Density;
-    opt.gridSize = 3;
-    opt.minDensity = 0.5;
+    opt.pattern = solidPattern(5, 5);
+    opt.directionLocked = true;
     opt.targetCount = 100;
     opt.threads = 2;
 
@@ -679,7 +424,6 @@ static void testRotations()
         opt.version = Version::Java;
         opt.worldSeed = seed;
         opt.minX = -60; opt.maxX = 60; opt.minZ = -60; opt.maxZ = 60;
-        opt.mode = Mode::Strict;
         opt.pattern = p;
         opt.directionLocked = false;
         opt.targetCount = INT64_MAX;
@@ -754,121 +498,6 @@ static void testCachePrune()
     CHECK(c.entryCount() == 2, "重复合并无重复条目");
 }
 
-static void testChunkedCacheIncremental()
-{
-    // v3.4.13：本组断言「相邻块声明不重叠」「末块锚点行至 49995」这类**2 块几何语义**，
-    //   因此把几何钉在旧口径；新的「4×并发 块数目标」几何由 [25]/[28] 与 44G 对照台覆盖。
-    setEnvGlobal("SLIME_CHUNK_TARGET", "0");
-    std::printf("[12] 基岩版分块增量缓存（v3.1.2 Bug 修复：不再 ~1KB 空缓存）…\n");
-#ifdef _WIN32
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-
-    CacheManager cache;
-    SearchOptions base;
-    base.version = Version::Bedrock;
-    base.worldSeed = 0;
-    base.minX = 0; base.maxX = 2047; // W=2048 (wpr=32)
-    base.minZ = 0; base.maxZ = 49999; // H=50000
-    base.mode = Mode::Density;
-    base.gridSize = 5;
-    base.minDensity = 0.3;
-    base.startX = 512;
-    base.startZ = 25000;
-    base.targetCount = 30;
-    base.threads = 0;
-    base.useCache = true;
-    base.cache = &cache;
-    base.cacheWrite = &cache;   // 增量合并（v3.1.2）
-    base.cacheBudgetBytes = 0;
-
-    // 强制分块 + 小单块容量 → 多块（块数据行 ≈ 32768，共 2 块）
-    setEnv("SLIME_FORCE_CHUNKED", "1");
-    setEnv("SLIME_CHUNK_WORDS", "1048576");
-
-    // v3.3.9（任务书 1.1/1.2）：缓存**只由「缓存构建模式」写入**；搜索/匹配一律只读。
-    SearchOptions build = base;
-    build.buildMode = true;
-    std::atomic<int64_t> recorded{ 0 }, skippedCovered{ 0 };
-    build.liveRecorded = &recorded;
-    build.liveSkippedCovered = &skippedCovered;
-    SearchOutcome rb = runOnce(build);
-    setEnv("SLIME_FORCE_CHUNKED", "0");
-    setEnv("SLIME_CHUNK_WORDS", "");
-    CHECK(rb.ok && !rb.hitCacheBudget, "缓存构建模式执行成功（未触及容量上限）");
-    CHECK(recorded.load() > 10000, "构建模式记录了区块数（新判定）");
-    CHECK(rb.results.empty() && rb.stats.windowsEvaluated == 0, "构建模式不做匹配（结果为空、窗口数 0）");
-    CHECK(rb.cacheHandledIncrementally, "构建模式按块增量写入缓存");
-    CHECK(cache.ranges().size() >= 2, "缓存含多块覆盖声明（不再是 1KB 空文件根因路径）");
-    CHECK(cache.entryCount() > 10000, "缓存条目充足（约 10%×扫描量）");
-
-    // v3.3.9（任务书 1.2）：普通搜索**不得**写缓存（即使调用方误设了 cacheWrite 也无效）
-    const int64_t entriesBeforeSearch = cache.entryCount();
-    const size_t rangesBeforeSearch = cache.ranges().size();
-    SearchOutcome r1 = runOnce(base);
-    CHECK(r1.ok, "分块基岩搜索成功");
-    CHECK(!r1.cacheHandledIncrementally, "普通搜索不做缓存增量合并（任务书 1.2）");
-    CHECK(r1.newCacheChunks.empty(), "普通搜索不产出缓存条目（任务书 1.2）");
-    CHECK(cache.entryCount() == entriesBeforeSearch && cache.ranges().size() == rangesBeforeSearch,
-          "任务书 1.2：搜索前后缓存完全不变（其他模式无法写缓存）");
-
-    // 覆盖声明为逐块**锚点行域**（v3.3.8 候选 ②：登记域缩到 758 行，与匹配域口径一致、相邻块不重叠）
-    // 每块数据行数 = SLIME_CHUNK_WORDS(1048576) / wpr(32) = 32768；锚点行数 = 数据行数 - (hMax-1) = 32764
-    const int64_t anchorRows = 32764;
-    CHECK(cache.covers(Rect{ 0, 2047, 0, static_cast<int>(anchorRows - 1) }), "第 1 块锚点行域覆盖声明");
-    CHECK(cache.covers(Rect{ 0, 2047, static_cast<int>(anchorRows), 49995 }),
-          "第 2 块锚点行域覆盖声明（不相邻块声明不重叠：末块锚点行至 49995）");
-    CHECK(!cache.covers(Rect{ 0, 2047, 0, static_cast<int>(anchorRows) }),
-          "相邻块声明不重叠（旧实现登记数据行域时此处为 true）");
-    CHECK(!cache.covers(Rect{ 0, 2047, 0, 49999 }), "整区声明不存在（分块语义正确）");
-
-    // 声明域内判定与直接计算一致（抽查）
-    // 注意：候选 ② 后声明域 = 锚点行域 ⇒ 区域末尾 hMax-1=4 行与每块重叠 4 行里「只属于下一块锚点域」的部分
-    //       不在声明内（lookup==-1），故抽样只在**声明覆盖的行域**（0..49995 = 全部锚点行域）内进行。
-    std::mt19937_64 rng(777);
-    int bad = 0;
-    int64_t uncovered = 0;
-    for (int i = 0; i < 400; ++i) {
-        const int x = static_cast<int>(rng() % 2048);
-        const int z = static_cast<int>(rng() % 49996); // 0..49995：两块锚点行域之并
-        const int lk = cache.lookup(x, z);
-        if (lk < 0) ++uncovered;
-        const bool direct = SlimeEngine::isSlimeChunkBedrockMT(x, z);
-        if (lk >= 0 && ((lk == 1) != direct)) ++bad;
-    }
-    CHECK(uncovered == 0, "锚点行域内全部可判定（声明覆盖完整）");
-    CHECK(bad == 0, "缓存判定与直接计算一致");
-
-    // 文件往返
-    const auto tmp = std::filesystem::temp_directory_path() / "slime_v312_cache.bin";
-    std::error_code ec;
-    std::filesystem::remove(tmp, ec);
-    std::string err;
-    CHECK(cache.saveFile(tmp, err), "缓存写盘成功（体积随范围增长）");
-    CacheManager c2;
-    CHECK(c2.loadFile(tmp, true, err), "缓存读盘成功");
-    CHECK(c2.ranges().size() == cache.ranges().size() && c2.entryCount() == cache.entryCount(), "重载一致");
-    std::filesystem::remove(tmp, ec);
-
-    // 缓存覆盖下的第二次分块搜索结果 = 首次（全新扫描）结果
-    setEnv("SLIME_FORCE_CHUNKED", "1");
-    setEnv("SLIME_CHUNK_WORDS", "1048576");
-    SearchOutcome r2 = runOnce(base);
-    setEnv("SLIME_FORCE_CHUNKED", "0");
-    setEnv("SLIME_CHUNK_WORDS", "");
-    CHECK(r2.ok && r2.results.size() == r1.results.size(), "二次搜索结果数量一致");
-    bool same = r2.results.size() == r1.results.size();
-    for (size_t i = 0; same && i < r1.results.size(); ++i) {
-        const MatchResult& a = r1.results[i];
-        const MatchResult& b = r2.results[i];
-        if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ || a.maxZ != b.maxZ) same = false;
-    }
-    CHECK(same, "缓存路径与全新扫描结果逐条一致");
-    setEnvGlobal("SLIME_CHUNK_TARGET", ""); // v3.4.13：本组结束，还原默认几何
-}
-
 static void testChunkedEquality()
 {
     std::printf("[11] 整图分块路径（v3.1.1）与经典路径结果一致…\n");
@@ -890,38 +519,27 @@ static void testChunkedEquality()
     base.threads = 0;
 
     struct Case {
-        Mode mode;
         Pattern pat;
         bool lock;
-        int grid;
-        double thr;
         bool stop;
+        const char* name;
     };
-    Pattern p2(2, 2);
-    for (int r = 0; r < 2; ++r)
-        for (int c = 0; c < 2; ++c) p2.set(r, c, CellState::Green);
+    Pattern p2 = solidPattern(2, 2);
     Pattern p3(2, 3);
     p3.set(0, 0, CellState::Green);
     p3.set(1, 2, CellState::Green);
     p3.set(0, 1, CellState::White);
 
     const Case cases[] = {
-        { Mode::Density, Pattern(), true, 5, 0.32, false },
-        { Mode::Density, Pattern(), true, 5, 0.32, true },  // 及时停止（分块路径给出相同全局最近 N）
-        { Mode::Strict, p2, true, 0, 0.0, false },
-        { Mode::Strict, p3, false, 0, 0.0, false },         // 旋转（不同窗口行高）
+        { p2, true, false, "2x2 全绿 方向锁定" },
+        { p2, true, true, "2x2 全绿 及时停止（分块路径给出相同全局最近 N）" },
+        { p3, false, false, "2x3 非对称图案 旋转（不同窗口行高）" },
     };
 
     for (const Case& cs : cases) {
         SearchOptions opt = base;
-        opt.mode = cs.mode;
-        if (opt.mode == Mode::Strict) {
-            opt.pattern = cs.pat;
-            opt.directionLocked = cs.lock;
-        } else {
-            opt.gridSize = cs.grid;
-            opt.minDensity = cs.thr;
-        }
+        opt.pattern = cs.pat;
+        opt.directionLocked = cs.lock;
         opt.stopAtTarget = cs.stop;
 
         setEnv("SLIME_FORCE_CHUNKED", "0");
@@ -938,8 +556,7 @@ static void testChunkedEquality()
 
         CHECK(chunked.ok, "分块路径成功");
         const auto toKey = [](const MatchResult& m) {
-            return std::make_tuple(m.minX, m.maxX, m.minZ, m.maxZ,
-                                   static_cast<int>(m.density * 100000.0 + 0.5));
+            return std::make_tuple(m.minX, m.maxX, m.minZ, m.maxZ);
         };
         bool same = chunked.results.size() == classic.results.size();
         if (same) {
@@ -949,7 +566,7 @@ static void testChunkedEquality()
         }
         CHECK(same, "分块与经典结果（最近 N）逐条一致");
         if (!same) {
-            std::printf("    mode=%d 经典=%zu 分块=%zu\n", static_cast<int>(cs.mode),
+            std::printf("    case=%s 经典=%zu 分块=%zu\n", cs.name,
                         classic.results.size(), chunked.results.size());
         }
         // totalFound：分块为全量统计，经典在未提前停止时亦为全量
@@ -965,7 +582,6 @@ static void testChunkedEquality()
         SearchOptions big = base;
         big.minX = -1875000; big.maxX = 1875000;
         big.minZ = -1875000; big.maxZ = 1875000;
-        big.mode = Mode::Strict;
         big.pattern = p2;
         SearchEstimate est;
         const bool ok = SlimeEngine::estimateSearch(big, 12, est);
@@ -981,8 +597,8 @@ static void testChunkedEquality()
 }
 
 // v3.2.0：GPU 引擎等价（CPU 路径 vs GPU 路径结果完全一致；无设备时跳过）
-// 注：本组只测「GPU 判定扫描」等价性，故显式关闭 GPU 密度匹配（SLIME_GPU_MATCH=0）——
-//     后者由 [17] 专门覆盖（两组职责分离，避免一个失败掩盖另一个）。
+// 注：本组验证「GPU 判定扫描」适配器的逐位正确性（直接对照）以及引擎 CPU/GPU 结果一致性；
+//     GPU 图案流式匹配默认关闭，本组不覆盖。
 static void testGpuEngineParity()
 {
     std::printf("[13] GPU 引擎等价（CPU vs GPU 完整搜索结果一致）…\n");
@@ -992,14 +608,54 @@ static void testGpuEngineParity()
         std::printf("  [SKIP] 无可用 OpenCL 设备，跳过（%s）\n", gerr.c_str());
         return;
     }
-    const std::string oldMatchEnv = std::getenv("SLIME_GPU_MATCH") ? std::getenv("SLIME_GPU_MATCH") : "";
-#ifdef _WIN32
-    _putenv_s("SLIME_GPU_MATCH", "0"); // 本组只验证扫描路径
-#else
-    setenv("SLIME_GPU_MATCH", "0", 1);
-#endif
-
     char msg[160];
+
+    // v3.15.0：引擎的 GPU 判定扫描只在图案搜索区域 ≥3e9 区块时启用（小区域 GPU 更慢），
+    // 因此这里直接对照适配器的 scanRect / scanRectWords 与 CPU 判定（逐位一致）。
+    {
+        struct ScanCase { Version ver; int64_t seed; const char* name; };
+        const ScanCase cases[] = {
+            { Version::Java, 42, "Java" },
+            { Version::Bedrock, 0, "Bedrock" },
+        };
+        const int w = 1024, h = 512, minX = -512, minZ = -333;
+        for (const ScanCase& c : cases) {
+            std::vector<uint8_t> bytes;
+            std::string err;
+            const bool ok = gpu->scanRect(c.ver, c.seed, minX, minZ, w, h, bytes, &err);
+            std::snprintf(msg, sizeof(msg), "%s: GPU scanRect 成功", c.name);
+            CHECK(ok, msg);
+            if (ok) {
+                size_t mism = 0;
+                for (int z = 0; z < h; ++z) {
+                    for (int x = 0; x < w; ++x) {
+                        const bool cpu = SlimeEngine::isSlimeChunk(c.ver, c.seed, minX + x, minZ + z);
+                        if (bytes[static_cast<size_t>(z) * w + x] != (cpu ? 1 : 0)) ++mism;
+                    }
+                }
+                std::snprintf(msg, sizeof(msg), "%s: GPU scanRect 与 CPU 判定逐位一致（%zu 处不一致）",
+                              c.name, mism);
+                CHECK(mism == 0, msg);
+            }
+            std::vector<uint64_t> words;
+            std::string werr;
+            if (gpu->scanRectWords(c.ver, c.seed, minX, minZ, w, h, words, &werr)) {
+                const int64_t wpr = (w + 63) / 64;
+                size_t wmism = 0;
+                for (int z = 0; z < h; ++z) {
+                    for (int x = 0; x < w; ++x) {
+                        const bool cpu = SlimeEngine::isSlimeChunk(c.ver, c.seed, minX + x, minZ + z);
+                        const bool gb = ((words[static_cast<size_t>(z) * wpr + (x >> 6)] >> (x & 63)) & 1ULL) != 0;
+                        if (gb != cpu) ++wmism;
+                    }
+                }
+                std::snprintf(msg, sizeof(msg), "%s: GPU scanRectWords 与 CPU 判定逐位一致（%zu 处不一致）",
+                              c.name, wmism);
+                CHECK(wmism == 0, msg);
+            }
+        }
+    }
+
     const auto compare = [&](const SearchOptions& base, const char* label) {
         SearchOutcome cpu = runOnce(base);
         SearchOptions g = base;
@@ -1022,8 +678,7 @@ static void testGpuEngineParity()
             for (size_t i = 0; i < cpu.results.size(); ++i) {
                 const auto& a = cpu.results[i];
                 const auto& b = gpuOut.results[i];
-                if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ || a.maxZ != b.maxZ ||
-                    a.density != b.density) {
+                if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ || a.maxZ != b.maxZ) {
                     sameResults = false;
                     break;
                 }
@@ -1044,30 +699,28 @@ static void testGpuEngineParity()
 
     // 退出前恢复环境变量（见下方 restoreEnv 调用）
 
-    // A) Java 密度（大矩形、结果多）
+    // A) Java 图案（大矩形、结果多）
     {
         SearchOptions o;
         o.version = Version::Java;
         o.worldSeed = 42;
         o.minX = -1024; o.maxX = 1023; o.minZ = -1024; o.maxZ = 1023;
-        o.mode = Mode::Density;
-        o.gridSize = 2;
-        o.minDensity = 0.9;
+        o.pattern = solidPattern(2, 2);
+        o.directionLocked = true;
         o.targetCount = INT64_MAX;
         o.threads = 0;
-        compare(o, "Java 密度 2048x2048");
+        compare(o, "Java 图案 2048x2048");
     }
-    // B) 基岩密度（GPU 收益最大的算法）
+    // B) 基岩图案（GPU 判定扫描）
     {
         SearchOptions o;
         o.version = Version::Bedrock;
         o.minX = -1024; o.maxX = 1023; o.minZ = -1024; o.maxZ = 1023;
-        o.mode = Mode::Density;
-        o.gridSize = 2;
-        o.minDensity = 0.7;
+        o.pattern = solidPattern(2, 2);
+        o.directionLocked = true;
         o.targetCount = INT64_MAX;
         o.threads = 0;
-        compare(o, "基岩密度 2048x2048");
+        compare(o, "基岩图案 2048x2048");
     }
     // C) 基岩 + 缓存（左半覆盖声明为空条目；右半计算 + 新条目收集）
     {
@@ -1076,14 +729,13 @@ static void testGpuEngineParity()
         SearchOptions o;
         o.version = Version::Bedrock;
         o.minX = -1024; o.maxX = 1023; o.minZ = -1024; o.maxZ = 1023;
-        o.mode = Mode::Density;
-        o.gridSize = 2;
-        o.minDensity = 0.7;
+        o.pattern = solidPattern(2, 2);
+        o.directionLocked = true;
         o.targetCount = INT64_MAX;
         o.threads = 0;
         o.useCache = true;
         o.cache = &cm;
-        compare(o, "基岩密度+缓存覆盖");
+        compare(o, "基岩图案+缓存覆盖");
     }
     // D) 分块路径 + GPU（强制分块、小块容量 → 多分块并发）
     {
@@ -1100,12 +752,11 @@ static void testGpuEngineParity()
         o.version = Version::Java;
         o.worldSeed = 7;
         o.minX = -2048; o.maxX = 2047; o.minZ = -1024; o.maxZ = 1023;
-        o.mode = Mode::Density;
-        o.gridSize = 3;
-        o.minDensity = 0.5;
+        o.pattern = solidPattern(2, 2);
+        o.directionLocked = true;
         o.targetCount = 10000;
         o.threads = 0;
-        compare(o, "Java 密度 分块(4块)+GPU");
+        compare(o, "Java 图案 分块(4块)+GPU");
 #ifdef _WIN32
         _putenv_s("SLIME_FORCE_CHUNKED", oldForce.c_str());
         _putenv_s("SLIME_CHUNK_WORDS", oldWords.c_str());
@@ -1114,11 +765,6 @@ static void testGpuEngineParity()
         setenv("SLIME_CHUNK_WORDS", oldWords.c_str(), 1);
 #endif
     }
-#ifdef _WIN32
-    _putenv_s("SLIME_GPU_MATCH", oldMatchEnv.c_str()); // 恢复（[17] 需要默认启用 GPU 匹配）
-#else
-    setenv("SLIME_GPU_MATCH", oldMatchEnv.c_str(), 1);
-#endif
 }
 
 static double pearson(const std::vector<double>& a, const std::vector<double>& b)
@@ -1213,9 +859,8 @@ static void testBedrockSimdMt()
         opt.version = Version::Bedrock;
         opt.minX = -1024; opt.maxX = 1023;
         opt.minZ = -1024; opt.maxZ = 1023;
-        opt.mode = Mode::Density;
-        opt.gridSize = 3;
-        opt.minDensity = 0.34;
+        opt.pattern = solidPattern(5, 5);
+        opt.directionLocked = true;
         opt.targetCount = 5000;
         opt.threads = 1;
 #ifdef _WIN32
@@ -1273,7 +918,6 @@ static void testStrictBitsParallel()
                     opt.worldSeed = seed;
                     opt.minX = -300; opt.maxX = 299;
                     opt.minZ = -300; opt.maxZ = 299;
-                    opt.mode = Mode::Strict;
                     opt.pattern = p;
                     opt.directionLocked = true;
                     opt.targetCount = 200000;
@@ -1335,7 +979,6 @@ static void testStrictBitsParallel()
             opt.worldSeed = seed;
             opt.minX = 0; opt.maxX = 5999;
             opt.minZ = 0; opt.maxZ = 5999;
-            opt.mode = Mode::Strict;
             opt.pattern = p;
             opt.directionLocked = true;
             opt.targetCount = 200000;
@@ -1406,7 +1049,6 @@ static void testChunkedEarlyStopV337()
     base.worldSeed = 12345;
     base.minX = -104857; base.maxX = 104857; // 与用户场景同宽（wpr=3277）
     base.minZ = 0; base.maxZ = 1499;         // 1500 行 → 约 5 个分块（319 行/块）
-    base.mode = Mode::Strict;
     base.pattern = p;
     base.directionLocked = true;
     base.threads = 4;
@@ -1583,190 +1225,14 @@ static void testCacheV2Format()
 // ===================== v3.3.8（任务 3+5 第 3 步：把缓存位图直接当 grid 用） =====================
 // 验收：整区命中缓存位图时，**填充阶段整段跳过**（不再逐区块判定），且结果与不跳过时逐位一致。
 // ===================== v3.3.8（任务 4：缓存优先 + 命中即停） =====================
-static void testCacheFirstEarlyStop()
-{
-    std::printf("[23] 缓存优先 + 命中即停（任务 4）…\n");
-#ifdef _WIN32
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-    // 必须走分块路径（缓存优先排序在 runChunked 内）；64 KiWords ⇒ W=2048 时每块 2048 行 ⇒ 3 块
-    const std::string oldForce = std::getenv("SLIME_FORCE_CHUNKED") ? std::getenv("SLIME_FORCE_CHUNKED") : "";
-    const std::string oldWords = std::getenv("SLIME_CHUNK_WORDS") ? std::getenv("SLIME_CHUNK_WORDS") : "";
-    setEnv("SLIME_FORCE_CHUNKED", "1");
-    setEnv("SLIME_CHUNK_WORDS", "65536");
-    SearchOptions base;
-    base.version = Version::Bedrock;
-    base.mode = Mode::Density;
-    base.gridSize = 5;
-    base.minDensity = 0.3;
-    base.minX = 0; base.maxX = 2047;
-    base.minZ = 0; base.maxZ = 5999;
-    base.worldSeed = 0;
-    base.startX = 1024; base.startZ = 5000; // 起点落在「被缓存覆盖的下半区」
-    base.targetCount = 10;
-    base.threads = 1; // 单工作线程 ⇒ 严格按「缓存优先」顺序处理，便于确定性验证剪枝
-
-    // 同源分母/真实计数（GUI 在真实运行时也是这么接的）
-    std::atomic<int64_t> liveFull{ 0 }, liveCache{ 0 };
-    // ① 基线：不启用提前停止、无缓存 ⇒ 全局最近 10
-    SearchOptions full = base;
-    full.stopAtTarget = false;
-    full.liveScanned = &liveFull;
-    const SearchOutcome reference = runOnce(full);
-    CHECK(reference.ok && reference.results.size() == 10, "基线（全量扫描）得到最近 10 条");
-
-    // ② 构造缓存：只覆盖**最后一块的锚点行域**（声明必须与 runChunked 的分块几何对齐：
-    //    SLIME_CHUNK_WORDS=65536 / wpr=32 ⇒ 每块 2048 行、anchorStep=2044 ⇒ 第 3 块锚点行域 = [4088, 5995]；
-    //    这里声明 [4088, 5999] 把它整段包含 ⇒ 该块被归入「缓存优先」组）
-    CacheManager cc;
-    {
-        std::vector<std::pair<int, int>> band;
-        band.reserve(400000);
-        for (int x = 0; x <= 2047; ++x)
-            for (int z = 4088; z <= 5999; ++z)
-                if (SlimeEngine::isSlimeChunkBedrockMT(x, z)) band.emplace_back(x, z);
-        cc.mergeRegion(Rect{ 0, 2047, 4088, 5999 }, band);
-    }
-    CHECK(cc.covers(Rect{ 0, 2047, 4088, 5995 }), "缓存覆盖最后一块的锚点行域");
-
-    // ③ 整区 + 缓存 + 提前停止 ⇒ 先跑缓存覆盖块，堆满后剪掉未覆盖块
-    SearchOptions o = base;
-    o.stopAtTarget = true;
-    o.useCache = true;
-    o.cache = &cc;
-    o.cacheWrite = &cc; // 与 GUI 一致（读+写句柄都给引擎）
-    o.liveScanned = &liveCache;
-    const SearchOutcome r = runOnce(o);
-    CHECK(r.ok, "缓存优先搜索成功");
-    CHECK(r.cacheFirstOrder && r.cacheFirstChunks > 0,
-          "缓存优先排序生效（锚点行域被缓存覆盖的块排到最前）");
-    CHECK(r.chunksPruned > 0, "命中即停：TopN 堆满后未覆盖块被跨块剪枝跳过");
-    CHECK(r.cacheFirstStopped, "任务书 1.1：缓存内凑够目标数 ⇒ 立即停（不扩展扫描未覆盖区）");
-    CHECK(r.stats.scannedChunks < reference.stats.scannedChunks, "跳过未覆盖块 ⇒ 实际扫描量下降");
-
-    // ③-b v3.3.9（任务书 1.3）：修复后的**真实场景** —— 缓存由构建模式写入 + 及时反馈，
-    //     且**不强制**分块路径（验证「启用提前停止 + 带缓存 ⇒ 自动走分块路径」的路由生效）
-    {
-        CacheManager built;
-        SearchOptions b = base;
-        b.useCache = true;
-        b.cache = &built;
-        b.cacheWrite = &built;
-        b.buildMode = true;
-        b.stopAtTarget = false;
-        b.targetCount = 1;
-        const SearchOutcome rb = runOnce(b);
-        CHECK(rb.ok && built.entryCount() > 0, "构建模式填充缓存（1.3 真实场景前置）");
-
-        const std::string keepForce = std::getenv("SLIME_FORCE_CHUNKED") ? std::getenv("SLIME_FORCE_CHUNKED") : "";
-        setEnv("SLIME_FORCE_CHUNKED", ""); // 不强制：由引擎按「提前停止 + 缓存」自动选择分块路径
-        SearchOptions s = base;
-        s.useCache = true;
-        s.cache = &built;
-        s.stopAtTarget = true;
-        s.targetCount = 10;
-        s.threads = 1;
-        std::atomic<int64_t> liveSc{ 0 };
-        s.liveScanned = &liveSc;
-        const SearchOutcome r2 = runOnce(s);
-        setEnv("SLIME_FORCE_CHUNKED", keepForce.c_str());
-        CHECK(r2.ok, "缓存覆盖 + 及时反馈：搜索成功");
-        CHECK(r2.chunkedPath, "任务书 1.3 根因①修复：带缓存 + 提前停止 ⇒ 自动走分块路径（特性可达）");
-        CHECK(r2.cacheFirstOrder && r2.cacheFirstChunks > 0,
-              "任务书 1.3 根因②修复：按行覆盖率判定覆盖块（不再要求整宽同 wpr）");
-        CHECK(r2.cacheFirstStopped, "任务书 1.3：缓存内够数即停（实测未生效 → 现已生效）");
-        CHECK(r2.stats.scannedChunks < reference.stats.scannedChunks * 4 / 5,
-              "命中即停后不再扫描未覆盖块（扫描量 < 全量的 80%；本用例缓存覆盖 2/3 块）");
-        std::printf("      1.3 真实场景：覆盖块 %lld / 共 %lld，缓存内即停=%d，扫描 %lld（全量 %lld，%.1f%%）\n",
-                    static_cast<long long>(r2.cacheFirstChunks),
-                    static_cast<long long>(r2.cacheFirstChunks + r2.chunksPruned),
-                    r2.cacheFirstStopped ? 1 : 0, static_cast<long long>(r2.stats.scannedChunks),
-                    static_cast<long long>(reference.stats.scannedChunks),
-                    100.0 * static_cast<double>(r2.stats.scannedChunks) /
-                        static_cast<double>(std::max<int64_t>(1, reference.stats.scannedChunks)));
-    }
-    bool same = (r.results.size() == reference.results.size());
-    for (size_t i = 0; same && i < reference.results.size(); ++i) {
-        const MatchResult& a = reference.results[i];
-        const MatchResult& b = r.results[i];
-        same = (a.minX == b.minX && a.maxX == b.maxX && a.minZ == b.minZ && a.maxZ == b.maxZ);
-    }
-    CHECK(same, "缓存优先 + 提前停止的结果与全量扫描逐位一致（仍为全局最近 N）");
-    std::printf("      缓存优先块=%lld 剪枝块=%lld 扫描=%lld（全量基线 %lld）结果一致=%d\n",
-                static_cast<long long>(r.cacheFirstChunks), static_cast<long long>(r.chunksPruned),
-                static_cast<long long>(r.stats.scannedChunks),
-                static_cast<long long>(reference.stats.scannedChunks), same ? 1 : 0);
-    setEnv("SLIME_FORCE_CHUNKED", oldForce.c_str());
-    setEnv("SLIME_CHUNK_WORDS", oldWords.c_str());
-}
-
-// ===================== v3.3.8.1（任务书 1.2：同范围重复搜索的缓存去重） =====================
-static void testCacheDedupRepeatRuns()
-{
-    std::printf("[24] 同范围连续 3 次搜索：缓存增长递减 / 无重复（任务书 1.2）…\n");
-#ifdef _WIN32
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-    const std::string oldForce = std::getenv("SLIME_FORCE_CHUNKED") ? std::getenv("SLIME_FORCE_CHUNKED") : "";
-    const std::string oldWords = std::getenv("SLIME_CHUNK_WORDS") ? std::getenv("SLIME_CHUNK_WORDS") : "";
-    setEnv("SLIME_FORCE_CHUNKED", "1");
-    setEnv("SLIME_CHUNK_WORDS", "65536");
-
-    CacheManager c;
-    SearchOptions o;
-    o.version = Version::Bedrock;
-    o.mode = Mode::Density;
-    o.gridSize = 5;
-    o.minDensity = 0.3;
-    o.minX = 0; o.maxX = 2047;
-    o.minZ = 0; o.maxZ = 5999;
-    o.worldSeed = 0;
-    o.targetCount = 50;
-    o.stopAtTarget = false;
-    o.threads = 0;
-    o.useCache = true;
-    o.cache = &c;
-    o.cacheWrite = &c;
-    const SearchOutcome r1 = runOnce(o);
-    const int64_t e1 = c.entryCount(), g1 = static_cast<int64_t>(c.ranges().size());
-    const SearchOutcome r2 = runOnce(o);
-    const int64_t e2 = c.entryCount(), g2 = static_cast<int64_t>(c.ranges().size());
-    const SearchOutcome r3 = runOnce(o);
-    const int64_t e3 = c.entryCount(), g3 = static_cast<int64_t>(c.ranges().size());
-    setEnv("SLIME_FORCE_CHUNKED", oldForce.c_str());
-    setEnv("SLIME_CHUNK_WORDS", oldWords.c_str());
-    CHECK(r1.ok && r2.ok && r3.ok, "三次搜索均成功");
-    std::printf("      条目 %lld → %lld → %lld；声明 %lld → %lld → %lld\n",
-                static_cast<long long>(e1), static_cast<long long>(e2), static_cast<long long>(e3),
-                static_cast<long long>(g1), static_cast<long long>(g2), static_cast<long long>(g3));
-    CHECK(e2 - e1 <= 0, "第 2 次搜索不再新增条目（原位图置位幂等 ⇒ 无重复写入）");
-    CHECK(e3 - e2 <= 0, "第 3 次搜索不再新增条目（增长递减至 0）");
-    CHECK(g2 == g1 && g3 == g1, "重复搜索不新增覆盖声明（相同矩形去重）");
-    CHECK(c.entryCount() == e3, "缓存条目数稳定");
-    // 去重判据的补充：位图置位幂等 ⇒ 条目计数不可能因重复而增长
-    bool same = r1.results.size() == r3.results.size();
-    for (size_t i = 0; same && i < r1.results.size(); ++i) {
-        const MatchResult& a = r1.results[i];
-        const MatchResult& b = r3.results[i];
-        same = (a.minX == b.minX && a.maxX == b.maxX && a.minZ == b.minZ && a.maxZ == b.maxZ);
-    }
-    CHECK(same, "第 3 次与第 1 次结果逐位一致");
-}
-
-// ===================== v3.3.8（任务 1 / ④′ 修复方案 B：声明支撑度） =====================
 static void testCacheBitmapFillSkip()
 {
     std::printf("[22] 缓存位图直接当 grid（填充跳过）…\n");
     CacheManager cc;
     SearchOptions o;
     o.version = Version::Bedrock;
-    o.mode = Mode::Density;
-    o.gridSize = 5;
-    o.minDensity = 0.3;
+    o.pattern = solidPattern(5, 5);
+    o.directionLocked = true;
     o.minX = 0; o.maxX = 2047;
     o.minZ = 0; o.maxZ = 1999;
     o.worldSeed = 0;
@@ -1935,9 +1401,8 @@ static void testDeclSupportV338()
         setEnv("SLIME_FORCE_CHUNKED", "1"); // 强制走分块路径（登记逻辑在 runChunkBody 内）
         SearchOptions o;
         o.version = Version::Bedrock;
-        o.mode = Mode::Density;
-        o.gridSize = 5;
-        o.minDensity = 1.0;
+        o.pattern = solidPattern(5, 5);
+        o.directionLocked = true;
         o.minX = R.minX; o.maxX = R.maxX; o.minZ = R.minZ; o.maxZ = R.maxZ;
         o.worldSeed = 0;
         o.targetCount = 1;
@@ -1968,9 +1433,8 @@ static void testDeclSupportV338()
         CacheManager built; // v3.3.9（任务书 1.1）：收集只发生在构建模式
         SearchOptions o;
         o.version = Version::Bedrock;
-        o.mode = Mode::Density;
-        o.gridSize = 5;
-        o.minDensity = 1.0; // 匹配结果无关紧要，本用例只看缓存写入
+        o.pattern = solidPattern(5, 5);
+        o.directionLocked = true; // 匹配结果无关紧要，本用例只看缓存写入
         o.minX = -261; o.maxX = 260;
         o.minZ = -131; o.maxZ = 130;
         o.worldSeed = 0;
@@ -1981,6 +1445,10 @@ static void testDeclSupportV338()
         o.cache = &built;
         o.cacheWrite = &built;
         o.buildMode = true;
+        // 测试隔离：清掉前面用例可能残留的强制分块/容量环境变量
+        setEnvGlobal("SLIME_FORCE_CHUNKED", "");
+        setEnvGlobal("SLIME_CHUNK_WORDS", "");
+        setEnvGlobal("SLIME_CHUNK_TARGET", "");
         const SearchOutcome r = runOnce(o);
         CHECK(r.ok, "构建模式并发写入成功");
         std::set<std::pair<int, int>> truth;
@@ -2020,9 +1488,8 @@ static void testCacheBuildModeV339()
     const Rect R{ 0, 1023, 0, 511 }; // 512K 区块
     SearchOptions opts;
     opts.version = Version::Bedrock;
-    opts.mode = Mode::Density;
-    opts.gridSize = 5;
-    opts.minDensity = 0.3;
+    opts.pattern = solidPattern(5, 5);
+    opts.directionLocked = true;
     opts.minX = R.minX; opts.maxX = R.maxX; opts.minZ = R.minZ; opts.maxZ = R.maxZ;
     opts.worldSeed = 0;
     opts.startX = 512; opts.startZ = 256;
@@ -2129,136 +1596,6 @@ static void testCacheBuildModeV339()
 // 背景：分块判据由 `> worst` 改为 `>= worst`（等距也剪），与经典路径 `nth <= L` 统一。
 // 安全性依据：TopN 堆比较器是 (dist, rank) 字典序 —— 等距窗口只有 rank 更小才可能替换第 N 名。
 // 本组用「等距密集」的配置 + 多线程 + 剪枝开关对照，验证结果不受判据/分块大小影响。
-static void testEqualDistanceAndStopBlocks()
-{
-    std::printf("[26] v3.4.11 等距取舍 / 判界分块大小 / 剪枝对照…\n");
-    const std::string oldForce = std::getenv("SLIME_FORCE_CHUNKED") ? std::getenv("SLIME_FORCE_CHUNKED") : "";
-    const std::string oldWords = std::getenv("SLIME_CHUNK_WORDS") ? std::getenv("SLIME_CHUNK_WORDS") : "";
-    const std::string oldNoPrune = std::getenv("SLIME_NO_PRUNE") ? std::getenv("SLIME_NO_PRUNE") : "";
-    const std::string oldRows = std::getenv("SLIME_STOP_BLOCK_ROWS") ? std::getenv("SLIME_STOP_BLOCK_ROWS") : "";
-#ifdef _WIN32
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-    const auto key = [](const SearchOutcome& o) {
-        std::vector<std::tuple<int, int, int, int>> v;
-        for (const MatchResult& m : o.results) v.emplace_back(m.minX, m.maxX, m.minZ, m.maxZ);
-        return v;
-    };
-
-    // 等距密集配置：起点在范围中心、网格为奇数（窗口中心落在整数坐标上）⇒ 大量等距窗口
-    SearchOptions base;
-    base.version = Version::Bedrock; // 基岩判定快，等距场景可扫得足够大
-    base.worldSeed = 0;
-    base.minX = -160; base.maxX = 159;
-    // Z 方向拉长：配合下面把每块行数压到 ~204 行，形成多块 ⇒ 才可能触发跨块剪枝
-    base.minZ = -400; base.maxZ = 399;
-    base.mode = Mode::Density;
-    base.gridSize = 5;
-    base.minDensity = 0.05;      // 阈值极低 ⇒ 命中密集、等距并列频繁
-    base.startX = 0; base.startZ = 0;
-    base.targetCount = 12;       // 目标数取偶数：等距成对出现
-    base.threads = 4;            // 多线程（分块路径）——验证 rank 顺序不保证时仍安全
-    base.useCache = false;
-    base.cache = nullptr;
-
-    // ① 经典路径（单线程判界）：勾选 vs 不勾选 —— 结果必须一致
-    setEnv("SLIME_FORCE_CHUNKED", "");
-    setEnv("SLIME_STOP_BLOCK_ROWS", "");
-    SearchOptions classic = base;
-    classic.stopAtTarget = false;
-    const SearchOutcome full = runOnce(classic);
-    CHECK(full.ok, "等距场景：完整搜索成功");
-    SearchOptions stopped = base;
-    stopped.stopAtTarget = true;
-    const SearchOutcome stop = runOnce(stopped);
-    CHECK(stop.ok, "等距场景：提前停止搜索成功");
-    CHECK(key(stop) == key(full), "等距场景：提前停止结果 = 完整结果（勾选/不勾选一致）");
-
-    // ② 判界分块大小不影响结果（SLIME_STOP_BLOCK_ROWS = 1 / 7 / 64 / 4096）
-    int blockOk = 0;
-    for (const char* rows : { "1", "7", "64", "4096" }) {
-        setEnv("SLIME_STOP_BLOCK_ROWS", rows);
-        const SearchOutcome r = runOnce(stopped);
-        const bool same = r.ok && key(r) == key(stop);
-        if (same) ++blockOk;
-        else std::printf("      MISMATCH rows=%s results=%zu/%zu\n", rows, r.results.size(), stop.results.size());
-    }
-    CHECK(blockOk == 4, "SLIME_STOP_BLOCK_ROWS=1/7/64/4096 四种分块大小结果逐位一致");
-    setEnv("SLIME_STOP_BLOCK_ROWS", "");
-
-    // ③ 分块路径 + 剪枝开关对照（>= worst 的安全性）：结果必须逐位一致
-    //   说明：SLIME_CHUNK_WORDS 有下限 65536 words；块行数 = 65536 / ceil(W/64)。
-    //   取 W=4096（64 words/行）⇒ 1024 行/块；H=8192 ⇒ 8 块 > 线程数，才有块可剪。
-    setEnv("SLIME_FORCE_CHUNKED", "1");
-    setEnv("SLIME_CHUNK_WORDS", "65536");
-    SearchOptions chunkedStop = base;
-    chunkedStop.stopAtTarget = true;
-    chunkedStop.minX = -2048; chunkedStop.maxX = 2047;   // 对称、能被 64 整除宽度
-    chunkedStop.minZ = -4096; chunkedStop.maxZ = 4095;   // 8192 行 ⇒ 8 块
-    chunkedStop.threads = 2;                             // 线程数 < 块数，跨块剪枝才有对象
-    setEnv("SLIME_NO_PRUNE", "");
-    std::atomic<int64_t> livePruned{ 0 };
-    SearchOptions prunedOpt = chunkedStop;
-    prunedOpt.liveScanned = &livePruned;
-    const SearchOutcome pruned = runOnce(prunedOpt);
-    CHECK(pruned.ok, "分块+提前停止：搜索成功");
-    setEnv("SLIME_NO_PRUNE", "1");
-    std::atomic<int64_t> liveUnpruned{ 0 };
-    SearchOptions unprunedOpt = chunkedStop;
-    unprunedOpt.liveScanned = &liveUnpruned;
-    const SearchOutcome unpruned = runOnce(unprunedOpt);
-    CHECK(unpruned.ok && unpruned.chunksPruned == 0, "SLIME_NO_PRUNE=1 时不剪枝");
-    const bool samePrune = (key(pruned) == key(unpruned));
-    if (!samePrune) {
-        std::printf("      MISMATCH prune=%zu unprune=%zu prunedChunks=%lld\n", pruned.results.size(),
-                    unpruned.results.size(), static_cast<long long>(pruned.chunksPruned));
-    }
-    CHECK(samePrune, "等距 + 分块：剪枝前后结果逐位一致（>= worst 无损）");
-    CHECK(pruned.chunksPruned > 0, "该配置下确实发生了跨块剪枝（对照有意义的样本）");
-    // 扫描量口径：分块路径带 liveScanned 时上报真实已扫区块数（不带则上报计划总量，剪枝不改变它）
-    std::printf("      扫描（真实计数）：剪枝=%lld 区块 / 不剪枝=%lld 区块；评估窗口=%lld / %lld\n",
-                static_cast<long long>(pruned.stats.scannedChunks),
-                static_cast<long long>(unpruned.stats.scannedChunks),
-                static_cast<long long>(pruned.stats.windowsEvaluated),
-                static_cast<long long>(unpruned.stats.windowsEvaluated));
-    CHECK(unpruned.stats.scannedChunks > pruned.stats.scannedChunks, "剪枝确实少扫区块（对照扫描量更大）");
-    CHECK(unpruned.stats.windowsEvaluated > pruned.stats.windowsEvaluated, "剪枝确实少评估窗口（对照更多）");
-
-    // ④ 多线程（4 线程）rank 顺序不保证 ⇒ 同样做剪枝开关对照（结果必须逐位一致）
-    setEnv("SLIME_NO_PRUNE", "");
-    SearchOptions mt = chunkedStop;
-    mt.threads = 4;
-    const SearchOutcome mtPruned = runOnce(mt);
-    setEnv("SLIME_NO_PRUNE", "1");
-    const SearchOutcome mtUnpruned = runOnce(mt);
-    const bool sameMt = (mtPruned.ok && mtUnpruned.ok && key(mtPruned) == key(mtUnpruned));
-    if (!sameMt) {
-        std::printf("      MISMATCH mt prune=%zu unprune=%zu prunedChunks=%lld\n", mtPruned.results.size(),
-                    mtUnpruned.results.size(), static_cast<long long>(mtPruned.chunksPruned));
-    }
-    CHECK(sameMt, "等距 + 4 线程：剪枝前后结果逐位一致（rank 顺序不保证时仍无损）");
-    if (mtPruned.cacheFirstStopped) {
-        CHECK(mtPruned.stoppedEarly, "缓存优先堆满即停时 stoppedEarly 为真（v3.4.11 修复点）");
-    }
-    std::printf("      等距：完整=%zu 提前停止=%zu 条；分块剪枝=%lld 块（2 线程）/ %lld 块（4 线程）结果一致=%d/%d\n",
-                full.results.size(), stop.results.size(), static_cast<long long>(pruned.chunksPruned),
-                static_cast<long long>(mtPruned.chunksPruned), samePrune ? 1 : 0, sameMt ? 1 : 0);
-
-    setEnv("SLIME_FORCE_CHUNKED", oldForce.c_str());
-    setEnv("SLIME_CHUNK_WORDS", oldWords.c_str());
-    setEnv("SLIME_NO_PRUNE", oldNoPrune.c_str());
-    setEnv("SLIME_STOP_BLOCK_ROWS", oldRows.c_str());
-}
-
-// ===================== [27] v3.4.13：PerfLog CPU 采样线程安全 =====================
-// 背景：CpuSampler 的基准值原先是**非原子成员**，而分块路径的每个块工作线程都会调用它，
-//       两个线程同时读写同一对基准 ⇒ dCpu/dMs 组合无意义，日志出现过 cpu=18750%
-//       （12 核机器物理上限 1200%）。本组用 8 线程并发轰同一个采样器，断言：
-//         ① 返回的百分比恒在物理可能范围（cpu ∈ [0,100]，all ∈ [0,100×核数]）
-//         ② 两个口径自洽（all == cpu × 核数）
-//         ③ 顺序采样在单线程忙等时给出接近「一个核」的读数（不出现量级错误）
 static void testCpuSamplerThreadSafety()
 {
     std::printf("[27] v3.4.13 PerfLog CPU 采样线程安全…\n");
@@ -2437,69 +1774,6 @@ static bool cacheEquivalent(const CacheManager& a, const CacheManager& b, std::s
         return false;
     }
     return true;
-}
-
-static void testMergeScheduleInvariance()
-{
-    std::printf("[28] v3.4.13 归并调度无关性（解耦 / 内联 / 线程数）…\n");
-    SearchOptions base;
-    base.version = Version::Bedrock;
-    base.worldSeed = 0;
-    base.mode = Mode::Density;
-    base.gridSize = 5;
-    base.minDensity = 0.3;
-    // v3.4.13：范围取「窄而高」并压小分块容量 ⇒ 产生多个分块与多次归并
-    //   （512 宽 × 32768 高、SLIME_CHUNK_WORDS=65536 ⇒ 每块 8192 行 ⇒ 4 块，
-    //    每块各自入队、由归并线程逐批写入 ⇒ 真正走到「调度顺序可能不同」的路径）
-    base.minX = -256;
-    base.maxX = 255;
-    base.minZ = -16384;
-    base.maxZ = 16383;
-    base.targetCount = 1;
-#ifdef _WIN32
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-    const auto runBuild = [&](bool inlineMerge, int threads) {
-        CacheManager c;
-        SearchOptions o = base;
-        o.buildMode = true;
-        o.useCache = true;
-        o.cache = &c;
-        o.cacheWrite = &c;
-        o.cacheBudgetBytes = 0;
-        o.threads = threads;
-        setEnv("SLIME_FORCE_CHUNKED", "1"); // 构建模式本就强制分块；显式设置便于对照
-        setEnv("SLIME_CHUNK_WORDS", "65536"); // 压小分块容量 ⇒ 多块 + 多次归并
-        setEnv("SLIME_MERGE_INLINE", inlineMerge ? "1" : "0");
-        std::atomic<int64_t> rec{ 0 }, skip{ 0 };
-        o.liveRecorded = &rec;
-        o.liveSkippedCovered = &skip;
-        const SearchOutcome r = runOnce(o);
-        CHECK(r.ok && !r.cancelled, "构建模式执行成功（用于归并调度对照）");
-        setEnv("SLIME_MERGE_INLINE", "0"); // 还原默认（解耦）
-        setEnv("SLIME_CHUNK_WORDS", "");
-        return c;
-    };
-    const CacheManager a = runBuild(false, 4); // 解耦 + 4 线程（新默认）
-    const CacheManager b = runBuild(true, 4);  // 内联 + 4 线程（旧行为）
-    const CacheManager c = runBuild(false, 1); // 解耦 + 1 线程
-    std::string why;
-    const bool eq1 = cacheEquivalent(a, b, &why);
-    std::printf("     解耦 vs 内联：%s%s\n", eq1 ? "逐位一致" : "不一致：", eq1 ? "" : why.c_str());
-    CHECK(eq1, "解耦归并 vs 内联归并：缓存语义等价（位图逐字一致 + lookup 抽样一致）");
-    why.clear();
-    // 线程数不同 ⇒ 块数目标不同（target = 4×并发）⇒ 区域矩形集合本就不同，不能逐矩形比位图；
-    //   这里比**语义**：两边的覆盖域一致（同一区域的锚点行域之并），且抽样点结论一致。
-    const bool eq2 = cacheSameCoverageDomain(a, c, &why);
-    std::printf("     解耦 4 线程 vs 1 线程：%s%s\n", eq2 ? "语义一致（覆盖域同 + 抽样同）" : "不一致：",
-                eq2 ? "" : why.c_str());
-    CHECK(eq2, "解耦归并 4 线程 vs 1 线程：缓存语义等价（覆盖域一致 + isSlime/lookup 抽样一致）");
-    std::printf("     缓存规模：%zu 区域 / %lld 条目 / %lld 字节；条目计数差异=%lld（重叠行归属，语义等价）\n",
-                a.ranges().size(), static_cast<long long>(a.entryCount()),
-                static_cast<long long>(a.sizeBytes()),
-                static_cast<long long>(a.entryCount()) - static_cast<long long>(b.entryCount()));
 }
 
 static void testHeightRefiner()
@@ -3604,12 +2878,9 @@ static void testSearchPlanMapping()
         const RuntimeEnv env;
         const SearchOptions o = toOptions(plan, env);
         const SearchOptions d;
-        CHECK(o.mode == d.mode, "默认模式一致");
         CHECK(o.targetCount == d.targetCount, "默认目标数量一致");
         CHECK(o.stopAtTarget == d.stopAtTarget, "默认早停一致");
         CHECK(o.smartRange == d.smartRange, "默认智能范围一致");
-        CHECK(o.gridSize == d.gridSize, "默认网格大小一致");
-        CHECK(o.minDensity == d.minDensity, "默认阈值一致");
         CHECK(o.directionLocked == d.directionLocked, "默认方向锁定一致");
         CHECK(o.threads == d.threads && o.cpuLimitPercent == d.cpuLimitPercent, "默认资源参数一致");
         CHECK(o.gpuScan == nullptr, "默认无 GPU 句柄");
@@ -3621,13 +2892,9 @@ static void testSearchPlanMapping()
         SearchPlan plan;
         plan.minX = -100; plan.maxX = 200; plan.minZ = -50; plan.maxZ = 150;
         plan.startX = 7; plan.startZ = -9;
-        plan.mode = Mode::Strict;
         plan.targetCount = 33;
         plan.stopAtTarget = true;
         plan.smartRange = true;
-        plan.gridSize = 7;
-        plan.minDensity = 0.62;
-        plan.ignoreThreshold = true;
         plan.directionLocked = false;
         plan.pattern = Pattern(3, 3);
         plan.pattern.set(1, 1, CellState::Green);
@@ -3644,10 +2911,8 @@ static void testSearchPlanMapping()
         const SearchOptions o = toOptions(plan, env);
         CHECK(o.minX == -100 && o.maxX == 200 && o.minZ == -50 && o.maxZ == 150, "范围映射正确");
         CHECK(o.startX == 7 && o.startZ == -9, "起点映射正确");
-        CHECK(o.mode == Mode::Strict, "模式映射正确");
         CHECK(o.targetCount == 33, "目标数量映射正确");
         CHECK(o.stopAtTarget && o.smartRange, "停止策略映射正确");
-        CHECK(o.gridSize == 7 && o.minDensity == 0.62, "密度参数映射正确");
         CHECK(o.directionLocked == false, "方向锁定映射正确");
         CHECK(o.pattern.rows() == 3 && o.pattern.cols() == 3, "图案尺寸映射正确");
         CHECK(o.pattern.at(1, 1) == CellState::Green, "图案内容映射正确");
@@ -3678,242 +2943,15 @@ static void testSearchPlanMapping()
         env2.threads = 8; env2.cpuLimitPercent = 60; env2.gpuEnabled = true;
         env2.useCache = true; env2.buildMode = true; env2.memBudgetBytes = 4096;
         const SearchOptions o2 = toOptions(plan, env2);
-        CHECK(o2.mode == base.mode && o2.targetCount == base.targetCount, "正交：模式/目标不受资源影响");
+        CHECK(o2.targetCount == base.targetCount, "正交：目标不受资源影响");
         CHECK(o2.stopAtTarget == base.stopAtTarget && o2.smartRange == base.smartRange, "正交：停止策略不受资源影响");
-        CHECK(o2.minDensity == base.minDensity && o2.gridSize == base.gridSize, "正交：密度参数不受资源影响");
     }
 
     std::printf("      SearchPlan/RuntimeEnv 映射：全部通过\n");
 }
 
 
-// ===================== v3.9.12：最优候选模式（忽略阈值，按密度取最优 N 个） =====================
-static void testBestCandidatesMode()
-{
-    struct Cand {
-        int count;
-        int64_t d2;
-        int64_t rank;
-        int x, z;
-    };
-    const auto runCase = [](Version ver, int64_t seed, int w, int h, int g, int64_t N) {
-        SearchOptions o;
-        o.version = ver;
-        o.worldSeed = seed;
-        o.minX = -w / 2;
-        o.maxX = o.minX + w - 1;
-        o.minZ = -h / 2;
-        o.maxZ = o.minZ + h - 1;
-        o.mode = Mode::Density;
-        o.gridSize = g;
-        o.minDensity = 0.99;   // 故意设很高：被忽略
-        o.targetCount = N;
-        o.stopAtTarget = false;
-        o.smartRange = false;
-        o.ignoreThreshold = true;
-        o.threads = 1;
-        SlimeEngine eng;
-        SearchOutcome out;
-        std::atomic<bool> cancel{ false };
-        eng.run(o, cancel, ProgressFn(), out);
-
-        // 暴力：枚举全部窗口
-        std::vector<Cand> all;
-        const int half = (g - 1) / 2;
-        for (int z = o.minZ; z + g - 1 <= o.maxZ; ++z) {
-            for (int x = o.minX; x + g - 1 <= o.maxX; ++x) {
-                int cnt = 0;
-                for (int dz = 0; dz < g; ++dz)
-                    for (int dx = 0; dx < g; ++dx)
-                        if (SlimeEngine::isSlimeChunk(ver, seed, x + dx, z + dz)) ++cnt;
-                const int64_t dx = (x + half) - o.startX;
-                const int64_t dz = (z + half) - o.startZ;
-                Cand c;
-                c.count = cnt;
-                c.d2 = dx * dx + dz * dz;
-                c.rank = (z - o.minZ) * w + (x - o.minX);
-                c.x = x;
-                c.z = z;
-                all.push_back(c);
-            }
-        }
-        std::sort(all.begin(), all.end(), [](const Cand& a, const Cand& b) {
-            if (a.count != b.count) return a.count > b.count;
-            if (a.d2 != b.d2) return a.d2 < b.d2;
-            return a.rank < b.rank;
-        });
-        const size_t expect = std::min<size_t>(all.size(), static_cast<size_t>(N));
-        CHECK(out.ok, "最优候选模式运行成功");
-        CHECK(out.results.size() == expect, "最优候选数量 = min(N, 窗口数)");
-        size_t diff = 0;
-        for (size_t i = 0; i < expect && i < out.results.size(); ++i) {
-            const int want = all[i].count;
-            const int got = static_cast<int>(std::lround(out.results[i].density * g * g));
-            if (out.results[i].minX != all[i].x || out.results[i].minZ != all[i].z || want != got) {
-                ++diff;
-                if (diff <= 4) {
-                    std::printf("      diff#%zu want cnt=%d (%d,%d) d2=%lld | got cnt=%d (%d,%d)\n", i, want,
-                                all[i].x, all[i].z, (long long)all[i].d2, got, out.results[i].minX,
-                                out.results[i].minZ);
-                }
-            }
-        }
-        CHECK(diff == 0, "最优候选结果与暴力枚举逐项一致（计数/坐标）");
-        return out;
-    };
-
-    runCase(Version::Java, 12345, 60, 45, 3, 7);
-    runCase(Version::Bedrock, 0, 50, 40, 2, 5);
-    runCase(Version::Java, 987654321, 32, 32, 5, 1);
-
-    // 默认（不开启）时行为不受影响：阈值生效
-    {
-        SearchOptions o;
-        o.version = Version::Java;
-        o.worldSeed = 12345;
-        o.minX = 0; o.maxX = 40; o.minZ = 0; o.maxZ = 40;
-        o.mode = Mode::Density;
-        o.gridSize = 3;
-        o.minDensity = 0.6;
-        o.targetCount = 5;
-        o.threads = 1;
-        SlimeEngine eng;
-        SearchOutcome out;
-        std::atomic<bool> cancel{ false };
-        eng.run(o, cancel, ProgressFn(), out);
-        bool allMeet = true;
-        for (const auto& r : out.results)
-            if (r.density < 0.6f - 1e-6f) allMeet = false;
-        CHECK(out.ok && allMeet, "关闭最优候选模式时阈值仍然生效");
-    }
-    std::printf("      最优候选模式：与暴力枚举一致\n");
-}
-
-
-
-// ===================== v3.10.3：最优候选模式的「分块合并」与经典路径一致 =====================
-static void testBestCandidatesChunked()
-{
-    const auto runOnce = [](bool forceChunked) {
-#if defined(_WIN32)
-        _putenv_s("SLIME_FORCE_CHUNKED", forceChunked ? "1" : "");
-#else
-        if (forceChunked) setenv("SLIME_FORCE_CHUNKED", "1", 1);
-        else unsetenv("SLIME_FORCE_CHUNKED");
-#endif
-        SearchOptions o;
-        o.version = Version::Java;
-        o.worldSeed = 12345;
-        o.minX = -40;
-        o.maxX = 39;
-        o.minZ = -30;
-        o.maxZ = 29;
-        o.mode = Mode::Density;
-        o.gridSize = 3;
-        o.minDensity = 0.99;   // 正常阈值下必然无结果，忽略后应返回 N 条
-        o.targetCount = 7;
-        o.threads = 2;
-        o.ignoreThreshold = true;
-        o.stopAtTarget = false;
-        o.smartRange = false;
-        SlimeEngine eng;
-        SearchOutcome out;
-        std::atomic<bool> cancel{ false };
-        eng.run(o, cancel, ProgressFn(), out);
-        return out;
-    };
-
-    const SearchOutcome classic = runOnce(false);
-    const SearchOutcome chunked = runOnce(true);
-#if defined(_WIN32)
-    _putenv_s("SLIME_FORCE_CHUNKED", "");
-#endif
-    CHECK(classic.ok && chunked.ok, "最优候选：经典/分块两条路径都成功");
-    CHECK(chunked.ignoredThreshold, "最优候选：分块路径也标记「已忽略阈值」");
-    CHECK(classic.results.size() == 7 && chunked.results.size() == 7, "最优候选：两条路径都返回 N 条");
-    size_t diff = 0;
-    const size_t n = (std::min)(classic.results.size(), chunked.results.size());
-    for (size_t i = 0; i < n; ++i) {
-        if (classic.results[i].minX != chunked.results[i].minX ||
-            classic.results[i].minZ != chunked.results[i].minZ ||
-            std::fabs(classic.results[i].density - chunked.results[i].density) > 1e-6f) {
-            ++diff;
-        }
-    }
-    CHECK(diff == 0, "最优候选：分块合并结果与经典路径逐项一致（密度/坐标）");
-    std::printf("      最优候选分块合并：与经典路径一致\n");
-}
-
-
-
-// ===================== v3.10.10.1：最小密度=0 快速路径 vs 完整扫描 =====================
-static void testZeroThresholdFastPath()
-{
-#if defined(_WIN32)
-    const auto setEnv = [](const char* k, const char* v) { _putenv_s(k, v ? v : ""); };
-#else
-    const auto setEnv = [](const char* k, const char* v) { v ? setenv(k, v, 1) : unsetenv(k); };
-#endif
-    struct Case { Version ver; int w, h, g; int64_t target; int startX, startZ; };
-    const Case cases[] = {
-        { Version::Java, 200, 150, 5, 20, 0, 0 },        // 起点居中
-        { Version::Java, 200, 150, 8, 30, 0, 0 },        // 偶数窗口
-        { Version::Java, 120, 90, 4, 500, 0, 0 },        // 目标数 > 窗口总数
-        { Version::Java, 300, 200, 5, 10, 5000, -4000 }, // 起点远在区域外
-        { Version::Java, 400, 300, 5, 10, -6000, 0 },    // 起点仅横向远
-        { Version::Bedrock, 200, 150, 5, 20, 0, 0 },
-        { Version::Bedrock, 300, 200, 8, 15, 3000, 2000 },
-        { Version::Java, 60, 60, 5, 5, 0, 0 },           // 起点在区域内居中
-    };
-    for (const Case& c : cases) {
-        SearchOptions o;
-        o.version = c.ver;
-        o.worldSeed = c.ver == Version::Java ? 4545 : 0;
-        o.minX = -c.w / 2;
-        o.maxX = o.minX + c.w - 1;
-        o.minZ = -c.h / 2;
-        o.maxZ = o.minZ + c.h - 1;
-        o.mode = Mode::Density;
-        o.gridSize = c.g;
-        o.minDensity = 0.0;
-        o.targetCount = c.target;
-        o.startX = c.startX;
-        o.startZ = c.startZ;
-        o.threads = 4;
-        auto run = [&]() {
-            SlimeEngine eng;
-            SearchOutcome out;
-            std::atomic<bool> cancel{ false };
-            eng.run(o, cancel, ProgressFn(), out);
-            return out;
-        };
-        setEnv("SLIME_NO_FAST0", "1");
-        const SearchOutcome slow = run();
-        setEnv("SLIME_NO_FAST0", "");
-        const SearchOutcome fast = run();
-        bool same = slow.results.size() == fast.results.size();
-        if (same) {
-            for (size_t i = 0; i < slow.results.size(); ++i) {
-                const auto& a = slow.results[i];
-                const auto& b = fast.results[i];
-                if (a.minX != b.minX || a.minZ != b.minZ || a.maxX != b.maxX || a.maxZ != b.maxZ ||
-                    std::fabs(a.density - b.density) > 1e-6f) {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        CHECK(fast.ok && same, "最小密度=0 快速路径与完整扫描逐条一致");
-        CHECK(fast.totalFound == slow.totalFound, "最小密度=0：总命中数一致");
-    }
-#if defined(_WIN32)
-    _putenv_s("SLIME_NO_FAST0", "");
-#endif
-    std::printf("      最小密度=0 快路径：Java/基岩、起点内外、目标超额均一致\n");
-}
-
-
-// v3.15.x（基岩精确提速）：基岩预筛种子缓存读写的往返/参数指纹校验。
+// v3.15.x（基岩精确提速）：基岩预筛种子缓存读写往返/参数指纹校验。
 static void testPrescanSeedCache()
 {
     slime::DensityPrescanParams p;
@@ -3976,7 +3014,6 @@ static void testTimingModel()
     slime::TimingContext ctx;
     ctx.kind = slime::TimingKind::Window;
     ctx.version = slime::Version::Java;
-    ctx.mode = slime::Mode::Density;
     ctx.sourceClass = 1;
     ctx.gpuUsed = true;
     ctx.threads = 8;
@@ -4033,7 +3070,6 @@ static void testTimingModelSelection()
     slime::TimingContext ctx;
     ctx.kind = slime::TimingKind::Window;
     ctx.version = slime::Version::Java;
-    ctx.mode = slime::Mode::Density;
     ctx.sourceClass = 1;
     ctx.gpuUsed = true;
     ctx.threads = 8;
@@ -4170,13 +3206,12 @@ static void testTimingBuiltinCombos()
 {
     auto& tm = slime::TimingModel::instance();
     tm.clearSamples();
-    auto makeCtx = [](slime::TimingKind kind, slime::Version ver, slime::Mode mode,
+    auto makeCtx = [](slime::TimingKind kind, slime::Version ver,
                       int sourceClass, bool gpu, int threads, int variant,
                       int64_t work) {
         slime::TimingContext c;
         c.kind = kind;
         c.version = ver;
-        c.mode = mode;
         c.sourceClass = sourceClass;
         c.gpuUsed = gpu;
         c.threads = threads;
@@ -4192,26 +3227,19 @@ static void testTimingBuiltinCombos()
         const char* name;
     };
     std::vector<CalCase> cases;
-    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
-                              1, true, 12, 0, 1003926003925LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, 1, true, 12, 0, 1003926003925LL),
                       32.4, 2.0, "Java GPU 密度精确" });
-    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, slime::Mode::Density,
-                              0, false, 12, 0, 90106200353LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Java, 0, false, 12, 0, 90106200353LL),
                       24.8, 2.0, "Java CPU12 密度精确" });
-    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Bedrock, slime::Mode::Density,
-                              1, true, 12, 0, 1600080001LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Window, slime::Version::Bedrock, 1, true, 12, 0, 1600080001LL),
                       1.27, 0.5, "Bedrock GPU 密度精确" });
-    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
-                              1, true, 1, 3, 14100000000000LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, 1, true, 1, 3, 14100000000000LL),
                       148.5, 4.0, "Java 环形 GPU 全图预筛" });
-    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Bedrock, slime::Mode::Density,
-                              1, true, 1, 3, 68720000000LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Bedrock, 1, true, 1, 3, 68720000000LL),
                       180.0, 5.0, "Bedrock 环形 GPU 全图预筛" });
-    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
-                              2, false, 1, 3, 0LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, 2, false, 1, 3, 0LL),
                       5.9, 0.6, "缓存命中环形" });
-    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, slime::Mode::Density,
-                              0, false, 1, 0, 1000000000000LL),
+    cases.push_back({ makeCtx(slime::TimingKind::Ring, slime::Version::Java, 0, false, 1, 0, 1000000000000LL),
                       0.45, 0.5, "环形快速档" });
     for (const auto& cc : cases) {
         const auto p = tm.predict(cc.ctx);
@@ -4223,19 +3251,17 @@ static void testTimingBuiltinCombos()
         CHECK(!p.formula.empty() && p.formula.find("T = ") == 0,
               std::string("内置组合：") + cc.name + " 给出显式计算公式");
     }
-    // 结构覆盖：所有 版本×模式×GPU来源×线程 组合都必须给出有限正值预测。
+    // 结构覆盖：所有 版本×GPU来源×线程 组合都必须给出有限正值预测。
     int combos = 0;
     for (auto ver : { slime::Version::Java, slime::Version::Bedrock }) {
-        for (auto mode : { slime::Mode::Strict, slime::Mode::Density }) {
-            for (int gpu = 0; gpu <= 1; ++gpu) {
-                for (int thr : { 1, 4, 12 }) {
-                    const auto ctx = makeCtx(slime::TimingKind::Window, ver, mode, gpu, gpu != 0,
-                                             thr, 0, 1000000000LL);
-                    const auto p = tm.predict(ctx);
-                    CHECK(p.ok && std::isfinite(p.seconds) && p.seconds > 0.0,
-                          "内置组合：窗口组合结构完整（版本/模式/GPU/线程）");
-                    ++combos;
-                }
+        for (int gpu = 0; gpu <= 1; ++gpu) {
+            for (int thr : { 1, 4, 12 }) {
+                const auto ctx = makeCtx(slime::TimingKind::Window, ver, gpu, gpu != 0,
+                                         thr, 0, 1000000000LL);
+                const auto p = tm.predict(ctx);
+                CHECK(p.ok && std::isfinite(p.seconds) && p.seconds > 0.0,
+                      "内置组合：窗口组合结构完整（版本/GPU/线程）");
+                ++combos;
             }
         }
     }
@@ -4243,8 +3269,7 @@ static void testTimingBuiltinCombos()
     for (auto ver : { slime::Version::Java, slime::Version::Bedrock }) {
         for (int variant = 0; variant <= 3; ++variant) {
             for (int src = 0; src <= 2; ++src) {
-                const auto ctx = makeCtx(slime::TimingKind::Ring, ver, slime::Mode::Density,
-                                         src, src == 1, 1, variant,
+                const auto ctx = makeCtx(slime::TimingKind::Ring, ver, src, src == 1, 1, variant,
                                          10000000000LL);
                 const auto p = tm.predict(ctx);
                 CHECK(p.ok && std::isfinite(p.seconds) && p.seconds > 0.0,
@@ -4261,8 +3286,6 @@ static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
     if (wantGroup(2)) testJavaRandomParity();
-    if (wantGroup(3)) testModesAgainstNaive();
-    if (wantGroup(4)) testOrderingAndEarlyStop();
     if (wantGroup(5)) testCacheFlow();
     if (wantGroup(6)) testCancel();
     if (wantGroup(7)) testCacheRegionMergeApi();
@@ -4270,7 +3293,6 @@ static int runUnitTests()
     if (wantGroup(9)) testRotations();
     if (wantGroup(10)) testCachePrune();
     if (wantGroup(11)) testChunkedEquality();
-    if (wantGroup(12)) testChunkedCacheIncremental();
     if (wantGroup(13)) testGpuEngineParity();
     if (wantGroup(15)) testBedrockSimdMt();
     if (wantGroup(16)) testStrictBitsParallel();
@@ -4278,21 +3300,14 @@ static int runUnitTests()
     if (wantGroup(20)) testDeclSupportV338();
     if (wantGroup(21)) testCacheV2Format();
     if (wantGroup(22)) testCacheBitmapFillSkip();
-    if (wantGroup(23)) testCacheFirstEarlyStop();
-    if (wantGroup(24)) testCacheDedupRepeatRuns();
     if (wantGroup(25)) testCacheBuildModeV339();
-    if (wantGroup(26)) testEqualDistanceAndStopBlocks();
     if (wantGroup(27)) testCpuSamplerThreadSafety();
-    if (wantGroup(28)) testMergeScheduleInvariance();
     if (wantGroup(29)) testAfkPlannerRing();
     if (wantGroup(30)) testBiomeMap();
     if (wantGroup(31)) testSpawnWeights();
     if (wantGroup(32)) testAfkPlannerLargeArea();
     if (wantGroup(33)) testStrictStats();
     if (wantGroup(34)) testSearchPlanMapping();
-    if (wantGroup(35)) testBestCandidatesMode();
-    if (wantGroup(36)) testBestCandidatesChunked();
-    if (wantGroup(37)) testZeroThresholdFastPath();
     if (wantGroup(38)) testHeightRefiner();
     if (wantGroup(39)) testCachePrescanSeeds();
     if (wantGroup(40)) testPrescanSeedCache();
@@ -4477,34 +3492,6 @@ static int runRingBench(int argc, char** argv)
 }
 
 // v3.5.16：正方形（密度网格）搜索基准 —— 与 --bench-ring 同片区，用来量化「环形比正方形慢多少倍」
-static int runSquareBench(int span)
-{
-    SearchOptions o;
-    o.version = Version::Java;
-    o.worldSeed = 12345;
-    o.mode = Mode::Density;
-    o.gridSize = 5;
-    o.minDensity = 0.05;
-    o.targetCount = 8;
-    o.smartRange = false;
-    o.stopAtTarget = false;
-    o.minX = -(span / 2);
-    o.maxX = o.minX + span - 1;
-    o.minZ = o.minX;
-    o.maxZ = o.minX + span - 1;
-    o.threads = 0;
-    std::atomic<bool> cancel{ false };
-    SearchOutcome r;
-    std::printf("\u6b63\u65b9\u5f62\u641c\u7d22\u57fa\u51c6\uff1a%dx%d \u533a\u5757\uff08\u5bc6\u5ea6 g=%d\uff0c\u9608\u503c %.2f\uff09\n", span, span,
-                o.gridSize, o.minDensity);
-    const auto t0 = std::chrono::steady_clock::now();
-    r = runOnce(o, &cancel, ProgressFn());
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("  \u626b\u63cf %lld \u533a\u5757\uff0c\u5f97\u5230 %zu \u4e2a\u7a97\u53e3\uff0c\u8017\u65f6 %.1f ms\n",
-                (long long)r.stats.scannedChunks, r.results.size(), ms);
-    return 0;
-}
-
 static int runBench()
 {
     std::printf("========== 性能基准（Release） ==========\n");
@@ -4528,9 +3515,8 @@ static int runBench()
 
     SearchOptions java; // 扫描模板（匹配阶段被极小化）
     java.version = Version::Java;
-    java.mode = Mode::Density;
-    java.gridSize = 3;
-    java.minDensity = 1.0; // 全史莱姆才匹配 → 匹配结果几乎为空
+    java.pattern = solidPattern(2, 2); // 1% 命中率：匹配结果稀疏，扫描为主
+    java.directionLocked = true;
     java.targetCount = 1;
     java.startX = 0;
     java.startZ = 0;
@@ -4568,19 +3554,17 @@ static int runBench()
         o.version = Version::Java;
         o.worldSeed = 42;
         o.minX = -1000; o.maxX = 999; o.minZ = -1000; o.maxZ = 999;
-        o.mode = Mode::Density;
-        o.gridSize = 5;
-        o.minDensity = 0.3;
+        o.pattern = solidPattern(5, 5);
+        o.directionLocked = true;
         o.targetCount = 1000000;
         o.threads = 0;
-        bench("密度 g=5 thr=0.3 2000x2000 多核", o);
+        bench("图案 5x5全绿 2000x2000 多核", o);
     }
     {
         SearchOptions o;
         o.version = Version::Java;
         o.worldSeed = 42;
         o.minX = -1000; o.maxX = 999; o.minZ = -1000; o.maxZ = 999;
-        o.mode = Mode::Strict;
         Pattern p(2, 2);
         p.set(0, 0, CellState::Green);
         p.set(0, 1, CellState::Green);
@@ -4611,245 +3595,10 @@ static int runBench()
         std::printf("缓存加载 100 万条目: %.2f ms\n", ms);
         std::filesystem::remove(tmp, ec);
     }
-
-    // ---- v3.3.1（任务书 3.1）：AVX2 批量窗口计数内核 A/B（无滑动资格路径：提前停止） ----
-    // 说明：滑动路径（精确模式默认）不经过该内核；此段测的是「智能范围/提前停止/分层」等
-    // 此前逐窗 countBits 的路径。SLIME_DENS_KERNEL=0 关闭内核 → 回到逐窗 countBits。
-    std::printf("\n---- v3.3.1 密度计数内核 A/B（无滑动资格路径；SLIME_DENS_KERNEL 开关） ----\n");
-    // 参照项：同一区域/参数下的「滑动路径」（精确模式默认，无提前停止）——用于判断内核是否
-    // 也适合替换滑动路径（结论见验证报告：g 较大时滑动仍更快，故内核只用于无滑动资格路径）。
-    {
-        SearchOptions o;
-        o.version = Version::Java;
-        o.worldSeed = 20260915;
-        o.minX = -10000; o.maxX = 9999;
-        o.minZ = -10000; o.maxZ = 9999;
-        o.mode = Mode::Density;
-        o.gridSize = 5;
-        o.minDensity = 0.35;
-        o.targetCount = 50;
-        o.threads = 1;
-        const SearchOutcome r = runOnce(o);
-        std::printf("密度 g=5  20000² 滑动路径 单核（参照）  匹配 %6.1f ms | 合计 %6.1f ms | 命中 %lld\n",
-                    r.stats.matchMs - r.stats.scanMs, r.stats.totalMs,
-                    static_cast<long long>(r.totalFound));
-    }
-    for (int g : { 5, 10, 32 }) {
-        SearchOptions o;
-        o.version = Version::Java;
-        o.worldSeed = 20260915;
-        o.minX = -10000; o.maxX = 9999;
-        o.minZ = -10000; o.maxZ = 9999;
-        o.mode = Mode::Density;
-        o.gridSize = g;
-        o.minDensity = (g <= 10) ? 0.35 : 0.25;
-        o.targetCount = 1000000; // 设得足够大 → 提前停止不会触发，两侧都扫全区域
-        o.stopAtTarget = true;   // 禁用滑动路径（正是内核要优化的场景）
-        o.threads = 1;
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "1");
-#else
-        setenv("SLIME_DENS_KERNEL", "1", 1);
-#endif
-        const SearchOutcome on = runOnce(o);
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "0");
-#else
-        setenv("SLIME_DENS_KERNEL", "0", 1);
-#endif
-        const SearchOutcome off = runOnce(o);
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "");
-#else
-        unsetenv("SLIME_DENS_KERNEL");
-#endif
-        const bool same = on.totalFound == off.totalFound && on.results.size() == off.results.size();
-        const double mOn = on.stats.matchMs - on.stats.scanMs;
-        const double mOff = off.stats.matchMs - off.stats.scanMs;
-        std::printf("密度 g=%-2d 20000² 无滑动 单核  内核 %6.1f ms | 逐窗 %6.1f ms | 匹配阶段加速 %5.2fx"
-                    " | 合计加速 %5.2fx | 结果一致=%s（命中 %lld）\n",
-                    g, mOn, mOff, mOn > 0 ? mOff / mOn : 0.0,
-                    on.stats.totalMs > 0 ? off.stats.totalMs / on.stats.totalMs : 0.0,
-                    same ? "是" : "否", static_cast<long long>(on.totalFound));
-    }
-    // 基岩版无滑动密度路径（判定由 AVX2 批量 MT19937 承担；任务书 §5「基岩版匹配提速」口径）
-    {
-        SearchOptions o;
-        o.version = Version::Bedrock;
-        o.minX = -2000; o.maxX = 1999;
-        o.minZ = -2000; o.maxZ = 1999;
-        o.mode = Mode::Density;
-        o.gridSize = 5;
-        o.minDensity = 0.35;
-        o.targetCount = 1000000;
-        o.stopAtTarget = true; // 无滑动 → 走内核路径
-        o.threads = 1;
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "1");
-#else
-        setenv("SLIME_DENS_KERNEL", "1", 1);
-#endif
-        const SearchOutcome on = runOnce(o);
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "0");
-#else
-        setenv("SLIME_DENS_KERNEL", "0", 1);
-#endif
-        const SearchOutcome off = runOnce(o);
-#ifdef _WIN32
-        _putenv_s("SLIME_DENS_KERNEL", "");
-#else
-        unsetenv("SLIME_DENS_KERNEL");
-#endif
-        const double mOn = on.stats.matchMs - on.stats.scanMs;
-        const double mOff = off.stats.matchMs - off.stats.scanMs;
-        std::printf("基岩 g=5  4000² 无滑动 单核   内核 %6.1f ms | 逐窗 %6.1f ms | 匹配阶段加速 %5.2fx"
-                    " | 合计加速 %5.2fx | 结果一致=%s（命中 %lld）\n",
-                    mOn, mOff, mOn > 0 ? mOff / mOn : 0.0,
-                    on.stats.totalMs > 0 ? off.stats.totalMs / on.stats.totalMs : 0.0,
-                    (on.totalFound == off.totalFound && on.results.size() == off.results.size()) ? "是" : "否",
-                    static_cast<long long>(on.totalFound));
-    }
     return 0;
 }
 
 // ===================== 内存压力（单进程反复搜索） =====================
-
-static int runStress(int iters)
-{
-    std::printf("内存压力测试：%d 次完整搜索（含缓存合并）…\n", iters);
-    CacheManager cache;
-    for (int i = 0; i < iters; ++i) {
-        SearchOptions opt;
-        opt.version = (i % 3 == 0) ? Version::Bedrock : Version::Java;
-        opt.worldSeed = 12345 + i;
-        opt.minX = -700; opt.maxX = 700; opt.minZ = -700; opt.maxZ = 700;
-        opt.mode = Mode::Density;
-        opt.gridSize = 4;
-        opt.minDensity = 0.35;
-        opt.startX = 17;
-        opt.startZ = -9;
-        opt.targetCount = 50;
-        opt.threads = 0;
-        if (opt.version == Version::Bedrock) {
-            opt.useCache = true;
-            opt.cache = &cache;
-        }
-        SearchOutcome r = runOnce(opt);
-        if (!r.ok) {
-            std::printf("  第 %d 次失败: %s\n", i, r.error.c_str());
-            return 1;
-        }
-        if (opt.version == Version::Bedrock && !r.cancelled) {
-            cache.mergeRegion(opt.region(), r.newCacheChunks);
-        }
-        if ((i % 10) == 9) std::printf("  已完成 %d/%d（缓存条目 %lld）\n", i + 1, iters,
-                                       static_cast<long long>(cache.entryCount()));
-    }
-    return 0;
-}
-
-// ===================== 独立复现：分块+增量缓存（调试用） =====================
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <dbghelp.h>
-static LONG WINAPI reproCrashFilter(EXCEPTION_POINTERS* ep)
-{
-    FILE* f = std::fopen("repro_crash.txt", "w");
-    if (f) {
-        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
-        const uintptr_t addr = reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress);
-        std::fprintf(f, "code=%08X addr=%llX moduleBase=%llX offset=%llX\n",
-                     static_cast<unsigned>(ep->ExceptionRecord->ExceptionCode),
-                     static_cast<unsigned long long>(addr), static_cast<unsigned long long>(base),
-                     static_cast<unsigned long long>(addr >= base ? addr - base : addr));
-        for (int i = 0; i < 24; ++i) {
-            PVOID frames[1] = { nullptr };
-            const USHORT n = RtlCaptureStackBackTrace(static_cast<DWORD>(i), 1, frames, nullptr);
-            if (!n || !frames[0]) break;
-            const uintptr_t ra = reinterpret_cast<uintptr_t>(frames[0]);
-            std::fprintf(f, "  stack[%d]=%llX offset=%llX\n", i,
-                         static_cast<unsigned long long>(ra),
-                         static_cast<unsigned long long>(ra >= base ? ra - base : ra));
-        }
-        std::fclose(f);
-    }
-    HANDLE h = CreateFileA("repro_crash.dmp", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        MINIDUMP_EXCEPTION_INFORMATION mei{};
-        mei.ThreadId = GetCurrentThreadId();
-        mei.ExceptionPointers = ep;
-        mei.ClientPointers = FALSE;
-        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), h,
-                          MiniDumpWithDataSegs, &mei, nullptr, nullptr);
-        CloseHandle(h);
-    }
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-#define REPRO_TRY __try
-#define REPRO_EXCEPT __except (reproCrashFilter(GetExceptionInformation()))
-#else
-#define REPRO_TRY
-#define REPRO_EXCEPT
-#endif
-
-static int cmdReproCacheInner()
-{
-    CacheManager cache;
-    SearchOptions opt;
-    opt.version = Version::Bedrock;
-    opt.minX = 0; opt.maxX = 2047;
-    opt.minZ = 0; opt.maxZ = 11999; // 单块（块行上限 32768 > 12000）
-    opt.mode = Mode::Density;
-    opt.gridSize = 5;
-    opt.minDensity = 0.3;
-    opt.startX = 512;
-    opt.startZ = 5999;
-    opt.targetCount = 30;
-    opt.threads = 0;
-    opt.useCache = true;
-    opt.cache = &cache;
-    opt.cacheWrite = &cache;
-#ifdef _WIN32
-    _putenv_s("SLIME_FORCE_CHUNKED", "1");
-    _putenv_s("SLIME_CHUNK_WORDS", "1048576");
-#else
-    setenv("SLIME_FORCE_CHUNKED", "1", 1);
-    setenv("SLIME_CHUNK_WORDS", "1048576", 1);
-#endif
-    std::printf("repro: runR (只读缓存) begin\n"); std::fflush(stdout);
-    {
-        SearchOptions orr = opt;
-        orr.cacheWrite = nullptr;
-        SearchOutcome rr = runOnce(orr);
-        std::printf("repro: runR done ok=%d results=%zu\n", rr.ok, rr.results.size());
-        std::fflush(stdout);
-    }
-    std::printf("repro: runS (缓存写) begin\n"); std::fflush(stdout);
-    {
-        SearchOutcome rs = runOnce(opt);
-        std::printf("repro: runS done ok=%d ranges=%zu entries=%lld\n", rs.ok, cache.ranges().size(),
-                    static_cast<long long>(cache.entryCount()));
-        std::fflush(stdout);
-    }
-    std::printf("repro: done\n"); std::fflush(stdout);
-    return 0;
-}
-
-static int cmdReproCache()
-{
-    int rc = 1;
-    REPRO_TRY { rc = cmdReproCacheInner(); }
-    REPRO_EXCEPT {
-        std::printf("repro crashed (see repro_crash.txt)\n");
-        std::fflush(stdout);
-        return 3;
-    }
-    return rc;
-}
-
-// ===================== 入口 =====================
 
 int main(int argc, char** argv)
 {
@@ -4873,18 +3622,8 @@ int main(int argc, char** argv)
         std::printf("%s", tm.diagnosticsReport().c_str());
         return 0;
     }
-    if (first == "--bench-square") return runSquareBench(argc > 2 ? std::atoi(argv[2]) : 400);
-    if (first == "--stress") {
-        const int iters = (argc > 2) ? std::atoi(argv[2]) : 30;
-        return runStress(iters);
-    }
-    if (first == "--near") {
-        const auto rest = argsRest(argc, argv, "--near");
-        return cmdNear(rest, findThreads(argc, argv));
-    }
-    if (first == "--repro-cache") return cmdReproCache();
-    // 参考兼容模式：剥离 --threads N
-    const auto rest = argsRest(argc, argv, "");
-    return cmdReference(rest, findThreads(argc, argv));
+    // v3.15.0：方形密度搜索及其 CLI 参考/近邻/压力模式已随密度引擎删除。
+    std::cerr << usage();
+    return 2;
 }
 

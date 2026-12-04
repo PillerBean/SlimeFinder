@@ -363,12 +363,10 @@ bool ctxMatchesAtLevel(const TimingContext& a, const TimingContext& b, int level
     if (a.sourceClass != b.sourceClass || a.gpuUsed != b.gpuUsed) return false;
     if (a.variant != b.variant) return false;
     // v3.15.x（样本测试教训）：搜索大类差异会带来数量级差异，任何层级都不混用。
-    // level1=精确（含目标数/线程/模式/缓存）；2=放宽目标数；3=再放宽线程；
-    // 4=再放宽缓存来源；5=再放宽模式（Strict/Density）。
+    // level1=精确（含目标数/线程/缓存）；2=放宽目标数；3=再放宽线程；4=再放宽缓存来源。
     if (level <= 2 && a.targetCount != b.targetCount) return false;
     if (level <= 3 && a.threads != b.threads) return false;
     if (level <= 4 && a.cacheUsed != b.cacheUsed) return false;
-    if (level <= 5 && a.mode != b.mode) return false;
     return true;
 }
 
@@ -444,8 +442,8 @@ std::string TimingModel::builtinFormulaText(const TimingContext& ctx)
 std::string TimingModel::contextKey(const TimingContext& c)
 {
     std::ostringstream os;
-    os << "k" << static_cast<int>(c.kind) << "|v" << static_cast<int>(c.version) << "|m"
-       << static_cast<int>(c.mode) << "|s" << c.sourceClass
+    os << "k" << static_cast<int>(c.kind) << "|v" << static_cast<int>(c.version) << "|s"
+       << c.sourceClass
        << "|gpu" << (c.gpuUsed ? 1 : 0) << "|cache" << (c.cacheUsed ? 1 : 0) << "|thr" << c.threads
        << "|tgt" << c.targetCount << "|var" << c.variant;
     return os.str();
@@ -536,27 +534,30 @@ void TimingModel::load()
         std::string cell;
         while (std::getline(is, cell, '\t')) cols.push_back(cell);
         if (cols.size() < 18) continue;
+        // v3.15.0（密度移除）：v1 格式在 version 后还有 mode / algorithm 两列（共 20 列）；
+        // v2 起删除这两列（18 列）。两种格式都读，写出统一用 v2。
+        const bool legacy = cols.size() >= 20;
+        const int base = legacy ? 2 : 0;   // 旧格式在 [sourceClass..] 之前多两列
         TimingSample s;
         s.timestamp = std::atoll(cols[0].c_str());
         s.appVersion = cols[1];
         s.ctx.kind = static_cast<TimingKind>(std::atoi(cols[2].c_str()));
         s.ctx.version = static_cast<Version>(std::atoi(cols[3].c_str()));
-        s.ctx.mode = static_cast<Mode>(std::atoi(cols[4].c_str()));
-        // cols[5] = 旧算法列（已废弃，保留占位以兼容既有 TSV 格式；恒为 0）
-        s.ctx.sourceClass = std::atoi(cols[6].c_str());
-        s.ctx.gpuUsed = std::atoi(cols[7].c_str()) != 0;
-        s.ctx.cacheUsed = std::atoi(cols[8].c_str()) != 0;
-        s.ctx.threads = std::atoi(cols[9].c_str());
-        s.ctx.workChunks = std::atoll(cols[10].c_str());
-        s.ctx.targetCount = std::atoll(cols[11].c_str());
-        s.ctx.deviceKey = cols[12];
-        s.prescanMs = std::atof(cols[13].c_str());
-        s.matchMs = std::atof(cols[14].c_str());
-        s.refineMs = std::atof(cols[15].c_str());
-        s.sortMs = std::atof(cols[16].c_str());
-        s.totalMs = std::atof(cols[17].c_str());
-        s.ctx.variant = cols.size() > 19 ? std::atoi(cols[19].c_str()) : 0;
-        s.cancelled = cols.size() > 18 && std::atoi(cols[18].c_str()) != 0;
+        s.ctx.sourceClass = std::atoi(cols[4 + base].c_str());
+        s.ctx.gpuUsed = std::atoi(cols[5 + base].c_str()) != 0;
+        s.ctx.cacheUsed = std::atoi(cols[6 + base].c_str()) != 0;
+        s.ctx.threads = std::atoi(cols[7 + base].c_str());
+        s.ctx.workChunks = std::atoll(cols[8 + base].c_str());
+        s.ctx.targetCount = std::atoll(cols[9 + base].c_str());
+        s.ctx.deviceKey = cols[10 + base];
+        s.prescanMs = std::atof(cols[11 + base].c_str());
+        s.matchMs = std::atof(cols[12 + base].c_str());
+        s.refineMs = std::atof(cols[13 + base].c_str());
+        s.sortMs = std::atof(cols[14 + base].c_str());
+        s.totalMs = std::atof(cols[15 + base].c_str());
+        s.cancelled = std::atoi(cols[16 + base].c_str()) != 0;
+        s.ctx.variant = cols.size() > static_cast<size_t>(17 + base)
+                            ? std::atoi(cols[17 + base].c_str()) : 0;
         if (s.totalMs > 0.0) impl.samples.push_back(std::move(s));
     }
     if (impl.samples.size() > kMaxSamples)
@@ -576,11 +577,10 @@ bool TimingModel::save() const
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) return false;
-        f << "# SlimeFinder timing samples v1\n";
+        f << "# SlimeFinder timing samples v2\n";
         for (const auto& s : impl.samples) {
             f << s.timestamp << '\t' << s.appVersion << '\t' << static_cast<int>(s.ctx.kind) << '\t'
-              << static_cast<int>(s.ctx.version) << '\t' << static_cast<int>(s.ctx.mode) << '\t'
-              << 0 << '\t' << s.ctx.sourceClass << '\t'
+              << static_cast<int>(s.ctx.version) << '\t' << s.ctx.sourceClass << '\t'
               << (s.ctx.gpuUsed ? 1 : 0) << '\t' << (s.ctx.cacheUsed ? 1 : 0) << '\t' << s.ctx.threads
               << '\t' << s.ctx.workChunks << '\t' << s.ctx.targetCount << '\t' << s.ctx.deviceKey << '\t'
               << s.prescanMs << '\t' << s.matchMs << '\t' << s.refineMs << '\t' << s.sortMs << '\t'
@@ -662,12 +662,12 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
             deviceSamples.push_back(s);
         }
     }
-    // 分层兜底：精确分组 → 放宽目标数 → 放宽线程 → 放宽模式/算法 → 放宽缓存；
+    // 分层兜底：精确分组 → 放宽目标数 → 放宽线程 → 放宽缓存；
     // 都是同一设备/版本/GPU 来源，避免跨设备/跨版本混样本。
     std::vector<TimingSample> group;
     int groupLevel = -1;
     if (!deviceSamples.empty()) {
-        for (int level = 1; level <= 5; ++level) {
+        for (int level = 1; level <= 4; ++level) {
             group.clear();
             for (const auto& s : deviceSamples) {
                 if (ctxMatchesAtLevel(s.ctx, ctx, level)) group.push_back(s);

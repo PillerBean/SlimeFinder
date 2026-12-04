@@ -359,7 +359,6 @@ QString MainWindow::commandHelp(const QString& cmd) const
         { QStringLiteral("range"), slime::ui::t("ui.c9951d36a841") },
         { QStringLiteral("center"), slime::ui::t("ui.14074052b097") },
         { QStringLiteral("preset"), slime::ui::t("ui.d72ad001dcdf") },
-        { QStringLiteral("mode"), slime::ui::t("ui.7ef8de2a05a9") },
         { QStringLiteral("search"), slime::ui::t("ui.6380f599e548") },
         { QStringLiteral("cancel"), slime::ui::t("ui.dc7e8d7b8a9f") },
         { QStringLiteral("status"), slime::ui::t("ui.9d871c556321") },
@@ -371,7 +370,6 @@ QString MainWindow::commandHelp(const QString& cmd) const
         { QStringLiteral("stop"), slime::ui::t("ui.facc5e3a4732") },
         { QStringLiteral("smart"), slime::ui::t("ui.1149d8a99ff3") },
         { QStringLiteral("lock"), slime::ui::t("ui.0ed032ec9e84") },
-        { QStringLiteral("density"), slime::ui::t("ui.071d3bf971b4") },
         { QStringLiteral("threads"), slime::ui::t("ui.e7258f9fd682") },
         { QStringLiteral("build"), slime::ui::t("ui.d6769ff1ecde") },
         { QStringLiteral("cache"), slime::ui::t("ui.98918284391b") },
@@ -391,14 +389,12 @@ QStringList MainWindow::settingKeys() const
 {
     return {
         QStringLiteral("theme"), QStringLiteral("language"),
-        QStringLiteral("search_mode"),
-        QStringLiteral("search_density"),
-        QStringLiteral("search_ignore_threshold"), QStringLiteral("search_lock_direction"),
+        QStringLiteral("search_lock_direction"),
         QStringLiteral("result_target"), QStringLiteral("result_stop"), QStringLiteral("result_smart"),
         QStringLiteral("ring_scan"),
         QStringLiteral("ring_sim_distance"),
         QStringLiteral("cache_enabled"),
-        QStringLiteral("gpu_enabled"), QStringLiteral("gpu_stream"), QStringLiteral("gpu_self_optimize"),
+        QStringLiteral("gpu_enabled"), QStringLiteral("gpu_stream"),
         QStringLiteral("gpu_limit"),
         QStringLiteral("threads"),
         QStringLiteral("log_mode"), QStringLiteral("log_startup"),
@@ -413,9 +409,6 @@ QString MainWindow::settingAllowed(const QString& key) const
     static const QHash<QString, QString> a = {
         { QStringLiteral("theme"), QStringLiteral("light|dark|system") },
         { QStringLiteral("language"), QStringLiteral("zh|zh-TW|en") },
-        { QStringLiteral("search_mode"), QStringLiteral("strict|density") },
-        { QStringLiteral("search_density"), QStringLiteral("0.0..1.0") },
-        { QStringLiteral("search_ignore_threshold"), QStringLiteral("on|off") },
         { QStringLiteral("search_lock_direction"), QStringLiteral("on|off") },
         { QStringLiteral("result_target"), QStringLiteral("1..1000000") },
         { QStringLiteral("result_stop"), QStringLiteral("on|off") },
@@ -425,7 +418,6 @@ QString MainWindow::settingAllowed(const QString& key) const
         { QStringLiteral("cache_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_stream"), QStringLiteral("on|off") },
-        { QStringLiteral("gpu_self_optimize"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_limit"), QStringLiteral("1..100") },
         { QStringLiteral("threads"), QStringLiteral("0..逻辑核心") },
         { QStringLiteral("log_mode"), QStringLiteral("off|brief|detailed") },
@@ -444,9 +436,6 @@ QString MainWindow::settingCurrent(const QString& key) const
     const auto yn = [](bool v) { return v ? QStringLiteral("on") : QStringLiteral("off"); };
     if (key == QLatin1String("theme")) return slime::ThemeManager::modeToString(slime::ThemeManager::instance().mode());
     if (key == QLatin1String("language")) return m_settings.language;
-    if (key == QLatin1String("search_mode")) return m_w->densityRadio->isChecked() ? QStringLiteral("density") : QStringLiteral("strict");
-    if (key == QLatin1String("search_density")) return QString::number(m_w->minDensity->value(), 'f', 3);
-    if (key == QLatin1String("search_ignore_threshold")) return yn(m_w->ignoreThreshold->isChecked());
     if (key == QLatin1String("search_lock_direction")) return yn(m_w->lockDir->isChecked());
     if (key == QLatin1String("result_target")) return QString::number(m_w->targetCount->value());
     if (key == QLatin1String("result_stop")) return yn(m_w->stopAtTarget->isChecked());
@@ -459,7 +448,6 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("cache_enabled")) return yn(m_w->useCache->isChecked());
     if (key == QLatin1String("gpu_enabled")) return yn(m_w->gpuCheck->isChecked());
     if (key == QLatin1String("gpu_stream")) return yn(m_w->gpuStreamCheck->isChecked());
-    if (key == QLatin1String("gpu_self_optimize")) return yn(m_w->gpuSelfOptCheck->isChecked());
     if (key == QLatin1String("gpu_limit")) return QString::number(m_w->gpuLimitSpin->value());
     if (key == QLatin1String("threads")) return QString::number(m_w->threads->value());
     if (key == QLatin1String("log_mode")) return !m_settings.logAtStartup ? QStringLiteral("off")
@@ -499,16 +487,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         const QString l = v.toLower();
         if (l != QLatin1String("zh") && l != QLatin1String("zh-tw") && l != QLatin1String("en")) return QString();
         AppSettings s = m_settings; s.language = l; applyApp(s);
-    } else if (key == QLatin1String("search_mode")) {
-        if (v == QLatin1String("strict")) m_w->strictRadio->setChecked(true);
-        else if (v == QLatin1String("density")) m_w->densityRadio->setChecked(true);
-        else return QString();
-    } else if (key == QLatin1String("search_density")) {
-        bool nOk = false; const double n = v.toDouble(&nOk);
-        if (!nOk || n < 0.0 || n > 1.0) return QString();
-        m_w->minDensity->setValue(n);
-    } else if (key == QLatin1String("search_ignore_threshold")) {
-        if (!parseBool(&b)) return QString(); m_w->ignoreThreshold->setChecked(b);
     } else if (key == QLatin1String("search_lock_direction")) {
         if (!parseBool(&b)) return QString(); m_w->lockDir->setChecked(b);
     } else if (key == QLatin1String("result_target")) {
@@ -536,8 +514,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (!parseBool(&b)) return QString(); m_w->gpuCheck->setChecked(b);
     } else if (key == QLatin1String("gpu_stream")) {
         if (!parseBool(&b)) return QString(); m_w->gpuStreamCheck->setChecked(b);
-    } else if (key == QLatin1String("gpu_self_optimize")) {
-        if (!parseBool(&b)) return QString(); m_w->gpuSelfOptCheck->setChecked(b);
     } else if (key == QLatin1String("gpu_limit")) {
         bool nOk = false; const int n = v.toInt(&nOk);
         if (!nOk || n < 1 || n > 100) return QString(); m_w->gpuLimitSpin->setValue(n);
@@ -700,7 +676,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
     if (buildModeActive()) {
         static const QStringList kSearchOnly = {
             QStringLiteral("mode"),    QStringLiteral("target"),
-            QStringLiteral("density"), QStringLiteral("stop"),   QStringLiteral("smart"),
+            QStringLiteral("stop"),    QStringLiteral("smart"),
             QStringLiteral("lock"),    QStringLiteral("threads")
         };
         if (kSearchOnly.contains(c)) {
@@ -717,7 +693,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             { QStringLiteral("stop"), QStringLiteral("result_stop") },
             { QStringLiteral("smart"), QStringLiteral("result_smart") },
             { QStringLiteral("lock"), QStringLiteral("search_lock_direction") },
-            { QStringLiteral("density"), QStringLiteral("search_density") },
             { QStringLiteral("threads"), QStringLiteral("threads") },
             { QStringLiteral("target"), QStringLiteral("result_target") }
         };
@@ -731,12 +706,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         if (c == QLatin1String("gpu") && !args.isEmpty()) {
             const QString out = runSettingCommand(QStringList{ QStringLiteral("gpu_enabled"), args[0] });
             return out + slime::ui::t("ui.cmd_deprecated").arg(c, QStringLiteral("setting gpu_enabled"));
-        }
-        if (c == QLatin1String("mode") && !args.isEmpty()) {
-            const QString v = args[0].toLower();
-            if (v != QLatin1String("strict") && v != QLatin1String("density")) return QString();
-            const QString out = runSettingCommand(QStringList{ QStringLiteral("search_mode"), v });
-            return out + slime::ui::t("ui.cmd_deprecated").arg(c, QStringLiteral("setting search_mode"));
         }
     }
     if (c == QLatin1String("help")) {        QString out = slime::ui::t("ui.b43c9cc77dd4").arg(commandNames().size());
@@ -807,14 +776,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         box->setChecked(v == QLatin1String("on"));
         onModeChanged();
         return slime::ui::t("ui.23935bb28c3c").arg(label, box->isChecked() ? slime::ui::t("ui.256783b7d4ea") : slime::ui::t("ui.6c14bd7f6f9e"));
-    }
-    if (c == QLatin1String("density")) {
-        if (args.isEmpty()) return slime::ui::t("ui.b55699ba275b").arg(m_w->minDensity->value(), 0, 'f', 3);
-        bool Ok = false;
-        const double v = args[0].toDouble(&Ok);
-        if (!Ok || v < 0.0 || v > 1.0) return slime::ui::t("ui.7736eaf1585d");
-        m_w->minDensity->setValue(v);
-        return slime::ui::t("ui.6fa36e115342").arg(m_w->minDensity->value(), 0, 'f', 3);
     }
     if (c == QLatin1String("threads")) {
         if (args.isEmpty()) {
@@ -1066,17 +1027,22 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             .arg(m_w->minZ->value()).arg(m_w->maxZ->value());
     }
     if (c == QLatin1String("mode")) {
+        const auto kindName = [this]() {
+            return m_w->strictRadio->isChecked() ? slime::ui::t("ui.searchKind.pattern")
+                                                 : slime::ui::t("ui.searchKind.farm");
+        };
         if (args.isEmpty()) {
-            const QString alg = slime::ui::t("ui.73b75d28b4b7");
-            return slime::ui::t("ui.9b9c5e47b569")
-                .arg(m_w->densityRadio->isChecked() ? slime::ui::t("ui.c1ae1cee6679") : slime::ui::t("ui.bcf402e061a7"))
-                .arg(alg)
-                .arg(m_w->minDensity->value(), 0, 'f', 3)
-                .arg(m_w->threads->value());
+            return slime::ui::t("ui.9b9c5e47b569").arg(kindName()).arg(m_w->threads->value());
         }
         const QString m = args[0].toLower();
-        if (m == QLatin1String("strict")) { m_w->strictRadio->setChecked(true); return slime::ui::t("ui.11102a93f46d"); }
-        if (m == QLatin1String("density")) { m_w->densityRadio->setChecked(true); return slime::ui::t("ui.177ed434899d"); }
+        if (m == QLatin1String("pattern") || m == QLatin1String("strict")) {
+            m_w->strictRadio->setChecked(true);
+            return slime::ui::t("ui.11102a93f46d");
+        }
+        if (m == QLatin1String("farm") || m == QLatin1String("ring")) {
+            m_w->densityRadio->setChecked(true);
+            return slime::ui::t("ui.177ed434899d");
+        }
         return slime::ui::t("ui.f165abcfb21a").arg(m);
     }
     if (c == QLatin1String("search")) {
@@ -1127,7 +1093,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             .arg(m_running ? slime::ui::t("ui.30160a21b92a") : slime::ui::t("ui.8bf5c10ad937"))
             .arg(elapsed, 0, 'f', 1)
             .arg(m_w->bedrockRadio->isChecked() ? slime::ui::t("ui.618fd37c0c01") : slime::ui::t("ui.8accf0fe2eed"))
-            .arg(m_w->densityRadio->isChecked() ? slime::ui::t("ui.c1ae1cee6679") : slime::ui::t("ui.bcf402e061a7"))
+            .arg(m_w->strictRadio->isChecked() ? slime::ui::t("ui.searchKind.pattern") : slime::ui::t("ui.searchKind.farm"))
             .arg(slime::ui::t("ui.73b75d28b4b7"))
             .arg(m_w->minX->value()).arg(m_w->maxX->value())
             .arg(m_w->minZ->value()).arg(m_w->maxZ->value())
@@ -1199,11 +1165,11 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             if (!m_hasLastOutcome) return slime::ui::t("ui.ff2587f7bcb9");
             std::ofstream out(std::filesystem::path(path.toStdWString()));
             if (!out) return slime::ui::t("ui.cmd_result_export_fail").arg(path);
-            out << "rank\tchunk_x_min\tchunk_z_min\tchunk_x_max\tchunk_z_max\tdensity_percent\ttp\n";
+            out << "rank\tchunk_x_min\tchunk_z_min\tchunk_x_max\tchunk_z_max\ttp\n";
             for (size_t i = 0; i < m_lastOutcome.results.size(); ++i) {
                 const MatchResult& r = m_lastOutcome.results[i];
                 out << (i + 1) << '\t' << r.minX << '\t' << r.minZ << '\t' << r.maxX << '\t' << r.maxZ
-                    << '\t' << (r.density * 100.0) << '\t' << cacheCommandFor(r).toStdString() << '\n';
+                    << '\t' << cacheCommandFor(r).toStdString() << '\n';
             }
             return slime::ui::t("ui.cmd_result_export_ok").arg(m_lastOutcome.results.size()).arg(path);
         }
@@ -1229,7 +1195,6 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
                        .arg(i + 1)
                        .arg(r.minX).arg(r.minZ)
                        .arg(r.maxX - r.minX + 1).arg(r.maxZ - r.minZ + 1)
-                       .arg(r.density * 100.0, 0, 'f', 1)
                        .arg(cacheCommandFor(r));
         }
         return out;

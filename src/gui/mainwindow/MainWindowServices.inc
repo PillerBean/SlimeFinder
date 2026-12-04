@@ -109,10 +109,11 @@ void MainWindow::retranslateModeUi()
     if (!m_w) return;
     using slime::ui::Key;
     using slime::ui::text;
-    if (m_w->strictRadio) m_w->strictRadio->setText(text(Key::ModePattern));
-    if (m_w->densityRadio) m_w->densityRadio->setText(text(Key::ModeDensity));
-    if (m_w->strictRadio) m_w->strictRadio->setToolTip(text(Key::ModePatternTip));
-    if (m_w->densityRadio) m_w->densityRadio->setToolTip(text(Key::ModeDensityTip));
+    // v3.15.0：搜索大类已改为「图案搜索 / 农场搜索」，不再使用旧 Mode 文案键（否则切语言会变回「密度搜索」）。
+    if (m_w->strictRadio) m_w->strictRadio->setText(slime::ui::t("ui.searchKind.pattern"));
+    if (m_w->densityRadio) m_w->densityRadio->setText(slime::ui::t("ui.searchKind.farm"));
+    if (m_w->strictRadio) m_w->strictRadio->setToolTip(slime::ui::t("ui.searchKind.patternTip"));
+    if (m_w->densityRadio) m_w->densityRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setText(text(Key::ShapeSquare));
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setText(text(Key::ShapeRing));
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setToolTip(text(Key::ShapeSquareTip));
@@ -217,7 +218,7 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->presetNear, m_w->presetLocal, m_w->presetGlobal, m_w->presetWorld, m_w->presetBedrock,
         m_w->strictRadio, m_w->densityRadio,
         m_w->lockDir, m_w->drawPattern, m_w->inlinePattern,
-        m_w->minDensity, m_w->ignoreThreshold, m_w->presetCombo,
+        m_w->minDensity, m_w->presetCombo,
         m_w->importCache, m_w->clearCache, m_w->useCache,
         m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
@@ -225,7 +226,7 @@ void MainWindow::setInputsEnabled(bool on)
         // v3.14.1：搜索期间锁定所有会改变搜索条件/结果的控件。
         m_w->shapeSquareRadio, m_w->shapeRingRadio,
         m_w->ringScanCombo, m_w->simDistance,
-        m_w->gpuStreamCheck, m_w->gpuSelfOptCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
+        m_w->gpuStreamCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
         m_w->multiCenterX, m_w->multiCenterZ, m_w->multiSearchHalf, m_w->multiScatterHalf,
         m_w->multiPortalCount, m_w->multiTimeMinutes, m_w->multiInfiniteTime
     };
@@ -506,19 +507,14 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     opt.maxX = halfSpan;
     opt.minZ = -halfSpan;
     opt.maxZ = halfSpan;
-    opt.mode = Mode::Strict;
     Pattern estimatePattern(1, 1);
     estimatePattern.set(0, 0, CellState::Green);
     opt.pattern = estimatePattern;
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.gridSize = 1;
-    opt.minDensity = m_w->minDensity->value();
     opt.startX = m_w->startX->value();
     opt.startZ = m_w->startZ->value();
     opt.targetCount = m_w->targetCount->value();
     opt.stopAtTarget = m_w->stopAtTarget->isChecked();
-    opt.ignoreThreshold = m_w->ignoreThreshold && m_w->ignoreThreshold->isChecked();
-    if (opt.ignoreThreshold) { opt.stopAtTarget = false; opt.smartRange = false; }
     opt.smartRange = m_w->smartRange->isChecked();
     opt.threads = m_w->threads->value();
     // v3.3.9（任务书 2.2）：CPU 占用率上限（按逻辑核心折算线程数）
@@ -537,7 +533,6 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     // v3.3.9（任务书 2.1）：内存上限（分块位图预算，超出自动降并发）
     opt.memBudgetBytes =
         (m_settings.memLimitMB > 0) ? static_cast<int64_t>(m_settings.memLimitMB) * 1024 * 1024 : 0;
-    opt.allowHomogeneousResults = m_settings.allowHomogeneousResults;
     opt.cpuLimitPercent = std::clamp(m_settings.cpuLimitPercent, 10, 100);
     // v3.7.1：GPU 占用率上限 → 环境变量（引擎在瓦片之间按占空比休眠）
     {
@@ -548,9 +543,7 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
         std::snprintf(buf, sizeof(buf), "%d", gpct);
         _putenv_s("SLIME_GPU_MAX_PCT", buf);
     }
-    if (opt.mode == Mode::Strict) {
-        if (m_patternSet && !m_pattern.empty()) opt.pattern = m_pattern;
-    }
+    if (m_patternSet && !m_pattern.empty()) opt.pattern = m_pattern;
     return opt;
 }
 

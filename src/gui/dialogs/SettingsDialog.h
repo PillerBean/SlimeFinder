@@ -72,7 +72,6 @@ struct AppSettings {
     //   NVIDIA / Intel 未验证）
     bool gpuPatternStream = true;
     // v3.10.11.1：结果自优化（GPU 密度匹配提前停止；默认关，行为与旧版一致）
-    bool gpuResultSelfOptimize = false;
     int memLimitMB = 0;                 // 内存上限（MB；0 = 自动 = 1.5GB 分块位图预算）
     // true：允许同密度不同距离的结果；false：每个密度质量只保留最近一个
     bool allowHomogeneousResults = false;
@@ -161,7 +160,6 @@ private:
     QComboBox* m_defaultPreset = nullptr;
     QCheckBox* m_defaultGpu = nullptr;
     QCheckBox* m_gpuPatternStream = nullptr;   // v3.8.11：图案 GPU 流式匹配
-    QCheckBox* m_gpuResultSelfOptimize = nullptr;   // v3.10.11.1：结果自优化
     QCheckBox* m_defaultStopAtTarget = nullptr;
     // v3.3.6：GPU 提醒开关 + 大范围警告阈值
     QCheckBox* m_showGpuReminder = nullptr;

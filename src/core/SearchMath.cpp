@@ -56,38 +56,27 @@ HitProbability predictHits(const SearchOptions& opt)
     if (W <= 0 || H <= 0) return r;
 
     constexpr double pSlime = 0.1;
-    if (opt.mode == Mode::Strict) {
-        const int rows = opt.pattern.rows();
-        const int cols = opt.pattern.cols();
-        if (rows <= 0 || cols <= 0) return r;
-        for (int i = 0; i < rows; ++i) {
-            for (int j = 0; j < cols; ++j) {
-                const CellState st = opt.pattern.at(i, j);
-                if (st == CellState::Green) ++r.green;
-                else if (st == CellState::White) ++r.white;
-            }
+    const int rows = opt.pattern.rows();
+    const int cols = opt.pattern.cols();
+    if (rows <= 0 || cols <= 0) return r;
+    for (int i = 0; i < rows; ++i) {
+        for (int j = 0; j < cols; ++j) {
+            const CellState st = opt.pattern.at(i, j);
+            if (st == CellState::Green) ++r.green;
+            else if (st == CellState::White) ++r.white;
         }
-        r.candidatePositions = (W - cols + 1) * (H - rows + 1);
-        if (r.candidatePositions <= 0) return r;
-
-        long double single = std::pow(static_cast<long double>(pSlime), r.green) *
-                             std::pow(static_cast<long double>(1.0 - pSlime), r.white);
-        if (!opt.directionLocked) {
-            // 四方向联合的近似；同一位置只计数一次。
-            single = 1.0L - std::pow(1.0L - single, 4.0L);
-            r.directionUnion = true;
-        }
-        r.singleWindow = static_cast<double>(std::clamp(single, 0.0L, 1.0L));
-    } else {
-        const int g = (std::max)(1, opt.gridSize);
-        const int64_t n = static_cast<int64_t>(g) * g;
-        r.gridSize = g;
-        r.minDensity = std::clamp(opt.minDensity, 0.0, 1.0);
-        const int k = static_cast<int>(std::ceil(r.minDensity * static_cast<double>(n) - 1e-9));
-        r.candidatePositions = (W - g + 1) * (H - g + 1);
-        if (r.candidatePositions <= 0) return r;
-        r.singleWindow = (k <= 0) ? 1.0 : (k > n ? 0.0 : binomialTail(static_cast<int>(n), pSlime, k));
     }
+    r.candidatePositions = (W - cols + 1) * (H - rows + 1);
+    if (r.candidatePositions <= 0) return r;
+
+    long double single = std::pow(static_cast<long double>(pSlime), r.green) *
+                         std::pow(static_cast<long double>(1.0 - pSlime), r.white);
+    if (!opt.directionLocked) {
+        // 四方向联合的近似；同一位置只计数一次。
+        single = 1.0L - std::pow(1.0L - single, 4.0L);
+        r.directionUnion = true;
+    }
+    r.singleWindow = static_cast<double>(std::clamp(single, 0.0L, 1.0L));
 
     r.expectedHits = static_cast<double>(r.candidatePositions) * r.singleWindow;
     if (r.singleWindow <= 0.0) {

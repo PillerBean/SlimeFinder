@@ -6,8 +6,8 @@
 //   2. 建立 context + command queue，编译并缓存内核（Java LCG / 基岩 MT19937）
 //   3. 提供矩形区域扫描接口（结果 1 字节/区块，行主序，与 CPU 判定逐位一致）
 //
-// v3.3.1：GPU「密度匹配」内核的开发已暂停并移至 src/gpu/experimental/（作为 v3.4.0 起点），
-//         本文件不再包含 matchDensity / DensityMatch* —— 密度匹配恒走 CPU 路径。
+// v3.15.0：方形密度搜索已从引擎删除。本文件仍保留 density_stream 系内核，
+//          仅用于「环形/k3 预筛」（DensityPrescanParams），不再有 square-density 匹配接口。
 //
 // 本类 Qt 无关、无全局状态；线程模型：同一会话的调用由内部互斥量串行化。
 #pragma once

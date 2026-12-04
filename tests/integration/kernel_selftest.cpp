@@ -10,11 +10,6 @@
 //        - bedrockSlimeScanStrided / ...Scalar 与独立教科书 MT19937 参考逐位一致
 //        - step ∈ {1,2,3,8,64}、负坐标、INT32 边界回绕、count 0..9 与 1000
 //        - 基准：step=8、2000 万采样点，AVX2 vs 标量
-//   C) 密度 g×g 窗口计数内核（任务书 P1-3.1）
-//        - densityWindowCountsAvx2 / densityWindowCountsScalar 与朴素实现逐位一致
-//          （朴素 A：逐窗口逐行 popcount；朴素 B：逐格取位，二者先互相校验）
-//        - g ∈ {1..512} 多种取值、跨界锚点范围、窗口探出行尾、负锚点、非法参数
-//        - 基准：64 行 × 512 字（32768 列）位图、全部锚点，g ∈ {5,10,32}
 //   D) 构建期嵌入的 OpenCL 内核（v3.3.1 新增）
 //        - kSlimeKernelSource 长度/校验和与生成期记录一致（embed_kernel.cmake 写入）
 //        - 与磁盘 src/gpu/slime_kernel.cl 逐字节比对（可打开时）
@@ -24,7 +19,6 @@
 //   SLIME_SELFTEST_QUICK=1   缩短基准规模（开发期快速回归）
 //   SLIME_FORCE_SCALAR=1     内核强制标量（A/B 对照，结果必须一致）
 //   SLIME_MT_TABLE=1         允许种子查表路径（见 FastMt.h）
-//   SLIME_DENSITY_MODE=scalar|avx2  强制密度内核走某条路径（见 FastMatch.h）
 // 退出码：0 = 全部通过；1 = 存在失败项
 
 #include "core/FastMatch.h"
@@ -508,248 +502,6 @@ void sectionStrided(int32_t czMain)
     }
 }
 
-// ======================= C. 密度窗口计数 =======================
-
-// 朴素实现甲：逐窗口、逐行、逐字 popcount（与内核“列和 + 前缀”算法完全不同）
-uint32_t naiveWindowPopcount(const uint64_t* const* rows, int g, int64_t wpr, int64_t x) noexcept
-{
-    const int64_t totalBits = wpr * 64;
-    uint32_t cnt = 0;
-    int64_t c0 = x < 0 ? 0 : x;
-    int64_t c1 = x + g;
-    if (c1 > totalBits) c1 = totalBits;
-    for (int j = 0; j < g && c0 < c1; ++j) {
-        const uint64_t* row = rows[j];
-        for (int64_t c = c0; c < c1;) {
-            const int64_t w = c >> 6;
-            const int s = static_cast<int>(c & 63);
-            int64_t take = 64 - s;
-            if (take > c1 - c) take = c1 - c;
-            const uint64_t seg = (row[w] >> s) & (take >= 64 ? ~0ULL : ((1ULL << take) - 1ULL));
-            cnt += static_cast<uint32_t>(std::popcount(seg));
-            c += take;
-        }
-    }
-    return cnt;
-}
-
-// 朴素实现乙：逐格取位（最慢但最直观，用于校验甲与内核）
-uint32_t naiveWindowBitByBit(const uint64_t* const* rows, int g, int64_t wpr, int64_t x) noexcept
-{
-    const int64_t totalBits = wpr * 64;
-    uint32_t cnt = 0;
-    for (int j = 0; j < g; ++j) {
-        for (int64_t d = 0; d < g; ++d) {
-            const int64_t c = x + d;
-            if (c < 0 || c >= totalBits) continue;
-            cnt += static_cast<uint32_t>((rows[j][c >> 6] >> (c & 63)) & 1ULL);
-        }
-    }
-    return cnt;
-}
-
-void sectionDensity()
-{
-    std::printf("\n================ C. 密度 g×g 窗口计数（P1-3.1） ================\n");
-    using namespace slime;
-
-    // 校验覆盖 g ≤ 512 ⇒ 位图必须备足 512 行；基准按任务书规模用 64 行 × 512 字
-    //（g ∈ {5,10,32} 只读前 g 行，故仍是“64×32768 位图”的口径）
-    const int kRows = 512;
-    const int64_t kWords = 512;                 // 32768 列
-    const int64_t totalBits = kWords * 64;
-    std::vector<std::vector<uint64_t>> bits(static_cast<size_t>(kRows),
-                                            std::vector<uint64_t>(static_cast<size_t>(kWords), 0));
-    std::vector<const uint64_t*> rows(static_cast<size_t>(kRows), nullptr);
-    for (int j = 0; j < kRows; ++j) rows[static_cast<size_t>(j)] = bits[static_cast<size_t>(j)].data();
-
-    std::mt19937_64 rng(0x1701D00DULL);
-    for (int j = 0; j < kRows; ++j) {
-        for (int64_t w = 0; w < kWords; ++w) {
-            bits[static_cast<size_t>(j)][static_cast<size_t>(w)] = rng();
-        }
-    }
-    // 稀疏化到约 1/10（更接近史莱姆区块密度）：每 64 位字保留约 6~7 个随机位
-    for (int j = 0; j < kRows; ++j) {
-        for (int64_t w = 0; w < kWords; ++w) {
-            const uint64_t r = rng();
-            bits[static_cast<size_t>(j)][static_cast<size_t>(w)] = r & rng() & rng();
-        }
-    }
-
-    struct Cfg {
-        int g;
-        int64_t a0, a1;
-    };
-    std::vector<Cfg> cfgs;
-    const int gs[] = { 1, 2, 3, 4, 5, 7, 8, 10, 16, 31, 32, 33, 63, 64, 65, 100, 127, 128, 200, 255, 256, 257, 300, 400, 512 };
-    for (int g : gs) {
-        const int64_t last = totalBits - 1;
-        cfgs.push_back({ g, 0, std::min<int64_t>(last, g - 1) });
-        cfgs.push_back({ g, 0, std::min<int64_t>(last, 200) });
-        cfgs.push_back({ g, 1, 2 });
-        cfgs.push_back({ g, 63, 66 });                       // 跨 64 位字边界
-        cfgs.push_back({ g, 64, 64 });
-        cfgs.push_back({ g, 127, 130 });
-        cfgs.push_back({ g, 512, 612 });                     // 512 位（8 字）边界
-        cfgs.push_back({ g, 2040, 2200 });                   // 2048 列分块边界
-        cfgs.push_back({ g, totalBits - g - 2, totalBits - 1 }); // 窗口刚好到行尾
-        cfgs.push_back({ g, totalBits - 1, totalBits - 1 });     // 窗口探出行尾（按 0 位补）
-        cfgs.push_back({ g, 1000, 1000 + std::min<int64_t>(300, std::max<int64_t>(1, g)) });
-        if (g <= 32) cfgs.push_back({ g, 0, last });         // 全量锚点
-    }
-    for (int g : { 1, 2, 5, 32, 64, 300 }) {                 // 负锚点（内核自动回退标量）
-        cfgs.push_back({ g, -80, 40 });
-        cfgs.push_back({ g, -5, -1 });
-    }
-
-    std::vector<uint32_t> got(static_cast<size_t>(totalBits + 8), 0);
-    std::vector<uint32_t> ref(static_cast<size_t>(totalBits + 8), 0);
-
-    // ---- C1. 内核（AVX2 入口 + 标量入口）与朴素实现逐位一致 ----
-    {
-        int bad = 0;
-        int64_t checks = 0;
-        int cfgCount = 0;
-        for (const Cfg& c : cfgs) {
-            const int64_t n = c.a1 - c.a0 + 1;
-            if (n <= 0) continue;
-            ++cfgCount;
-            std::fill(got.begin(), got.begin() + static_cast<size_t>(n), 0xFFFFFFFFU);
-            std::fill(ref.begin(), ref.begin() + static_cast<size_t>(n), 0);
-            const bool ok = slime::densityWindowCountsAvx2(rows.data(), c.g, kWords, c.a0, c.a1, got.data());
-            slime::densityWindowCountsScalar(rows.data(), c.g, kWords, c.a0, c.a1, ref.data());
-            if (!ok) {
-                ++bad;
-                std::printf("      densityWindowCountsAvx2 返回 false: g=%d [%lld,%lld]\n", c.g,
-                            static_cast<long long>(c.a0), static_cast<long long>(c.a1));
-                continue;
-            }
-            // 朴素甲：全量比对
-            for (int64_t i = 0; i < n; ++i) {
-                const uint32_t want = naiveWindowPopcount(rows.data(), c.g, kWords, c.a0 + i);
-                ++checks;
-                if (got[static_cast<size_t>(i)] != want || ref[static_cast<size_t>(i)] != want) {
-                    ++bad;
-                    if (bad <= 8) {
-                        std::printf("      mismatch 窗口: g=%d x=%lld avx2=%u scalar=%u naive=%u\n", c.g,
-                                    static_cast<long long>(c.a0 + i), got[static_cast<size_t>(i)],
-                                    ref[static_cast<size_t>(i)], want);
-                    }
-                }
-            }
-            // 朴素乙（逐格）：抽样比对朴素甲
-            const int64_t stride = std::max<int64_t>(1, n / 16);
-            for (int64_t i = 0; i < n; i += stride) {
-                const uint32_t want2 = naiveWindowBitByBit(rows.data(), c.g, kWords, c.a0 + i);
-                ++checks;
-                if (got[static_cast<size_t>(i)] != want2) {
-                    ++bad;
-                    if (bad <= 8) {
-                        std::printf("      mismatch 逐格: g=%d x=%lld avx2=%u bitwise=%u\n", c.g,
-                                    static_cast<long long>(c.a0 + i), got[static_cast<size_t>(i)], want2);
-                    }
-                }
-            }
-        }
-        expect(bad == 0, "densityWindowCountsAvx2/Scalar 与朴素实现逐位一致（" + std::to_string(cfgCount) +
-                             " 组配置 / " + std::to_string(checks) + " 个窗口）");
-    }
-
-    // ---- C2. 参数校验：非法参数返回 false 且不写 out；空范围返回 true ----
-    {
-        uint32_t canary = 0xDEADBEEFU;
-        bool ok = true;
-        ok = ok && !slime::densityWindowCountsAvx2(nullptr, 8, kWords, 0, 10, got.data());
-        ok = ok && !slime::densityWindowCountsAvx2(rows.data(), 8, kWords, 0, 10, nullptr);
-        ok = ok && !slime::densityWindowCountsAvx2(rows.data(), 0, kWords, 0, 10, got.data());
-        ok = ok && !slime::densityWindowCountsAvx2(rows.data(), 513, kWords, 0, 10, got.data());
-        ok = ok && !slime::densityWindowCountsAvx2(rows.data(), 8, -1, 0, 10, got.data());
-        ok = ok && slime::densityWindowCountsAvx2(rows.data(), 8, kWords, 100, 99, &canary);
-        ok = ok && (canary == 0xDEADBEEFU);
-        expect(ok, "非法参数返回 false 且不写 out；空范围返回 true");
-    }
-
-    // ---- C3. 结构化位图（全 0 / 全 1 / 交替）一致性 ----
-    {
-        int bad = 0;
-        int64_t checks = 0;
-        for (int mode = 0; mode < 3; ++mode) {
-            for (int j = 0; j < kRows; ++j) {
-                for (int64_t w = 0; w < kWords; ++w) {
-                    uint64_t v = 0;
-                    if (mode == 1) v = ~0ULL;
-                    else if (mode == 2) v = (w & 1) ? 0xAAAAAAAAAAAAAAAAULL : 0x5555555555555555ULL;
-                    bits[static_cast<size_t>(j)][static_cast<size_t>(w)] = v;
-                }
-            }
-            for (int g : { 1, 5, 32, 64, 65, 257, 512 }) {
-                const int64_t a1 = std::min<int64_t>(totalBits - 1, 300);
-                std::vector<uint32_t> a(static_cast<size_t>(a1 + 1), 0), b(static_cast<size_t>(a1 + 1), 0);
-                slime::densityWindowCountsAvx2(rows.data(), g, kWords, 0, a1, a.data());
-                slime::densityWindowCountsScalar(rows.data(), g, kWords, 0, a1, b.data());
-                for (int64_t x = 0; x <= a1; ++x) {
-                    const uint32_t want = naiveWindowPopcount(rows.data(), g, kWords, x);
-                    ++checks;
-                    if (a[static_cast<size_t>(x)] != want || b[static_cast<size_t>(x)] != want) {
-                        ++bad;
-                        if (bad <= 5) {
-                            std::printf("      mismatch 结构化: mode=%d g=%d x=%lld avx2=%u scalar=%u naive=%u\n", mode, g,
-                                        static_cast<long long>(x), a[static_cast<size_t>(x)], b[static_cast<size_t>(x)], want);
-                        }
-                    }
-                }
-            }
-        }
-        expect(bad == 0, "结构化位图（全 0 / 全 1 / 交替）× g∈{1,5,32,64,65,257,512} 逐位一致（" +
-                             std::to_string(checks) + " 个窗口）");
-    }
-
-    // 恢复随机位图供基准使用
-    for (int j = 0; j < kRows; ++j) {
-        for (int64_t w = 0; w < kWords; ++w) {
-            const uint64_t r = rng();
-            bits[static_cast<size_t>(j)][static_cast<size_t>(w)] = r & rng() & rng();
-        }
-    }
-
-    // ---- C4. 基准：64 行 × 512 字位图、全部锚点，AVX2 vs 朴素 ----
-    if (g_bench) {
-        const int runs = benchRuns();
-        std::printf("  [基准] 位图 64 行 × %lld 字（%lld 列，g ≤ 32 只读前 g 行），锚点覆盖全部窗口，%d 次取最好\n",
-                    static_cast<long long>(kWords), static_cast<long long>(totalBits), runs);
-        std::vector<uint32_t> out(static_cast<size_t>(totalBits + 8), 0);
-        for (int g : { 5, 10, 32 }) {
-            const int64_t a1 = totalBits - g;
-            const int64_t n = a1 + 1;
-            const double tNaiveLocal = bestSeconds(
-                [&]() {
-                    uint64_t acc = 0;
-                    for (int64_t x = 0; x <= a1; ++x) acc += naiveWindowPopcount(rows.data(), g, kWords, x);
-                    g_sink += acc;
-                },
-                runs);
-            const double tScalar = bestSeconds(
-                [&]() {
-                    slime::densityWindowCountsScalar(rows.data(), g, kWords, 0, a1, out.data());
-                    g_sink += out[0] + out[static_cast<size_t>(a1)];
-                },
-                runs);
-            const double tAvx = bestSeconds(
-                [&]() {
-                    slime::densityWindowCountsAvx2(rows.data(), g, kWords, 0, a1, out.data());
-                    g_sink += out[0] + out[static_cast<size_t>(a1)];
-                },
-                runs);
-            std::printf("         g=%-3d 朴素(本地逐窗口) %8.3f ms (%6.1f ns/窗口) | 交付标量 %8.3f ms (%6.1f ns/窗口) | "
-                        "AVX2 %7.3f ms (%5.1f ns/窗口) | 加速比 %.1fx / %.1fx\n",
-                        g, tNaiveLocal * 1e3, tNaiveLocal * 1e9 / static_cast<double>(n), tScalar * 1e3,
-                        tScalar * 1e9 / static_cast<double>(n), tAvx * 1e3, tAvx * 1e9 / static_cast<double>(n),
-                        tNaiveLocal / tAvx, tScalar / tAvx);
-        }
-    }
-}
-
 // ======================= D) 构建期嵌入的 OpenCL 内核自检 =======================
 // 背景（v3.3.1 实测教训）：embed_kernel.cmake 曾把「换行」写成 C 转义 \n 注入到
 // kSlimeKernelSource 中（每 24 字节一个），导致 OpenCL 编译器在运行期才报错；
@@ -832,7 +584,6 @@ int main(int argc, char** argv)
 
     const char* forceScalar = std::getenv("SLIME_FORCE_SCALAR");
     const char* mtTable = std::getenv("SLIME_MT_TABLE");
-    const char* densityMode = std::getenv("SLIME_DENSITY_MODE");
 
     std::printf("================ SlimeFinder v3.3.1 SIMD 内核自检/基准 ================\n");
     std::printf("FastMatch::cpuHasAvx2          = %s\n", slime::cpuHasAvx2() ? "是" : "否");
@@ -840,14 +591,12 @@ int main(int argc, char** argv)
     std::printf("SLIME_FORCE_SCALAR             = %s\n", forceScalar ? forceScalar : "(未设置)");
     std::printf("SLIME_MT_TABLE                 = %s（当前查表开关 = %s）\n", mtTable ? mtTable : "(未设置)",
                 slime::fastmt::bedrockSeedTableEnabled() ? "开" : "关");
-    std::printf("SLIME_DENSITY_MODE             = %s\n", densityMode ? densityMode : "(未设置/自动)");
     std::printf("基准规模                       = %s\n", quickMode() ? "QUICK" : "完整（2000 万）");
 
     const int32_t czMain = static_cast<int32_t>(0x51E9C0DEU); // 固定 cz（三项基准共用）
 
     sectionSeedTable();
     sectionStrided(czMain);
-    sectionDensity();
     sectionEmbeddedKernel();
 
     if (!g_bench) {

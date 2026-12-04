@@ -4,8 +4,7 @@
 //   1. Java 版 / 基岩版区块判定（精确模拟游戏算法）
 //   2. 并行扫描区域并生成区块位图（OpenMP，可取消、带进度）
 //   3. 严格图案匹配（位掩码优化，支持方向锁定/旋转）
-//   4. 密度搜索（积分/滑动窗口优化）
-//   5. 查询起点按距离排序、目标数量截断、提前停止（数学上可证明的最优结果）
+//   4. 查询起点按距离排序、目标数量截断、提前停止（数学上可证明的最优结果）
 //   6. 智能范围限定（优先靠近查询起点扫描与匹配）
 //   7. 基岩版缓存加速（CacheManager）
 //
@@ -28,7 +27,6 @@ class CacheManager;
 // ---------- 基础类型 ----------
 
 enum class Version : uint8_t { Java = 0, Bedrock = 1 };
-enum class Mode : uint8_t { Strict = 1, Density = 2 };
 
 // v3.2.0：GPU 扫描提供者最小接口（引擎不依赖具体实现；实现位于 slime_gpu 模块，
 // 通过 SearchOptions::gpuScan 注入。引擎在“可用 + 超过阈值”时自动使用，
@@ -78,17 +76,6 @@ public:
         return false;
     }
 
-    // ---- v3.3.1（任务书 3.2）：GPU 密度匹配（可选增强） ----
-    // 在 GPU 上完成「区块判定 + 窗口密度统计」，只回传命中窗口（含密度），
-    // 避免把整幅位图搬回主机；实现需自行按显存分块（单块 ≤512MB）并保证单块内可取消（<1s）。
-    // 语义必须与 CPU 精确模式逐位一致：命中集合 = { 锚点 | 窗口内史莱姆数 / g² ≥ minDensity }，
-    // density = (float)count / (float)(g*g)（整数计数后同一次浮点除法，无浮点累加误差）。
-    // 返回 false = 不支持/失败（引擎自动回退 CPU 路径）。cancel 置位后应尽快返回 true，
-    // out 允许只含已完成部分（引擎按取消处理）。
-    // 注：DensityMatchParams 在文件后部（MatchResult 之后）定义，故此处用 struct 前置声明；
-    //     默认实现（返回 false）见文件末尾。
-    virtual bool matchDensity(const struct DensityMatchParams& p, const std::atomic<bool>& cancel,
-                              std::vector<struct MatchResult>& out, std::string* err) const;
 
     // v3.8.4：严格图案流式匹配（默认不支持 ⇒ 引擎回退 CPU 位图路径）
     virtual bool matchPattern(const struct PatternMatchParams& p, const std::atomic<bool>& cancel,
@@ -193,31 +180,8 @@ struct MatchResult {
     int maxX = 0; // 窗口右边界（含）
     int minZ = 0;
     int maxZ = 0;
-    float density = 0.0f; // 密度模式：网格内史莱姆密度；严格模式：0
 };
 
-// v3.3.1（任务书 3.2）：GPU 密度匹配参数（见 GpuScan::matchDensity 说明）
-struct DensityMatchParams {
-    Version version = Version::Java;
-    int64_t worldSeed = 0;
-    int64_t axMin = 0; // 锚点范围（区块坐标，含边界）
-    int64_t axMax = -1;
-    int64_t azMin = 0;
-    int64_t azMax = -1;
-    int gridSize = 5;       // 窗口边长 g（1..512）
-    double minDensity = 0.3;
-    int64_t maxResults = 0; // 0 = 不限（引擎负责最终 TopN）
-    // v3.8.10：让 GPU 提供者可以「就地筛掉进不了 TopN 的命中」——命中可能上百万，
-    //   逐条构造 MatchResult 是密集场景的主要成本（实测 350 万条约 56 ms）。
-    int64_t startX = 0;          // 距离起点（用于裁剪）
-    int64_t startZ = 0;
-    int64_t keepCandidates = 0;  // 0 = 不做裁剪；>0 = 只回传最多这么多条最可能进榜的
-    int64_t* outTotalFound = nullptr;  // 回传「命中总数」（裁剪前），引擎用它算 totalFound
-    bool* outTruncated = nullptr;      // v3.14.2: GPU cap exceeded
-    // v3.10.11.1：结果自优化（仅 GPU 密度流式路径；默认关，行为与旧版一致）
-    bool earlyStop = false;        // true = 按距离由近到远派发、凑够 earlyStopTarget 即提前停止
-    int64_t earlyStopTarget = 0;   // 需要保留的结果数（通常 = targetCount）
-};
 
 // v3.8.4：严格图案的 GPU 流式匹配参数（每个变体一次调用；行掩码长度 = cols）
 // v3.10.12.11：正方形密度预筛参数
@@ -244,16 +208,6 @@ struct PatternMatchParams {
     bool* outTruncated = nullptr;            // v3.14.2: GPU cap exceeded
 };
 
-// GpuScan::matchDensity 默认实现：不支持的实现返回 false（引擎回退 CPU）
-inline bool GpuScan::matchDensity(const DensityMatchParams& p, const std::atomic<bool>& cancel,
-                                  std::vector<MatchResult>& out, std::string* err) const
-{
-    (void)p;
-    (void)cancel;
-    (void)out;
-    if (err) *err = "GPU 密度匹配未实现";
-    return false;
-}
 
 // ---------- 搜索配置与结果 ----------
 
@@ -268,22 +222,11 @@ struct SearchOptions {
     // 引擎用 GPU 完成判定扫描（位图结果与 CPU 完全一致）；失败自动回退 CPU。
     // 生命周期由调用者保证（搜索期间保持有效）。GUI 默认按配置自动启用/回退。
     const GpuScan* gpuScan = nullptr;
-    // v3.10.11.1（用户要求「结果自优化」开关）：GPU 密度匹配时按距离由近到远派发，
-    //   凑够目标数且后续区域不可能更近即提前停止；只影响速度与"已保留数量"统计，结果内容不变。
-    bool gpuResultSelfOptimize = false;
-
-    Mode mode = Mode::Strict;
 
     // 严格图案匹配参数
     Pattern pattern;             // 0 度朝向（UI 编辑结果）
     bool directionLocked = true; // 方向锁定：不旋转
 
-    // 密度搜索参数
-    int gridSize = 5;        // 网格边长（区块）
-    double minDensity = 0.3; // 最小密度阈值 0~1
-    // true：允许同密度不同距离的结果同时存在，严格按最近 N；
-    // false：每个密度质量只保留最近一个，结果数量可能不足 N。
-    bool allowHomogeneousResults = true;
 
     // 查询起点（区块坐标）
     int64_t startX = 0;
@@ -306,9 +249,6 @@ struct SearchOptions {
     // 引擎在计划确定后立刻写入（早于第一次进度回调）；为空表示不公开。
     std::atomic<int64_t>* liveTotal = nullptr;
 
-    // v3.9.12（最优候选模式）：忽略最小密度阈值，改为按「窗口内史莱姆数」从高到低返回
-    //   targetCount 个最优窗口（并列时按距起点距离、再按光栅序）。属于结果要求，不是加速开关。
-    bool ignoreThreshold = false;
 
     // 结果筛选
     int64_t targetCount = 50;    // 显示最近 N 个
@@ -376,9 +316,8 @@ struct SearchStats {
     double matchMs = 0.0;           // 匹配耗时（毫秒）
     double totalMs = 0.0;           // 总耗时（毫秒，分带缓存时包含缓存准备）
     double cacheLoadMs = 0.0;       // 分带缓存准备耗时（毫秒）
-    // v3.3.8（任务 6 / E3）：填充与密度滑窗**独立**计时（用于判据「滑窗耗时可随位图缩小而下降吗」）
-    double fillMs = 0.0;            // 填充（扫描/史莱姆判定 + 置位）阶段耗时
-    double slideWindowMs = 0.0;     // 密度滑动窗口（vertSum 行块滑窗）路径耗时；非滑窗路径恒为 0
+    // v3.3.8（任务 6 / E3）：填充阶段独立计时（扫描/史莱姆判定 + 置位）
+    double fillMs = 0.0;
     int threadsUsed = 1;
 };
 
@@ -420,7 +359,6 @@ struct SearchOutcome {
     bool gpuScanUsed = false;        // 扫描阶段是否真的用了 GPU
     bool gpuMatchUsed = false;       // 匹配阶段是否真的用了 GPU 流式
     std::string gpuFallbackReason;   // 非空 = GPU 尝试失败并回退 CPU 的原因
-    bool ignoredThreshold = false;   // v3.9.12：本次是否走了「最优候选（忽略阈值）」模式
     bool cacheHandledIncrementally = false; // v3.1.2：分块路径已在引擎内按块合并缓存
     bool chunkedPath = false;               // v3.3.7.2：本次是否走了分块路径（性能汇总/日志用）
     // v3.3.8（任务 3+5 第 3 步）：整区命中缓存位图 ⇒ 填充阶段整段跳过（不再逐区块判定）
@@ -442,7 +380,6 @@ struct SearchOutcome {
     std::vector<MatchResult> results; // 按距离升序、最近 targetCount 个
     int64_t totalFound = 0;           // 匹配到的总窗口数（early stop 时为已确认数量）
     std::vector<std::pair<int, int>> newCacheChunks; // 本次新计算出的史莱姆区块（Bedrock + 缓存模式）
-    int64_t windowsSkipped = 0;       // v3.3.0：分层/估算模式剪枝跳过的窗口数（精确/保守恒 0）
     SearchStats stats;
 };
 
@@ -457,14 +394,8 @@ using ProgressFn = std::function<void(double fraction, bool scanning, double chu
 class SlimeEngine {
 public:
     // ---- 单区块判定（公开，便于单元测试/复用） ----
-    // v3.9.12：最优候选模式（忽略阈值，按窗口密度取最优 N 个；经典路径 CPU 实现）
-    // v3.10.10.1：最小密度=0（全部窗口有效）时的最近 N 快速路径
-    void runZeroThresholdFast(const SearchOptions& opt, const std::atomic<bool>& cancel,
-                              const ProgressFn& progress, SearchOutcome& out) const noexcept;
     // v3.10.10.1：基岩版整行批量判定（复用 AVX2 批量 MT19937）
     static void fillSlimeRowBedrock(int cz, int cx0, int n, uint8_t* out) noexcept;
-    void runBestDensity(const SearchOptions& opt, const std::atomic<bool>& cancel, const ProgressFn& progress,
-                        SearchOutcome& out) const noexcept;
 
     static bool isSlimeChunk(Version v, int64_t worldSeed, int chunkX, int chunkZ) noexcept;
     static bool isSlimeChunkJava(int64_t worldSeed, int chunkX, int chunkZ) noexcept;
@@ -503,10 +434,6 @@ public:
     // v3.14.4: deterministic stratified sampling estimate of the total hit count.
     static HitEstimate estimateHits(const SearchOptions& options, int maxSamples = 256) noexcept;
 
-    // 密度窗口判定（独立接口；预留 biomeWeight 权重参数，默认 nullptr = 权重 1.0，
-    // 当前仅占位不参与计算，供后续群系权重扩展）
-    static bool densityWindowMeets(int slimeCount, int gridSize, double minDensity,
-                                   const float* biomeWeight = nullptr) noexcept;
 
     // ---- 引擎级校验（返回空串表示通过）----
     static std::string validate(const SearchOptions& o) noexcept;

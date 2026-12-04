@@ -18,12 +18,18 @@
 
 ## 遗留清单
 
-1. **`SlimeEngine` 的密度模式（构建缓存已解耦，待删引擎）**
+1. ~~**`SlimeEngine` 的密度模式及分层/采样算法**~~ **已完成（本轮两个 commit）**
    - 构建缓存已改用 Strict + 1×1 占位图案，不再依赖 `Mode::Density`（b7caafc）；
    - 前后对比：256×256 Bedrock 区域下 strict/density 构建的缓存条目数、范围数、覆盖完全一致；
-   - 分层/采样/保守算法（`Algorithm::Layered/Sample/Brute`）已删除（本轮 commit，`layerBlock/layerRatio/sampleStep/sampleExact` 及对应代码/测试一并移除）；
-   - 现在只剩引擎本体（`Mode::Density`、`gridSize/minDensity`、`runBestDensity`、密度 GPU 匹配等）、旧单元测试和 experimental GPU 自检仍引用密度模式；
-   - 下一步是删除 `Mode::Density`、`gridSize/minDensity`、密度匹配内核与旧测试。
+   - 分层/采样/保守算法（`Algorithm::Layered/Sample/Brute`）已删除（commit `80628ae`）；
+   - 方形密度引擎本体已删除：`Mode` 枚举、`gridSize/minDensity/ignoreThreshold/allowHomogeneousResults`、
+     `runBestDensity`、`runZeroThresholdFast`、密度 GPU 匹配接口（`GpuScan::matchDensity` /
+     `DensityMatchParams`）、密度滑窗（vertSum）与 AVX2 密度内核、`MatchResult::density`、
+     `SearchStats::slideWindowMs`、`SearchOutcome::windowsSkipped/ignoredThreshold` 等全部移除；
+   - 保留：严格图案匹配（位并行/AVX2）、GPU 判定扫描、GPU 图案流式匹配、环形/k3 预筛
+     （`DensityPrescanParams` / `DensitySeed` 命名保留，语义是「正方形窗口预筛种子」）、缓存构建/读写、
+     分块/分带执行、提前停止、进度/取消；
+   - 旧密度相关测试组、基准、集成测试与 experimental GPU 自检一并删除；其余测试改为全绿图案等价覆盖。
 
 2. ~~隐藏的 GUI 算法控件/配置~~ **已完成（a9aa114）**
    - 已删除匹配算法单选/分层/采样控件、默认算法设置、algorithm config 块、命令/持久化入口；
@@ -46,9 +52,11 @@
 - GUI 算法/配置清理：`a9aa114`
 - 结果算法字段清理：`63a17b5`
 - 构建缓存与密度模式解耦：`b7caafc`
-- 分层/采样/保守算法删除（含 timing/cfg/bench/自检清理）：见本轮 commit
-- 验证：SlimeFinder 构建、单元测试、多人农场测试、GUI `[UI315] ALL PASS` 均通过
-- 剩余：删除底层密度引擎本体（`Mode::Density`）与旧密度单元测试（生产调用已全部解耦）
+- 分层/采样/保守算法删除：`80628ae`
+- 方形密度引擎本体删除：见本轮 commit（`Mode` 枚举 / 密度参数 / 密度 GPU 匹配 / 旧测试）
+- 验证：SlimeFinder 构建、单元测试、多人农场测试、GUI `[UI315] ALL PASS` 均通过；
+  另跑通 kernel/cache/ring/multi-farm/search-job/memory-budget 等集成测试
+- 剩余：旧 `src/gpu/experimental/*.wip` 历史快照（不参与构建，作为历史资料保留）；无生产密度引用
 
 ## 验收基线
 

@@ -577,9 +577,10 @@ void MainWindow::buildUi()
     rangeLay->addLayout(convRow2);
     requirementsLay->addWidget(gRange);   // 搜索范围 → ③ 结果要求
 
-    // v3.15.x（结果要求归组 · 关键修复）：最低密度 / 忽略阈值属于「结果要求」，密度模式下常显。
-    //   以前这两个控件藏在 densityAdvanced（仅自定义方案展开）里，默认/环形方案下用户看不到也调不了。
+    // v3.15.x（结果要求归组）：最小密度（环带覆盖率下限）属于「结果要求」，农场搜索下常显。
+    //   以前这个控件藏在 densityAdvanced（仅自定义方案展开）里，默认/环形方案下用户看不到也调不了。
     // v3.16.x（四组重排）：整行挂在「结果要求」里（不再属于搜索内容），图案模式整行隐藏。
+    // v3.15.0：方形密度的「忽略阈值（最优候选）」开关已随密度引擎删除。
     m_w->densityThresholdRow = new QWidget(gRequirements);
     {
         auto* densCfgRow = new QHBoxLayout(m_w->densityThresholdRow);
@@ -592,10 +593,7 @@ void MainWindow::buildUi()
         m_w->minDensity->setSingleStep(0.05);
         m_w->minDensity->setValue(0.3);
         m_w->minDensity->setToolTip(slime::ui::t("ui.9f053e5570b1"));
-        m_w->ignoreThreshold = new QCheckBox(slime::ui::t("ui.1a3b758d0fda"), m_w->densityThresholdRow);
-        m_w->ignoreThreshold->setToolTip(slime::ui::t("ui.e302a43e602a"));
         densCfgRow->addWidget(m_w->minDensity);
-        densCfgRow->addWidget(m_w->ignoreThreshold);
         densCfgRow->addStretch();
         m_minDensityCommitted = m_w->minDensity->value();
         QObject::connect(m_w->minDensity, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
@@ -607,10 +605,6 @@ void MainWindow::buildUi()
             if (v == m_minDensityCommitted) return;
             m_minDensityCommitted = v;
             markPresetCustom(slime::ui::t("ui.d67b9dd37ebe"));
-        });
-        QObject::connect(m_w->ignoreThreshold, &QCheckBox::toggled, this, [this](bool) {
-            applyResultConflicts();
-            markPresetCustom(slime::ui::t("ui.4256e53c8eaf"));
         });
     }
     requirementsLay->addWidget(m_w->densityThresholdRow);
@@ -809,10 +803,6 @@ void MainWindow::buildUi()
         advLay->addLayout(rowS);
         // v3.10.11.1：结果自优化（默认关；只影响速度与"已保留数量"统计，不改变结果内容）
         auto* rowO = new QHBoxLayout();
-        m_w->gpuSelfOptCheck = new QCheckBox(slime::ui::t("ui.b2a291b0c108"), m_w->gpuAdvPanel);
-        m_w->gpuSelfOptCheck->setChecked(m_settings.gpuResultSelfOptimize);
-        m_w->gpuSelfOptCheck->setToolTip(slime::ui::t("ui.39342fda69c7"));
-        rowO->addWidget(m_w->gpuSelfOptCheck);
         rowO->addStretch();
         advLay->addLayout(rowO);
         auto* selfOptNote = new QLabel(slime::ui::t("ui.62ff4651a917"),
@@ -846,10 +836,6 @@ void MainWindow::buildUi()
         });
         connect(m_w->gpuStreamCheck, &QCheckBox::toggled, this, [this](bool on) {
             m_settings.gpuPatternStream = on;
-            scheduleConfigWrite();
-        });
-        connect(m_w->gpuSelfOptCheck, &QCheckBox::toggled, this, [this](bool on) {
-            m_settings.gpuResultSelfOptimize = on;
             scheduleConfigWrite();
         });
         connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {

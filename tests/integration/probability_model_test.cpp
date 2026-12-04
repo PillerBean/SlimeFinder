@@ -20,18 +20,6 @@ int main()
     opt.minZ = 0;
     opt.maxZ = 399;
     opt.targetCount = 10;
-    opt.mode = slime::Mode::Density;
-    opt.gridSize = 5;
-    opt.minDensity = 0.3;
-    const auto density = slime::predictHits(opt);
-    std::printf("density positions=%lld single=%.9f expected=%.3f atLeastOne=%.9f\n",
-                static_cast<long long>(density.candidatePositions), density.singleWindow,
-                density.expectedHits, density.probabilityAtLeastOne);
-    if (!density.ok || density.candidatePositions != 396LL * 396LL) return 1;
-    if (!(density.singleWindow > 0.0 && density.singleWindow < 0.01)) return 1;
-    if (!(density.expectedHits > 0.0)) return 1;
-
-    opt.mode = slime::Mode::Strict;
     opt.pattern = slime::Pattern(1, 1);
     opt.pattern.set(0, 0, slime::CellState::Green);
     opt.directionLocked = true;

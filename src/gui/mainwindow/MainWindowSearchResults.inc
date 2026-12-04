@@ -8,13 +8,10 @@ QString MainWindow::successProbabilityText(int64_t areaX, int64_t areaZ) const
     }
 
     slime::SearchOptions opt;
-    opt.mode = slime::Mode::Strict;
     opt.minX = 0;
     opt.minZ = 0;
     opt.maxX = static_cast<int>((std::max)(int64_t{0}, areaX - 1));
     opt.maxZ = static_cast<int>((std::max)(int64_t{0}, areaZ - 1));
-    opt.gridSize = 1;
-    opt.minDensity = (std::max)(0.0, (std::min)(1.0, m_w->minDensity ? m_w->minDensity->value() : 0.0));
     opt.pattern = m_pattern;
     opt.directionLocked = m_w->lockDir && m_w->lockDir->isChecked();
 
@@ -23,16 +20,11 @@ QString MainWindow::successProbabilityText(int64_t areaX, int64_t areaZ) const
         return slime::ui::t("ui.e448e31ab0ac");
     }
 
-    QString basis;
-    if (patternMode) {
-        basis = slime::ui::t("ui.659103792aff")
-                    .arg(p.green + p.white)
-                    .arg(p.green)
-                    .arg(p.white)
-                    .arg(p.directionUnion ? slime::ui::t("ui.aec43f954535") : QString());
-    } else {
-        basis = slime::ui::t("ui.1acf7f8f1396").arg(p.gridSize).arg(p.minDensity, 0, 'f', 2);
-    }
+    const QString basis = slime::ui::t("ui.659103792aff")
+                              .arg(p.green + p.white)
+                              .arg(p.green)
+                              .arg(p.white)
+                              .arg(p.directionUnion ? slime::ui::t("ui.aec43f954535") : QString());
 
     const double pct = 100.0 * p.probabilityAtLeastOne;
     QString hint;
@@ -78,9 +70,6 @@ QString MainWindow::timingPredictionText(const slime::SearchOptions& opt) const
     if (!m_settings.timingFitEnabled) return {};
     RunInfo info;
     info.version = opt.version;
-    info.mode = opt.mode;
-    info.gridSizeUsed = opt.gridSize;
-    info.minDensityUsed = opt.minDensity;
     info.options = opt;
     info.region = opt.region();
     info.targetCount = opt.targetCount;
@@ -141,16 +130,11 @@ void MainWindow::startSearch()
     opt.minZ = m_w->minZ->value();
     opt.maxZ = m_w->maxZ->value();
     // 方形密度已移除；普通搜索路径只剩图案搜索（严格图案）。
-    opt.mode = Mode::Strict;
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.gridSize = 1;
-    opt.minDensity = 0.0;
     opt.startX = m_w->startX->value();
     opt.startZ = m_w->startZ->value();
     opt.targetCount = m_w->targetCount->value();
     opt.stopAtTarget = m_w->stopAtTarget->isChecked();
-    opt.ignoreThreshold = m_w->ignoreThreshold && m_w->ignoreThreshold->isChecked();
-    if (opt.ignoreThreshold) { opt.stopAtTarget = false; opt.smartRange = false; }
     opt.smartRange = m_w->smartRange->isChecked();
     opt.threads = m_w->threads->value();
     // v3.9.6：GPU 流式匹配现已支持「提早停止 / 智能范围」（按行带分批 + 判损判停），不再需要回退提示。
@@ -171,8 +155,6 @@ void MainWindow::startSearch()
     opt.memBudgetBytes = memoryBudget.chunkBitmapBytes;
     opt.gpuHostBudgetBytes = memoryBudget.gpuHostBytes;
     // v3.15.x（P1）：同质化由搜索页 ③ 结果要求里的可见开关决定（方案预设会同步勾选）。
-    opt.allowHomogeneousResults =
-        m_w->allowHomogeneous ? m_w->allowHomogeneous->isChecked() : m_settings.allowHomogeneousResults;
     if (m_cacheStore) m_cacheStore->setPackCacheLimitBytes(memoryBudget.packCacheBytes);
     Logger::info("RAM预算: " + std::string(memoryBudget.automatic ? "自动" : "手动") +
                  " 总量=" + std::to_string(memoryBudget.totalBytes / (1024 * 1024)) +
@@ -244,7 +226,7 @@ void MainWindow::startSearch()
 
     // v3.4.12（用户实测：缓存构建时仍被要求设置搜索模式）：
     //   构建只做史莱姆判定 + 写缓存，**不使用搜索模式/图案**，因此跳过严格模式的图案校验。
-    if (!buildModeActive() && opt.mode == Mode::Strict) {
+    if (!buildModeActive()) {
         if (!m_patternSet || m_pattern.empty()) {
             QMessageBox::warning(this, slime::ui::t("ui.05118c2a651d"), slime::ui::t("ui.bb9712c09a09"));
             return;
@@ -390,7 +372,6 @@ void MainWindow::startSearch()
     // v3.2.1：GPU 加速仅在「用户勾选 且 检测可用」时注入（默认关闭；绝不自动启用）。
     // 勾选但不可用/未检测 → 静默回退 CPU，仅记录日志，不弹窗不崩溃。
     opt.gpuScan = nullptr;
-    opt.gpuResultSelfOptimize = m_settings.gpuResultSelfOptimize;   // v3.10.11.1：结果自优化开关
     const bool gpuWanted = m_w->gpuCheck && m_w->gpuCheck->isChecked();
     if (gpuWanted) {
         if (!m_gpuProbeDone) {
@@ -415,8 +396,7 @@ void MainWindow::startSearch()
     //   构建只做史莱姆判定 + 写缓存，不做图案匹配；若界面还停在「严格图案匹配」且未画图案，
     //   引擎 validate() 会判「图案为空」⇒ 用户就会被要求去设置搜索模式。
     if (buildModeActive()) {
-        opt.mode = Mode::Strict;
-        Pattern cachePattern(1, 1);
+            Pattern cachePattern(1, 1);
         cachePattern.set(0, 0, CellState::Green);
         opt.pattern = cachePattern;
         opt.directionLocked = true;
@@ -454,9 +434,6 @@ void MainWindow::startSearch()
 
     RunInfo info;
     info.version = opt.version;
-    info.mode = opt.mode;
-    info.gridSizeUsed = opt.gridSize;
-    info.minDensityUsed = opt.minDensity;
     info.options = opt;
     info.region = opt.region();
     info.targetCount = opt.targetCount;
@@ -549,12 +526,10 @@ void MainWindow::startSearch()
     const int runId = ++m_runId;
     // v3.3.7.2（任务书 1.4）：阶段文案按**本次运行**的模式分派（不用界面控件的实时值，
     // 避免用户在搜索中途切换模式导致文案与真实行为不符）。
-    const slime::Mode runMode = opt.mode;
-    m_runMode = runMode; // v3.3.7.2：供取消/完成/出错等后续路径复用同一口径
 
     m_task.startReport(
         opt,
-        [this, postToUi, runId, runMode](const SearchProgress& progress) {
+        [this, postToUi, runId](const SearchProgress& progress) {
             const double frac = progress.fraction;
             const bool scanning = progress.phase == SearchPhase::Preparing ||
                                   progress.phase == SearchPhase::Scanning;
@@ -588,7 +563,7 @@ void MainWindow::startSearch()
                 m_etaLastWall = 0.0;
             }
             displayEta = std::clamp(displayEta, 0.0, 36000.0);
-            postToUi([this, frac, scanning, cps, displayEta, runId, runMode]() {
+            postToUi([this, frac, scanning, cps, displayEta, runId]() {
                 if (!m_running || runId != m_runId) return; // 陈旧运行的事件：直接丢弃
                 // v3.3.9（任务书 1.1/1.4）：构建模式用「四项进度」+ 缓存扫描/新区域扫描区分
                 if (m_buildActive) {
@@ -620,7 +595,7 @@ void MainWindow::startSearch()
                     // v3.10.4（用户反馈：GPU 进度无法同步且行带派发拖慢速度）：
                     //   不再显示 GPU 阶段标注，只保留阶段短语 + 速度/统计（速度由引擎在完成时上报）。
                     m_w->progressStage->setText(
-                        progressStageName(scanning ? 0 : (m_stageWasMatching ? 2 : 1), runMode));
+                        progressStageName(scanning ? 0 : (m_stageWasMatching ? 2 : 1)));
                 }
                 m_streamScanned = m_task.liveScannedCount(); // v3.3.7（P0-3）：引擎真实计数
                 if (m_w->progressInfo) {
@@ -925,14 +900,13 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     opt.cacheBudgetBytes = cacheMaxBytes();
     opt.cacheWriteDisabled = false;
     opt.buildMode = true;
-    opt.mode = Mode::Strict;    // 专用填充：1x1 占位图案；构建模式不做匹配
+    // 专用填充：1x1 占位图案；构建模式不做匹配
     {
         Pattern cachePattern(1, 1);
         cachePattern.set(0, 0, CellState::Green);
         opt.pattern = cachePattern;
         opt.directionLocked = true;
     }
-    opt.gridSize = 1;
     opt.stopAtTarget = false;
     opt.smartRange = false;
     opt.targetCount = 1;
@@ -943,7 +917,6 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     m_buildRunInfo.cacheWasUsed = true;
     m_buildRunInfo.mergeCacheAfter = false;
     m_buildRunInfo.region = m_buildBands.front();
-    m_buildRunInfo.mode = opt.mode;
     addFeedback(2, slime::ui::tr(slime::ui::t("ui.9e975f02353a"))
                        .arg(total)
                        .arg(m_buildBands.size()));
@@ -969,7 +942,6 @@ void MainWindow::launchBuildBand()
         QMetaObject::invokeMethod(this, [fn = std::move(fn)]() { fn(); }, Qt::QueuedConnection);
     };
     const int runId = ++m_runId;
-    m_runMode = opt.mode;
     m_task.resetBuildCounters();
     m_task.startReport(
         opt,
@@ -1192,18 +1164,14 @@ QString MainWindow::searchOptionsFingerprint(const SearchOptions& opt) const
 {
     const bool gpuOn = m_w->gpuCheck && m_w->gpuCheck->isChecked();
     return QStringLiteral(
-               "ver=%1 mode=%2 g=%3 thr=%4 target=%5 stop=%6 smart=%7 ignore=%8 "
-               "lock=%9 threads=%10 cpuLimit=%11 memMB=%12 "
-               "cache=%13 gpu=%14 patternStream=%15 start=(%16,%17) area=%18x%19 selfOpt=%20 homogeneous=%21")
+               "ver=%1 dirLock=%2 target=%3 stop=%4 smart=%5 "
+               "threads=%6 cpuLimit=%7 memMB=%8 "
+               "cache=%9 gpu=%10 patternStream=%11 start=(%12,%13) area=%14x%15")
         .arg(opt.version == slime::Version::Bedrock ? QStringLiteral("bedrock") : QStringLiteral("java"))
-        .arg(opt.mode == slime::Mode::Strict ? QStringLiteral("strict") : QStringLiteral("density"))
-        .arg(opt.gridSize)
-        .arg(opt.minDensity, 0, 'f', 3)
+        .arg(opt.directionLocked ? 1 : 0)
         .arg(opt.targetCount)
         .arg(opt.stopAtTarget ? 1 : 0)
         .arg(opt.smartRange ? 1 : 0)
-        .arg(opt.ignoreThreshold ? 1 : 0)
-        .arg(opt.directionLocked ? 1 : 0)
         .arg(opt.threads)
         .arg(opt.cpuLimitPercent)
         .arg(opt.memBudgetBytes / (1024 * 1024))
@@ -1213,9 +1181,7 @@ QString MainWindow::searchOptionsFingerprint(const SearchOptions& opt) const
         .arg(opt.startX)
         .arg(opt.startZ)
         .arg(static_cast<qint64>(opt.maxX) - opt.minX + 1)
-        .arg(static_cast<qint64>(opt.maxZ) - opt.minZ + 1)
-        .arg(m_settings.gpuResultSelfOptimize ? 1 : 0)
-        .arg(opt.allowHomogeneousResults ? 1 : 0);
+        .arg(static_cast<qint64>(opt.maxZ) - opt.minZ + 1);
 }
 
 void MainWindow::logSearchParams(const SearchOptions& opt)
@@ -1225,15 +1191,9 @@ void MainWindow::logSearchParams(const SearchOptions& opt)
     s += " 种子=" + std::to_string(opt.worldSeed);
     s += " 范围=(" + std::to_string(opt.minX) + "," + std::to_string(opt.maxX) + "," +
          std::to_string(opt.minZ) + "," + std::to_string(opt.maxZ) + ")";
-    s += (opt.mode == Mode::Strict) ? " 模式=严格图案" : " 模式=密度";
-    if (opt.mode == Mode::Strict) {
-        s += " 图案=" + std::to_string(opt.pattern.rows()) + "x" + std::to_string(opt.pattern.cols()) +
-             " 有效=" + std::to_string(opt.pattern.activeCount());
-        s += opt.directionLocked ? " 方向锁定" : " 方向不锁定";
-    } else {
-        s += " 网格=" + std::to_string(opt.gridSize) + " 密度≥" + std::to_string(opt.minDensity);
-    }
-    s += " 起点=(" + std::to_string(opt.startX) + "," + std::to_string(opt.startZ) + ")";
+    s += " 图案=" + std::to_string(opt.pattern.rows()) + "x" + std::to_string(opt.pattern.cols()) +
+         " 有效=" + std::to_string(opt.pattern.activeCount());
+    s += opt.directionLocked ? " 方向锁定" : " 方向不锁定";    s += " 起点=(" + std::to_string(opt.startX) + "," + std::to_string(opt.startZ) + ")";
     s += " 目标N=" + std::to_string(opt.targetCount);
     s += opt.stopAtTarget ? " 及时停止" : "";
     s += opt.smartRange ? " 智能范围" : "";
@@ -1252,7 +1212,6 @@ slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOpti
     slime::TimingContext ctx;
     ctx.kind = slime::TimingKind::Window;
     ctx.version = opt.version;
-    ctx.mode = opt.mode;
     const bool gpuExpected = m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu);
     ctx.sourceClass = gpuExpected ? 1 : 0;
     ctx.gpuUsed = gpuExpected;
@@ -1285,7 +1244,6 @@ void MainWindow::recordWindowTimingSample(const slime::SearchReport& report, con
     sample.appVersion = kAppVersion;
     sample.ctx.kind = slime::TimingKind::Window;
     sample.ctx.version = info.version;
-    sample.ctx.mode = info.mode;
     const bool gpuUsed = report.gpuScanUsed || report.gpuMatchUsed;
     sample.ctx.sourceClass = gpuUsed ? 1 : 0;
     sample.ctx.gpuUsed = gpuUsed;
@@ -1297,7 +1255,6 @@ void MainWindow::recordWindowTimingSample(const slime::SearchReport& report, con
     sample.prescanMs = st.scanMs;
     sample.matchMs = st.matchMs;
     sample.refineMs = st.fillMs;
-    sample.sortMs = st.slideWindowMs;
     sample.totalMs = st.totalMs;
     slime::TimingModel::instance().observe(sample);
     std::fprintf(stderr, "[耗时拟合] 记录样本：%lld 区块 / %.1f ms（本机共 %d 条）\\n",
@@ -1362,7 +1319,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     if (out.cancelled) {
         m_w->progress->setValue(0);
         m_w->progressInfo->setText(slime::ui::t("ui.14c0ffe017c1").arg(m_streamScanned));
-        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(5, m_runMode));
+        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(5));
         setStatus(slime::ui::tr(slime::ui::t("ui.a5ffdc95eeb0")));
         Logger::info("搜索已取消");
         // v3.3.6（任务书 调整 3）：取消也留一条流水记录；并按设置播放结束提示音
@@ -1383,7 +1340,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     }
     if (!out.ok) {
         m_w->progressInfo->setText(slime::ui::t("ui.b859c7be7501"));
-        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(6, m_runMode));
+        if (m_w->progressStage) m_w->progressStage->setText(progressStageName(6));
         setStatus(slime::ui::tr(slime::ui::t("ui.72b0bb777554")));
         if (m_progressStream) {
             m_progressStream->appendRawLine(slime::ui::t("ui.a5514476787e")
@@ -1418,7 +1375,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
         if (tel) {
             if (needHeader)
                 tel << "timestamp_ms\tpredicted_s\tactual_s\tratio\tgpu_enabled\tgpu_used\t"
-                       "cache\tstop\tsmart\tmode\tkey\n";
+                       "cache\tstop\tsmart\tkey\n";
             const double actualSec = out.stats.totalMs / 1000.0;
             tel << m_searchStartMs << '\t' << m_pendingEstimateSec << '\t' << actualSec << '\t'
                 << (actualSec / m_pendingEstimateSec) << '\t'
@@ -1426,7 +1383,6 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
                 << (info.options.useCache ? 1 : 0) << '\t'
                 << (info.options.stopAtTarget ? 1 : 0) << '\t'
                 << (info.options.smartRange ? 1 : 0) << '\t'
-                << static_cast<int>(info.options.mode) << '\t'
                 << slime::SlimeEngine::timingFeatureKey(info.options, info.options.threads,
                                                        out.gpuScanUsed)
                 << '\n';
@@ -1493,14 +1449,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
         if (got == 0)
             m_resultsNotice->setText(slime::ui::t("ui.17533b453292"));
         else if (got < want) {
-            QString text = slime::ui::t("ui.a1e9abe326ce").arg(got).arg(want);
-            // v3.15.x（P1/B1）：同质化关闭时说明“结果数 = 不同质量种类数”，并指向可见开关。
-            if (info.mode == Mode::Density && !info.options.allowHomogeneousResults &&
-                !info.options.ignoreThreshold) {
-                text += QLatin1Char('\n') +
-                        slime::ui::t("ui.homogeneous_short_notice").arg(got).arg(want);
-            }
-            m_resultsNotice->setText(text);
+            QString text = slime::ui::t("ui.a1e9abe326ce").arg(got).arg(want);            m_resultsNotice->setText(text);
         } else
             m_resultsNotice->setText(QString());
         m_resultsNotice->setVisible(!m_resultsNotice->text().isEmpty());
@@ -1509,7 +1458,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     // v3.3.4（任务书 2.1）：进度行/状态栏 —— 阶段短语 + 统计信息（v3.3.7：去重）
     // v3.3.7.2（任务书步骤 5 / F-3）：完成态也用**真实扫描数 / 引擎口径总数**，
     // 不再把 scannedChunks 同时当分子与分母（旧实现永远显示 100.0%，掩盖真实口径）。
-    if (m_w->progressStage) m_w->progressStage->setText(progressStageName(3, m_runMode));
+    if (m_w->progressStage) m_w->progressStage->setText(progressStageName(3));
     if (m_w->progressInfo) {
         m_w->progressInfo->setText(progressStatsText(out.stats.scannedChunks, displayTotalChunks(), 0.0,
                                                      static_cast<int64_t>(out.results.size())));
@@ -1535,7 +1484,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
     // 「搜索完成：共 N 条…」覆盖，属于无效赋值并让「最终显示什么」不可预期。
     if (m_w->progressStage) {
         // v3.3.7（P1-5）：阶段只放短语；条数放状态栏统计（避免同一信息两处显示）
-        m_w->progressStage->setText(progressStageName(4, m_runMode));
+        m_w->progressStage->setText(progressStageName(4));
     }
     if (m_w->progressInfo) {
         m_w->progressInfo->setText(slime::ui::t("ui.1a9adb67ce4c")
@@ -1594,15 +1543,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
         }
         if (out.truncated) {
             addFeedback(2, slime::ui::t("ui.truncated_results"));
-        }
-        if (!buildModeActive() && info.mode == Mode::Density && !info.options.allowHomogeneousResults &&
-            !info.options.ignoreThreshold && info.targetCount > 0 &&
-            static_cast<int64_t>(out.results.size()) < info.targetCount) {
-            addFeedback(2, slime::ui::t("ui.homogeneous_fewer")
-                             .arg(out.results.size())
-                             .arg(info.targetCount));
-        }
-        if (info.version == Version::Bedrock && !m_bedrockRiverNoticeShown) {
+        }        if (info.version == Version::Bedrock && !m_bedrockRiverNoticeShown) {
             m_bedrockRiverNoticeShown = true;
             addFeedback(1, slime::ui::t("ui.bedrock_river_bug"));
             Logger::warning("基岩版 MCPE-161245：河流群系中的史莱姆区块可能不生成史莱姆；本工具未自动排除河流群系");
@@ -1618,22 +1559,18 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
                  " 区块/s 线程=" + std::to_string(out.stats.threadsUsed) +
                  (out.stoppedEarly ? " [提前停止]" : ""));
     if (m_telemetry && !info.options.buildMode) {
-        const QString mode = (info.mode == Mode::Strict) ? QStringLiteral("pattern") : QStringLiteral("density");
-        const QString alg = QStringLiteral("exact");
+        const QString mode = QStringLiteral("pattern");
         QJsonObject st;
-        st.insert(QStringLiteral("grid_size"), info.gridSizeUsed);
-        st.insert(QStringLiteral("min_density"), info.minDensityUsed);
         st.insert(QStringLiteral("target"), static_cast<double>(info.targetCount));
         st.insert(QStringLiteral("stop_at_target"), info.options.stopAtTarget);
         st.insert(QStringLiteral("smart_range"), info.options.smartRange);
-        st.insert(QStringLiteral("ignore_threshold"), info.options.ignoreThreshold);
         st.insert(QStringLiteral("threads"), info.options.threads);
         st.insert(QStringLiteral("gpu_requested"), info.options.gpuScan != nullptr);
         const QString seedStr = (info.version == Version::Bedrock)
                                     ? QString()
                                     : QString::number(info.options.worldSeed);
         const QJsonObject search = buildTelemetrySearch(
-            seedStr, info.version == Version::Bedrock, mode, alg, QString(), info.region,
+            seedStr, info.version == Version::Bedrock, mode, QString(), info.region,
             info.options.startX, info.options.startZ, st, out,
             out.gpuScanUsed || out.gpuMatchUsed);
         m_telemetry->reportSearchDetailed(
@@ -1680,13 +1617,6 @@ QString MainWindow::processSummaryText(const SearchOutcome& out) const
         lines << slime::ui::t("ui.4175c2419c3c");
     } else {
         lines << slime::ui::t("ui.94166c628e2d");
-    }
-
-    if (out.windowsSkipped > 0) {
-        lines << slime::ui::t("ui.3ca6b3650a98").arg(out.windowsSkipped);
-    }
-    if (out.ignoredThreshold) {
-        lines << slime::ui::t("ui.a123cba9d80e");
     }
     lines << slime::ui::t("ui.ebbfde235d3f").arg(out.chunkedPath ? slime::ui::t("ui.617f9839463e") : slime::ui::t("ui.f9e4c844a573"));
     return lines.join(QLatin1Char('\n'));
@@ -1737,11 +1667,7 @@ QString MainWindow::describeResultsText(const SearchOutcome& out, const RunInfo&
         const qlonglong bz0 = static_cast<qlonglong>(r.minZ) * 16;
         const qlonglong bz1 = (static_cast<qlonglong>(r.maxZ) + 1) * 16 - 1;
         text += slime::ui::t("ui.acd6c8073f08")
-                    .arg(bx0).arg(bx1).arg(bz0).arg(bz1);
-        if (info.mode == Mode::Density) {
-            text += slime::ui::t("ui.52777be41a72").arg(r.density * 100.0, 0, 'f', 1);
-        }
-        text += QLatin1Char('\n');
+                    .arg(bx0).arg(bx1).arg(bz0).arg(bz1);        text += QLatin1Char('\n');
         ++idx;
     }
     return text;
@@ -1825,11 +1751,7 @@ void MainWindow::populateResultText(const SearchOutcome& out, const RunInfo& inf
                     .arg(static_cast<qlonglong>(r.minX) * 16)
                     .arg((static_cast<qlonglong>(r.maxX) + 1) * 16 - 1)
                     .arg(static_cast<qlonglong>(r.minZ) * 16)
-                    .arg((static_cast<qlonglong>(r.maxZ) + 1) * 16 - 1);
-        if (info.mode == Mode::Density) {
-            text += slime::ui::t("ui.415d894a9fa6").arg(r.density * 100.0, 0, 'f', 1);
-        }
-        // v3.3.8.1（任务书 3.6）：显示行不再附 /tp 命令（「复制结果」「复制全部命令」路径不受影响）
+                    .arg((static_cast<qlonglong>(r.maxZ) + 1) * 16 - 1);        // v3.3.8.1（任务书 3.6）：显示行不再附 /tp 命令（「复制结果」「复制全部命令」路径不受影响）
         text += QLatin1Char('\n');
         ++idx;
     }
@@ -1849,11 +1771,7 @@ void MainWindow::populateResultText(const SearchOutcome& out, const RunInfo& inf
                           .arg(shown)
                           .arg(out.stats.scannedChunks)
                           .arg(totalS, 0, 'f', 3)
-                          .arg(info.mode == Mode::Strict ? slime::ui::tr(slime::ui::t("ui.b977e67d75f8"))
-                                                         : algorithmDisplayName())
-                          .arg(out.ignoredThreshold
-                                   ? slime::ui::t("ui.1ba425cc935b")
-                                   : QString());
+                          .arg(algorithmDisplayName());
         if (avgCps > 0.0) txt += slime::ui::t("ui.1b1b7e5468a9") + rateText(avgCps, m_settings.rateUnit);
         m_w->infoStats->setText(txt);
     }
@@ -1862,17 +1780,9 @@ void MainWindow::populateResultText(const SearchOutcome& out, const RunInfo& inf
 // v3.3.3（任务书 4.2）：结果排序（只重排显示文本，不改变结果集合与「复制结果」内容）
 void MainWindow::applyResultSort()
 {
+    // v3.15.0：方形密度排序已删除；引擎结果始终按距离（近→远）排序。
+    // 保留函数以维持 UI 槽接线（结果列表可能触发）；当前无需重排。
     if (!m_hasLastOutcome || !m_w) return;
-    const QString key = (m_runMode == slime::Mode::Density) ? QStringLiteral("density") : QStringLiteral("distance");
-    if (key.isEmpty() || key == QLatin1String("distance")) return; // 引擎默认即按距离（近→远）
-
-    // 按密度（高→低）重排：复制一份结果集排序后重新生成文本，
-    // 但 m_lastResultText /「复制结果」始终保持引擎原始（距离）顺序。
-    SearchOutcome sorted = m_lastOutcome;
-    std::stable_sort(sorted.results.begin(), sorted.results.end(),
-                     [](const MatchResult& a, const MatchResult& b) { return a.density > b.density; });
-    populateResultText(sorted, m_lastInfo);
-    setStatus(slime::ui::tr(slime::ui::t("ui.1c58ffbc4881")).arg(sorted.results.size()));
 }
 
 // v3.3.4：结果视图右键菜单（复制选中 / 复制该条命令 / 复制全部命令 / 清空结果）
@@ -2018,22 +1928,11 @@ void MainWindow::writePerformanceLog(const SearchOutcome& out, const RunInfo& in
     std::filesystem::create_directories(appDirPath() / "logs", ec);
     std::ofstream log(appDirPath() / "logs" / "performance.log", std::ios::app);
     if (log) {
-        // v3.3.0（4.3）：模式 / 算法参数 / 剪枝跳过率 / 与精确模式差异
-        const double skipRate = (out.stats.windowsEvaluated + out.windowsSkipped) > 0
-                                    ? static_cast<double>(out.windowsSkipped) /
-                                          static_cast<double>(out.stats.windowsEvaluated + out.windowsSkipped)
-                                    : 0.0;
-        std::string modeText = (info.mode == Mode::Strict) ? "严格图案" : "密度";
         log << "日期 " << buf << " | 开始 " << fmtClock(startMs) << " | 结束 " << fmtClock(endMs) << " | 耗时 "
             << static_cast<long long>(out.stats.totalMs) << " ms | 扫描区块 " << out.stats.scannedChunks
             << " | 匹配结果 " << out.totalFound << " | 平均速度 " << static_cast<long long>(cps)
             << " 区块/秒 | 内存 " << static_cast<long long>(memMB + 0.5) << " MB"
-            << " | 模式 " << modeText;
-        if (info.mode == Mode::Density) {
-            log << " | 参数 网格=" << info.gridSizeUsed << " 阈值=" << info.minDensityUsed;
-            log << " | 剪枝跳过率 " << static_cast<int>(skipRate * 1000.0 + 0.5) / 10.0 << "%"
-                << "（跳过 " << out.windowsSkipped << " / 评估 " << out.stats.windowsEvaluated << "）";
-        }
+            << " | 模式 严格图案";
         log << "\n";
     }
 }

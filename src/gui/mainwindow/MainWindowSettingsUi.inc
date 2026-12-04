@@ -55,7 +55,6 @@ void MainWindow::loadAppSettings()
     s.cpuLimitPercent = cfgInt(path, "settings.cpuLimitPercent", s.cpuLimitPercent);
     s.gpuLimitPercent = cfgInt(path, "settings.gpuLimitPercent", s.gpuLimitPercent);
     s.gpuPatternStream = cfgBool(path, "settings.gpuPatternStream", s.gpuPatternStream);
-    s.gpuResultSelfOptimize = cfgBool(path, "settings.gpuResultSelfOptimize", s.gpuResultSelfOptimize);
     s.bedrockSimulationDistance = cfgInt(path, "settings.bedrockSimulationDistance", s.bedrockSimulationDistance);
     s.ringCoarseStep = cfgInt(path, "settings.ringCoarseStep", s.ringCoarseStep);
     s.ringStatBands = cfgInt(path, "settings.ringStatBands", s.ringStatBands);
@@ -213,10 +212,6 @@ void MainWindow::applyAppSettings(const AppSettings& s)
         if (m_w->gpuStreamCheck) {
             QSignalBlocker b(m_w->gpuStreamCheck);
             m_w->gpuStreamCheck->setChecked(s.gpuPatternStream);
-        }
-        if (m_w->gpuSelfOptCheck) {
-            QSignalBlocker b(m_w->gpuSelfOptCheck);
-            m_w->gpuSelfOptCheck->setChecked(s.gpuResultSelfOptimize);
         }
         if (m_w->gpuLimitSpin) {
             QSignalBlocker b(m_w->gpuLimitSpin);
@@ -577,10 +572,9 @@ void MainWindow::fillResultTable()
     const int shown = static_cast<int>((std::min)(results.size(), static_cast<size_t>(kResultDisplayCap)));
     t->setRowCount(shown);
     const bool ring = !m_lastAfk.empty();
-    const bool patternMode = (m_lastInfo.mode == Mode::Strict);
     t->setColumnHidden(4, !ring);   // 环形模式才显示「有效格 · 总权重」
-    // v3.14.1：图案搜索不存在「密度」概念，隐藏密度列；密度搜索保留。
-    t->setColumnHidden(3, patternMode);
+    // v3.15.0：正方形密度列已随密度引擎删除；仅环形模式第 3 列显示「覆盖率」。
+    t->setColumnHidden(3, !ring);
     // v3.15.x：表头随模式切换（环形 = 建议挂机坐标 / 折算面积；其它 = 窗口坐标）。
     if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
         hdr->setText(ring ? slime::ui::t("ui.result_afk_coord_header")
@@ -596,7 +590,7 @@ void MainWindow::fillResultTable()
     {
         const int vw = t->viewport() ? t->viewport()->width() : 0;
         t->setColumnWidth(0, 44);
-        t->setColumnWidth(1, patternMode ? 136 : 170);
+        t->setColumnWidth(1, ring ? 170 : 136);
         t->setColumnWidth(2, 92);
         t->setColumnWidth(3, 92);
         t->setColumnWidth(4, 132);
@@ -613,7 +607,7 @@ void MainWindow::fillResultTable()
         int blockZ = (r.minZ + r.maxZ + 1) * 8;
         int blockY = 0;
         bool hasY = false;
-        double value = r.density * 100.0;
+        double value = 0.0;
         const slime::AfkCandidate* afk = nullptr;
         if (ring && i < static_cast<int>(m_lastAfk.size())) {
             afk = &m_lastAfk[static_cast<size_t>(i)];
@@ -711,21 +705,10 @@ void MainWindow::fillResultTable()
 void MainWindow::applyResultConflicts()
 {
     if (!m_w) return;
+    // v3.15.0：方形密度的「忽略阈值（最优候选）」开关已删除；
+    // 最小密度现在是农场搜索的环带覆盖率下限，图案搜索下不可用。
     const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
-    const bool ignore = m_w->ignoreThreshold && m_w->ignoreThreshold->isChecked();
-    if (m_w->ignoreThreshold) m_w->ignoreThreshold->setEnabled(!patternMode);
-    if (m_w->minDensity) m_w->minDensity->setEnabled(!ignore && !patternMode);
-    if (m_w->stopAtTarget) {
-        m_w->stopAtTarget->setEnabled(!ignore);
-        if (ignore) m_w->stopAtTarget->setChecked(false);
-    }
-    if (m_w->smartRange) {
-        m_w->smartRange->setEnabled(!ignore);
-        if (ignore) m_w->smartRange->setChecked(false);
-    }
-    if (m_w->presetHint && ignore && !patternMode) {
-        m_w->presetHint->setText(slime::ui::t("ui.ae90086a5180"));
-    }
+    if (m_w->minDensity) m_w->minDensity->setEnabled(!patternMode);
 }
 
 // ===================== v3.9.11：结果要求方案（预设） =====================
@@ -736,7 +719,6 @@ struct PresetDef {
     const char* hint;
     bool stop;
     bool smart;
-    bool ignore;   // 最优候选（忽略阈值）
     int homogeneous; // -1=跟随设置，0=关闭，1=允许
     int lockDir;     // -1=不改，0=四方向，1=锁定
     int target;      // <=0=不改
@@ -744,24 +726,24 @@ struct PresetDef {
     //   否则用户改过最小密度后选其它方案，提示消失了值却没变（用户反馈）。
     double minDensity; // <0 = 不改；密度方案 = 0.3（默认），环形方案 = 0.0
 };
-const PresetDef kPresetDensity[] = {
-    { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, false, 1, -1, -1, 0.3 },
-    { "ui.preset.all", "ui.preset.hint_all", false, false, false, 1, -1, -1, 0.3 },
-    { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, false, 0, -1, -1, 0.3 },
-    { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, false, 0, -1, -1, 0.3 },
-    { "ui.preset.best_ignore", "ui.preset.hint_best_ignore", false, false, true, 1, -1, 1, 0.3 },
-    { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, false, 1, -1, -1, 0.3 },
-    { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, false, 0, -1, -1, 0.3 },
-    { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, false, 1, -1, -1, 0.3 },
+const PresetDef kPresetFarm[] = {
+    { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, 1, -1, -1, 0.3 },
+    { "ui.preset.all", "ui.preset.hint_all", false, false, 1, -1, -1, 0.3 },
+    { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, 0, -1, -1, 0.3 },
+    { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, 0, -1, -1, 0.3 },
+    { "ui.preset.best_ignore", "ui.preset.hint_best_ignore", false, false, 1, -1, 1, 0.3 },
+    { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, 1, -1, -1, 0.3 },
+    { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, 0, -1, -1, 0.3 },
+    { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, 1, -1, -1, 0.3 },
 };
 const PresetDef kPresetPattern[] = {
-    { "ui.preset.pattern_single", "ui.preset.hint_pattern_single", true, false, false, -1, 1, -1, -1.0 },
-    { "ui.preset.pattern_four", "ui.preset.hint_pattern_four", true, false, false, -1, 0, -1, -1.0 },
-    { "ui.preset.pattern_all", "ui.preset.hint_pattern_all", false, false, false, -1, -1, -1, -1.0 },
+    { "ui.preset.pattern_single", "ui.preset.hint_pattern_single", true, false, -1, 1, -1, -1.0 },
+    { "ui.preset.pattern_four", "ui.preset.hint_pattern_four", true, false, -1, 0, -1, -1.0 },
+    { "ui.preset.pattern_all", "ui.preset.hint_pattern_all", false, false, -1, -1, -1, -1.0 },
 };
 const PresetDef kPresetRing[] = {
-    { "ui.preset.ring_max", "ui.preset.hint_ring_max", false, false, false, 1, -1, -1, 0.0 },
-    { "ui.preset.ring_distinct", "ui.preset.hint_ring_distinct", false, false, false, 0, -1, -1, 0.0 },
+    { "ui.preset.ring_max", "ui.preset.hint_ring_max", false, false, 1, -1, -1, 0.0 },
+    { "ui.preset.ring_distinct", "ui.preset.hint_ring_distinct", false, false, 0, -1, -1, 0.0 },
 };
 } // namespace
 
@@ -778,7 +760,7 @@ void MainWindow::rebuildPresets()
     } else if (ringShape) {
         for (const auto& pd : kPresetRing) m_w->presetCombo->addItem(slime::ui::t(pd.label));
     } else {
-        for (const auto& pd : kPresetDensity) m_w->presetCombo->addItem(slime::ui::t(pd.label));
+        for (const auto& pd : kPresetFarm) m_w->presetCombo->addItem(slime::ui::t(pd.label));
     }
     m_w->presetCombo->addItem(slime::ui::t("ui.c493338e8c33"));
     m_w->presetCombo->setCurrentIndex(0);
@@ -803,14 +785,13 @@ void MainWindow::applySelectedPreset()
         updateAdvancedVisibility();   // v3.10.9：自定义方案展开高级开关并显示速度声明
         return;
     }
-    const PresetDef& pd = pattern ? kPresetPattern[idx] : (ringShape ? kPresetRing[idx] : kPresetDensity[idx]);
+    const PresetDef& pd = pattern ? kPresetPattern[idx] : (ringShape ? kPresetRing[idx] : kPresetFarm[idx]);
     m_presetApplying = true;
     // v3.15.x（P1）：方案预设同步勾选「允许同质量重复」，用户可见、不再靠内部覆盖值。
     if (pd.homogeneous >= 0 && m_w->allowHomogeneous)
         m_w->allowHomogeneous->setChecked(pd.homogeneous != 0);
     if (pd.minDensity >= 0.0 && m_w->minDensity)
         m_w->minDensity->setValue(pd.minDensity);
-    if (m_w->ignoreThreshold) m_w->ignoreThreshold->setChecked(pd.ignore && !pattern);
     if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(pd.stop);
     if (m_w->smartRange) m_w->smartRange->setChecked(pd.smart);
     if (pd.lockDir >= 0 && m_w->lockDir) m_w->lockDir->setChecked(pd.lockDir != 0);

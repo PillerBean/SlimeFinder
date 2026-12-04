@@ -63,7 +63,6 @@ int main()
     strict.version = slime::Version::Bedrock;
     strict.minX = -160; strict.maxX = 159;
     strict.minZ = -160; strict.maxZ = 159;
-    strict.mode = slime::Mode::Strict;
     strict.threads = 1;
     strict.targetCount = 200;
     strict.pattern = slime::Pattern(2, 2);
@@ -72,14 +71,7 @@ int main()
     strict.pattern.set(1, 0, slime::CellState::Green);
     strict.pattern.set(1, 1, slime::CellState::Green);
 
-    slime::SearchOptions density = strict;
-    density.mode = slime::Mode::Density;
-    density.gridSize = 5;
-    density.minDensity = 0.2;
-    density.targetCount = 200;
-
     if (!runCase("strict-empty-cache", strict)) return 1;
-    if (!runCase("density-empty-cache", density)) return 1;
 
     // 有缓存：加载器为每个 band 构造一份实际 Bedrock 缓存，结果必须与无缓存一致。
     {
