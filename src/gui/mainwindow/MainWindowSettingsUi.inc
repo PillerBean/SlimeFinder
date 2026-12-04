@@ -861,6 +861,20 @@ void MainWindow::updateSearchShapeEnabled()
     const bool pattern = isPatternSearch();
     const bool multi = isMultiFarmMode();
     const bool single = isSingleFarmMode();
+    const int uiMode = pattern ? 0 : (multi ? 2 : 1);
+    if (m_lastSearchUiMode >= 0 && m_lastSearchUiMode != uiMode) {
+        // 切换搜索大类/农场子类时清空旧结果、地图覆盖层与进度行，避免多人农场状态残留。
+        clearResultsForNewSearch();
+        if (m_w->progress) {
+            m_w->progress->setRange(0, 1000);
+            m_w->progress->setValue(0);
+        }
+        if (m_w->progressInfo) m_w->progressInfo->clear();
+        if (m_w->progressStage) m_w->progressStage->setText(slime::ui::t("ui.72b0bb777554"));
+        if (m_w->progressEta) m_w->progressEta->clear();
+        if (m_w->progressPercent) m_w->progressPercent->clear();
+    }
+    m_lastSearchUiMode = uiMode;
 
     // ① 搜索内容：图案编辑器 / 农场类型（单人、多人）
     if (m_w->strictPanel) m_w->strictPanel->setVisible(pattern);

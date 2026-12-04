@@ -477,6 +477,7 @@ private:
     std::atomic<bool> m_multiFarmCancel{ false };
     std::thread m_multiThread;
     std::vector<MultiFarmPlan> m_multiPlans;
+    int m_lastSearchUiMode = -1;   // 0=图案 1=单人 2=多人；切换时清空旧结果
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器
     QPushButton* m_mapIconBtn = nullptr;   // v3.6.1：左栏图标条里的地图开关

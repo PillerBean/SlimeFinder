@@ -89,6 +89,11 @@ int MainWindow::runSelfTest315()
     check(!m_lastAfk.empty(), "单人农场：得到挂机点候选");
 
     // 5) 多人农场真实小范围搜索
+    // 4.5 的单人测试切回了环形；这里必须先切回多人农场，否则会在单人UI下启动多人搜索。
+    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
+    updateSearchShapeEnabled();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     m_multiPlans.clear();
     if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("0"));
     runMultiFarmSearch();
@@ -140,6 +145,15 @@ int MainWindow::runSelfTest315()
     }
     check(cancelFinished, "多人：取消后搜索结束");
     check(!m_multiPlans.empty(), "多人：取消后仍有已知最优结果");
+
+    // 7) 模式切换必须清空多人农场结果/地图覆盖层
+    if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+    updateSearchShapeEnabled();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    const bool resultCleared = !m_w->resultView || m_w->resultView->toPlainText().isEmpty();
+    const bool overlayCleared = !m_map || !m_map->multiFarmOverlay().active;
+    check(resultCleared, "切换模式后多人结果文本已清空");
+    check(overlayCleared, "切换模式后多人地图覆盖层已清空");
 
     const char* shot = std::getenv("SLIME_SELFTEST_SHOT");
     if (shot && *shot) {

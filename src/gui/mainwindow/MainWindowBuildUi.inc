@@ -1394,6 +1394,7 @@ void MainWindow::buildUi()
     // v3.5.6：区域形状切换 → 置灰/恢复
     if (m_w->shapeRingRadio) {
         connect(m_w->shapeRingRadio, &QRadioButton::toggled, this, [this](bool on) {
+            if (on) clearResultsForNewSearch();
             // v3.10.12.10：环形覆盖率天然只有 ~20% 左右，最小密度 0.3 会导致永远 0 结果。
             //   切入环形时先把阈值降为 0（用户仍可手动调高），切回正方形时恢复原值。
             if (on) {
@@ -1412,13 +1413,22 @@ void MainWindow::buildUi()
         });
     }
     if (m_w->strictRadio) {
-        connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool) { updateSearchShapeEnabled(); });
+        connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool on) {
+            if (on) clearResultsForNewSearch();
+            updateSearchShapeEnabled();
+        });
     }
     if (m_w->densityRadio) {
-        connect(m_w->densityRadio, &QRadioButton::toggled, this, [this](bool) { updateSearchShapeEnabled(); });
+        connect(m_w->densityRadio, &QRadioButton::toggled, this, [this](bool on) {
+            if (on) clearResultsForNewSearch();
+            updateSearchShapeEnabled();
+        });
     }
     if (m_w->shapeSquareRadio) {
-        connect(m_w->shapeSquareRadio, &QRadioButton::toggled, this, [this](bool) { updateSearchShapeEnabled(); });
+        connect(m_w->shapeSquareRadio, &QRadioButton::toggled, this, [this](bool on) {
+            if (on) clearResultsForNewSearch();
+            updateSearchShapeEnabled();
+        });
     }
     updateSearchShapeEnabled();
     updateGpuStatusUi();

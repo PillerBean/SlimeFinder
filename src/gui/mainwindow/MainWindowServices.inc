@@ -230,7 +230,27 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->multiCenterX, m_w->multiCenterZ, m_w->multiSearchHalf, m_w->multiScatterHalf,
         m_w->multiPortalCount, m_w->multiTimeMinutes, m_w->multiInfiniteTime
     };
-    for (QWidget* w : controls) w->setEnabled(on);
+    // 禁用/启用 QRadioButton 会触发互斥组重选；保存并恢复搜索类别/农场子类/平台选择，
+    // 否则多人农场搜索结束后界面会退回「单人农场」，旧结果残留。
+    QRadioButton* radioState[] = { m_w->javaRadio, m_w->bedrockRadio, m_w->strictRadio,
+                                   m_w->densityRadio, m_w->shapeSquareRadio, m_w->shapeRingRadio };
+    QList<bool> radioChecked;
+    QList<QSignalBlocker*> radioBlockers;
+    for (QRadioButton* r : radioState) {
+        if (!r) continue;
+        radioChecked.append(r->isChecked());
+        radioBlockers.append(new QSignalBlocker(r));
+    }
+    for (QWidget* w : controls) {
+        if (w) w->setEnabled(on);
+    }
+    for (int i = 0; i < radioBlockers.size(); ++i) {
+        QRadioButton* r = radioState[i];
+        if (r && r->isChecked() != radioChecked[i]) r->setChecked(radioChecked[i]);
+    }
+    qDeleteAll(radioBlockers);
+    updateSearchShapeEnabled();
+
     applyVersionUi(); // 版本相关禁用状态（种子/缓存/预设仅限对应版本）
     // v3.4.8（用户重点反馈「开启缓存构建模式之后没有标灰搜索模式」的根因）：
     // 本函数会把上面所有控件无条件重新启用，而构建模式的禁用是**叠加**在版本/模式之上的；
@@ -253,7 +273,7 @@ void MainWindow::setRunningUi(bool running)
         m_w->progressInfo->setText(slime::ui::t("ui.455d8705421a"));
         // v3.6.1：重新搜索清空旧结果；v3.6.19：抽成 clearResultsForNewSearch()
         clearResultsForNewSearch();
-        // v3.3.6（任务书 调整 3）：进度流水每 0.5 秒追加一条（仅在搜索中）
+            // v3.3.6（任务书 调整 3）：进度流水每 0.5 秒追加一条（仅在搜索中）
         m_streamTick = 0;
         m_task.resetLiveMatches(); // v3.3.7：实时命中计数归零（计数对象由 SearchTask 持有）
         m_streamScanned = 0;
