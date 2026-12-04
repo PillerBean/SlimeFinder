@@ -18,10 +18,11 @@
 
 ## 遗留清单
 
-1. **`SlimeEngine` 的密度模式及分层/采样算法**
-   - `Mode::Density`、`Algorithm::Layered`、`Algorithm::Sample`；
-   - `SearchOptions.gridSize / minDensity / algorithm / layerBlock / layerRatio / sampleStep / sampleExact`；
-   - 需要先确认构建缓存（`buildMode`）与环形预筛的替代填充路径，再删除，避免算法调用缺失。
+1. **`SlimeEngine` 的密度模式及分层/采样算法（构建缓存已解耦，待删引擎）**
+   - 构建缓存已改用 Strict + 1×1 占位图案，不再依赖 `Mode::Density`（b7caafc）；
+   - 前后对比：256×256 Bedrock 区域下 strict/density 构建的缓存条目数、范围数、覆盖完全一致；
+   - 现在只剩引擎本体、旧单元测试和 experimental GPU 自检仍引用密度模式；
+   - 下一步是删除 `Mode::Density`、`Algorithm::Layered/Sample`、`gridSize/minDensity/...` 及旧测试/实验代码。
 
 2. ~~隐藏的 GUI 算法控件/配置~~ **已完成（a9aa114）**
    - 已删除匹配算法单选/分层/采样控件、默认算法设置、algorithm config 块、命令/持久化入口；
@@ -42,8 +43,10 @@
 
 - 回滚点：`backup/pre-density-cleanup`（ef314ad）
 - GUI 算法/配置清理：`a9aa114`
+- 结果算法字段清理：`63a17b5`
+- 构建缓存与密度模式解耦：`b7caafc`
 - 验证：SlimeFinder 构建、单元测试、多人农场测试、GUI `[UI315] ALL PASS` 均通过
-- 剩余：底层密度引擎替换（缓存构建填充 API 依赖）
+- 剩余：删除底层密度引擎本体、旧单元测试和 experimental GPU 自检（生产调用已解耦）
 
 ## 验收基线
 
