@@ -465,8 +465,7 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("ring_outer")) return QString::number(m_settings.afkRingOuter);
     if (key == QLatin1String("ring_scan")) {
         const int d = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
-        return d == 2 ? QStringLiteral("square") : d == 3 ? QStringLiteral("k3")
-             : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
+        return d == 3 ? QStringLiteral("k3") : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
     }
     if (key == QLatin1String("ring_sim_distance")) return QString::number(m_w->simDistance->value());
     if (key == QLatin1String("cache_enabled")) return yn(m_w->useCache->isChecked());
@@ -517,10 +516,9 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         else if (v == QLatin1String("density")) m_w->densityRadio->setChecked(true);
         else return QString();
     } else if (key == QLatin1String("search_algorithm")) {
-        if (v == QLatin1String("exact")) m_w->algExactRadio->setChecked(true);
+        if (v == QLatin1String("exact") || v == QLatin1String("brute")) m_w->algExactRadio->setChecked(true);
         else if (v == QLatin1String("layered")) m_w->algLayeredRadio->setChecked(true);
         else if (v == QLatin1String("sample")) m_w->algSampleRadio->setChecked(true);
-        else if (v == QLatin1String("brute")) m_w->algBruteRadio->setChecked(true);
         else return QString();
         updateAlgorithmPanels(); saveAlgorithmToConfig();
     } else if (key == QLatin1String("search_grid")) {
@@ -551,7 +549,7 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         applyApp(s);
     } else if (key == QLatin1String("ring_scan")) {
         const QString l = v.toLower();
-        const int data = l == QLatin1String("square") ? 2 : l == QLatin1String("k3") ? 3
+        const int data = l == QLatin1String("square") || l == QLatin1String("k3") ? 3
                        : l == QLatin1String("exact") ? 1 : l == QLatin1String("fast") ? 0 : -1;
         if (data < 0 || !m_w->ringScanCombo) return QString();
         const int idx = m_w->ringScanCombo->findData(data);
@@ -1118,10 +1116,9 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
         const QString m = args[0].toLower();
         if (m == QLatin1String("strict")) { m_w->strictRadio->setChecked(true); return slime::ui::t("ui.11102a93f46d"); }
         if (m == QLatin1String("density")) { m_w->densityRadio->setChecked(true); return slime::ui::t("ui.177ed434899d"); }
-        if (m == QLatin1String("exact")) { m_w->algExactRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.ef9cef28a00b"); }
+        if (m == QLatin1String("exact") || m == QLatin1String("brute")) { m_w->algExactRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.ef9cef28a00b"); }
         if (m == QLatin1String("layered")) { m_w->algLayeredRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.11a64fcd4eb1"); }
         if (m == QLatin1String("sample")) { m_w->algSampleRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.b0b3d366b535"); }
-        if (m == QLatin1String("brute")) { m_w->algBruteRadio->setChecked(true); updateAlgorithmPanels(); saveAlgorithmToConfig(); return slime::ui::t("ui.06430fed9d13"); }
         return slime::ui::t("ui.f165abcfb21a").arg(m);
     }
     if (c == QLatin1String("search")) {

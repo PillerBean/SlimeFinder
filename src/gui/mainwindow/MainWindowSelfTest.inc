@@ -492,12 +492,12 @@ int MainWindow::runSelfTest()
         m_w->presetCombo->setCurrentIndex(0);
     }
 
-    // 11) v3.3.0：算法模式（精确/分层/快速估算/保守）——UI 联动 + config 往返 + 真实搜索
+    // 11) v3.3.0：算法模式（精确/分层/快速估算；v3.14 撤除保守）——UI 联动 + config 往返 + 真实搜索
     {
         std::fprintf(stderr, "[UI自检] 算法模式检查…\n");
         const QString shotPrefix = qEnvironmentVariable("SLIME_SHOT");
-        check(m_w->algExactRadio && m_w->algLayeredRadio && m_w->algSampleRadio && m_w->algBruteRadio,
-              "算法模式单选存在");
+        check(m_w->algExactRadio && m_w->algLayeredRadio && m_w->algSampleRadio,
+              "算法模式单选存在（暴力对照已撤除）");
         check(m_w->layerBlock && m_w->layerRatio && m_w->sampleStep && m_w->sampleExact, "算法参数控件存在");
         check(m_w->modeHeader && m_w->modeWarn, "结果区模式标注/警告条存在");
         check(m_w->mainScroll != nullptr, "设置区滚动容器存在（v3.3.0 滚动条）");
@@ -525,7 +525,7 @@ int MainWindow::runSelfTest()
                          m_w->ringOpts->minimumSizeHint().width(),
                          m_w->resultGroup->minimumSizeHint().width(), m_w->matchGroup->minimumSizeHint().width());
             for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio,
-                                     m_w->algBruteRadio, m_w->strictRadio, m_w->densityRadio }) {
+                                     m_w->strictRadio, m_w->densityRadio }) {
                 r->ensurePolished();
                 const int need = r->sizeHint().width();
                 if (r->width() < need) {
@@ -564,11 +564,10 @@ int MainWindow::runSelfTest()
             resize(1280, 860);
             QApplication::processEvents(QEventLoop::AllEvents, 40);
             // 逐个算法模式核对说明文字是否完整显示（用户可见的模式选择区文案）
-            for (int mi = 0; mi < 4; ++mi) {
+            for (int mi = 0; mi < 3; ++mi) {
                 QRadioButton* r = (mi == 0)   ? m_w->algExactRadio
                                   : (mi == 1) ? m_w->algLayeredRadio
-                                  : (mi == 2) ? m_w->algSampleRadio
-                                              : m_w->algBruteRadio;
+                                              : m_w->algSampleRadio;
                 r->setChecked(true);
                 updateAlgorithmPanels();
                 if (m_w->mainScroll && m_w->searchContentGroup) m_w->mainScroll->ensureWidgetVisible(m_w->searchContentGroup, 0, 0);
@@ -3842,8 +3841,8 @@ int MainWindow::runSelfTest()
                       m_w->searchContentGroup->isAncestorOf(m_w->inlinePattern),
                   "① 搜索内容同时承载 区域形状 / 图案编辑器（随模式切换）");
             check(m_w->ringScanCombo && m_w->ringScanCombo->findData(3) >= 0 &&
-                      m_w->ringScanCombo->findData(2) >= 0 && m_w->ringScanCombo->findData(1) >= 0,
-                  "环形扫描含快速/方形预筛/k=3 上界/精确四档");
+                      m_w->ringScanCombo->findData(2) < 0 && m_w->ringScanCombo->findData(1) >= 0,
+                  "环形扫描含快速/k=3 上界/精确三档（预筛精修已撤除）");
             check(m_w->algRingRadio == nullptr, "搜索算法里不再混入「环形覆盖」（层级修正）");
             m_w->densityRadio->setChecked(true);
             m_w->shapeRingRadio->setChecked(true);
@@ -5586,7 +5585,6 @@ int MainWindow::runRingProbe()
         const std::string alg = algName ? algName : "exact";
         if (alg == "layered" && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
         else if (alg == "sample" && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
-        else if (alg == "brute" && m_w->algBruteRadio) m_w->algBruteRadio->setChecked(true);
         else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
         const int threads = envInt("SLIME_PROBE_THREADS", 0);
         if (m_w->threads && threads > 0) m_w->threads->setValue(threads);

@@ -296,7 +296,7 @@ void MainWindow::runRingSearch()
     // v3.15.x：3 = 方形预筛 + k=3 环带上界复核 + 精修
     const int ringScanMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
     const bool k3Mode = (ringScanMode == 3);
-    const bool autoPrescan = (ringScanMode == 2 || k3Mode);
+    const bool autoPrescan = k3Mode;
     o.scanStride = (ringScanMode == 1) ? 1 : 0;
     // v3.15.x（UX：撒点抽取随机化）：「撒点抽取」（档位 0）改为真随机撒点 —— 每次运行不同；
     //   预筛精修 / k3 上界复核 / 暴力遍布保持确定性（可复现）。

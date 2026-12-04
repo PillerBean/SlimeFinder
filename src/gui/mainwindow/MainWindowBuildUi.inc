@@ -381,7 +381,6 @@ void MainWindow::buildUi()
         ringModeRow->addWidget(new QLabel(slime::ui::t("ui.637be2399ba9"), m_w->ringScanRow));
         m_w->ringScanCombo = new QComboBox(m_w->ringScanRow);
         m_w->ringScanCombo->addItem(slime::ui::text(slime::ui::Key::RingScanFast), 0);
-        m_w->ringScanCombo->addItem(slime::ui::t("ui.6ff11b12c236"), 2);
         m_w->ringScanCombo->addItem(slime::ui::t("ui.ring_scan_k3"), 3);
         m_w->ringScanCombo->addItem(slime::ui::text(slime::ui::Key::RingScanExact), 1);
         m_w->ringScanCombo->setToolTip(slime::ui::t("ui.5201f6ebf6aa"));
@@ -403,21 +402,18 @@ void MainWindow::buildUi()
     m_w->algExactRadio = new QRadioButton(slime::ui::t("ui.c0639e939430"), gMatch);
     m_w->algLayeredRadio = new QRadioButton(slime::ui::t("ui.d9cacedddc49"), gMatch);
     m_w->algSampleRadio = new QRadioButton(slime::ui::t("ui.8c7ae92e09a8"), gMatch);
-    m_w->algBruteRadio = new QRadioButton(slime::ui::t("ui.9c3dbfa03e7d"), gMatch);
     m_w->algExactRadio->setToolTip(slime::ui::t("ui.af1eb6b5f9dc"));
     m_w->algLayeredRadio->setToolTip(slime::ui::t("ui.d423affec19f"));
     m_w->algSampleRadio->setToolTip(slime::ui::t("ui.4460ce315bf8"));
-    m_w->algBruteRadio->setToolTip(slime::ui::t("ui.650ceeaab2e6"));
     m_w->algExactRadio->setChecked(true);
     algLay->addWidget(m_w->algExactRadio);
     // v3.9.11：用户手动改动「会改变结果」的开关 ⇒ 方案变自定义
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio, m_w->algBruteRadio }) {
+    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
         QObject::connect(r, &QRadioButton::toggled, this,
                          [this](bool on) { if (on) markPresetCustom(slime::ui::t("ui.60f424bf4ef4")); });
     }
     algLay->addWidget(m_w->algLayeredRadio);
     algLay->addWidget(m_w->algSampleRadio);
-    algLay->addWidget(m_w->algBruteRadio);
 
     // v3.3.4：分层/采样参数各拆两行（原单行最小宽 ~400px）
     auto* layerRow = new QHBoxLayout();
@@ -1442,7 +1438,7 @@ void MainWindow::buildUi()
     connect(m_w->gpuCheck, &QCheckBox::checkStateChanged, this, &MainWindow::onGpuCheckChanged);
 
     // 算法模式切换（仅密度搜索可用；参数即时保存到 config.json）
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio, m_w->algBruteRadio }) {
+    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
         connect(r, &QRadioButton::toggled, this, [this](bool on) {
             if (!on) return;
             updateAlgorithmPanels();

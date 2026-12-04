@@ -729,7 +729,6 @@ void MainWindow::updateBuildHintUi()
         static_cast<QWidget*>(m_w->algExactRadio),    // 算法：构建固定用精确判定
         static_cast<QWidget*>(m_w->algLayeredRadio),
         static_cast<QWidget*>(m_w->algSampleRadio),
-        static_cast<QWidget*>(m_w->algBruteRadio),
         static_cast<QWidget*>(m_w->seedEdit),         // v3.4.8：构建不需要种子（基岩版判定与种子无关）
         static_cast<QWidget*>(m_w->lockDir)           // v3.4.8：构建不做匹配 ⇒ 方向锁定同样无关
     };

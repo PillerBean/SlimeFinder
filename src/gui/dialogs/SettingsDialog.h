@@ -47,7 +47,7 @@ struct AppSettings {
     bool soundOnComplete = false;     // v3.3.6：搜索完成时播放提示音（默认关闭）
     int soundVolume = 70;             // v3.3.6：提示音音量 0~100（%）
     // ---- 搜索（新搜索的初始默认值）----
-    QString defaultAlgorithm = "exact"; // exact / layered / sample / brute
+    QString defaultAlgorithm = "exact"; // exact / layered / sample（v3.14 撤除 brute）
     int defaultThreads = 0;             // 0 = 自动（全部逻辑核心）
     int defaultTargetCount = 1;
     QString defaultPreset = "none";     // none / near / local / global / world / bedrock

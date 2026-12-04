@@ -773,11 +773,10 @@ struct MainWindow::Widgets {
     QSpinBox* gpuLimitSpin = nullptr;       // v3.10.9：GPU 占用率上限
     QCheckBox* gpuAutoCheck = nullptr;      // v3.10.9：启动时自动检测
 
-    // v3.3.0：搜索算法（精确/分层/快速估算/保守）与参数
+    // v3.3.0：搜索算法（精确/分层/快速估算；v3.14 起撤除同定位的暴力对照模式）
     QRadioButton* algExactRadio = nullptr;
     QRadioButton* algLayeredRadio = nullptr;
     QRadioButton* algSampleRadio = nullptr;
-    QRadioButton* algBruteRadio = nullptr;
     QGroupBox* matchGroup = nullptr;   // v3.5.6：匹配方式组（环形时禁用）
     QRadioButton* algRingRadio = nullptr; // v3.5.5：环形覆盖（与其它算法并列）
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
@@ -1026,7 +1025,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     if (!m_settings.defaultAlgorithm.isEmpty()) {
         if (m_settings.defaultAlgorithm == QLatin1String("layered")) m_w->algLayeredRadio->setChecked(true);
         else if (m_settings.defaultAlgorithm == QLatin1String("sample")) m_w->algSampleRadio->setChecked(true);
-        else if (m_settings.defaultAlgorithm == QLatin1String("brute")) m_w->algBruteRadio->setChecked(true);
         else m_w->algExactRadio->setChecked(true);
         updateAlgorithmPanels();
     }

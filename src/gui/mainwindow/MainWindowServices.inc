@@ -123,9 +123,8 @@ void MainWindow::retranslateModeUi()
         for (int i = 0; i < m_w->ringScanCombo->count(); ++i) {
             const int data = m_w->ringScanCombo->itemData(i).toInt();
             m_w->ringScanCombo->setItemText(
-                i, data == 2 ? slime::ui::t("ui.6ff11b12c236")
-                              : data == 3 ? slime::ui::t("ui.ring_scan_k3")
-                                          : (data == 1 ? text(Key::RingScanExact) : text(Key::RingScanFast)));
+                i, data == 3 ? slime::ui::t("ui.ring_scan_k3")
+                             : (data == 1 ? text(Key::RingScanExact) : text(Key::RingScanFast)));
         }
         m_w->ringScanCombo->setToolTip(text(Key::RingScanTip));
     }
@@ -375,13 +374,12 @@ void MainWindow::onModeChanged(){
     }
 }
 
-// ---------------- v3.3.0：搜索算法（精确/分层/快速估算/保守） ----------------
+// ---------------- v3.3.0：搜索算法（精确/分层/快速估算；v3.14 撤除保守） ----------------
 
 Algorithm MainWindow::currentAlgorithm() const
 {
     if (m_w->algLayeredRadio->isChecked()) return Algorithm::Layered;
     if (m_w->algSampleRadio->isChecked()) return Algorithm::Sample;
-    if (m_w->algBruteRadio->isChecked()) return Algorithm::Brute;
     return Algorithm::Exact;
 }
 
@@ -400,7 +398,7 @@ void MainWindow::updateAlgorithmPanels()
 {
     const bool density = m_w->densityRadio->isChecked();
     const Algorithm a = currentAlgorithm();
-    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio, m_w->algBruteRadio }) {
+    for (QRadioButton* r : { m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio }) {
         r->setEnabled(density);
     }
     m_w->layerBlock->setEnabled(density && a == Algorithm::Layered);
@@ -466,7 +464,6 @@ void MainWindow::loadAlgorithmFromConfig()
     m_loadingConfig = true;
     if (mode == "layered") m_w->algLayeredRadio->setChecked(true);
     else if (mode == "sample") m_w->algSampleRadio->setChecked(true);
-    else if (mode == "brute") m_w->algBruteRadio->setChecked(true);
     else m_w->algExactRadio->setChecked(true);
 
     const int lb = cfgInt(path, "algorithm.layerBlock", 16);

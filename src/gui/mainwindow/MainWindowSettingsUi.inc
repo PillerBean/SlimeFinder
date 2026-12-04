@@ -192,7 +192,6 @@ void MainWindow::applyAppSettings(const AppSettings& s)
         if (old.defaultAlgorithm != s.defaultAlgorithm) {
             if (s.defaultAlgorithm == QLatin1String("layered") && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
             else if (s.defaultAlgorithm == QLatin1String("sample") && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
-            else if (s.defaultAlgorithm == QLatin1String("brute") && m_w->algBruteRadio) m_w->algBruteRadio->setChecked(true);
             else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
             applied << slime::ui::t("ui.73ccaa710a1a");
         }
@@ -731,7 +730,7 @@ struct PresetDef {
     bool stop;
     bool smart;
     bool ignore;   // 最优候选（忽略阈值）
-    int algorithm; // 0=精确 1=分层 2=估算 3=保守
+    int algorithm; // 0=精确 1=分层 2=估算（v3.14 撤除 3=保守）
     int homogeneous; // -1=跟随设置，0=关闭，1=允许
     int lockDir;     // -1=不改，0=四方向，1=锁定
     int target;      // <=0=不改
@@ -813,7 +812,6 @@ void MainWindow::applySelectedPreset()
     switch (pd.algorithm) {
     case 1: if (m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true); break;
     case 2: if (m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true); break;
-    case 3: if (m_w->algBruteRadio) m_w->algBruteRadio->setChecked(true); break;
     default: if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true); break;
     }
     m_presetApplying = false;

@@ -122,7 +122,6 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
     const char* mode = "exact";
     if (m_w && m_w->algLayeredRadio && m_w->algLayeredRadio->isChecked()) mode = "layered";
     else if (m_w && m_w->algSampleRadio && m_w->algSampleRadio->isChecked()) mode = "sample";
-    else if (m_w && m_w->algBruteRadio && m_w->algBruteRadio->isChecked()) mode = "brute";
     const int layerBlock = (m_w && m_w->layerBlock) ? m_w->layerBlock->currentData().toInt() : 16;
     const double layerRatio = (m_w && m_w->layerRatio) ? m_w->layerRatio->value() : 1.0;
     const int sampleStep = (m_w && m_w->sampleStep) ? m_w->sampleStep->value() : 8;

@@ -337,7 +337,6 @@ QWidget* SettingsDialog::buildSearchPage()
         m_defaultAlgorithm->addItem(slime::ui::t("ui.73b75d28b4b7"), QStringLiteral("exact"));
         m_defaultAlgorithm->addItem(slime::ui::t("ui.f18c79796e88"), QStringLiteral("layered"));
         m_defaultAlgorithm->addItem(slime::ui::t("ui.dcee497c44dd"), QStringLiteral("sample"));
-        m_defaultAlgorithm->addItem(slime::ui::t("ui.9e6092059b8f"), QStringLiteral("brute"));
         row = addOptionRow(form, row, slime::ui::t("ui.f554286784b2"), m_defaultAlgorithm,
                            slime::ui::t("ui.f78a372beebf"));
 

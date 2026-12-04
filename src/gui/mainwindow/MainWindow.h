@@ -268,7 +268,7 @@ private:
     int versionBound() const noexcept;
     int64_t cacheMaxBytes() const;
     void writePerformanceLog(const SearchOutcome& out, const RunInfo& info) const;
-    // v3.3.0：算法模式（精确/分层/快速估算/保守）
+    // v3.3.0：算法模式（精确/分层/快速估算；v3.14 撤除保守对照）
     Algorithm currentAlgorithm() const;
     void updateAlgorithmPanels();      // 依当前算法启用/禁用参数控件并刷新提示
     void loadAlgorithmFromConfig();    // 读取 config.json 的 algorithm 块
