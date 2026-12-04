@@ -6,7 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
-| SlimeFinder v3.14.0 正式版 | 正式版 | [v3.14.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.14.0) |
+| SlimeFinder v3.14.0（正式资格撤回） | 测试版 | [v3.14.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.14.0) |
 | SlimeFinder v3.13.18 正式版 | 正式版 | [v3.13.18](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.13.18) |
 | SlimeFinder v3.13.17 测试版 | 测试版 | [v3.13.17-test](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.13.17-test) |
 | SlimeFinder v3.13.16 测试版 | 测试版 | [v3.13.16-test](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.13.16-test) |

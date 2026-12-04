@@ -1,17 +1,17 @@
 {
-  "version": "3.14.0",
-  "tag": "v3.14.0",
-  "notes": "# SlimeFinder v3.14.0\n\nv3.14.0 是正式版，替换 v3.13.18。\n\n> 自 v3.12.3 起程序只提示新版本，不会自动下载或自动安装；请手动下载 Setup.exe，核对 SHA256 后安装。\n\n## 环形密度搜索\n\n- 新增 **H1 认证式两级预筛**并作为应用默认预筛：\n  - 锚点按 4×4 分块，用 18×18 超集上界 `U`；`U < 阈值` 时整块认证跳过，否则再精算 16 个 15×15 窗口；\n  - 与基线逐窗口等价，不改变命中集；半图/全图 4000 个种子逐项一致；\n  - 全图基准（seed `-8180004378910677489`）：k3 预筛由 190.6s 降至 **128.0s**（bench，-32.8%）；GUI k3 全图实测 **134.2s**，结果 `14739 blocks / 14598.356 weight` 与基线一致。\n- 保留精确回退：非 g=15、early-stop、内核不可用或 `SLIME_RING_H1=0` 时自动走基线；不改变结果语义。\n- 预筛阈值保持 0.20；此前已验证的 6 个 seed 质量一致。\n\n## 算法选择精简\n\n- 密度搜索撤除同定位、仅作对照的「保守模式（纯暴力）」；\n- 环形扫描撤除被 k3 覆盖的「预筛精修」；\n- 旧 config/终端值自动映射：`brute` → 精确，`ring_scan=square/2` → k3；\n- 现在密度算法为：精确 / 分层 / 快速估算；环形扫描为：撒点抽取 / 环带上界复核（k3）/ 暴力遍布。\n\n## 质量认证研究\n\n- H2 β_max 认证探针保留为离线研究模式，未默认进入 GUI；\n- 全图 `T=48` 认证结果 `cert=1`（14739 > 14578）；H1+H2 组合全图 141.4s、cert=1；\n- 详见仓库 `docs/research/3.14.0/`。\n\n## 兼容性\n\n- 搜索结果语义、缓存格式与 v3.13.18 兼容；\n- H1 仅优化 GPU 预筛，CPU/early-stop/图案路径不变；\n- 旧配置中的已撤除算法会自动迁移到保留算法。\n\n## 说明\n\n- 本版没有代码签名；部分杀毒软件可能误报。\n- 请只从官方 Releases 下载，并核对 `SHA256SUMS-3.14.0.txt`。\n- 安装包已包含 Qt 运行库，无需单独安装 Qt。",
+  "version": "3.13.18",
+  "tag": "v3.13.18",
+  "notes": "# SlimeFinder v3.13.18（正式版）\n\n> 自 v3.12.3 起程序只提示新版本，**不会自动下载或自动安装**；请手动下载 `Setup.exe`，\n> 核对同页 `SHA256SUMS-3.13.18.txt` 后安装。\n>\n> 本版为 **Latest 正式版**（非 Pre-release）。没有代码签名；部分杀毒软件可能误报，\n> 请只从官方 Releases 下载并核对 SHA256。\n\n## 本版重点\n\n### 搜索页 A/B/C 重排\n\n搜索页左参数列重组为三组，原则是「搜索方式只决定采样/复核策略，结果要求单独成组」：\n\n- **A 搜索方式**：环形显示四档扫描方式（撒点抽取 / 预筛精修 / 环带上界复核 / 暴力遍布）；\n  图案/正方形密度显示原「匹配方式」算法与参数。\n- **B 结果要求**：搜索范围、图案/密度模式与方案、区域形状、**最低密度 / 忽略阈值改为常显可调**\n  （此前藏在「自定义方案」高级项里，默认方案下看不到）；目标数量、达到即停、智能范围并入\n  「停止与数量」子组；环形内外半径从设置页迁移到此处（默认 24 / 128）。\n- **C 执行设置**：线程 / GPU（含高级项）/ RAM 预算只读摘要 / 缓存管理。\n- 新增「按群系权重排序（Java）」开关（默认勾选 = 与旧行为一致；仅 Java + 环形可编辑）。\n  取消后以纯方块数排序，Bedrock 始终为纯方块数口径。\n\n### 环形 / k3 预筛\n\n- 新增 `cachePrescanSeeds`：Bedrock 且本地缓存完整覆盖搜索区域时，可直接从缓存位图在 CPU 上\n  按行流式统计窗口密度生成预筛种子（确定性、免 GPU 依赖）。\n- 集成取舍按实测：生产参数下 GPU 预筛仍更快，因此**有 GPU 时仍走 GPU 预筛；GPU 不可用/失败时\n  自动用缓存预筛兜底**，两路都不可用才回退快速抽样。无 GPU 的 Bedrock 用户首次可以在\n  「预筛精修 / 环带上界复核」档拿到完整质量结果。\n- 对拍：无每带截断配置下 GPU 与缓存种子逐条一致；生产参数下仅「每带 topPerBand 边界 count 平局」\n  取舍不同；k3 最终最优候选一致。详见 `docs/planning/k3_cache_prescan.md`。\n\n### 耗时预测（本版新增）\n\n- 程序内置所有搜索组合的耗时函数结构：窗口（版本/模式/算法/CPU或GPU/线程/\n  环形（版本/扫描档/预筛来源）；无本地样本时直接用内置公式。\n- 每次成功搜索后记录本机样本（`timing_samples.tsv`，**只在本机、不上传**），\n  按设备隔离后用 constant/linear/log/quadratic/piecewise + K 折交叉验证自动选模；\n  验证结果：15 个真实组合预测误差全部 ≤10 秒（最大 6.43s）。\n- 普通搜索开始前、以及「确认搜索 / 大范围确认 / 整图确认 / 环形确认」弹窗都会给出预计耗时；\n  预测**不参与搜索调度、不改变结果**。设置 → 高级中可关闭自动拟合（默认开启）。\n\n### 界面与修复\n\n- 修复「整图确认」固定使用版本边界、导致弹窗范围/耗时与实际搜索范围不一致的问题；\n  现在确认弹窗使用当前搜索范围并显示 `X × Z` 实际尺寸。\n- 耗时预测不再因反馈级别被过滤而不显示；普通搜索与环形搜索都会在反馈/状态栏提示。\n- 缓存覆盖地图改为居中正方形，不再被宽度挤成扁长条，操作更稳定。\n- 修复匿名统计界面说明与实际发送字段不一致的问题：现在明确说明会发送 Java 种子、\n  搜索范围/起点、结果数量及前 5 条结果坐标；匿名统计仍默认关闭。\n- 搜索结果反馈、进度、取消与界面细节的若干修复（详见仓库提交历史）。\n\n## 验证\n\n```text\n源码审计：audit_corruption.py CLEAN（417 个文件）\n构建：干净全量 Release 构建\n单元：slime_tests --unit 全部通过\n参考：verify_against_reference.py 全部通过\nGUI：offscreen 自检 GPU 关 / 开均 exit 0\n打包：package_release 内含包自检、kernel 自检、内包 GUI/单测通过\n```\n\n## 兼容性\n\n- 结果语义、缓存格式与 3.13.17 兼容；旧 `config.json` 直接沿用（新增设置有默认值）。\n- 默认 GPU 仍关闭，需要用户主动勾选。\n- 环形内外半径现在在搜索页调整；`config.json` 中 `settings.ringInner/ringOuter` 字段与旧值兼容。\n\n## 已知限制\n\n- `CacheManager::lookup` 的 thread_local「上次命中 range」快查在 range 重叠时依赖访问顺序；\n  生产缓存不重叠，因此不受影响，后续单独修。\n- 本版没有代码签名；请只从官方 Releases 下载，并核对 `SHA256SUMS-3.13.18.txt`。",
   "assets": [
     {
-      "name": "SlimeFinder-3.14.0-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.0/SlimeFinder-3.14.0-Setup.exe",
-      "size": 18164194
+      "name": "SlimeFinder-3.13.18-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.13.18/SlimeFinder-3.13.18-Setup.exe",
+      "size": 18158179
     },
     {
-      "name": "SHA256SUMS-3.14.0.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.14.0/SHA256SUMS-3.14.0.txt",
-      "size": 202
+      "name": "SHA256SUMS-3.13.18.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.13.18/SHA256SUMS-3.13.18.txt",
+      "size": 204
     }
   ]
 }
