@@ -57,6 +57,8 @@ int main(int argc, char** argv)
     const bool kernelPlan = std::getenv("RING_KERNEL_PLAN") && std::string(std::getenv("RING_KERNEL_PLAN")) == "1";
     const bool k3Mode = std::getenv("RING_K3") && std::string(std::getenv("RING_K3")) == "1";
     const int k3Err = std::max(0, std::atoi(std::getenv("RING_K3_ERR") ? std::getenv("RING_K3_ERR") : "860"));
+    const bool h2Mode = std::getenv("RING_H2") && std::string(std::getenv("RING_H2")) == "1";
+    const int h2Count = std::max(1, std::atoi(std::getenv("RING_H2_COUNT") ? std::getenv("RING_H2_COUNT") : "48"));
     const int kernelTop = std::max(1, std::atoi(std::getenv("RING_KERNEL_TOP") ? std::getenv("RING_KERNEL_TOP") : "32"));
     const char* kernelCsv = std::getenv("RING_KERNEL_CSV");
     const int kernelSquare = std::max(0, std::atoi(std::getenv("RING_KERNEL_SQUARE") ?
@@ -172,6 +174,106 @@ int main(int argc, char** argv)
     };
     if (wgrid && !unweightedPlan) {
         o.weightAt = [wgrid](int bx, int bz) { return wgrid->weightAt(bx, bz); };
+    }
+
+    if (h2Mode) {
+        // H2 β_max certificate probe.  This is a research mode, not the production path.
+        //   For any center c in chunk v: C(c) <= 256*S(v) + betaMax.
+        //   Emit all windows with S >= T; refine all with 256*S + betaMax > C_best.
+        //   If final C_best > 256*(T-1) + betaMax, C_best is the global optimum.
+        if (!gpu) {
+            std::printf("H2 error=no_gpu\n");
+            return 2;
+        }
+        if (inner != 24 || outer != 128) {
+            std::printf("H2 error=only_default_radii_supported inner=%d outer=%d\n", inner, outer);
+            return 2;
+        }
+        constexpr long long kBetaMax = 2546;   // default inner24/outer128, block-level
+        const int g = gridSize;
+        if (h2Count < 1 || h2Count > g * g) {
+            std::printf("H2 error=bad_count\n");
+            return 2;
+        }
+        DensityPrescanParams pp;
+        pp.version = Version::Java;
+        pp.worldSeed = seed;
+        pp.minX = minX; pp.maxX = maxX;
+        pp.minZ = minZ; pp.maxZ = maxZ;
+        pp.gridSize = g;
+        pp.minDensity = static_cast<double>(h2Count) / static_cast<double>(g * g);
+        pp.bandRows = 4096;
+        std::printf("H2 start seed=%lld range=%d T=%d beta=%lld\n",
+                    static_cast<long long>(seed), rangeHalf, h2Count, kBetaMax);
+        const auto tScan0 = Clock::now();
+        std::vector<DensitySeed> hits;
+        std::string herr;
+        if (!gpu->prescanDensityHits(pp, std::atomic<bool>{}, hits, &herr)) {
+            std::printf("H2 error=%s\n", herr.c_str());
+            return 2;
+        }
+        const double scanMs = msSince(tScan0);
+        std::printf("H2 scan hits=%zu scan_ms=%.1f\n", hits.size(), scanMs);
+        std::sort(hits.begin(), hits.end(), [](const DensitySeed& a, const DensitySeed& b) {
+            if (a.count != b.count) return a.count > b.count;
+            if (a.cx != b.cx) return a.cx < b.cx;
+            return a.cz < b.cz;
+        });
+
+        // Initial lower bound from the best 4000 windows.  This is only a lower bound;
+        // a low bound makes the subsequent filter looser (safe but more work).
+        const size_t baseN = (std::min)(hits.size(), static_cast<size_t>(4000));
+        AfkPlanOptions base = o;
+        base.seedCandidates.clear();
+        base.seedCandidates.reserve(baseN);
+        for (size_t i = 0; i < baseN; ++i) base.seedCandidates.emplace_back(hits[i].cx, hits[i].cz);
+        const auto tBase0 = Clock::now();
+        const auto baseBest = AfkPlanner::plan(base, pred, nullptr);
+        const double baseMs = msSince(tBase0);
+        if (baseBest.empty()) {
+            std::printf("H2 error=base_plan_empty\n");
+            return 2;
+        }
+        const long long cBest = static_cast<long long>(baseBest.front().coveredBlocks);
+        std::printf("H2 base best_blocks=%lld cx=%d cz=%d ms=%.1f\n",
+                    cBest, baseBest.front().x, baseBest.front().z, baseMs);
+
+        std::vector<std::pair<int, int>> cand;
+        cand.reserve(static_cast<size_t>((std::min)(hits.size(), static_cast<size_t>(100000000))));
+        for (const auto& h2 : hits) {
+            if (256LL * static_cast<long long>(h2.count) + kBetaMax > cBest)
+                cand.emplace_back(h2.cx, h2.cz);
+        }
+        std::printf("H2 selected=%zu\n", cand.size());
+        AfkPlanOptions h2o = o;
+        h2o.seedCandidates = std::move(cand);
+        h2o.refineAllSeedCandidates = true;
+        h2o.topN = 1;
+        const size_t selected = h2o.seedCandidates.size();
+        const auto tPlan0 = Clock::now();
+        const auto best = AfkPlanner::plan(h2o, pred, nullptr);
+        const double planMs = msSince(tPlan0);
+        if (best.empty()) {
+            std::printf("H2 error=plan_empty\n");
+            return 2;
+        }
+        const long long finalC = static_cast<long long>(best.front().coveredBlocks);
+        long long strictBlocks = finalC;
+        double strictWeight = best.front().coveredWeight;
+        if (biomeOk) {
+            std::vector<AfkCandidate> one{ best.front() };
+            AfkPlanner::measureStrictForCandidates(one, o, pred, javaVersionId, seed, true, nullptr);
+            strictBlocks = static_cast<long long>(one.front().coveredBlocks);
+            strictWeight = one.front().coveredWeight;
+        }
+        const long long certBound = 256LL * static_cast<long long>(h2Count - 1) + kBetaMax;
+        const bool certified = strictBlocks > certBound;
+        std::printf("H2 RESULT seed=%lld T=%d hits=%zu selected=%zu cert=%d strict_blocks=%lld "
+                    "strict_weight=%.6f cx=%d cz=%d cert_bound=%lld scan_ms=%.1f plan_ms=%.1f total_ms=%.1f\n",
+                    static_cast<long long>(seed), h2Count, hits.size(), selected,
+                    certified ? 1 : 0, strictBlocks, strictWeight, best.front().x, best.front().z,
+                    certBound, scanMs, planMs, msSince(tTotal));
+        return 0;
     }
 
     if (randomMode) {

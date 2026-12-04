@@ -254,7 +254,69 @@ public:
         return true;
     }
 
-    // v3.7.6：环形覆盖（GPU）；不支持时返回 false，调用方回退 CPU
+    // H2 research: return every threshold hit (no topPerBand/seed separation cap).
+    // This is used only by the H2 certification probe.
+    bool prescanDensityHits(const slime::DensityPrescanParams& p, const std::atomic<bool>& cancel,
+                            std::vector<slime::DensitySeed>& out, std::string* err) const override
+    {
+        out.clear();
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        if (p.gridSize < 1 || p.gridSize > 15) {
+            if (err) *err = "正方形预筛窗口只支持 1..15 区块";
+            return false;
+        }
+        const int g = p.gridSize;
+        const int64_t axMin = p.minX;
+        const int64_t axMax = static_cast<int64_t>(p.maxX) - g + 1;
+        const int64_t azMin = p.minZ;
+        const int64_t azMax = static_cast<int64_t>(p.maxZ) - g + 1;
+        if (axMax < axMin || azMax < azMin) return false;
+        const int w = static_cast<int>(axMax - axMin + g);
+        if (w <= 0) return false;
+        const int thrCount = static_cast<int>(std::ceil(
+            std::clamp(p.minDensity, 0.0, 1.0) * static_cast<double>(g) * g - 1e-9));
+        if (thrCount <= 0) {
+            if (err) *err = "H2 阈值必须为正";
+            return false;
+        }
+        const uint32_t maxHits = 8000000u;
+        const int bandRows = (std::max)(64, p.bandRows);
+        for (int64_t az0 = azMin; az0 <= azMax; az0 += bandRows) {
+            if (cancel.load(std::memory_order_relaxed)) {
+                if (err) *err = "已取消";
+                return false;
+            }
+            const int64_t az1 = (std::min)(azMax, az0 + bandRows - 1);
+            const int h = static_cast<int>(az1 - az0 + g);
+            std::vector<slimegpu::GpuSession::StreamDensityHit> hits;
+            std::string bandErr;
+            uint32_t total = 0;
+            if (!m_session->matchDensityStream(p.worldSeed, p.version == slime::Version::Bedrock, g,
+                                               (std::max)(1, thrCount), w, h,
+                                               static_cast<int>(axMin), static_cast<int>(axMax),
+                                               static_cast<int>(az0), static_cast<int>(az1), maxHits,
+                                               0, 0, cancel, hits, &bandErr, &total,
+                                               false, 0, 0)) {
+                if (err) *err = bandErr.empty() ? "H2 GPU 密度预筛失败" : bandErr;
+                return false;
+            }
+            out.reserve(out.size() + hits.size());
+            for (const auto& h2 : hits) {
+                out.push_back(slime::DensitySeed{ static_cast<int>(h2.x + g / 2),
+                                                  static_cast<int>(h2.z + g / 2),
+                                                  static_cast<int>(h2.count) });
+            }
+        }
+        if (out.empty()) {
+            if (err) *err = "H2 预筛没有命中";
+            return false;
+        }
+        return true;
+    }
+
     bool annulusCoverage(const slime::AnnulusCoverageRequest& req, std::vector<int>& out,
                          std::string* err) const override
     {

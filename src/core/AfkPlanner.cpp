@@ -1340,6 +1340,8 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
     //   阈值 >0 时多精修一批，保证「目标数量」还有得挑。
     if (opt.minDensity > 0.0) M = (std::max)(M, static_cast<size_t>(256));
     M = (std::min)(M, static_cast<size_t>(4000));
+    if (!opt.seedCandidates.empty() && opt.refineAllSeedCandidates)
+        M = hits.size();   // H2 research: refine all emitted candidates for beta_max certificate
     const size_t keep = (std::min)(M, hits.size());
     if (cancelRequested(cancel)) return none;
     std::partial_sort(hits.begin(), hits.begin() + keep, hits.end(),

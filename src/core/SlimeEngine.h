@@ -114,6 +114,15 @@ public:
         return false;
     }
 
+    // H2 research: return ALL threshold windows (no per-band topK / seed separation cap).
+    // Used only by the H2 certification probe; normal production keeps prescanDensitySeeds.
+    virtual bool prescanDensityHits(const struct DensityPrescanParams& p, const std::atomic<bool>& cancel,
+                                    std::vector<DensitySeed>& out, std::string* err) const
+    {
+        (void)p; (void)cancel; (void)out; (void)err;
+        return false;
+    }
+
     // ---- v3.3.3（任务书 3.1）：设备信息（供 GUI 静态预判 GPU 加速临界值） ----
     // 均为只读查询，默认实现返回空/0（未实现该接口的提供者不影响任何既有行为）。
     virtual std::string deviceName() const { return {}; }        // 如 "gfx1031 / AMD Radeon RX 6750 GRE"
