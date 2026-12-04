@@ -127,7 +127,6 @@ private slots:
     void updateCacheStatusUi();
     void updateMemoryBudgetUi();   // v3.15.x：搜索页 C 组 RAM 预算摘要（只读）
     void syncRingRadiusFromSettings();    // v3.15.x：m_settings 环形内外半径 → 搜索页控件
-    void updateRingWeightBiomeEnabled();  // v3.15.x：群系权重开关仅 Java + 环形可编辑
     void showContact();
     void showCredits();   // v3.7.5：鸣谢名单
     void showTelemetryDialog();   // v3.10.12.12：匿名统计说明/开关
@@ -474,7 +473,7 @@ private:
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器
     QPushButton* m_mapIconBtn = nullptr;   // v3.6.1：左栏图标条里的地图开关
-    void updateMapFromForm();
+    void updateMapFromForm(bool suppressStatus = false);
     void toggleMapPanel();
     void focusMapOnChunk(int chunkX, int chunkZ);
     void focusAfkCandidate(int index);   // v3.5.10：选中环形候选（只显示该环）

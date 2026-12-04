@@ -3211,7 +3211,9 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         //   全局原子变量，12 线程会互相踩缓存行（实测命中成本 ~125 ns 的主要来源之一）。
         int64_t livePending = 0;
         const auto bumpLiveMatches = [&]() {
-            if (opt.liveMatches && ++livePending >= 4096) {
+            // v3.14.1：4096 的批大小会让低命中搜索整段显示 0，直到结束才一次性跳变；
+            //   改为 64，代价是每 64 次命中一次原子累加，进度数字更可信。
+            if (opt.liveMatches && ++livePending >= 64) {
                 opt.liveMatches->fetch_add(livePending, std::memory_order_relaxed);
                 livePending = 0;
             }

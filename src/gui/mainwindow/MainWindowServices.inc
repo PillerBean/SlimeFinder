@@ -299,7 +299,6 @@ void MainWindow::applyVersionUi()
     } else {
         updateCacheStatusUi();
     }
-    updateRingWeightBiomeEnabled();   // v3.15.x：群系权重仅 Java + 环形可编辑
 }
 
 void MainWindow::onVersionChanged()
@@ -307,6 +306,16 @@ void MainWindow::onVersionChanged()
     m_wholeMapConfirmed = false; // 切换版本后整图确认失效
     applyVersionDefaults();
     applyVersionUi();
+    // v3.14.1（用户反馈）：平台切换后必须重新评估开始按钮，避免停留在旧平台状态而变灰。
+    updateStartEnabled();
+    if (m_w->seedEdit && !m_w->seedEdit->text().trimmed().isEmpty()) {
+        int64_t parsed = 0;
+        const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+        if (!parseSeedForVersion(m_w->seedEdit->text(),
+                                 bedrock ? slime::Version::Bedrock : slime::Version::Java, &parsed)) {
+            setStatus(slime::ui::tr(slime::ui::t("ui.5344ca1e9e8b")));
+        }
+    }
 }
 
 // ---------------- v3.3.0：设置区滚动与界面截图 ----------------
@@ -817,6 +826,14 @@ bool MainWindow::saveV3Cache()
     }
     Logger::info("v3 local 缓存已保存（" + m_cacheDir.string() + "）：" +
                  std::to_string(m_cacheStore->packs().size()) + " 个 pack");
+    // v3.14.1：写入后同样按预算约束磁盘占用，避免构建/搜索持续膨胀。
+    std::string pruneErr;
+    const int pruned = m_cacheStore->pruneToFit(cacheMaxBytes(), &pruneErr);
+    if (pruned > 0) {
+        Logger::info("磁盘缓存预算：淘汰 " + std::to_string(pruned) + " 个旧 cache pack");
+    } else if (pruned < 0) {
+        Logger::warning("磁盘缓存预算淘汰失败: " + pruneErr);
+    }
     refreshCacheUi();
     return true;
 }

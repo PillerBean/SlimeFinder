@@ -278,16 +278,6 @@ void MainWindow::syncRingRadiusFromSettings()
     updateSimDistanceNote();   // 外沿/内半径变化 → 模拟距离提示同步
 }
 
-// v3.15.x（第二阶段）：群系权重只对 Java + 环形有意义（Bedrock 无群系数据）。
-void MainWindow::updateRingWeightBiomeEnabled()
-{
-    if (!m_w || !m_w->weightBiome) return;
-    const bool java = m_w->javaRadio && m_w->javaRadio->isChecked();
-    const bool ring = m_w->densityRadio && m_w->densityRadio->isChecked() && m_w->shapeRingRadio &&
-                      m_w->shapeRingRadio->isChecked();
-    m_w->weightBiome->setEnabled(java && ring);
-}
-
 void MainWindow::showProgramSettings()
 {
     // v3.3.6：自检模式只记录「入口被点击」，不弹模态对话框（自动化流程不能被阻塞）
@@ -910,7 +900,6 @@ void MainWindow::updateSearchShapeEnabled()
     if (ringShape && !patternMode) {
         setStatus(slime::ui::tr(slime::ui::t("ui.9e6da9fa6c38")));
     }
-    updateRingWeightBiomeEnabled();   // v3.15.x：群系权重仅 Java + 环形可编辑
     updateAdvancedVisibility();
 }
 

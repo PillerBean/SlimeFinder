@@ -648,6 +648,15 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
     const QColor bg = mapCanvasBg();
     const bool dark = slime::ThemeManager::instance().isDark();
     p.fillRect(rect(), bg);
+    // v3.14.1（反馈）：未填种子时只显示占位提示，绝不把默认种子 0 的地图画在下面。
+    if (!m_placeholder.isEmpty()) {
+        QFont f = font();
+        f.setPointSizeF(f.pointSizeF() * 1.2);
+        p.setFont(f);
+        p.setPen(dark ? QColor(200, 200, 200) : QColor(90, 90, 90));
+        p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, m_placeholder);
+        return;
+    }
     const QRectF vis = visibleBlockRect();
 
     // 1) 底图：v3.6.14 一律实时绘制（群系走内存分块，史莱姆区块/网格/环/结果本来就是现算）

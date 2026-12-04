@@ -707,10 +707,6 @@ void MainWindow::buildUi()
     }
 
     // v3.15.x（第二阶段）：群系权重开关 —— 仅 Java + 环形可编辑；默认勾选 = 现有行为。
-    m_w->weightBiome = new QCheckBox(slime::ui::t("ui.weight_biome"), m_w->ringOpts);
-    m_w->weightBiome->setChecked(true);
-    m_w->weightBiome->setToolTip(slime::ui::t("ui.weight_biome_tip"));
-    ringLay->addWidget(m_w->weightBiome);
     m_w->ringOpts->setVisible(false);
     requirementsLay->addWidget(m_w->ringOpts);
 
@@ -1035,6 +1031,8 @@ void MainWindow::buildUi()
         m_map = new MapPreviewWidget(m_mapPanel);
         m_map->setObjectName(QStringLiteral("searchMap"));
         m_map->setMinimumHeight(160);
+        // v3.14.1：首帧在未填种子时先显示占位提示，避免默认 seed=0 的地图闪现。
+        m_map->setPlaceholderText(slime::ui::tr(slime::ui::t("ui.0c9972317e16")));
         mapLay->addWidget(m_map, 1);
         m_mapPlaceholder = new QLabel(slime::ui::t("ui.7cb53520e436"), m_mapPanel);
         m_mapPlaceholder->setObjectName(QStringLiteral("mapPanelPlaceholder"));
@@ -1376,6 +1374,8 @@ void MainWindow::buildUi()
     // v3.6.5：条件变化时刷新「开始搜索」可用状态
     if (m_w->seedEdit)
         connect(m_w->seedEdit, &QLineEdit::textChanged, this, [this](const QString&) { updateStartEnabled(); });
+    if (m_w->javaRadio)
+        connect(m_w->javaRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     if (m_w->strictRadio)
         connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     connect(m_w->bedrockRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });

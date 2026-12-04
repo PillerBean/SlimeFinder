@@ -196,7 +196,7 @@ constexpr int kMaxCards = 2000; // 结果卡片上限（复制结果仍包含全
 // v3.6.6（用户反馈「匹配数/列表数/展示数不一致」）：三者统一使用同一个展示上限，
 //   避免「统计行说显示前 2000 条、表格只画 500 行」这类互相矛盾的数字。
 constexpr int kResultDisplayCap = 500;
-constexpr const char* kAppVersion = "v3.14.0";
+constexpr const char* kAppVersion = "v3.14.1";
 // v3.4.8（用户要求：缓存构建独立成导航条一项）：左导航/页面栈的一一对应表
 //   索引 = 页面索引 = 导航项索引；值 = 图标种类（0 搜索 / 1 缓存构建 / 2 设置）
 constexpr int kNavCount = 3; // v3.10.12.13：移除更新历史，导航 3 项
@@ -874,7 +874,6 @@ struct MainWindow::Widgets {
     // v3.15.x（第二阶段）：环形内外半径 + 群系权重
     QSpinBox* ringInner = nullptr;
     QSpinBox* ringOuter = nullptr;
-    QCheckBox* weightBiome = nullptr;
 };
 
 // ---------------- 构造 ----------------
@@ -961,6 +960,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
+    // v3.14.1（机械硬盘）：cache.maxSizeMB 过去只约束内存位图，磁盘 pack 可无限增长。
+    //   启动时按同一预算淘汰最旧的 local pack；下载包不自动删。
+    if (m_cacheStore && qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) {
+        std::string pruneErr;
+        const int pruned = m_cacheStore->pruneToFit(cacheMaxBytes(), &pruneErr);
+        if (pruned > 0) {
+            Logger::info("磁盘缓存预算：淘汰 " + std::to_string(pruned) + " 个旧 cache pack");
+        } else if (pruned < 0) {
+            Logger::warning("磁盘缓存预算淘汰失败: " + pruneErr);
+        }
+    }
     // v3.15.x：初始化本机耗时样本（只本地保存，不联网）
     {
         auto& timingModel = slime::TimingModel::instance();
@@ -977,6 +987,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     syncRingRadiusFromSettings();   // v3.15.x：config 里的环形内外半径 → 搜索页 B 组控件
     updateStartEnabled();   // v3.6.5：初始按条件决定是否可开始
     applyLanguage();   // v3.5.27：按当前语言把界面文案统一改写一遍
+    updateMapFromForm(true);   // v3.14.1：未填种子时强制显示占位提示，避免初始地图显示 seed=0 分布
     checkGpuCrashLoopOnStartup();   // v3.6.2：上次若死在 GPU 驱动上，自动关 GPU
     startLanguageWatch();           // v3.6.4：英文模式下持续修正运行时文本
     // v3.5.26：把持久化的群系版本同步到下拉框（无 UI 信号环路）

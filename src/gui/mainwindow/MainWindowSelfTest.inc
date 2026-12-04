@@ -2528,6 +2528,14 @@ int MainWindow::runSelfTest()
                     startSearch();
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
                     check(!m_running, "基岩版未填写种子时搜索被阻止（新增强制要求）");
+                    // v3.14.1（反馈）：平台切换后开始按钮必须按新平台重新评估，不能停留在旧状态。
+                    if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("12345"));
+                    m_w->javaRadio->setChecked(true);
+                    onVersionChanged();
+                    check(m_w->start && m_w->start->isEnabled(), "切回 Java + 有效种子：开始搜索可用");
+                    m_w->bedrockRadio->setChecked(true);
+                    onVersionChanged();
+                    check(m_w->start && m_w->start->isEnabled(), "切到 Bedrock + 有效种子：开始搜索可用");
                     if (m_w->seedEdit) m_w->seedEdit->setText(keepSeed);
                     if (wasJava) m_w->javaRadio->setChecked(true);
                 }
@@ -3700,6 +3708,16 @@ int MainWindow::runSelfTest()
             showPage(kPageSearch);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 250);
             check(m_mapPanel != nullptr && m_map != nullptr, "搜索页内嵌地图面板（含地图控件）");
+            // v3.14.1（反馈）：未填种子时只能显示占位提示，不能显示 seed=0 的史莱姆分布。
+            if (m_map) {
+                const QString keep = m_w->seedEdit ? m_w->seedEdit->text() : QString();
+                if (m_w->seedEdit) m_w->seedEdit->clear();
+                updateMapFromForm(true);
+                const bool placeholder = !m_map->placeholderText().isEmpty();
+                if (m_w->seedEdit) m_w->seedEdit->setText(keep);
+                updateMapFromForm(true);
+                check(placeholder, "初始/清空种子时显示占位提示，不绘制默认 seed=0 地图");
+            }
             check(m_navButtons.size() == 3 && m_pageStack && m_pageStack->count() == 3,
                   "导航与页面为 3 项（更新历史已移除）");
             if (m_map && m_mapPanel) {
@@ -4230,40 +4248,58 @@ int MainWindow::runSelfTest()
                     }
                     check(!dup, "设置页不再重复提供环形内半径（已迁移到搜索页）");
                 }
-                check(m_w->weightBiome && m_w->weightBiome->isVisible() && m_w->weightBiome->isEnabled() &&
-                          m_w->weightBiome->isChecked(),
-                      "群系权重：Java + 环形下默认勾选且可编辑");
-                m_w->bedrockRadio->setChecked(true);
-                onVersionChanged();
-                check(m_w->weightBiome && !m_w->weightBiome->isEnabled(), "群系权重：Bedrock 下置灰");
-                m_w->javaRadio->setChecked(true);
-                onVersionChanged();
-                check(m_w->weightBiome->isEnabled(), "群系权重：切回 Java 恢复可编辑");
-                // 关闭群系权重 → 纯方块数口径（weight 与 blocks 相等）；默认勾选行为见已有环形用例
+                // v3.14.1：群系折算不再有开关，默认双平台生效；仅在 Bedrock 1.18 前内部回退。
                 m_w->minX->setValue(-20);
                 m_w->maxX->setValue(20);
                 m_w->minZ->setValue(-20);
                 m_w->maxZ->setValue(20);
                 m_w->seedEdit->setText(QStringLiteral("12345"));
-                m_w->weightBiome->setChecked(false);
+                // v3.14.1：群系折算默认双平台生效（无开关）；Bedrock 1.18 前内部回退。
+                m_w->javaRadio->setChecked(true);
+                onVersionChanged();
+                m_w->seedEdit->setText(QStringLiteral("12345"));
+                m_w->minX->setValue(-20);
+                m_w->maxX->setValue(20);
+                m_w->minZ->setValue(-20);
+                m_w->maxZ->setValue(20);
                 m_lastAfk.clear();
                 runRingSearch();
                 waitForRingSearchIdle(30000);
-                bool pureBlockCount = !m_lastAfk.empty();
+                check(!m_lastAfk.empty(), "Java 环形默认群系折算：搜索仍能出结果");
+
+                m_w->bedrockRadio->setChecked(true);
+                onVersionChanged();
+                if (m_w->bedrockVersionCombo) {
+                    const int idx = m_w->bedrockVersionCombo->findText(QStringLiteral("1.21.60"));
+                    if (idx >= 0) m_w->bedrockVersionCombo->setCurrentIndex(idx);
+                }
+                m_w->seedEdit->setText(QStringLiteral("12345"));
+                m_w->minX->setValue(-20);
+                m_w->maxX->setValue(20);
+                m_w->minZ->setValue(-20);
+                m_w->maxZ->setValue(20);
+                m_lastAfk.clear();
+                runRingSearch();
+                waitForRingSearchIdle(30000);
+                check(!m_lastAfk.empty(), "Bedrock 1.18+ 默认群系折算：搜索仍能出结果");
+
+                if (m_w->bedrockVersionCombo) {
+                    const int legacy = m_w->bedrockVersionCombo->findText(QStringLiteral("1.4-1.6"));
+                    if (legacy >= 0) m_w->bedrockVersionCombo->setCurrentIndex(legacy);
+                }
+                m_lastAfk.clear();
+                runRingSearch();
+                waitForRingSearchIdle(30000);
+                bool legacyPureBlocks = !m_lastAfk.empty();
                 for (const auto& c : m_lastAfk) {
                     if (std::abs(c.coveredWeight - static_cast<double>(c.coveredBlocks)) > 1e-6) {
-                        pureBlockCount = false;
+                        legacyPureBlocks = false;
                         break;
                     }
                 }
-                std::fprintf(stderr, "[UI自检]   关闭群系权重：候选=%zu 纯方块数口径=%d\n", m_lastAfk.size(),
-                             pureBlockCount ? 1 : 0);
-                check(pureBlockCount, "关闭群系权重：环形结果按纯方块数统计（weight=blocks）");
-                m_w->weightBiome->setChecked(true);
-                m_lastAfk.clear();
-                runRingSearch();
-                waitForRingSearchIdle(30000);
-                check(!m_lastAfk.empty(), "恢复群系权重（默认）后环形搜索仍能出结果");
+                check(legacyPureBlocks, "Bedrock 1.18 以前回退纯方块数（避免错用 Java 群系）");
+                m_w->javaRadio->setChecked(true);
+                onVersionChanged();
             }
             m_w->algExactRadio->setChecked(true);
         }

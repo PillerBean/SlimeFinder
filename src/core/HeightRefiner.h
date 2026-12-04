@@ -52,6 +52,7 @@ private:
     bool m_valid = false;
     bool m_useBiome = false;
     Version m_version = Version::Java;
+    Platform m_platform = Platform::Java;
     int64_t m_seed = 0;
     BiomeMap m_biome;
 };

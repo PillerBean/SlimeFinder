@@ -349,7 +349,21 @@ void MainWindow::runRingSearch()
         };
     // v3.15.x：群系权重可关（仅 Java 环形）。默认勾选 = 与旧行为完全一致；
     //   关闭后不建群系图、不设 weightAt，排序/统计退化为纯方块数口径（Bedrock 始终如此）。
-    const bool useBiomeWeight = !bedrock && (!m_w->weightBiome || m_w->weightBiome->isChecked());
+    const slime::Platform weightPlatform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
+    o.platform = weightPlatform;
+    // v3.14.1（用户要求）：群系折算默认双平台生效，移除开关。
+    //   Java/Bedrock 使用各自 spawn weight 表；Bedrock 1.18+ 与 Java 同种子群系一致。
+    //   Bedrock 1.18 以前群系生成不同，内部回退纯方块数，避免用 Java 群系算错权重。
+    bool bedrockLegacy = false;
+    if (bedrock) {
+        const QString bv = m_w->bedrockVersionCombo ? m_w->bedrockVersionCombo->currentData().toString() : QString();
+        const QStringList parts = bv.split(QLatin1Char('.'));
+        if (parts.size() >= 2 && parts[0].toInt() == 1 && parts[1].toInt() < 18) bedrockLegacy = true;
+    }
+    const bool useBiomeWeight = !bedrockLegacy;
+    if (bedrockLegacy) {
+        std::fprintf(stderr, "[环形] Bedrock 1.18 以前群系与 Java 不同：本次回退纯方块数口径\n");
+    }
     // v3.5.7：Java 版把「群系刷怪权重」一并算进去（建农场时效率优先）
     // v3.5.7：复用同一个 BiomeMap（setupGenerator 一次性 ~0.8s，反复创建会明显拖慢连续搜索）
     if (useBiomeWeight) {
@@ -391,11 +405,13 @@ void MainWindow::runRingSearch()
         struct WGridCache {
             bool valid = false;
             int versionId = -1, gs = 0, x0 = 0, z0 = 0, w = 0, h = 0;
+            int platform = 0;   // v3.14.1：Java/Bedrock 权重表不同，缓存键必须分平台
             int64_t seed = 0;
             std::vector<float> data;
         };
         static WGridCache s_wgrid;
         const bool cacheHit = s_wgrid.valid && s_wgrid.versionId == m_mapJavaVersionId && s_wgrid.seed == seed &&
+                              s_wgrid.platform == static_cast<int>(weightPlatform) &&
                               s_wgrid.gs == gs && s_wgrid.x0 == c64x0 && s_wgrid.z0 == c64z0 &&
                               s_wgrid.w == gw && s_wgrid.h == gh;
         if (cacheHit) {
@@ -403,9 +419,10 @@ void MainWindow::runRingSearch()
         } else if (gw > 0 && gh > 0 && biome->genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
             wgrid.resize(ids.size());
             for (size_t i = 0; i < ids.size(); ++i)
-                wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], slime::Platform::Java));
+                wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], weightPlatform));
             s_wgrid.valid = true;
             s_wgrid.versionId = m_mapJavaVersionId;
+            s_wgrid.platform = static_cast<int>(weightPlatform);
             s_wgrid.seed = seed;
             s_wgrid.gs = gs;
             s_wgrid.x0 = c64x0;
@@ -518,7 +535,7 @@ void MainWindow::runRingSearch()
     // v3.15.x（flow-k3-cache）：ringCache 按值捕获 shared_ptr —— 后台线程可安全读取位图，
     //   且生命周期不再依赖 runRingSearch 的栈（pred 也持有同一份引用）。
     const auto ringRunner = [state, ringCancel, ringCache, autoPrescan, k3Mode, minX, maxX, minZ, maxZ, v,
-                             seed, pred, bedrock](const SearchOptions&,
+                             seed, pred, bedrock, weightPlatform](const SearchOptions&,
                                       const std::atomic<bool>& jobCancel,
                                       const ProgressFn&) -> SearchOutcome {
         // v3.5.26：后台降到「低于普通」优先级，避免把 UI 线程饿死（精确模式尤其明显）
@@ -659,19 +676,20 @@ void MainWindow::runRingSearch()
                         const int inner = (std::max)(0, o.innerRadius);
                         const int outer = (std::max)(1, state->ringOuter);
                         slime::BiomeMap seedBiome;
-                        const bool seedBiomeOk = !bedrock && seedBiome.init(biomeVersionForStats, seed);
-                        auto seedWeight = [&seedBiome, seedBiomeOk](int bx, int bz) -> double {
+                        const bool seedBiomeOk = state->useBiomeWeight && seedBiome.init(biomeVersionForStats, seed);
+                        auto seedWeight = [&seedBiome, seedBiomeOk, weightPlatform](int bx, int bz) -> double {
                             if (!seedBiomeOk) return 1.0;
-                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), slime::Platform::Java);
+                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), weightPlatform);
                         };
                         std::vector<std::pair<double, std::pair<int, int>>> ranked;
                         ranked.reserve(seeds.size());
                         for (const auto& sd : seeds) {
                             if (cancelRequested()) break;
                             const double a =
-                                bedrock ? static_cast<double>(sd.count)
-                                        : slime::AfkPlanner::approximateAnnulusWeight(
-                                              sd.cx, sd.cz, inner, outer, pred, seedWeight);
+                                state->useBiomeWeight
+                                    ? slime::AfkPlanner::approximateAnnulusWeight(sd.cx, sd.cz, inner, outer, pred,
+                                                                                   seedWeight)
+                                    : static_cast<double>(sd.count);
                             if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
                         }
                         const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
@@ -680,7 +698,7 @@ void MainWindow::runRingSearch()
                                               [](const auto& a, const auto& b) { return a.first > b.first; });
                             const slime::Platform platform =
                                 bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
-                            const bool useBiome = !bedrock && state->useBiomeWeight;
+                            const bool useBiome = state->useBiomeWeight;
                             slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome);
                             if (seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
@@ -815,7 +833,7 @@ void MainWindow::runRingSearch()
         //           每个线程自带一个 BiomeMap，不必每个候选都重建生成器。实现见 core（基准也复用它）。
         const slime::AfkPlanner::StrictStatsInfo info =
             slime::AfkPlanner::measureStrictForCandidates(cands, o, pred, biomeVersionForStats, seed,
-                                                          !bedrock && state->useBiomeWeight,
+                                                          state->useBiomeWeight,
                                                           ringCancel.get());
         if (ringCancel->load(std::memory_order_relaxed)) {
             ringCancelled = true;
@@ -839,7 +857,7 @@ void MainWindow::runRingSearch()
             state->phase.store(5, std::memory_order_relaxed);   // 建议挂机坐标 / 高度折算
             const auto th = std::chrono::steady_clock::now();
             const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
-            const bool useBiome = !bedrock && state->useBiomeWeight;
+            const bool useBiome = state->useBiomeWeight;
             slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome);
             if (refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
@@ -1319,7 +1337,7 @@ bool MainWindow::waitForRingSearchIdle(int timeoutMs)
 }
 
 // v3.5.4：地图面板（搜索页右侧）—— 与信息栏联动
-void MainWindow::updateMapFromForm()
+void MainWindow::updateMapFromForm(bool suppressStatus)
 {
     if (!m_map || !m_w) return;
     MapPreviewWidget::Layer l = m_map->layer();
@@ -1337,7 +1355,7 @@ void MainWindow::updateMapFromForm()
         if (needSeed) {
             m_map->setPlaceholderText(slime::ui::tr(slime::ui::t("ui.0c9972317e16")));
             m_map->setLayer(l);
-            setStatus(slime::ui::tr(slime::ui::t("ui.27c2c9373f1b")));
+            if (!suppressStatus) setStatus(slime::ui::tr(slime::ui::t("ui.27c2c9373f1b")));
             return;
         }
         m_map->setPlaceholderText(QString());

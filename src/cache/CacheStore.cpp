@@ -364,6 +364,53 @@ bool CacheStore::clearAll(std::string* err)
     return save(err);
 }
 
+int CacheStore::pruneToFit(int64_t maxBytes, std::string* err)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_mutex);
+    if (maxBytes <= 0) return 0;
+    int64_t total = totalCompressedBytes();
+    if (total <= maxBytes) return 0;
+
+    struct Victim {
+        int64_t createdAt = 0;
+        uint64_t bytes = 0;
+        std::string file;
+    };
+    std::vector<Victim> victims;
+    victims.reserve(m_packs.size());
+    for (const auto& e : m_packs) victims.push_back(Victim{ e.createdAt, e.compressedBytes, e.file });
+    std::sort(victims.begin(), victims.end(), [](const Victim& a, const Victim& b) {
+        if (a.createdAt != b.createdAt) return a.createdAt < b.createdAt;
+        return a.file < b.file;
+    });
+
+    int removed = 0;
+    for (const auto& v : victims) {
+        if (total <= maxBytes) break;
+        auto it = std::find_if(m_packs.begin(), m_packs.end(), [&](const CachePackEntry& e) {
+            return e.file == v.file;
+        });
+        if (it == m_packs.end()) continue;
+        std::error_code ec;
+        std::filesystem::remove(m_root / it->file, ec);
+        if (ec) {
+            if (err) *err = "删除旧缓存 pack 失败: " + it->file;
+            return removed > 0 && !save(err) ? -1 : removed;
+        }
+        auto cacheIt = m_packCache.find(it->file);
+        if (cacheIt != m_packCache.end()) {
+            m_packCacheBytes -= static_cast<int64_t>(cacheIt->second->size());
+            m_packCache.erase(cacheIt);
+            m_packLru.remove(it->file);
+        }
+        total -= static_cast<int64_t>(it->compressedBytes);
+        m_packs.erase(it);
+        ++removed;
+    }
+    if (removed > 0 && !save(err)) return -1;
+    return removed;
+}
+
 bool CacheStore::removePack(const std::string& file, std::string* err)
 {
     std::lock_guard<std::recursive_mutex> lk(m_mutex);
