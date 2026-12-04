@@ -177,3 +177,17 @@ build\slime_ring_fullmap_bench.exe
 | `kernel_tests_correct_only.log`、`ocl_probe.log` | 回归检查输出（§4.4） |
 
 CPU 仿真脚本与输出：`build/h1_checks/h1_geometry_sim.py`（7/7 用例 ALL PASS，见 §4.3）。
+
+## 7. 正常使用验证（2026-12-04）
+
+- 全量 GUI 自检（offscreen，`SLIME_SELFTEST=1`）：exit 0，`[UI自检] 全部通过 ✔`，wall 202.1s；
+  覆盖搜索页/算法选择/环形下拉/构建页/设置页/取消等流程；
+- GUI k3 全图正常搜索（无缓存、无提前停止）：H1 标记出现，结果
+  `覆盖=14739 用时=134.153s`，`seedCache=false`，`blocks=14739 weight=14598.356105`；
+- 普通构建页/图案/密度路径不受 H1 影响（H1 仅 g=15 非 early-stop 密度预筛，其他路径自动回退）；
+- `SLIME_RING_H1=0` 回退路径由同一 binary 的 bench A/B 覆盖；
+- 本地部署已同步：`dist\SlimeFinder\SlimeFinder.exe` SHA256
+  `5055268561F15E298973A160B4CF3C07DEA25A4564CC530BC05E8B8A79950106`。
+
+结论：H1 已作为应用默认预筛正常使用；H2 认证探针保留在 bench，H1 研究数据继续作为质量对照/认证证据。
+
