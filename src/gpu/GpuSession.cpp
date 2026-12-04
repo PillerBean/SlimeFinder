@@ -32,6 +32,36 @@ bool dbgEnv()
     return e && *e == '1';
 }
 
+// v3.14.0-H1（研究变体）：认证式两级预筛。锚点 tile 步长 = 4 锚点/块 × 60 块 = 240，
+//   必须与 slime_kernel.cl 的 DENS_H1_STRIDE / DENS_H1_BLOCKS 保持一致。
+constexpr int kH1AnchorStride = 240;
+
+// SLIME_RING_H1=1 选择 H1 内核 density_stream_h1；默认关闭（基线 density_stream 行为不变）。
+// H1 只实现 g=15（生产规格），且只作用于非 early-stop 的通用密度路径。
+bool ringH1Requested()
+{
+    static const bool v = [] {
+        const char* e = std::getenv("SLIME_RING_H1");
+        return e != nullptr && e[0] == '1';
+    }();
+    return v;
+}
+
+// 每进程只打印一次 H1 选择结果（stderr），便于基准日志留痕/核对是否真的走了 H1。
+void logH1Once(bool active, const char* reason)
+{
+    static std::atomic<bool> logged{false};
+    if (logged.exchange(true)) return;
+    if (active) {
+        std::fprintf(stderr,
+                     "[gpu] H1 认证式两级预筛已启用：kernel=density_stream_h1 g=15 tile=256 stride=%d\n",
+                     kH1AnchorStride);
+    } else {
+        std::fprintf(stderr, "[gpu] SLIME_RING_H1 未生效（%s），使用基线 density_stream\n",
+                     reason ? reason : "unknown");
+    }
+}
+
 std::string queryPlatformString(const ClApi& api, cl_platform_id p, cl_platform_info param)
 {
     size_t sz = 0;
@@ -133,6 +163,7 @@ struct GpuSession::Impl {
     cl_kernel kBedrockWords = nullptr; // v3.7.4
     cl_kernel kAnnulus = nullptr;      // v3.7.6
     cl_kernel kDensityStream = nullptr; // v3.8.1
+    cl_kernel kDensityStreamH1 = nullptr; // v3.14.0-H1（SLIME_RING_H1=1；可选增强）
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
@@ -149,6 +180,7 @@ GpuSession::~GpuSession()
     if (m_impl->kBedrockWords) m_impl->api.pfnReleaseKernel(m_impl->kBedrockWords);
     if (m_impl->kAnnulus) m_impl->api.pfnReleaseKernel(m_impl->kAnnulus);
     if (m_impl->kDensityStream) m_impl->api.pfnReleaseKernel(m_impl->kDensityStream);
+    if (m_impl->kDensityStreamH1) m_impl->api.pfnReleaseKernel(m_impl->kDensityStreamH1);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
@@ -398,6 +430,9 @@ bool GpuSession::buildProgram(std::string* err)
     // v3.8.1：流式密度匹配内核（可选增强）
     m_impl->kDensityStream = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kDensityStream = nullptr;
+    // v3.14.0-H1：认证式两级预筛内核（可选增强；仅 SLIME_RING_H1=1 且 g=15 时启用）
+    m_impl->kDensityStreamH1 = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream_h1", &rc);
+    if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
 
@@ -850,6 +885,8 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
         }
     }
     if (useEarlyStop) {
+        // H1 只作用于下面的通用密度路径（提前停止路径的批次几何按 stride=242 写死）。
+        if (ringH1Requested()) logH1Once(false, "early-stop 路径不启用 H1");
         const int g2 = gridSize;
         const int tileW2 = 256, tileH2 = 256;
         const int strideX2 = tileW2 - g2 + 1, strideZ2 = tileH2 - g2 + 1;
@@ -1048,7 +1085,19 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
 
     const int g = gridSize;
     const int tileW = 256, tileH = 256;   // v3.15.x：与内核 DENS_TILE_H=256 对齐（减少垂直重叠哈希，实测约 -10%）
-    const int strideX = tileW - g + 1, strideZ = tileH - g + 1;
+    // v3.14.0-H1：认证式两级预筛（SLIME_RING_H1=1，仅 g=15，仅此通用路径）。
+    //   锚点按 4x4 分块 → tile 锚点步长固定 240（4 锚点/块 × 60 块），与内核 DENS_H1_STRIDE 对应；
+    //   关闭时步长/内核与基线完全一致。
+    const bool h1 = ringH1Requested() && g == 15 && m_impl->kDensityStreamH1 != nullptr;
+    if (ringH1Requested()) {
+        if (g == 15) {
+            logH1Once(h1, h1 ? nullptr : "内核不可用");
+        } else {
+            logH1Once(false, "H1 仅支持 g=15");
+        }
+    }
+    const int strideX = h1 ? kH1AnchorStride : tileW - g + 1;
+    const int strideZ = h1 ? kH1AnchorStride : tileH - g + 1;
     if (w < g || h < g) {
         if (err) *err = "区域小于窗口";
         return false;
@@ -1057,7 +1106,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
 
     const auto tAllStart = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(m_impl->mu);
-    cl_kernel k = m_impl->kDensityStream;
+    cl_kernel k = h1 ? m_impl->kDensityStreamH1 : m_impl->kDensityStream;
     cl_int rc = CL_SUCCESS;
     cl_mem dHits = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
                                                static_cast<size_t>(maxHits) * sizeof(cl_int2), nullptr, &rc);

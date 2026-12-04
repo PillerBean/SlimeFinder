@@ -513,6 +513,299 @@ __kernel void density_stream(long worldSeed, int minX, int minZ, int w, int h, i
     }
 }
 
+// ======================= H1：认证式两级预筛（v3.14.0 研究变体） =======================
+//
+// 仅在宿主设置环境变量 SLIME_RING_H1=1 时选用本内核；默认关闭，基线 density_stream 完全不变。
+// 目标：保持 tile 256x256 与 g=15 的 15x15 窗口语义，把锚点按 4x4 分块，用 18x18 超集上界 U
+//       认证式跳过整块，从而把窗口阶段每锚点的 popcount 从约 1 次降到约 0.3 次。
+//
+// 分块与几何：
+//   - 锚点网格步长改为 240（= 60 块 × 4 锚点）；tile 仍覆盖 256x256 chunks，块对齐到 240 网格；
+//   - 块内 4x4 个锚点的 15x15 窗口全部落在超集 [x0,x0+17] x [z0,z0+17]（18x18）内，
+//     故 U（18x18 内史莱姆数）≥ 块内任一窗口计数：U < thr ⇒ 整块 16 个锚点都可安全跳过；
+//   - U ≥ thr ⇒ 精算 16 个 15x15 计数，并按与基线 density_stream 完全相同的语义发射/暂存命中。
+//   - 边界：锚点范围过滤与基线一致（[axMin,axMax] x [azMin,azMax]）；tile 边缘未哈希的位为 0，
+//     只可能让 U 变小，但「在域窗口 ⊆ 超集」的包含关系不变 ⇒ 不会丢任何阈值命中。
+//
+// 线程分工（local size 恒为 256，由宿主与基线相同的 dispatch 方式启动）：
+//   A) 块级扫描（240 线程 = 4 组 × 60 块列）：每组负责连续 15 个块行；相邻块行窗口重叠 14/18 行,
+//      每前进一个块行只滑入/滑出 4 行，每线程共 18 + 14×4 = 74 次 18-bit popcount。
+//      18 行竖向滑动和 U 在寄存器中维护；每个块行边界检查 U，通过的块写入本地紧凑列表
+//      （容量 512；溢出则退回全量精算，保证正确性）。
+//   B) 精算（256 线程按「通过块×16 锚点」展开任务）：每任务 1 个 15x15 窗口（15 次 popcount），
+//      命中语义（组内暂存 256 条 + 溢出全局原子 + maxHits 上限）与基线逐字一致。
+//
+// 与基线的差异仅限「执行顺序/工作量」；同一 seed、同一 thr、同一范围下发射的 (cx,cz,count) 多重集相同。
+#define DENS_H1_TILE_W 256
+#define DENS_H1_TILE_H 256
+#define DENS_H1_STRIDE 240            // 锚点 tile 步长 = 4 锚点/块 × 60 块（H1 专用）
+#define DENS_H1_BLOCKS 60             // 每轴块数：240/4
+#define DENS_H1_WU 18                 // 超集宽度 = 4 + 15 - 1
+#define DENS_H1_BLOCK_AREA (DENS_H1_BLOCKS * DENS_H1_BLOCKS)
+#define DENS_H1_LIST_CAP 512          // 通过块本地列表容量（生产阈值 0.20 时约 45 块/tile；0.18 时约 240）
+#define DENS_H1_UMASK 0x3FFFFu        // 18-bit
+// 阶段 A 的分组：G 组 × 60 块列（每组负责连续 60/G 个块行；G 必须整除 60）。
+//   G=4 时 240 线程 / 8 warps 活跃，每线程串行 74 行；环缓存 [18][240] 使 H1 总 LDS 约 15.5 KB
+//   （≤ 16 KB，与基线 rowWin 版本相同，保持每 CU 4 个 workgroup 的占用）。
+#define DENS_H1_GROUPS 4
+#define DENS_H1_BPG (DENS_H1_BLOCKS / DENS_H1_GROUPS)       // 每组连续块行数
+#define DENS_H1_THREADS (DENS_H1_BLOCKS * DENS_H1_GROUPS)   // 阶段 A 活跃线程数（≤ 256）
+#if (DENS_H1_BLOCKS % DENS_H1_GROUPS) != 0
+#error "DENS_H1_GROUPS must divide DENS_H1_BLOCKS"
+#endif
+#if DENS_H1_THREADS > 256
+#error "DENS_H1_THREADS must not exceed the local workgroup size (256)"
+#endif
+
+// 读取行 row 上从 bit 偏移 shift 开始的 18-bit 横向窗口（低 18 位有效）。
+// 与基线一样必须处理跨 32-bit 字；仅在确实跨字时读取相邻字（H1 的 240 对齐几何下 word<7，安全）。
+static inline uint dens_h1_row_bits(__local const uint* bits, int row, int word, int shift)
+{
+    const int base = row * DENS_WORDS + word;
+    uint v = bits[base] >> shift;
+    if (shift + DENS_H1_WU > 32) {
+        v |= bits[base + 1] << (32 - shift);
+    }
+    return v;
+}
+
+// 15x15 精确窗口计数（位并行：每行 15 位 popcount，共 15 行；跨字合并同基线）。
+// cross 在整个循环内恒定，因此分支不会逐行发散；仅跨字列读取相邻字。
+static inline int dens_h1_window_count(__local const uint* bits, int ax, int azLocal, int g, uint mask)
+{
+    const int word = ax >> 5;
+    const int shift = ax & 31;
+    const bool cross = (shift + g > 32);
+    int cnt = 0;
+    for (int i = 0; i < g; ++i) {
+        const int base = (azLocal + i) * DENS_WORDS + word;
+        uint v = bits[base] >> shift;
+        if (cross) v |= bits[base + 1] << (32 - shift);
+        cnt += (int)popcount(v & mask);
+    }
+    return cnt;
+}
+
+// 与基线 density_stream 逐字一致的命中发射语义
+//   mode=0：可选距离直方图 + 组内暂存 256 条（溢出走全局原子并受 maxHits 上限）
+//   mode=1：只回写 d2 <= cutoffD2 的命中
+static inline void dens_h1_emit(int mode, int cx, int cz, int cnt, int g, int bucketShift,
+                                long start2x, long start2z, long cutoffD2,
+                                __global uint* hist, __global int2* hits, __global uchar* counts,
+                                __global uint* counter, uint maxHits,
+                                __local uint* lhitX, __local uint* lhitZ, __local uchar* lhitC,
+                                __local uint* lcount)
+{
+    if (mode == 0) {
+        if (hist) {
+            const long off2x = 2L * (long)cx + (long)(g - 1) - start2x;
+            const long off2z = 2L * (long)cz + (long)(g - 1) - start2z;
+            const long d2 = off2x * off2x + off2z * off2z;
+            long bucket = d2 >> bucketShift;
+            if (bucket > 1023L) bucket = 1023L;
+            atomic_inc(&hist[bucket]);
+        }
+        const uint li = atomic_inc(lcount);
+        if (li < 256u) {
+            lhitX[li] = (uint)cx;
+            lhitZ[li] = (uint)cz;
+            lhitC[li] = (uchar)cnt;
+        } else {
+            const uint hslot = atomic_inc(counter);
+            if (hslot < maxHits) {
+                hits[hslot] = (int2)(cx, cz);
+                counts[hslot] = (uchar)cnt;
+            }
+        }
+    } else {
+        const long off2x = 2L * (long)cx + (long)(g - 1) - start2x;
+        const long off2z = 2L * (long)cz + (long)(g - 1) - start2z;
+        const long d2 = off2x * off2x + off2z * off2z;
+        if (d2 <= cutoffD2) {
+            const uint hslot = atomic_inc(counter);
+            if (hslot < maxHits) {
+                hits[hslot] = (int2)(cx, cz);
+                counts[hslot] = (uchar)cnt;
+            }
+        }
+    }
+}
+
+// 认证式两级预筛内核：参数列表与 density_stream 完全一致（宿主只切换 kernel + tile 步长）。
+__kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h, int ozBase,
+                                int gridSize, int thr, int axMin, int axMax, int azMin, int azMax,
+                                int bedrock, uint maxHits,
+                                __global int2* hits, __global uchar* counts, __global uint* counter,
+                                int mode, int bucketShift, long start2x, long start2z, long cutoffD2,
+                                __global uint* hist)
+{
+    __local uint bits[DENS_SHARED];
+    __local uint lhitX[256];
+    __local uint lhitZ[256];
+    __local uchar lhitC[256];
+    __local uint lcount;
+    __local uint lbase;
+    // H1 专用本地数据（约 6.3 KB；总 LDS 约 15.5 KB，≤ 16 KB 以保持 4 workgroup/CU 占用）
+    __local uchar h1Ring[DENS_H1_WU][DENS_H1_THREADS];   // 每行 18-bit 横向窗口计数（列索引 = lid）
+    __local uchar h1PassQ[DENS_H1_LIST_CAP];
+    __local uchar h1PassBX[DENS_H1_LIST_CAP];
+    __local uint h1PassCount;
+    __local uint h1Overflow;
+    const int g = gridSize;   // H1 按 g=15 实现；宿主仅在 g=15 时选择本内核
+    const int lid = (int)get_local_id(0);
+    const int strideX = DENS_H1_STRIDE;
+    const int strideZ = DENS_H1_STRIDE;
+    const int tilesX = (w - g + strideX) / strideX;
+    const int tileIdx = (int)get_group_id(0);
+    const int tx = tileIdx % tilesX;
+    const int tz = tileIdx / tilesX;
+    const int ox = tx * strideX;
+    const int oz = ozBase + tz * strideZ;   // 分带派发：ozBase = 本带起始行
+
+    // ① 每个线程算 32 个连续区块（一个 32 位字）写入共享位图（与基线 density_stream 相同）
+    for (int wordIdx = lid; wordIdx < DENS_SHARED; wordIdx += (int)get_local_size(0)) {
+        const int lz = wordIdx / DENS_WORDS;
+        const int wx = (wordIdx % DENS_WORDS) * 32;
+        const int cz = oz + lz;
+        const int cx0 = minX + ox + wx;
+        uint v = 0;
+        if (cz < h && ox + wx < w) {
+            if (bedrock) {
+                for (int b = 0; b < 32; ++b) {
+                    const int cx = ox + wx + b;
+                    if (cx >= w) break;
+                    v |= (uint)bedrock_is_slime_fast(minX + cx, minZ + cz) << b;
+                }
+            } else {
+                const ulong rb = java_row_base(worldSeed, minZ + cz);
+                const uint baseLo = (uint)rb, baseHi = (uint)(rb >> 32);
+                uint t1 = 0, dd = 0, t2 = 0;
+                java_tail_init(minX + ox + wx, &t1, &dd, &t2);
+                v = java_hits_word32(baseLo, baseHi, &t1, &dd, &t2);
+                if (ox + wx + 32 > w) {
+                    const int valid = w - (ox + wx);
+                    v &= (valid >= 32) ? 0xFFFFFFFFu : ((1u << valid) - 1u);
+                }
+            }
+        }
+        bits[wordIdx] = v;
+    }
+    if (lid == 0) {
+        lcount = 0u;
+        lbase = 0u;
+        h1PassCount = 0u;
+        h1Overflow = 0u;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    // ② 阶段 A：块级 18x18 超集上界 U（240 线程 = 4 组 × 60 块列；每组负责连续 15 个块行）
+    //    相邻块行窗口重叠 14/18 行 ⇒ 每前进一个块行只补 4 行、滑出 4 行，每线程 18+14×4=74 次 popcount。
+    if (lid < DENS_H1_THREADS) {
+        const int grp = lid / DENS_H1_BLOCKS;
+        const int bx = lid - grp * DENS_H1_BLOCKS;
+        const int x0 = bx * 4;
+        const int word = x0 >> 5;
+        const int shift = x0 & 31;
+        const int q0 = grp * DENS_H1_BPG;
+        int slot = (4 * q0) % DENS_H1_WU;   // 初始窗口首行（= 4*q0）的环槽位
+        int u = 0;
+        int r = 4 * q0;
+        for (int i = 0; i < DENS_H1_WU; ++i, ++r) {
+            const int hc = (int)popcount(dens_h1_row_bits(bits, r, word, shift) & DENS_H1_UMASK);
+            u += hc;
+            h1Ring[slot][lid] = (uchar)hc;
+            if (++slot == DENS_H1_WU) slot = 0;
+        }
+        for (int k = 0; k < DENS_H1_BPG; ++k) {
+            const int q = q0 + k;
+            if (u >= thr) {
+                const uint li = atomic_inc(&h1PassCount);
+                if (li < DENS_H1_LIST_CAP) {
+                    h1PassQ[li] = (uchar)q;
+                    h1PassBX[li] = (uchar)bx;
+                } else {
+                    h1Overflow = 1u;
+                }
+            }
+            if (k + 1 < DENS_H1_BPG) {
+                const int rAdd = 4 * q + 18;   // 下一个块行窗口需补入的 4 行首行
+                for (int i = 0; i < 4; ++i) {
+                    const int rn = rAdd + i;
+                    const int hc = (int)popcount(dens_h1_row_bits(bits, rn, word, shift) & DENS_H1_UMASK);
+                    const int old = (int)h1Ring[slot][lid];
+                    h1Ring[slot][lid] = (uchar)hc;
+                    if (++slot == DENS_H1_WU) slot = 0;
+                    u += hc - old;
+                }
+            }
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    // ③ 阶段 B：按「通过块 × 16 锚点」展开精算任务，命中语义与基线完全一致
+    const uint mask = (g >= 32) ? 0xFFFFFFFFu : ((1u << g) - 1u);
+    if (h1Overflow == 0u) {
+        const uint tasks = h1PassCount * 16u;
+        for (uint t = (uint)lid; t < tasks; t += (uint)get_local_size(0)) {
+            const uint bi = t >> 4;
+            const uint ai = t & 15u;
+            const int bx2 = (int)h1PassBX[bi];
+            const int q2 = (int)h1PassQ[bi];
+            const int dx = (int)(ai & 3u);
+            const int dz = (int)(ai >> 2);
+            const int ax = 4 * bx2 + dx;
+            const int azLocal = 4 * q2 + dz;
+            const int cx = minX + ox + ax;
+            const int cz = minZ + oz + azLocal;
+            if (cx < axMin || cx > axMax || cz < azMin || cz > azMax) continue;
+            const int cnt = dens_h1_window_count(bits, ax, azLocal, g, mask);
+            if (cnt >= thr) {
+                dens_h1_emit(mode, cx, cz, cnt, g, bucketShift, start2x, start2z, cutoffD2, hist, hits,
+                             counts, counter, maxHits, lhitX, lhitZ, lhitC, &lcount);
+            }
+        }
+    } else {
+        // 列表溢出（只在阈值极低、通过块数 > 512 时发生）：退回逐块全量精算，保证正确性（会变慢）。
+        for (int bi = lid; bi < DENS_H1_BLOCK_AREA; bi += (int)get_local_size(0)) {
+            const int q2 = bi / DENS_H1_BLOCKS;
+            const int bx2 = bi - q2 * DENS_H1_BLOCKS;
+            for (int dz = 0; dz < 4; ++dz) {
+                const int azLocal = 4 * q2 + dz;
+                const int cz = minZ + oz + azLocal;
+                if (cz < azMin || cz > azMax) continue;
+                for (int dx = 0; dx < 4; ++dx) {
+                    const int ax = 4 * bx2 + dx;
+                    const int cx = minX + ox + ax;
+                    if (cx < axMin || cx > axMax) continue;
+                    const int cnt = dens_h1_window_count(bits, ax, azLocal, g, mask);
+                    if (cnt >= thr) {
+                        dens_h1_emit(mode, cx, cz, cnt, g, bucketShift, start2x, start2z, cutoffD2, hist,
+                                     hits, counts, counter, maxHits, lhitX, lhitZ, lhitC, &lcount);
+                    }
+                }
+            }
+        }
+    }
+
+    // ④ 块预留连续回写（与基线 density_stream 相同的收尾逻辑）
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lid == 0) {
+        const uint n = (lcount < 256u) ? lcount : 256u;
+        lbase = atomic_add(counter, n);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    {
+        const uint n = (lcount < 256u) ? lcount : 256u;
+        if (lbase < maxHits) {
+            const uint lim = (lbase + n <= maxHits) ? n : (maxHits - lbase);
+            for (uint i = (uint)lid; i < lim; i += (uint)get_local_size(0)) {
+                hits[lbase + i] = (int2)((int)lhitX[i], (int)lhitZ[i]);
+                counts[lbase + i] = (uchar)lhitC[i];
+            }
+        }
+    }
+}
+
 // v3.8.4：严格图案流式匹配 —— 共享位图上按图案行掩码做位并行 AND，只回传命中。
 //   enable/green 为 rows 个掩码（长度 = cols ≤ 32），由宿主按变体预先算好。
 #define PAT_TILE_W 256
