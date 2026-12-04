@@ -1357,7 +1357,7 @@ void MainWindow::onSearchFinished(const SearchOutcome& in, const RunInfo& info, 
                                 QStringLiteral("/slime_bedrock_biome_query.exe");
             const QString version = m_w->bedrockVersionCombo
                                         ? m_w->bedrockVersionCombo->currentData().toString()
-                                        : QStringLiteral("1.21.60");
+                                        : QStringLiteral("26.60");
             const auto fr = slime::BedrockRiverFilter::filter(
                 out.results, info.options.worldSeed, version, exe);
             if (!fr.executed) {

@@ -216,12 +216,18 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->minX, m_w->maxX, m_w->minZ, m_w->maxZ,
         m_w->presetNear, m_w->presetLocal, m_w->presetGlobal, m_w->presetWorld, m_w->presetBedrock,
         m_w->strictRadio, m_w->densityRadio,
-        m_w->lockDir, m_w->drawPattern,
-        m_w->gridSize, m_w->minDensity,
+        m_w->lockDir, m_w->drawPattern, m_w->inlinePattern,
+        m_w->gridSize, m_w->minDensity, m_w->ignoreThreshold, m_w->presetCombo,
         m_w->importCache, m_w->clearCache, m_w->useCache,
-        m_w->stopAtTarget, m_w->targetCount, m_w->smartRange,
+        m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
-        m_w->threads, m_w->gpuCheck
+        m_w->threads, m_w->gpuCheck,
+        // v3.14.1：搜索期间锁定所有会改变搜索条件/结果的控件。
+        m_w->algExactRadio, m_w->algLayeredRadio, m_w->algSampleRadio,
+        m_w->layerBlock, m_w->layerRatio, m_w->sampleStep, m_w->sampleExact,
+        m_w->shapeSquareRadio, m_w->shapeRingRadio,
+        m_w->ringScanCombo, m_w->simDistance,
+        m_w->gpuStreamCheck, m_w->gpuSelfOptCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck
     };
     for (QWidget* w : controls) w->setEnabled(on);
     applyVersionUi(); // 版本相关禁用状态（种子/缓存/预设仅限对应版本）
@@ -270,20 +276,22 @@ void MainWindow::applyVersionDefaults()
 void MainWindow::applyVersionUi()
 {
     const bool bedrock = m_w->bedrockRadio->isChecked();
+    // v3.14.1：搜索运行中不允许 applyVersionUi 重新启用条件控件。
+    const bool editable = !m_running;
     // v3.6.12（用户反馈：基岩版种子不可调整）：判定与种子无关，但**地图群系**需要种子，
     //   所以输入框保持可用，并用标签/提示说明「基岩版结果不受种子影响」。
     // 构建模式不需要种子（其余情况都允许填；基岩版只用于地图上色）
-    m_w->seedEdit->setEnabled(!buildModeActive());
-    const bool enabled = bedrock && !m_running;
+    m_w->seedEdit->setEnabled(editable && !buildModeActive());
+    const bool enabled = editable && bedrock;
     m_w->importCache->setEnabled(enabled);
     m_w->clearCache->setEnabled(enabled);
     m_w->useCache->setEnabled(enabled);
-    // 预设按钮按版本可用性（世界边界仅 Java、基岩边界仅基岩）
-    m_w->presetWorld->setEnabled(!bedrock);
-    m_w->presetBedrock->setEnabled(bedrock);
-    m_w->presetNear->setEnabled(true);
-    m_w->presetLocal->setEnabled(true);
-    m_w->presetGlobal->setEnabled(true);
+    // 预设按钮按版本可用性（世界边界仅 Java、基岩边界仅基岩）；搜索中全部禁用。
+    m_w->presetWorld->setEnabled(editable && !bedrock);
+    m_w->presetBedrock->setEnabled(editable && bedrock);
+    m_w->presetNear->setEnabled(editable);
+    m_w->presetLocal->setEnabled(editable);
+    m_w->presetGlobal->setEnabled(editable);
     // v3.6.12：基岩版种子只影响地图上色，不影响判定 —— 文案要写清楚
     if (m_w->seedLabel) {
         m_w->seedLabel->setText(bedrock ? slime::ui::t("ui.bdf0619ab5e7")
@@ -306,6 +314,8 @@ void MainWindow::onVersionChanged()
     m_wholeMapConfirmed = false; // 切换版本后整图确认失效
     applyVersionDefaults();
     applyVersionUi();
+    updateSearchShapeEnabled();   // v3.14.1：同步 Bedrock 模拟距离行可见性
+    updateSimDistanceNote();
     // v3.14.1（用户反馈）：平台切换后必须重新评估开始按钮，避免停留在旧平台状态而变灰。
     updateStartEnabled();
     if (m_w->seedEdit && !m_w->seedEdit->text().trimmed().isEmpty()) {

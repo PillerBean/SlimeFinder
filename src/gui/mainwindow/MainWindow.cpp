@@ -782,8 +782,9 @@ struct MainWindow::Widgets {
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
     QRadioButton* shapeRingRadio = nullptr;   // v3.5.6：区域形状=环形覆盖
     QComboBox* ringScanCombo = nullptr;       // v3.5.17：环形扫描模式（快速粗扫 / 精确逐区块）
-    QSpinBox* simDistance = nullptr;          // v3.6.18：模拟距离（区块），影响环带外沿
-    QLabel* simDistanceNote = nullptr;        // 生效/不生效提示
+    QSpinBox* simDistance = nullptr;          // 基岩模拟距离（区块），决定环带外沿
+    QLabel* simDistanceNote = nullptr;        // 生效范围提示
+    QWidget* simDistanceRow = nullptr;        // 整行（仅基岩版可见）
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）
@@ -870,10 +871,6 @@ struct MainWindow::Widgets {
     QWidget* densityThresholdRow = nullptr;   // ③：最低密度 + 忽略阈值行（仅密度模式可见）
     QWidget* ringScanRow = nullptr;           // ②：环形扫描方式行（仅环形形状可见）
     QLabel* memoryBudgetLabel = nullptr;      // ④：RAM 预算摘要（只读）
-
-    // v3.15.x（第二阶段）：环形内外半径 + 群系权重
-    QSpinBox* ringInner = nullptr;
-    QSpinBox* ringOuter = nullptr;
 };
 
 // ---------------- 构造 ----------------
@@ -914,6 +911,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                                   : slime::ui::Language::Chinese);
     }
     buildUi();
+    // v3.14.1：无配置时默认使用当前最新正式版地图/群系（Java 26.3）。
+    m_mapJavaVersionId = slime::defaultJavaVersionId();
     // v3.4.11：设置页在这里是「默认值」状态，等 loadAppSettings() 之后统一收敛一次（见下）
 
     // v3.1.0：缓存容量配置 config.json（不存在则创建默认值 5120 MB）

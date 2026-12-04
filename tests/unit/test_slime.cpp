@@ -3479,6 +3479,24 @@ static void testBiomeMap()
     std::printf("      版本=%s 初始化=%d\n", slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId()),
                 ok ? 1 : 0);
     CHECK(ok, "Java 最新版群系生成器可初始化");
+    CHECK(std::string(slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId())) == "26.3",
+          "默认 Java 群系版本 = 26.3（2026 新命名）");
+    {
+        const auto& opts = slime::javaVersionOptions();
+        bool has262 = false, has261 = false, has2111 = false, has1214 = false;
+        for (const auto& v : opts) {
+            if (std::string(v.label) == "26.2") has262 = true;
+            if (std::string(v.label) == "26.1") has261 = true;
+            if (std::string(v.label) == "1.21.11") has2111 = true;
+            if (std::string(v.label) == "1.21.4") has1214 = true;
+        }
+        CHECK(has262 && has261 && has2111 && has1214, "版本表包含 26.1/26.2/1.21.11/1.21.4");
+        CHECK(opts.size() >= 35, "Java 版本表已扩展到 26.x（≥35 项）");
+    }
+    CHECK(slime::BiomeMap::colorFor(187) == 0xC8D232u, "26.2 硫磺洞穴配色");
+    CHECK(slime::BiomeMap::colorFor(188) == 0xEB9234u, "26.3 斑驳森林配色");
+    CHECK(slime::BiomeMap::colorFor(189) == 0x37C5C8u, "26.4 冰洞配色（预留）");
+    CHECK(std::string(slime::BiomeMap::nameFor(188)) == "dappled_forest", "26.3 新群系名称映射");
     CHECK(bm.valid(), "初始化后 valid() 为真");
     if (ok) {
         const int a = bm.biomeAt(0, 0, 4);

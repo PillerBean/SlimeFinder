@@ -85,9 +85,8 @@ struct AppSettings {
     bool debugMode = false;             // v3.3.6：调试模式（显示额外调试信息，默认关闭）
     // v3.15.x：自动拟合本机耗时函数（默认开启；关闭则回落到固定预测/不记录样本）
     bool timingFitEnabled = true;
-    // v3.5.18（用户要求）：高级调试参数 —— 精细化调整环形搜索的关键数字（后果自负）
-    int afkRingInner = 24;      // 环形内半径（方块，过近不刷）
-    int afkRingOuter = 128;     // 环形外半径（方块，过远消失）
+    // v3.14.1：Java 环带固定 [24,128]；仅 Bedrock 用模拟距离决定外沿。
+    int bedrockSimulationDistance = 8;   // Bedrock 模拟距离（区块，4~12）
     int ringCoarseStep = 4;     // 环形粗扫步长（方块）
     int ringStatBands = 4;      // 严格统计的行带数（并行度/开销权衡）
     // v3.10.2（用户要求）：进度速度显示单位 —— 0 自动（≥1 亿用亿）/ 1 万/秒 / 2 亿/秒

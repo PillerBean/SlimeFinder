@@ -259,6 +259,8 @@ private:
     void toggleResultPane();
     void adjustMapSquare();
     void fillResultTable();
+    void activateResultRow(int row);          // v3.14.1：点击结果行统一跳转+常绿标记
+    void applyResultRowHighlight();           // 重绘当前/最近跳转行
     int64_t m_resultTextTotal = 0; // 当前结果文本中的结果条数（供复制全部命令使用）
     // v3.3.3：结果排序（只改显示顺序，不改变结果集合与复制内容）
     void applyResultSort();
@@ -282,7 +284,7 @@ private:
     // v3.2.1：GPU 加速（默认关闭，完全由用户勾选控制；不可用自动回退 CPU）
     bool gpuEnabledFromConfig() const;          // 读取 config.json 的 gpu.enabled（缺省 false）
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
-    void ensureGpuScanOnce();                   // 勾选时初始化并检测一次
+    void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
     void onGpuCheckChanged(Qt::CheckState state);
     void updateGpuStatusUi();                   // 状态文本（未启用/检测中/可用/不可用）
     // v3.3.6（任务书 Bug 2）：彻底移除临界值；GPU 相关只剩「设备信息 + 实测吞吐 + 提醒文案」
@@ -447,6 +449,7 @@ private:
     QPoint m_resultClickPos;
     int m_mapFollowChunkX = 0;
     int m_mapFollowChunkZ = 0;
+    int m_activeResultOriginal = -1;   // v3.14.1：最近跳转的原始结果序号（常绿行）
     bool m_mapViewInitialised = false;
     bool m_pendingShowMode = false;   // v3.5.20：窗口尚未显示时的待办全屏
     QAction* m_toolBarSpacerAction = nullptr;

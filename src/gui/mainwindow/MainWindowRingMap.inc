@@ -247,14 +247,13 @@ void MainWindow::runRingSearch()
         const auto answer = QMessageBox::question(this, slime::ui::t("ui.ring_time_confirm_title"), body);
         if (answer != QMessageBox::Yes) return;
     }
-    // v3.5.8：环形 = 怪物生成环带 [24, 128]（过近不刷、过远消失）
-    // v3.5.18：环形内外半径可在「设置 → 高级」里精调（默认 24 / 128）
-    const int kRingInner = std::clamp(m_settings.afkRingInner, 0, 64);
-    int kRingOuter = std::clamp(m_settings.afkRingOuter, 16, 1024);
-    // v3.6.18：模拟距离会收窄环带外沿（16 格/区块）；>=8 区块时不影响默认 128
-    if (m_w->simDistance) {
-        const int simBlocks = m_w->simDistance->value() * 16;
-        if (simBlocks < kRingOuter) kRingOuter = (std::max)(kRingInner + 8, simBlocks);
+    // v3.14.1（环形双平台隔离）：Java 固定 [24,128]；Bedrock 外沿由模拟距离决定。
+    const bool ringBedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    const int kRingInner = 24;
+    int kRingOuter = 128;
+    if (ringBedrock) {
+        const int simChunks = m_w->simDistance ? std::clamp(m_w->simDistance->value(), 4, 12) : 8;
+        kRingOuter = (std::max)(kRingInner + 8, simChunks * 16);
     }
     slime::AfkPlanOptions o;
     o.area = slime::Rect{ minX, maxX, minZ, maxZ };
@@ -490,6 +489,8 @@ void MainWindow::runRingSearch()
     m_ringCancel->store(false, std::memory_order_relaxed);
     m_ringSearching = true;
     m_ringFinishDiscard = false;
+    // v3.14.1：环形搜索期间同样锁死全部搜索条件（取消后恢复）。
+    setInputsEnabled(false);
     // v3.15.x（UX-4）：环形搜索接进度体系 —— 顶部进度行（阶段/已用时）+ 底部「进度」流水。
     //   此前环形只有忙碌进度条，底部「进度」页永远空白（反馈页反而正常），用户已反馈。
     m_ringUiState = state;
@@ -987,6 +988,7 @@ void MainWindow::runRingSearch()
         if (m_elapsedTimer) m_elapsedTimer->stop();
         if (m_streamTimer) m_streamTimer->stop();
         updateStartEnabled();
+        setInputsEnabled(true);
         if (m_w->start) m_w->start->setEnabled(true);
         if (m_w->cancel) {
             m_w->cancel->setEnabled(false);
@@ -1017,6 +1019,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
 
     m_ringSearching = false;
     updateStartEnabled();
+    setInputsEnabled(true);
 
     const std::vector<slime::AfkCandidate>& cands = result->candidates;
     const slime::AfkPlanOptions& o = result->options;
@@ -1284,6 +1287,10 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     std::fprintf(stderr, "[环形] 搜索完成：候选=%zu 最优=(%d,%d) 覆盖=%lld 格 用时=%.3fs\n", cands.size(),
                  cands.empty() ? 0 : cands.front().x, cands.empty() ? 0 : cands.front().z,
                  cands.empty() ? 0LL : static_cast<long long>(cands.front().coveredBlocks), secs);
+    // v3.14.1：环形/密度等非图案搜索也应在完成时播放提示音。
+    if (m_settings.soundOnComplete) {
+        slime::SoundPlayer::playCompletionChime(m_settings.soundVolume);
+    }
 }
 
 // v3.14.5：关闭窗口 / GUI 自检共用的环形任务停止路径（两阶段取消 + 有界等待）。
@@ -1401,19 +1408,18 @@ void MainWindow::updateMapFromForm(bool suppressStatus)
                  m_mapFollowChunkZ, m_map->layer().biomeAvailable ? "可用" : "不可用");
 }
 
-// v3.6.5（用户要求）：搜索条件不足时把「开始搜索」灰掉，并说明缺什么
-// v3.6.18：模拟距离提示（>=8 区块时环带不变；<8 时外沿 = 16×D）
+// v3.14.1：模拟距离只对 Bedrock 生效；Java 固定 24~128 环带。
 void MainWindow::updateSimDistanceNote()
 {
     if (!m_w || !m_w->simDistance || !m_w->simDistanceNote) return;
-    const int outerBase = std::clamp(m_settings.afkRingOuter, 16, 1024);
-    const int inner = std::clamp(m_settings.afkRingInner, 0, 64);
-    const int simBlocks = m_w->simDistance->value() * 16;
-    if (simBlocks >= outerBase) {
-        m_w->simDistanceNote->setText(slime::ui::t("ui.511104f69bef").arg(outerBase).arg(inner).arg(outerBase));
-    } else {
-        m_w->simDistanceNote->setText(slime::ui::t("ui.c2a121be1423").arg(inner).arg(simBlocks));
+    const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    if (!bedrock) {
+        m_w->simDistanceNote->setText(QString());
+        return;
     }
+    const int simChunks = std::clamp(m_w->simDistance->value(), 4, 12);
+    const int outer = (std::max)(32, simChunks * 16);
+    m_w->simDistanceNote->setText(slime::ui::t("ui.ring_sim_note").arg(simChunks).arg(24).arg(outer));
 }
 
 // v3.6.19（用户反馈）：把「开始新搜索时清空旧结果」抽成一处 ——
@@ -1424,6 +1430,7 @@ void MainWindow::clearResultsForNewSearch()
     m_lastAfk.clear();
     m_lastOutcome = SearchOutcome{};
     m_hasLastOutcome = false;
+    m_activeResultOriginal = -1;   // v3.14.1：新搜索清除常绿跳转标记
     if (m_w->resultTable) m_w->resultTable->setRowCount(0);
     if (m_resultCountLabel) m_resultCountLabel->setText(slime::ui::t("ui.a535edb5149b"));
     if (m_resultsNotice) {

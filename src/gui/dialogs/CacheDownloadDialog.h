@@ -32,12 +32,19 @@ public:
     // 删除/刷新后通知主窗口刷新缓存页
     std::function<void()> onChanged;
 
+protected:
+    // 关闭（含 Esc/标题栏关闭/“关闭”按钮）时中止在途 manifest 请求，避免回调触碰已销毁 UI。
+    void done(int result) override;
+
 private:
     void refresh();
     void refreshAvailable();
     void loadAvailable();
     void startManifestLoad();
-    void finishManifestLoad(bool ok, const QString& error);
+    void finishManifestLoad(bool ok, const QString& error, bool cancelled = false);
+    void cancelManifestLoad();
+    void updateManifestControls();
+    bool isManifestRequestCurrent(quint64 generation) const;
     void startAvailablePopulation();
     void populateAvailableChunk();
     void appendAvailableRow(const RemoteCachePack& pack, int sourceIndex);
@@ -77,6 +84,10 @@ private:
     bool m_manifestLoading = false;
     int m_streamTotal = 0;
     int m_streamLoaded = 0;
+    // 修复 manifest 卡死：清理 manifest 获取可能永久卡住的问题。
+    quint64 m_manifestGeneration = 0;   // 旧请求的迟到回调按 generation 丢弃
+    qint64 m_lastStreamStatusMs = -1;   // 流式进度状态限频（每 100ms 至多刷新一次）
+    QString m_populateError;            // 流式中途失败时，分块填充结束后要显示的错误
 
     QProgressBar* m_downloadProgress = nullptr;
     QLabel* m_downloadProgressLabel = nullptr;

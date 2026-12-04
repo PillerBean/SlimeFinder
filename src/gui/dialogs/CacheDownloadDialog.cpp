@@ -129,7 +129,11 @@ CacheDownloadDialog::CacheDownloadDialog(slime::cache::CacheStore* store, QWidge
         lay->addWidget(progressRow);
         tabs->addTab(page, slime::ui::t("ui.cache.download.r2tab"));
 
-        connect(m_loadManifest, &QPushButton::clicked, this, [this]() { loadAvailable(); });
+        // 修复 manifest 卡死：获取中该按钮变成“取消”，点击后中止在途 manifest 请求并恢复空闲状态。
+        connect(m_loadManifest, &QPushButton::clicked, this, [this]() {
+            if (m_manifestLoading) cancelManifestLoad();
+            else loadAvailable();
+        });
         connect(rangeGroup, &QButtonGroup::idClicked, this, [this](int id) {
             m_availableRange = id;
             refreshAvailable();
@@ -357,7 +361,13 @@ bool CacheDownloadDialog::matchesSearch(const slime::cache::CachePackEntry& e) c
 
 void CacheDownloadDialog::loadAvailable()
 {
-    if (!m_client || !m_availableStatus || m_manifestLoading || m_populating) return;
+    if (!m_client || !m_availableStatus) return;
+    if (m_manifestLoading) {
+        // 获取中再次点击 = 取消（按钮文字已切换为“取消”）。
+        cancelManifestLoad();
+        return;
+    }
+    if (m_populating) return;
     if (m_manifestThrottle.isValid() && m_manifestThrottle.elapsed() < 1500) return;
     const QString primary = CacheDownloadClient::primaryManifestUrl();
     const QString fallback = CacheDownloadClient::fallbackManifestUrl();
@@ -365,83 +375,125 @@ void CacheDownloadDialog::loadAvailable()
         m_availableStatus->setText(slime::ui::t("ui.cache.download.unconfigured"));
         return;
     }
+    const quint64 generation = ++m_manifestGeneration;
     m_manifestLoading = true;
     m_manifestThrottle.start();
-    if (m_loadManifest) m_loadManifest->setEnabled(false);
-    if (m_downloadSelected) m_downloadSelected->setEnabled(false);
+    m_manifestElapsed.start();
+    m_lastStreamStatusMs = -1;
     m_streamTotal = 0;
     m_streamLoaded = 0;
     m_availablePacks.clear();
     m_availableShown = 0;
-    if (m_availableTable) m_availableTable->setRowCount(0);
+    m_populating = false;
+    m_populateError.clear();
+    if (m_availableTable) {
+        m_availableTable->blockSignals(true);
+        m_availableTable->setRowCount(0);
+        m_availableTable->blockSignals(false);
+    }
     m_availableStatus->setText(slime::ui::t("ui.cache.download.loading"));
+    updateManifestControls();
 
-    const auto finish = [this](bool ok, const QString& err) {
-        finishManifestLoad(ok, err);
+    // 所有完成路径（成功/网络错误/解析错误/超时/取消）都汇聚到 finish()；
+    // generation 保证取消或新一轮获取后，旧请求的迟到回调被丢弃。
+    const auto finish = [this](bool ok, const QString& err, bool cancelled) {
+        finishManifestLoad(ok, err, cancelled);
     };
 
-    const auto tryJson = std::make_shared<std::function<void(const QUrl&, const QString&)>>();
-    *tryJson = [this, primary, fallback, finish](const QUrl& url, const QString& previousError) {
-        m_client->fetchManifest(url, [this, fallback, finish, previousError](bool ok, const QString& err,
-                                                                              const QVector<RemoteCachePack>& packs) {
-            if (!ok && !fallback.trimmed().isEmpty()) {
-                // 备用 manifest 只再尝试一次。
-                m_client->fetchManifest(QUrl(fallback), [this, finish](bool ok2, const QString& err2,
-                                                                       const QVector<RemoteCachePack>& p2) {
-                    if (!ok2) { finish(false, err2); return; }
-                    m_availablePacks = p2;
-                    m_streamLoaded = p2.size();
-                    startAvailablePopulation();
-                    finish(true, {});
-                });
-                return;
-            }
-            if (!ok) { finish(false, err); return; }
-            m_availablePacks = packs;
-            m_streamLoaded = packs.size();
-            startAvailablePopulation();
-            finish(true, {});
-        });
-    };
-
+    // 流式请求在“一个 pack 都没收到”时失败，保留原有重试：改用普通 manifest 请求重试主源，
+    // 再尝试备用源。超时/取消属于终态，不再重试，避免继续卡在加载状态。
     const QUrl primaryUrl(primary);
+    const auto tryJson = [this, primaryUrl, fallback, generation, finish](const QString&) {
+        if (!isManifestRequestCurrent(generation)) return;
+        m_client->fetchManifest(
+            primaryUrl,
+            [this, fallback, generation, finish](bool ok, const QString& err,
+                                                 const QVector<RemoteCachePack>& packs) {
+                if (!isManifestRequestCurrent(generation)) return;
+                const bool timedOut = m_client->lastManifestTimedOut();
+                const bool cancelled = m_client->lastManifestCancelled();
+                if (!ok && !timedOut && !cancelled && !fallback.trimmed().isEmpty()) {
+                    // 备用 manifest 只再尝试一次。
+                    m_client->fetchManifest(
+                        QUrl(fallback),
+                        [this, generation, finish](bool ok2, const QString& err2,
+                                                   const QVector<RemoteCachePack>& p2) {
+                            if (!isManifestRequestCurrent(generation)) return;
+                            if (!ok2) {
+                                finish(false, err2, m_client->lastManifestCancelled());
+                                return;
+                            }
+                            m_availablePacks = p2;
+                            m_streamTotal = p2.size();
+                            m_streamLoaded = p2.size();
+                            startAvailablePopulation();
+                            finish(true, {}, false);
+                        });
+                    return;
+                }
+                if (!ok) {
+                    finish(false, err, cancelled);
+                    return;
+                }
+                m_availablePacks = packs;
+                m_streamTotal = packs.size();
+                m_streamLoaded = packs.size();
+                startAvailablePopulation();
+                finish(true, {}, false);
+            });
+    };
+
     m_client->fetchManifestStream(
         primaryUrl,
-        [this](int total) {
+        [this, generation](int total) {
+            if (!isManifestRequestCurrent(generation)) return;
             m_streamTotal = total;
             m_manifestElapsed.start();
-            if (m_availableTable) m_availableTable->setRowCount(0);
-            if (m_availableStatus) m_availableStatus->setText(
-                slime::ui::t("ui.cache.download.streamHeader").arg(0).arg(total));
+            m_lastStreamStatusMs = 0;
+            if (m_availableStatus) {
+                m_availableStatus->setText(
+                    slime::ui::t("ui.cache.download.streamHeader").arg(0).arg(total));
+            }
         },
-        [this](const RemoteCachePack& p) {
-            const int index = m_availablePacks.size();
+        [this, generation](const RemoteCachePack& p) {
+            if (!isManifestRequestCurrent(generation)) return;
+            // 只累积 pack；不在 readyRead 回调里创建表格行、不碰 UI 模型。
             m_availablePacks.push_back(p);
             ++m_streamLoaded;
-            bool show = true;
-            if (m_availableRange > 0 &&
-                std::max({ std::abs(p.minX), std::abs(p.maxX), std::abs(p.minZ), std::abs(p.maxZ) }) > m_availableRange)
-                show = false;
-            if (show && !m_availableQuery.isEmpty()) {
-                const QString range = QStringLiteral("%1..%2, %3..%4").arg(p.minX).arg(p.maxX).arg(p.minZ).arg(p.maxZ);
-                if (!p.name.contains(m_availableQuery, Qt::CaseInsensitive) && !range.contains(m_availableQuery))
-                    show = false;
-            }
-            if (show && m_availableTable) appendAvailableRow(p, index);
-            // 每收到一个 pack 都更新计数（ETA 也在同一处刷新）。
-            if (m_availableStatus) {
-                    const qint64 ms = std::max<qint64>(1, m_manifestElapsed.elapsed());
-                    const double rate = m_streamLoaded > 0 ? static_cast<double>(m_streamLoaded) * 1000.0 / ms : 0.0;
-                    const int remain = rate > 0 ? static_cast<int>((m_streamTotal - m_streamLoaded) / rate) : 0;
-                    m_availableStatus->setText(
-                        slime::ui::t("ui.cache.download.streamProgress")
-                            .arg(m_streamLoaded).arg(m_streamTotal).arg(remain));
-            }
+            if (!m_availableStatus) return;
+            const qint64 now = m_manifestElapsed.isValid() ? m_manifestElapsed.elapsed() : 0;
+            if (m_lastStreamStatusMs >= 0 && now - m_lastStreamStatusMs < 100) return; // 限频，避免拖慢网络读取
+            m_lastStreamStatusMs = now;
+            const qint64 ms = std::max<qint64>(1, now);
+            const double rate = static_cast<double>(m_streamLoaded) * 1000.0 / ms;
+            const int remain = rate > 0
+                                   ? std::max(0, static_cast<int>((m_streamTotal - m_streamLoaded) / rate))
+                                   : 0;
+            m_availableStatus->setText(slime::ui::t("ui.cache.download.streamProgress")
+                                           .arg(m_streamLoaded).arg(m_streamTotal).arg(remain));
         },
-        [this, tryJson, finish](bool ok, const QString& err) {
-            if (ok) finish(true, {});
-            else if (m_availablePacks.isEmpty()) (*tryJson)(QUrl(CacheDownloadClient::primaryManifestUrl()), err);
-            else finish(false, err);
+        [this, generation, tryJson, finish](bool ok, const QString& err) {
+            if (!isManifestRequestCurrent(generation)) return;
+            if (ok) {
+                // 列表统一在完成之后用 populateAvailableChunk() 分块填充。
+                startAvailablePopulation();
+                finish(true, {}, false);
+                return;
+            }
+            const bool timedOut = m_client && m_client->lastManifestTimedOut();
+            const bool cancelled = m_client && m_client->lastManifestCancelled();
+            if (timedOut || cancelled) {
+                finish(false, err, cancelled);
+                return;
+            }
+            if (m_availablePacks.isEmpty()) {
+                tryJson(err);
+                return;
+            }
+            // 已收到部分 pack：分块展示（保持原有“部分可用”行为），失败信息在填充完成后显示。
+            startAvailablePopulation();
+            m_populateError = err;
+            finish(false, err, false);
         });
 }
 
@@ -450,21 +502,63 @@ void CacheDownloadDialog::startManifestLoad()
     loadAvailable();
 }
 
-void CacheDownloadDialog::finishManifestLoad(bool ok, const QString& error)
+bool CacheDownloadDialog::isManifestRequestCurrent(quint64 generation) const
+{
+    return m_manifestLoading && generation == m_manifestGeneration;
+}
+
+void CacheDownloadDialog::updateManifestControls()
+{
+    if (m_loadManifest) {
+        m_loadManifest->setText(slime::ui::t(m_manifestLoading
+                                                 ? "ui.cache.download.cancel"
+                                                 : "ui.cache.download.fetch"));
+        // 获取中保持可用 = 取消按钮；分块填充期间暂时禁用，避免重复触发。
+        m_loadManifest->setEnabled(m_manifestLoading || !m_populating);
+    }
+    if (m_downloadSelected) {
+        m_downloadSelected->setEnabled(!m_manifestLoading && !m_populating && m_availableShown > 0);
+    }
+}
+
+void CacheDownloadDialog::finishManifestLoad(bool ok, const QString& error, bool cancelled)
+{
+    if (!m_manifestLoading) return; // 同一轮获取只收尾一次
+    m_manifestLoading = false;
+    m_manifestThrottle.restart(); // 从收尾时刻重新计算防抖，避免立刻重复请求
+    m_manifestElapsed.invalidate();
+    m_lastStreamStatusMs = -1;
+    if (!ok) {
+        // 部分 pack 正在分块填充时，失败原因由 populateAvailableChunk() 收尾显示。
+        if (!m_populating && m_availableStatus) {
+            m_availableStatus->setText(
+                cancelled ? slime::ui::t("ui.cache.download.streamCancelled")
+                          : slime::ui::t("ui.cache.download.streamFailed").arg(error));
+        }
+    } else if (!m_populating && m_availableStatus) {
+        m_availableStatus->setText(slime::ui::t("ui.cache.download.streamDone").arg(m_streamLoaded));
+    }
+    updateManifestControls();
+}
+
+void CacheDownloadDialog::cancelManifestLoad()
 {
     if (!m_manifestLoading) return;
-    m_manifestLoading = false;
-    if (ok) {
-        if (m_availableStatus) {
-            m_availableStatus->setText(slime::ui::t("ui.cache.download.streamDone").arg(m_streamLoaded));
-        }
-    } else if (m_availableStatus) {
-        m_availableStatus->setText(slime::ui::t("ui.cache.download.streamFailed").arg(error));
+    // 先失效 generation：abort 可能同步触发 done 回调，不能再让它进入重试/收尾逻辑。
+    ++m_manifestGeneration;
+    if (m_client) m_client->cancelManifestFetch();
+    finishManifestLoad(false, slime::ui::t("ui.cache.download.error.manifestCancelled"), true);
+}
+
+void CacheDownloadDialog::done(int result)
+{
+    if (m_manifestLoading) {
+        // 关闭对话框时中止在途请求，并让迟到回调失效，确保不会触碰正在销毁的界面。
+        ++m_manifestGeneration;
+        m_manifestLoading = false;
+        if (m_client) m_client->cancelManifestFetch();
     }
-    if (m_downloadSelected) m_downloadSelected->setEnabled(m_availableShown > 0);
-    QTimer::singleShot(1200, this, [this]() {
-        if (!m_manifestLoading && m_loadManifest) m_loadManifest->setEnabled(true);
-    });
+    QDialog::done(result);
 }
 
 void CacheDownloadDialog::startAvailablePopulation()
@@ -477,8 +571,9 @@ void CacheDownloadDialog::startAvailablePopulation()
     m_populateIndex = 0;
     m_populateTotal = m_availablePacks.size();
     m_availableShown = 0;
+    m_populateError.clear();
     m_populateElapsed.start();
-    if (m_downloadSelected) m_downloadSelected->setEnabled(false);
+    updateManifestControls();
     if (m_availableStatus) {
         m_availableStatus->setText(slime::ui::t("ui.cache.download.streamRows").arg(0).arg(m_populateTotal).arg(0));
     }
@@ -562,16 +657,25 @@ void CacheDownloadDialog::populateAvailableChunk()
     }
     m_populating = false;
     if (m_availableStatus) {
-        m_availableStatus->setText(slime::ui::t("ui.cache.download.streamReady")
-                                       .arg(m_populateTotal).arg(m_availableShown));
+        if (!m_populateError.isEmpty()) {
+            // 流式中途失败时保留已收到的列表，但状态仍显示失败原因。
+            m_availableStatus->setText(slime::ui::t("ui.cache.download.streamFailed").arg(m_populateError));
+        } else {
+            m_availableStatus->setText(slime::ui::t("ui.cache.download.streamReady")
+                                           .arg(m_populateTotal).arg(m_availableShown));
+        }
     }
-    if (m_downloadSelected) m_downloadSelected->setEnabled(m_availableShown > 0);
+    m_populateError.clear();
+    updateManifestControls();
 }
 
 void CacheDownloadDialog::refreshAvailable()
 {
     if (!m_availableTable) return;
+    // 流式获取中不重建列表（避免在 readyRead 节奏里反复创建行）；完成后统一分块填充。
+    if (m_manifestLoading) return;
     m_populating = false;
+    m_populateError.clear();
     m_availableTable->blockSignals(true);
     m_availableTable->setRowCount(0);
     m_availableShown = 0;

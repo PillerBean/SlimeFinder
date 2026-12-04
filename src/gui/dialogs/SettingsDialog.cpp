@@ -554,9 +554,10 @@ QWidget* SettingsDialog::buildAdvancedPage()
     row = addOptionRow(form, row, slime::ui::t("ui.c4351eb2a3bc"),
                        withUnit(m_gpuLimit, QStringLiteral("%")),
                        slime::ui::t("ui.14cf5323f865"));
-    m_gpuLimit->setEnabled(m_defaultGpu->isChecked());
-    QObject::connect(m_defaultGpu, &QCheckBox::toggled, m_gpuLimit,
-                     [this](bool on) { if (m_gpuLimit) m_gpuLimit->setEnabled(on); });
+    // v3.14.1：占用率始终可调；未启用 GPU 时仅保存，启用后生效。
+    // 旧实现绑定到「默认启用 GPU」复选框，导致设置页在未搜索/未启用时无法调整，
+    // 与搜索页行为不一致。
+    m_gpuLimit->setEnabled(true);
 
     // v3.3.9（任务书 2.1）：内存上限
     m_memLimit = new QSpinBox(page);
@@ -836,8 +837,7 @@ AppSettings SettingsDialog::factoryDefaults()
     s.crashDump = true;
     s.debugMode = false;
     s.timingFitEnabled = true;
-    s.afkRingInner = 24;
-    s.afkRingOuter = 128;
+    s.bedrockSimulationDistance = 8;
     s.ringCoarseStep = 4;
     s.ringStatBands = 4;
     return s;

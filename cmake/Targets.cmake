@@ -17,7 +17,7 @@ if(MSVC)
 endif()
 
 # ---------------------------------------------------------------- cubiomes（MIT）：群系生成
-# 来源：https://github.com/Cubitect/cubiomes（MIT License，见 third_party/cubiomes/LICENSE）
+# 来源：Cubitect/cubiomes + xpple/cubiomes fork（MIT，见 third_party/cubiomes/VENDORED.md）
 # 用途：v3.5.2 地图彩色预览（Java 1.0~1.21 群系）与后续「群系权重」数据基础。
 # 注：基岩版群系暂不支持（cubiomes 不提供），地图只画史莱姆区块。
 add_library(cubiomes STATIC
@@ -26,7 +26,8 @@ add_library(cubiomes STATIC
     third_party/cubiomes/generator.c
     third_party/cubiomes/layers.c
     third_party/cubiomes/noise.c
-    third_party/cubiomes/util.c)
+    third_party/cubiomes/util.c
+    third_party/cubiomes/xrms.c)
 target_include_directories(cubiomes SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cubiomes)
 target_compile_definitions(cubiomes PRIVATE _CRT_SECURE_NO_WARNINGS)
 if(MSVC)

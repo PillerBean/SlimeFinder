@@ -396,7 +396,7 @@ QStringList MainWindow::settingKeys() const
         QStringLiteral("search_grid"), QStringLiteral("search_density"),
         QStringLiteral("search_ignore_threshold"), QStringLiteral("search_lock_direction"),
         QStringLiteral("result_target"), QStringLiteral("result_stop"), QStringLiteral("result_smart"),
-        QStringLiteral("ring_inner"), QStringLiteral("ring_outer"), QStringLiteral("ring_scan"),
+        QStringLiteral("ring_scan"),
         QStringLiteral("ring_sim_distance"),
         QStringLiteral("cache_enabled"),
         QStringLiteral("gpu_enabled"), QStringLiteral("gpu_stream"), QStringLiteral("gpu_self_optimize"),
@@ -423,10 +423,8 @@ QString MainWindow::settingAllowed(const QString& key) const
         { QStringLiteral("result_target"), QStringLiteral("1..1000000") },
         { QStringLiteral("result_stop"), QStringLiteral("on|off") },
         { QStringLiteral("result_smart"), QStringLiteral("on|off") },
-        { QStringLiteral("ring_inner"), QStringLiteral("0..64") },
-        { QStringLiteral("ring_outer"), QStringLiteral("16..1024") },
-        { QStringLiteral("ring_scan"), QStringLiteral("fast|square|k3|exact") },
-        { QStringLiteral("ring_sim_distance"), QStringLiteral("0..64") },
+        { QStringLiteral("ring_scan"), QStringLiteral("fast|k3|exact") },
+        { QStringLiteral("ring_sim_distance"), QStringLiteral("4..12") },
         { QStringLiteral("cache_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_enabled"), QStringLiteral("on|off") },
         { QStringLiteral("gpu_stream"), QStringLiteral("on|off") },
@@ -461,8 +459,6 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("result_target")) return QString::number(m_w->targetCount->value());
     if (key == QLatin1String("result_stop")) return yn(m_w->stopAtTarget->isChecked());
     if (key == QLatin1String("result_smart")) return yn(m_w->smartRange->isChecked());
-    if (key == QLatin1String("ring_inner")) return QString::number(m_settings.afkRingInner);
-    if (key == QLatin1String("ring_outer")) return QString::number(m_settings.afkRingOuter);
     if (key == QLatin1String("ring_scan")) {
         const int d = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
         return d == 3 ? QStringLiteral("k3") : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
@@ -540,13 +536,6 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (!parseBool(&b)) return QString(); m_w->stopAtTarget->setChecked(b);
     } else if (key == QLatin1String("result_smart")) {
         if (!parseBool(&b)) return QString(); m_w->smartRange->setChecked(b);
-    } else if (key == QLatin1String("ring_inner") || key == QLatin1String("ring_outer")) {
-        bool nOk = false; const int n = v.toInt(&nOk);
-        const bool inner = key == QLatin1String("ring_inner");
-        if (!nOk || (inner ? (n < 0 || n > 64) : (n < 16 || n > 1024))) return QString();
-        AppSettings s = m_settings;
-        if (inner) s.afkRingInner = n; else s.afkRingOuter = n;
-        applyApp(s);
     } else if (key == QLatin1String("ring_scan")) {
         const QString l = v.toLower();
         const int data = l == QLatin1String("square") || l == QLatin1String("k3") ? 3
@@ -556,7 +545,9 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
     } else if (key == QLatin1String("ring_sim_distance")) {
         bool nOk = false; const int n = v.toInt(&nOk);
-        if (!nOk || n < 0 || n > 64) return QString(); m_w->simDistance->setValue(n);
+        if (!nOk || n < 4 || n > 12) return QString();
+        m_w->simDistance->setValue(n);
+        m_settings.bedrockSimulationDistance = n;
     } else if (key == QLatin1String("cache_enabled")) {
         if (!parseBool(&b)) return QString(); m_w->useCache->setChecked(b);
     } else if (key == QLatin1String("gpu_enabled")) {

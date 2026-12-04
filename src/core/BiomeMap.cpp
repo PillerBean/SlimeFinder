@@ -28,7 +28,16 @@ struct VersionRow {
 };
 
 const VersionRow kVersions[] = {
-    // v3.5.22（用户要求）：补全历史版本 —— 部分版本改过世界/群系算法，需要能回看
+    // v3.14.1：更新到 2026 正式版命名（Minecraft 26.x，2026-03 起 Java 版本号改为年份.次版本）。
+    // 26.3 为当前正式版；26.4 尚未正式发布，暂不加入。旧 id 保持不变以兼容已有 config.json。
+    { 34, "26.3",    MC_26_3 },
+    { 33, "26.2",    MC_26_2 },
+    { 32, "26.1",    MC_26_1 },
+    { 31, "1.21.11", MC_1_21_11 },
+    { 30, "1.21.9",  MC_1_21_9 },
+    { 29, "1.21.6",  MC_1_21_6 },
+    { 28, "1.21.5",  MC_1_21_5 },
+    { 27, "1.21.4",  MC_1_21_4 },   // 旧 id 27 = 1.21 WD；同一枚举，仅更新显示名
     { 0,  "1.21.3",  MC_1_21_3 },
     { 1,  "1.21.1",  MC_1_21_1 },
     { 2,  "1.20.6",  MC_1_20_6 },
@@ -56,7 +65,6 @@ const VersionRow kVersions[] = {
     { 24, "1.0",     MC_1_0_0 },
     { 25, "Beta 1.8", MC_B1_8 },
     { 26, "Beta 1.7", MC_B1_7 },
-    { 27, "1.21 WD", MC_1_21_WD },
 };const int kVersionCount = static_cast<int>(sizeof(kVersions) / sizeof(kVersions[0]));
 
 const VersionRow* rowForId(int id)
@@ -97,7 +105,7 @@ const std::vector<JavaVersionOption>& javaVersionOptions()
 
 int defaultJavaVersionId()
 {
-    return kVersions[0].id; // 1.21.3
+    return kVersions[0].id; // 26.3
 }
 
 BiomeMap::~BiomeMap()

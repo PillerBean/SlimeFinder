@@ -2498,7 +2498,7 @@ int MainWindow::runSelfTest()
                     riverResults[1].minX = 6; riverResults[1].maxX = 6;
                     riverResults[1].minZ = 6; riverResults[1].maxZ = 6;
                     const auto fr = BedrockRiverFilter::filter(
-                        riverResults, 0, QStringLiteral("1.21.60"),
+                        riverResults, 0, QStringLiteral("26.60"),
                         QCoreApplication::applicationDirPath() +
                             QStringLiteral("/slime_bedrock_biome_query.exe"));
                     std::fprintf(stderr, "[UI自检]   Bedrock filter: executed=%d removed=%d left=%zu err=%s\n",
@@ -3881,9 +3881,8 @@ int MainWindow::runSelfTest()
                       m_w->ringScanCombo->isEnabled(),
                   "环形：② 搜索方式显示并可用「环形扫描」下拉");
             check(!m_w->matchGroup->isVisible(), "环形：② 搜索方式隐藏「匹配方式」算法块");
-            check(m_w->ringOpts && m_w->ringOpts->isVisible() && m_w->simDistance &&
-                      m_w->simDistance->isVisible() && m_w->simDistance->isEnabled(),
-                  "环形：模拟距离可见且可调（③ 结果要求里的环形选项）");
+            check(m_w->ringOpts && m_w->ringOpts->isVisible() && m_w->simDistance,
+                  "环形：模拟距离控件存在（仅 Bedrock 显示）");
             check(m_w->shapeRow->isVisible(),
                   "环形：① 搜索内容显示「区域形状」行（可切回正方形）");
             check(m_w->densityThresholdRow->isVisible(),
@@ -4138,9 +4137,17 @@ int MainWindow::runSelfTest()
                 check(rowsEmpty == 0, "环形搜索无果时结果列表被清空（不残留上一次）");
                 if (m_w->minDensity) m_w->minDensity->setValue(keepDens);
             }
-            // v3.6.18：模拟距离决定环带外沿（16 格/区块），4 区块 ⇒ 64 格，12 区块 ⇒ 128 格
+            // v3.14.1：模拟距离只对 Bedrock 生效（外沿 = 16×D）；Java 固定 24~128
             if (m_w->simDistance) {
                 const int keepSim = m_w->simDistance->value();
+                m_w->bedrockRadio->setChecked(true);
+                onVersionChanged();
+                m_w->minX->setValue(-20);
+                m_w->maxX->setValue(20);
+                m_w->minZ->setValue(-20);
+                m_w->maxZ->setValue(20);
+                if (m_w->minDensity) m_w->minDensity->setValue(0.0);
+                if (m_w->targetCount) m_w->targetCount->setValue(8);
                 m_w->simDistance->setValue(4);
                 updateSimDistanceNote();
                 runRingSearch();
@@ -4152,10 +4159,19 @@ int MainWindow::runSelfTest()
                 waitForRingSearchIdle(30000);
                 const double r12 = static_cast<double>(m_lastRingOuter);
                 std::fprintf(stderr, "[UI自检]   模拟距离：4 区块⇒外沿 %.0f 格，12 区块⇒外沿 %.0f 格\n", r4, r12);
-                check(std::abs(r4 - 64.0) < 0.5, "模拟距离 4 区块 ⇒ 环带外沿收窄到 64 格");
-                check(std::abs(r12 - 128.0) < 0.5, "模拟距离 12 区块 ⇒ 环带外沿回到 128 格");
+                check(std::abs(r4 - 64.0) < 0.5, "Bedrock 模拟距离 4 区块 ⇒ 环带外沿 64 格");
+                check(std::abs(r12 - 192.0) < 0.5, "Bedrock 模拟距离 12 区块 ⇒ 环带外沿 192 格");
                 m_w->simDistance->setValue(keepSim);
                 updateSimDistanceNote();
+                m_w->javaRadio->setChecked(true);
+                onVersionChanged();
+                // 恢复一小块 Java 结果，供后续「结果区/地图环显示」断言使用。
+                m_w->minX->setValue(-20);
+                m_w->maxX->setValue(20);
+                m_w->minZ->setValue(-20);
+                m_w->maxZ->setValue(20);
+                runRingSearch();
+                waitForRingSearchIdle(30000);
             }
             {
                 const QString shotPrefix = qEnvironmentVariable("SLIME_SHOT");
@@ -4211,43 +4227,47 @@ int MainWindow::runSelfTest()
                       "最小密度只筛选、结果数量仍按目标数量截取（不再一次返回几十个）");
                 m_w->minDensity->setValue(0.0);
             }
-            // ⑫b v3.15.x（第二阶段）：环形内外半径迁移 + 群系权重开关
+            // ⑫b v3.14.1：环形双平台隔离 —— Java 固定 24/128，模拟距离仅 Bedrock 显示
             {
-                std::fprintf(stderr, "[UI自检] 环形半径 / 群系权重检查…\n");
-                check(m_w->ringInner && m_w->ringOuter && m_w->ringInner->isVisible() &&
-                          m_w->ringOuter->isVisible() && m_w->ringInner->isEnabled() &&
-                          m_w->ringOuter->isEnabled(),
-                      "环形：内/外半径控件可见且可调（B 环形选项）");
-                check(m_w->ringInner->value() == m_settings.afkRingInner &&
-                          m_w->ringOuter->value() == m_settings.afkRingOuter,
-                      "环形半径控件初值与 m_settings 一致");
-                m_w->ringInner->setValue(32);
-                m_w->ringOuter->setValue(200);
-                check(m_settings.afkRingInner == 32 && m_settings.afkRingOuter == 200,
-                      "改环形半径写回 m_settings");
-                m_w->ringInner->setValue(64);
-                check(m_w->ringOuter->value() >= 72 && m_settings.afkRingOuter == m_w->ringOuter->value(),
-                      "内半径过大时外半径自动保持 ≥ 内+8");
-                m_w->ringOuter->setValue(16);
-                check(m_w->ringInner->value() == 8, "外半径过小时内半径自动回退到 外-8");
-                m_w->ringInner->setValue(24);
-                m_w->ringOuter->setValue(128);
-                check(m_settings.afkRingInner == 24 && m_settings.afkRingOuter == 128, "半径恢复默认 24/128");
+                m_w->densityRadio->setChecked(true);
+                m_w->shapeRingRadio->setChecked(true);
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+                m_w->javaRadio->setChecked(true);
+                onVersionChanged();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+                check(m_w->ringOpts && m_w->ringOpts->isVisible(), "环形：环形专属选项可见");
+                check(m_w->simDistanceRow && !m_w->simDistanceRow->isVisible(),
+                      "Java 环形：不显示模拟距离（固定 24~128）");
+                m_w->bedrockRadio->setChecked(true);
+                onVersionChanged();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+                check(m_w->simDistanceRow && m_w->simDistanceRow->isVisible() &&
+                          m_w->simDistance->isEnabled(),
+                      "Bedrock 环形：模拟距离行可见且可调");
+                m_w->simDistance->setValue(4);
+                check(m_settings.bedrockSimulationDistance == 4,
+                      "Bedrock 模拟距离写回设置（4 区块）");
+                m_w->simDistance->setValue(8);
+                check(m_settings.bedrockSimulationDistance == 8,
+                      "Bedrock 模拟距离写回设置（8 区块）");
                 flushPendingConfigWrite();
                 {
                     std::ifstream in(appDirPath() / kConfigFileName);
                     const std::string cfg((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                    check(cfg.find("\"ringInner\": 24") != std::string::npos &&
-                              cfg.find("\"ringOuter\": 128") != std::string::npos,
-                          "环形半径写回 config.json");
+                    check(cfg.find("\"bedrockSimulationDistance\": 8") != std::string::npos &&
+                              cfg.find("\"ringInner\"") == std::string::npos &&
+                              cfg.find("\"ringOuter\"") == std::string::npos,
+                          "配置写入模拟距离且不再写内外环尺寸");
                 }
-                if (m_settingsPage) {
-                    bool dup = false;
-                    for (QLabel* lb : m_settingsPage->findChildren<QLabel*>()) {
-                        if (lb->text() == slime::ui::text(slime::ui::Key::RingInner)) dup = true;
-                    }
-                    check(!dup, "设置页不再重复提供环形内半径（已迁移到搜索页）");
+                bool hasInnerLabel = false;
+                for (QLabel* lb : m_settingsPage->findChildren<QLabel*>()) {
+                    if (lb->text() == slime::ui::text(slime::ui::Key::RingInner) ||
+                        lb->text() == slime::ui::text(slime::ui::Key::RingOuter)) hasInnerLabel = true;
                 }
+                check(!hasInnerLabel, "设置页/界面不再提供环形内外半径设置项");
+                m_w->javaRadio->setChecked(true);
+                onVersionChanged();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
                 // v3.14.1：群系折算不再有开关，默认双平台生效；仅在 Bedrock 1.18 前内部回退。
                 m_w->minX->setValue(-20);
                 m_w->maxX->setValue(20);
@@ -4270,7 +4290,7 @@ int MainWindow::runSelfTest()
                 m_w->bedrockRadio->setChecked(true);
                 onVersionChanged();
                 if (m_w->bedrockVersionCombo) {
-                    const int idx = m_w->bedrockVersionCombo->findText(QStringLiteral("1.21.60"));
+                    const int idx = m_w->bedrockVersionCombo->findText(QStringLiteral("26.60-26.66"));
                     if (idx >= 0) m_w->bedrockVersionCombo->setCurrentIndex(idx);
                 }
                 m_w->seedEdit->setText(QStringLiteral("12345"));
@@ -4320,10 +4340,9 @@ int MainWindow::runSelfTest()
             std::fprintf(stderr, "[UI自检]   结果列表：行数=%d 候选=%zu\n", rows, m_lastAfk.size());
             check(rows > 0, "搜索后结果列表有数据");
             if (rows > 0) {
-                // v3.15.x（UX-3）：X/Y/Z 合并为一列「建议挂机坐标」；按钮列前移到 5/6。
-                check(m_w->resultTable->cellWidget(0, 5) != nullptr, "每行都有「跳转」按钮");
-                check(m_w->resultTable->cellWidget(0, 6) != nullptr, "每行都有「复制传送指令」按钮");
-                check(m_w->resultTable->columnCount() == 7, "结果列表列数 = 7（坐标合并为一列）");
+                // v3.14.1：跳转按钮列已移除；点击行即跳转，最近行常绿标记。
+                check(m_w->resultTable->cellWidget(0, 5) != nullptr, "每行都有「复制传送指令」按钮");
+                check(m_w->resultTable->columnCount() == 6, "结果列表列数 = 6（无跳转按钮列）");
                 const auto* hdr1 = m_w->resultTable->horizontalHeaderItem(1);
                 check(hdr1 && hdr1->text() == slime::ui::t("ui.result_afk_coord_header"),
                       "环形结果列表显示「建议挂机坐标」表头");
@@ -4350,7 +4369,7 @@ int MainWindow::runSelfTest()
                           "建议挂机坐标 = 精修中心 (x,z) + 绝对 Y（基岩层 + H）");
                     check(coord0->text().count(QStringLiteral("/")) == 2, "建议坐标以 X / Y / Z 单格显示");
                 }
-                if (auto* copyTp = qobject_cast<QPushButton*>(m_w->resultTable->cellWidget(0, 6))) {
+                if (auto* copyTp = qobject_cast<QPushButton*>(m_w->resultTable->cellWidget(0, 5))) {
                     const QString expected = hasY0 ? QStringLiteral("/tp @s %1 %2 %3").arg(cx0).arg(cy0).arg(cz0)
                                                    : QStringLiteral("/tp @s %1 64 %2").arg(cx0).arg(cz0);
                     copyTp->click();
@@ -4358,16 +4377,18 @@ int MainWindow::runSelfTest()
                     check(QApplication::clipboard()->text() == expected,
                           "复制传送按钮使用建议挂机坐标（含建议 Y）");
                 }
-                auto* jump = qobject_cast<QPushButton*>(m_w->resultTable->cellWidget(0, 5));
-                if (jump && m_map) {
-                    jump->click();
+                if (m_map) {
+                    activateResultRow(0);
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
                     const QPointF ctr = m_map->centerBlock();
-                    std::fprintf(stderr, "[UI自检]   列表跳转：第1行(%d,%d) → 地图中心(%.0f,%.0f)\n", cx0, cz0, ctr.x(),
+                    std::fprintf(stderr, "[UI自检]   行点击跳转：第1行(%d,%d) → 地图中心(%.0f,%.0f)\n", cx0, cz0, ctr.x(),
                                  ctr.y());
                     check(std::abs(ctr.x() - (cx0 + 0.5)) < 20.0 && std::abs(ctr.y() - (cz0 + 0.5)) < 20.0,
-                          "点「跳转」把地图定位到该行建议坐标");
-                    check(m_map && m_map->focusedAfk() == 0, "点「跳转」同时选中该行的环（只显示一条）");
+                          "点击结果行把地图定位到该行建议坐标");
+                    check(m_map && m_map->focusedAfk() == 0, "点击结果行同时选中该行的环（只显示一条）");
+                    const auto* activeBg = m_w->resultTable->item(0, 1);
+                    check(activeBg && activeBg->background().color().green() > 80,
+                          "最近点击结果行以常绿底色标记");
                 }
                 // 按距离列排序
                 check(m_w->resultTable->isSortingEnabled(), "结果列表有结果时仍可按列排序");
@@ -4377,17 +4398,17 @@ int MainWindow::runSelfTest()
                 const double dN = m_w->resultTable->item(rows - 1, 2)->data(Qt::DisplayRole).toDouble();
                 std::fprintf(stderr, "[UI自检]   列表排序：首行距离=%.1f 末行距离=%.1f\n", d0, dN);
                 check(d0 <= dN + 1e-6, "结果列表可按列排序");
-                if (auto* jump0 = qobject_cast<QPushButton*>(m_w->resultTable->cellWidget(0, 5))) {
+                {
                     const auto* coord = m_w->resultTable->item(0, 1);
                     const int bx0 = coord ? coord->data(Qt::UserRole + 1).toInt() : 0;
                     const int bz0 = coord ? coord->data(Qt::UserRole + 3).toInt() : 0;
-                    jump0->click();
+                    activateResultRow(0);
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
                     const QPointF ctr = m_map->centerBlock();
                     const double cx = bx0 + 0.5;
                     const double cz = bz0 + 0.5;
                     check(std::abs(ctr.x() - cx) < 2.0 && std::abs(ctr.y() - cz) < 2.0,
-                          "排序后结果行跳转仍对应本行坐标");
+                          "排序后结果行点击跳转仍对应本行坐标");
                 }
                 // v3.15.x（用户反馈）：按「有效格数量」排序必须是数值排序（旧实现按文本字符排序）。
                 {
@@ -4506,7 +4527,7 @@ int MainWindow::runSelfTest()
                            .arg(s.autoCheckGpuAtStartup).arg(s.updateReminderDays).arg(s.crashDump).arg(s.debugMode);
                 out += QStringLiteral("hg%1").arg(s.allowHomogeneousResults ? 1 : 0);
                 // v3.5.18：高级调试参数
-                out += QStringLiteral("ri%1ro%2rc%3rb%4").arg(s.afkRingInner).arg(s.afkRingOuter)
+                out += QStringLiteral("sd%1rc%2rb%3").arg(s.bedrockSimulationDistance)
                            .arg(s.ringCoarseStep).arg(s.ringStatBands);
                 out += QStringLiteral("lg%1").arg(s.language);
                 out += QStringLiteral("fs%1").arg(s.fullscreenMode);
@@ -5677,9 +5698,8 @@ int MainWindow::runRingProbe()
     }
     if (m_w->targetCount) m_w->targetCount->setValue(target);
     if (m_w->minDensity) m_w->minDensity->setValue(0.0);
-    if (m_w->simDistance) m_w->simDistance->setValue(12);
-    m_settings.afkRingInner = inner;
-    m_settings.afkRingOuter = outer;
+    if (m_w->simDistance) m_w->simDistance->setValue(8);
+    m_settings.bedrockSimulationDistance = 8;
     if (m_w->gpuCheck) {
         if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
         ensureGpuScanOnce();   // 配置里已勾选时启动阶段不会初始化，这里强制探测一次

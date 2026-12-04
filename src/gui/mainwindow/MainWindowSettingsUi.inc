@@ -35,7 +35,14 @@ void MainWindow::loadAppSettings()
     s.theme = QString::fromStdString(cfgString(path, "settings.theme", s.theme.toStdString()));
     // v3.5.20：语言 / 全屏方式（此前只写不读 ⇒ 语言设置不被记忆）
     s.language = QString::fromStdString(cfgString(path, "settings.language", s.language.toStdString()));
-    m_mapJavaVersionId = cfgInt(path, "settings.mapVersion", m_mapJavaVersionId);
+    // v3.14.1：Minecraft 26.x 版本表扩容后，旧配置的 id 0（原默认 1.21.3）
+    // 一次性升级到当前默认最新版；其他显式版本 id 保持不变。
+    {
+        const int schema = cfgInt(path, "settings.mapVersionSchema", 0);
+        int storedMapVersion = cfgInt(path, "settings.mapVersion", m_mapJavaVersionId);
+        if (schema < 2 && storedMapVersion == 0) storedMapVersion = slime::defaultJavaVersionId();
+        m_mapJavaVersionId = storedMapVersion;
+    }
     s.fullscreenMode = QString::fromStdString(cfgString(path, "settings.fullscreenMode", s.fullscreenMode.toStdString()));
     s.soundOnComplete = cfgBool(path, "settings.soundOnComplete", s.soundOnComplete);
     s.soundVolume = cfgInt(path, "settings.soundVolume", s.soundVolume);
@@ -51,8 +58,7 @@ void MainWindow::loadAppSettings()
     s.gpuLimitPercent = cfgInt(path, "settings.gpuLimitPercent", s.gpuLimitPercent);
     s.gpuPatternStream = cfgBool(path, "settings.gpuPatternStream", s.gpuPatternStream);
     s.gpuResultSelfOptimize = cfgBool(path, "settings.gpuResultSelfOptimize", s.gpuResultSelfOptimize);
-    s.afkRingInner = cfgInt(path, "settings.ringInner", s.afkRingInner);
-    s.afkRingOuter = cfgInt(path, "settings.ringOuter", s.afkRingOuter);
+    s.bedrockSimulationDistance = cfgInt(path, "settings.bedrockSimulationDistance", s.bedrockSimulationDistance);
     s.ringCoarseStep = cfgInt(path, "settings.ringCoarseStep", s.ringCoarseStep);
     s.ringStatBands = cfgInt(path, "settings.ringStatBands", s.ringStatBands);
     s.rateUnit = std::clamp(cfgInt(path, "rateUnit", s.rateUnit), 0, 2);
@@ -265,17 +271,13 @@ void MainWindow::updateMemoryBudgetUi()
         m_w->memoryBudgetLabel->setToolTip(slime::ui::t("ui.memory_budget_tip"));
 }
 
-// v3.15.x（第二阶段）：m_settings 的环形内外半径 → 搜索页 ③ 结果要求的环形选项控件。
-//   设置页的高级项已移除；命令终端 set ring_inner/ring_outer 与配置文件加载都走这里同步。
+// v3.14.1（环形双平台隔离）：仅同步 Bedrock 模拟距离；内/外半径不再可配。
 void MainWindow::syncRingRadiusFromSettings()
 {
-    if (!m_w || !m_w->ringInner || !m_w->ringOuter) return;
-    QSignalBlocker bi(m_w->ringInner);
-    QSignalBlocker bo(m_w->ringOuter);
-    m_w->ringInner->setValue(std::clamp(m_settings.afkRingInner, 0, 64));
-    const int outer = std::clamp(m_settings.afkRingOuter, 16, 1024);
-    m_w->ringOuter->setValue((std::max)(outer, m_w->ringInner->value() + 8));
-    updateSimDistanceNote();   // 外沿/内半径变化 → 模拟距离提示同步
+    if (!m_w || !m_w->simDistance) return;
+    QSignalBlocker b(m_w->simDistance);
+    m_w->simDistance->setValue(std::clamp(m_settings.bedrockSimulationDistance, 4, 12));
+    updateSimDistanceNote();
 }
 
 void MainWindow::showProgramSettings()
@@ -527,6 +529,51 @@ private:
 // v3.5.5：结果灌进列表（排名/建议挂机坐标 X/Y/Z/距离/密度或覆盖/跳转按钮）；表头点击可排序
 // v3.15.x（UX-3）：X、Z 两列合并为「建议挂机坐标」一列；环形结果显示高度模型精修后的
 //   (x, y, z)（y = 基岩层 + H），非环形窗口结果显示窗口中心 (x, z)。
+// v3.14.1：点击结果行统一入口（替代已移除的「跳转」按钮列）。
+void MainWindow::activateResultRow(int row)
+{
+    if (!m_w || !m_w->resultTable || row < 0) return;
+    auto* table = m_w->resultTable;
+    const auto* idxItem = table->item(row, 0);
+    const int original = idxItem ? idxItem->data(Qt::UserRole).toInt() : -1;
+    if (original < 0) return;
+    m_activeResultOriginal = original;
+    applyResultRowHighlight();
+    if (!m_lastAfk.empty() && original < static_cast<int>(m_lastAfk.size())) {
+        focusAfkCandidate(original);
+        return;
+    }
+    const auto* coord = table->item(row, 1);
+    if (m_map) m_map->setFocusedResult(original);
+    if (!coord) return;
+    const int bx = coord->data(Qt::UserRole + 1).toInt();
+    const int bz = coord->data(Qt::UserRole + 3).toInt();
+    focusMapOnChunk(bx >= 0 ? bx >> 4 : -((-bx + 15) >> 4), bz >= 0 ? bz >> 4 : -((-bz + 15) >> 4));
+}
+
+// v3.14.1：最近跳转的结果行常绿显示，便于辨认「刚才/当前眼前」的结果。
+void MainWindow::applyResultRowHighlight()
+{
+    if (!m_w || !m_w->resultTable) return;
+    auto* table = m_w->resultTable;
+    const QColor bg(0x2E, 0x7D, 0x32);
+    const QColor fg(0xFF, 0xFF, 0xFF);
+    for (int r = 0; r < table->rowCount(); ++r) {
+        const auto* idx = table->item(r, 0);
+        const int original = idx ? idx->data(Qt::UserRole).toInt() : -1;
+        const bool active = original >= 0 && original == m_activeResultOriginal;
+        for (int c = 0; c < table->columnCount(); ++c) {
+            if (auto* item = table->item(r, c)) {
+                item->setBackground(active ? QBrush(bg) : QBrush());
+                item->setForeground(active ? QBrush(fg) : QBrush());
+            }
+            if (QWidget* w = table->cellWidget(r, c)) {
+                w->setStyleSheet(active ? QStringLiteral("background:#2E7D32;color:#FFFFFF;") : QString());
+            }
+        }
+    }
+}
+
 void MainWindow::fillResultTable()
 {
     if (!m_w || !m_w->resultTable) return;
@@ -538,7 +585,10 @@ void MainWindow::fillResultTable()
     const int shown = static_cast<int>((std::min)(results.size(), static_cast<size_t>(kResultDisplayCap)));
     t->setRowCount(shown);
     const bool ring = !m_lastAfk.empty();
-    t->setColumnHidden(4, !ring);   // v3.5.9：环形模式才显示「有效格 · 总权重」
+    const bool patternMode = (m_lastInfo.mode == Mode::Strict);
+    t->setColumnHidden(4, !ring);   // 环形模式才显示「有效格 · 总权重」
+    // v3.14.1：图案搜索不存在「密度」概念，隐藏密度列；密度搜索保留。
+    t->setColumnHidden(3, patternMode);
     // v3.15.x：表头随模式切换（环形 = 建议挂机坐标 / 折算面积；其它 = 窗口坐标）。
     if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
         hdr->setText(ring ? slime::ui::t("ui.result_afk_coord_header")
@@ -553,15 +603,16 @@ void MainWindow::fillResultTable()
     //   列宽仍可由用户拖动；视口比内容更窄时出现横向滚动条。
     {
         const int vw = t->viewport() ? t->viewport()->width() : 0;
-        t->setColumnWidth(0, 34);
-        t->setColumnWidth(1, 124);
-        t->setColumnWidth(2, 48);
-        t->setColumnWidth(3, 48);
-        t->setColumnWidth(4, 58);
-        t->setColumnHidden(2, vw > 0 && vw < 300);   // 距离列：窄列先折叠
-        t->setColumnHidden(3, vw > 0 && vw < 200);   // 密度列：更窄才折叠
+        t->setColumnWidth(0, 44);
+        t->setColumnWidth(1, patternMode ? 136 : 170);
+        t->setColumnWidth(2, 92);
+        t->setColumnWidth(3, 92);
+        t->setColumnWidth(4, 132);
+        t->setColumnWidth(5, 112);
+        t->setColumnHidden(2, vw > 0 && vw < 260);   // 极窄窗口先折叠距离
+        // 数字列至少容纳约 10 个字符；实际宽度由用户拖动/窗口决定，横向滚动兜底。
         t->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        t->horizontalHeader()->setMinimumSectionSize(32);
+        t->horizontalHeader()->setMinimumSectionSize(40);
         t->horizontalHeader()->setStretchLastSection(true);
     }
     for (int i = 0; i < shown; ++i) {
@@ -626,34 +677,7 @@ void MainWindow::fillResultTable()
             it4->setData(Qt::UserRole + 1, areaValue);
             t->setItem(i, 4, it4);
         }
-        auto* jump = new QPushButton(slime::ui::t("ui.28cd2efd8fa8"), t);
-        jump->setAutoDefault(false);
-        jump->setToolTip(slime::ui::t("ui.b208126e95ab"));
-        connect(jump, &QPushButton::clicked, this, [this, ring, jump]() {
-            auto* table = m_w ? m_w->resultTable : nullptr;
-            if (!table) return;
-            int row = -1;
-            for (int rr = 0; rr < table->rowCount(); ++rr) {
-                if (table->cellWidget(rr, 5) == jump) { row = rr; break; }
-            }
-            if (row < 0) return;
-            const auto* idxItem = table->item(row, 0);
-            const auto* coord = table->item(row, 1);
-            if (!idxItem || !coord) return;
-            const int original = idxItem->data(Qt::UserRole).toInt();
-            const int bx = coord->data(Qt::UserRole + 1).toInt();
-            const int bz = coord->data(Qt::UserRole + 3).toInt();
-            if (ring && original >= 0 && original < static_cast<int>(m_lastAfk.size())) {
-                focusAfkCandidate(original);
-            } else {
-                if (m_map) m_map->setFocusedResult(original);
-                focusMapOnChunk(bx >= 0 ? bx >> 4 : -((-bx + 15) >> 4), bz >= 0 ? bz >> 4 : -((-bz + 15) >> 4));
-            }
-        });
-        t->setCellWidget(i, 5, jump);
-
-        // v3.15.x：每个结果独立的「复制传送指令」按钮（与定位按钮同表但各自对应本行）。
-        //   环形结果用建议挂机坐标（含建议 Y）；其它模式沿用 y=64。
+        // v3.14.1：移除「定位/跳转」按钮列，点击行即可跳转。
         auto* copyTp = new QPushButton(slime::ui::t("ui.copy_tp_command"), t);
         copyTp->setAutoDefault(false);
         copyTp->setObjectName(QStringLiteral("copyTpButton"));
@@ -663,7 +687,7 @@ void MainWindow::fillResultTable()
             if (!table) return;
             int row = -1;
             for (int rr = 0; rr < table->rowCount(); ++rr) {
-                if (table->cellWidget(rr, 6) == copyTp) { row = rr; break; }
+                if (table->cellWidget(rr, 5) == copyTp) { row = rr; break; }
             }
             if (row < 0) return;
             const auto* coord = table->item(row, 1);
@@ -676,7 +700,7 @@ void MainWindow::fillResultTable()
             QApplication::clipboard()->setText(cmd);
             setStatus(slime::ui::tr(slime::ui::t("ui.tp_copied")).arg(cmd));
         });
-        t->setCellWidget(i, 6, copyTp);
+        t->setCellWidget(i, 5, copyTp);
     }
     if (m_resultCountLabel) {
         m_resultCountLabel->setText(shown > 0 ? slime::ui::t("ui.1389cca29639")
@@ -686,6 +710,7 @@ void MainWindow::fillResultTable()
                                                             : QString())
                                             : slime::ui::t("ui.a535edb5149b"));
     }
+    applyResultRowHighlight();
     t->setSortingEnabled(wasSorting);
 }
 
@@ -890,6 +915,10 @@ void MainWindow::updateSearchShapeEnabled()
     // ③ 结果要求：正方形网格 / 环形选项按形状二选一。
     if (m_w->squareOpts) m_w->squareOpts->setVisible(!patternMode && !ringShape);
     if (m_w->ringOpts) m_w->ringOpts->setVisible(!patternMode && ringShape);
+    // v3.14.1：模拟距离仅 Bedrock 显示；Java 固定 [24,128]。
+    const bool bedrockVersion = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    if (m_w->simDistanceRow) m_w->simDistanceRow->setVisible(!patternMode && ringShape && bedrockVersion);
+    updateSimDistanceNote();
     // ② 搜索方式：环形显示「环形扫描方式」，图案 / 正方形显示「匹配方式」。
     if (m_w->ringScanRow) m_w->ringScanRow->setVisible(!patternMode && ringShape);
     if (m_w->matchGroup) m_w->matchGroup->setVisible(!ringShape);

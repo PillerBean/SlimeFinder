@@ -74,6 +74,10 @@ static const BiomeColorEntry kBiomePalette[] = {
     { 184, "mangrove_swamp", 0x4B6B3A },
     { 185, "cherry_grove", 0x54806A },
     { 186, "pale_garden", 0x8A8F8A },
+    // v3.14.1（Java 26.2/26.3）：新增洞穴/森林群系
+    { 187, "sulfur_caves", 0xC8D232 },
+    { 188, "dappled_forest", 0xEB9234 },
+    { 189, "ice_caves", 0x37C5C8 },
     // v3.6.7（用户反馈「部分群系显示 unknown」）：补齐 1.7~1.17 存在、但此前没进表的 ID
     { 127, "the_void", 0x1B1B22 },
     { 129, "sunflower_plains", 0xC8C94E },

@@ -177,7 +177,10 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"showGpuReminder\": " << (m_settings.showGpuReminder ? "true" : "false") << ",\n"
         << "    \"largeRangeWarnChunks\": " << m_settings.largeRangeWarnChunks << ",\n"
         << "    \"theme\": \"" << jsonEscapeUtf8(m_settings.theme) << "\",\n"
-        << "    \"language\": \"" << jsonEscapeUtf8(m_settings.language) << "\",\n"        << "    \"mapVersion\": " << m_mapJavaVersionId << ",\n"        << "    \"fullscreenMode\": \"" << jsonEscapeUtf8(m_settings.fullscreenMode) << "\",\n"
+        << "    \"language\": \"" << jsonEscapeUtf8(m_settings.language) << "\",\n"
+        << "    \"mapVersion\": " << m_mapJavaVersionId << ",\n"
+        << "    \"mapVersionSchema\": 2,\n"
+        << "    \"fullscreenMode\": \"" << jsonEscapeUtf8(m_settings.fullscreenMode) << "\",\n"
         << "    \"soundOnComplete\": " << (m_settings.soundOnComplete ? "true" : "false") << ",\n"
         << "    \"soundVolume\": " << m_settings.soundVolume << ",\n"
         << "    \"crashDump\": " << (m_settings.crashDump ? "true" : "false") << ",\n"
@@ -195,8 +198,7 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"updateReminderDays\": " << m_settings.updateReminderDays << ",\n"
         // v3.5.18：高级调试参数
         << "    \"rateUnit\": " << m_settings.rateUnit << ",\n"
-        << "    \"ringInner\": " << m_settings.afkRingInner << ",\n"
-        << "    \"ringOuter\": " << m_settings.afkRingOuter << ",\n"
+        << "    \"bedrockSimulationDistance\": " << m_settings.bedrockSimulationDistance << ",\n"
         << "    \"ringCoarseStep\": " << m_settings.ringCoarseStep << ",\n"
         << "    \"ringStatBands\": " << m_settings.ringStatBands << "\n  },\n";
     // v3.3.5（Bug 6）：实测基准缓存（含设备名与核心数，硬件变化时自动失效重测）
@@ -289,14 +291,17 @@ void MainWindow::checkGpuCrashLoopOnStartup()
     }
 }
 
-void MainWindow::ensureGpuScanOnce()
+void MainWindow::ensureGpuScanOnce(bool forceRetry)
 {
     // v3.2.1（修订）：探测从“启动后台线程”改为“用户勾选时同步执行一次”。
     // 原因：无/异常 OpenCL 驱动环境下，LoadLibrary/驱动初始化可发生原生崩溃（非 C++ 异常，
     // try/catch 无法捕获）；若在启动阶段自动触碰 OpenCL，会直接导致“启动/搜索即闪退”。
     // 勾选是用户主动行为（默认关闭），此时初始化失败仅记录日志并标记不可用，搜索自动回退 CPU。
-    if (m_gpuProbeDone) return; // 已尝试（成功或失败均为最终状态）
+    // v3.14.1：失败后允许用户重新勾选/重新检测（驱动偶发失败时不永久卡在不可用）。
+    if (m_gpuProbeDone && (!forceRetry || m_gpuAvailable)) return;
     m_gpuProbeDone = true;
+    m_gpuProbeReason.clear();
+    m_gpuAvailable = false;
     if (m_w && m_w->gpuStatus) m_w->gpuStatus->setText(slime::ui::t("ui.1410899e1131"));
     QApplication::processEvents(QEventLoop::AllEvents, 20); // 让“检测中”先上屏
     Logger::info("GPU 初始化中（用户勾选启用；无驱动将自动回退 CPU）…");
@@ -329,7 +334,8 @@ void MainWindow::onGpuCheckChanged(Qt::CheckState state)
     saveGpuEnabledToConfig(on);
     Logger::info(on ? "GPU 加速已启用（勾选）" : "GPU 加速已关闭（取消勾选）");
     if (on) {
-        ensureGpuScanOnce(); // 勾选时同步检测一次（启动阶段不触碰 OpenCL）
+        // v3.14.1：首次勾选或上次检测失败后重新勾选时探测；成功过则不重复触碰 OpenCL。
+        ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
     }
     updateGpuStatusUi();
     // v3.3.6（任务书 Bug 2 + 4.3「显示 GPU 加速提醒」）：勾选时按设置推送「不一定更快」提醒
@@ -427,17 +433,23 @@ void MainWindow::updateGpuStatusUi()
             text = slime::ui::t("ui.207ca70ac3f6");
         }
     } else if (!m_gpuProbeDone) {
-        text = slime::ui::t("ui.1410899e1131");
+        // 启动时从 config 恢复了“已启用”，但尚未主动探测：不能显示成“未检测”。
+        // 搜索开始时 ensureGpuScanOnce() 会真正探测；这里给出明确的待检测状态。
+        text = slime::ui::t("ui.3d68689da69a");
     } else if (m_gpuAvailable) {
         text = slime::ui::t("ui.c0ba81d5e5b8");
     } else {
         text = slime::ui::t("ui.b47adc07c963");
     }
     m_w->gpuStatus->setText(text);
-    m_w->gpuStatus->setStyleSheet(m_gpuAvailable ? (darkTheme() ? QStringLiteral("color:#7EC97E;")
-                                                               : QStringLiteral("color:#2E6B2E;"))
-                                                 : (darkTheme() ? QStringLiteral("color:#FF9E9E;")
-                                                                : QStringLiteral("color:#B03020;")));
+    const bool pendingProbe = m_w->gpuCheck && m_w->gpuCheck->isChecked() && !m_gpuProbeDone;
+    m_w->gpuStatus->setStyleSheet(pendingProbe
+                                      ? (darkTheme() ? QStringLiteral("color:#B8B8B8;")
+                                                     : QStringLiteral("color:#666666;"))
+                                      : (m_gpuAvailable ? (darkTheme() ? QStringLiteral("color:#7EC97E;")
+                                                                       : QStringLiteral("color:#2E6B2E;"))
+                                                        : (darkTheme() ? QStringLiteral("color:#FF9E9E;")
+                                                                       : QStringLiteral("color:#B03020;"))));
     if (m_w->gpuCheck) {
         // v3.3.6（任务书 Bug 2）：tooltip 只保留提醒文案（不再有阈值提示）
         m_w->gpuCheck->setToolTip(gpuReminderText());
