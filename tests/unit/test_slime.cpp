@@ -3540,6 +3540,32 @@ static void testBiomeMap()
             std::printf("      大范围扫描：%zu 个群系 ID，未知 %d 个\n", seenBroad.size(), unknownIds);
             CHECK(unknownIds == 0, "高版本地图不出现 unknown 群系（调色板覆盖完整）");
         }
+        // v3.15.0：多人农场固定最低层权重；再检查最低层群系适配（不得出现 unknown/NaN 权重）
+        {
+            for (int y : { -63, -64 }) {
+                std::set<int> idsLow;
+                int unknownLow = 0;
+                double badWeight = 0.0;
+                for (int z = -256; z < 256; z += 4) {
+                    for (int x = -256; x < 256; x += 4) {
+                        const int id = bm.biomeAtY(x, y, z, 4);
+                        if (id < 0) continue;
+                        idsLow.insert(id);
+                        if (slime::BiomeMap::nameFor(id) == std::string("unknown")) ++unknownLow;
+                        const double w = slime::spawnWeight(id, slime::Platform::Java);
+                        if (!std::isfinite(w) || w < 0.0 || w > 1.0 + 1e-9) ++badWeight;
+                    }
+                }
+                std::printf("      最低层 y=%d：群系 %zu 种，unknown=%d，异常权重=%d\n",
+                            y, idsLow.size(), unknownLow, static_cast<int>(badWeight));
+                CHECK(unknownLow == 0, "最低层（多人农场权重层）不出现 unknown 群系");
+                CHECK(badWeight == 0.0, "最低层群系权重有限且位于 0..1");
+            }
+            CHECK(std::string(slime::BiomeMap::nameFor(187)) == "sulfur_caves", "最低层新增 sulfur_caves 映射");
+            CHECK(std::string(slime::BiomeMap::nameFor(188)) == "dappled_forest", "最低层新增 dappled_forest 映射");
+            CHECK(std::string(slime::BiomeMap::nameFor(189)) == "ice_caves", "最低层新增 ice_caves 映射");
+        }
+
         const int idx = 32 * 64 + 32;
         const int single = bm.biomeAt(-1024 + 32 * 4, -1024 + 32 * 4, 4);
         CHECK(ids[idx] == single, "批量采样与单点查询结果一致（坐标语义正确）");
