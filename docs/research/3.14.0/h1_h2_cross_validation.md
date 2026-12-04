@@ -1,7 +1,7 @@
 # H1 与 H2 交叉验证（3.14.0 研究分支）
 
 分支：`flow-314-h1h2`（基于 `a7d7065`；合并 H1 commit `22bd247`、H2 commit `b1d639f`）
-状态：研究验证，未发布；H1/H2 均默认不改变生产路径。
+状态：**H1 已接入应用默认（`SLIME_RING_H1=0` 可回退）；H2 仍为 bench 认证探针；未发布。**
 
 ## 1. 交叉验证设计
 
@@ -90,12 +90,26 @@ H2 RESULT cert=1 strict_blocks=14,739 strict_weight=14,598.356105
 | H1+H2 | 141.4s | 与 k3 一致 | cert=1 | 保留为“可认证的140s级”方案 |
 | Baseline threshold0.20 | 143.6s | 与 k3 一致 | 无 | 现有生产路径 |
 
-## 5. 限制
+## 5. 应用对接（H1）
+
+`SlimeFinder.exe` 默认走 H1（`SLIME_RING_H1=0` 才回退基线），GUI k3 全图 offscreen GPU 实测：
+
+```text
+[环形] 搜索完成：候选=1 最优=(17415252,28556491) 覆盖=14739 用时=134.153s
+[环形] 预筛来源：GPU（cachePrescanUsed=false seedCache=false）
+[PROBE] RESULT ... blocks=14739 weight=14598.356105 ...
+```
+
+- GUI E2E 134.153s（H1 bench 128.0s + GUI/高度/严格统计开销）；
+- 相对之前 threshold0.20 GUI 基线148.158s 约 **-9.5%**；
+- 最终质量与基线逐字段一致；无 seed cache 命中。
+
+## 6. 限制
 
 - H1 仅支持 g=15、非 early-stop 通用密度路径；early-stop/pattern 仍走 baseline；
-- H1 flag `SLIME_RING_H1=1` 默认关闭；未改成生产默认；
+- H1 默认启用，但保留 `SLIME_RING_H1=0` 回退；低于0.16阈值可能触发正确但较慢的溢出回退；
 - H2 是 bench `RING_H2=1` 研究探针，尚未接入 GUI；
 - H2 认证的是 **block-count** 指标；weighted strict quality 已验证同中心/同值，但
   strict weighted 认证需后续把 β filter 换成 weighted C；
-- H1/H2 都需要更大 seed 集与 GUI E2E 回归才能进入发布默认；
+- H1/H2 都需要更大 seed 集与 GUI 回归才能进入正式发布；
 - 本分支未发布、未 push、未打包。

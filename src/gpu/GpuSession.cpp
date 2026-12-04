@@ -36,13 +36,13 @@ bool dbgEnv()
 //   必须与 slime_kernel.cl 的 DENS_H1_STRIDE / DENS_H1_BLOCKS 保持一致。
 constexpr int kH1AnchorStride = 240;
 
-// SLIME_RING_H1=1 选择 H1 内核 density_stream_h1；默认关闭（基线 density_stream 行为不变）。
+// v3.14.0 H1 生产接入：默认启用 H1；SLIME_RING_H1=0 可回退基线（A/B/故障兜底）。
 // H1 只实现 g=15（生产规格），且只作用于非 early-stop 的通用密度路径。
 bool ringH1Requested()
 {
     static const bool v = [] {
         const char* e = std::getenv("SLIME_RING_H1");
-        return e != nullptr && e[0] == '1';
+        return !(e != nullptr && e[0] == '0');
     }();
     return v;
 }
@@ -430,7 +430,7 @@ bool GpuSession::buildProgram(std::string* err)
     // v3.8.1：流式密度匹配内核（可选增强）
     m_impl->kDensityStream = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kDensityStream = nullptr;
-    // v3.14.0-H1：认证式两级预筛内核（可选增强；仅 SLIME_RING_H1=1 且 g=15 时启用）
+    // v3.14.0 H1：认证式两级预筛内核（默认启用；g=15 且非 early-stop 时选用；不可用自动回退）
     m_impl->kDensityStreamH1 = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream_h1", &rc);
     if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
@@ -1085,7 +1085,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
 
     const int g = gridSize;
     const int tileW = 256, tileH = 256;   // v3.15.x：与内核 DENS_TILE_H=256 对齐（减少垂直重叠哈希，实测约 -10%）
-    // v3.14.0-H1：认证式两级预筛（SLIME_RING_H1=1，仅 g=15，仅此通用路径）。
+    // v3.14.0 H1：认证式两级预筛（默认启用；SLIME_RING_H1=0 回退基线；仅 g=15，仅此通用路径）。
     //   锚点按 4x4 分块 → tile 锚点步长固定 240（4 锚点/块 × 60 块），与内核 DENS_H1_STRIDE 对应；
     //   关闭时步长/内核与基线完全一致。
     const bool h1 = ringH1Requested() && g == 15 && m_impl->kDensityStreamH1 != nullptr;

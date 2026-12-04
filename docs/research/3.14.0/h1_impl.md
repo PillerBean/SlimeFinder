@@ -2,10 +2,10 @@
 
 - 分支 / 工作区：`flow-314-h1`（base `a7d7065`），`.agents/worktrees/flow-314-h1`
 - 日期：2026-12-04（网络时间）
-- 状态：**研究变体，默认关闭；半图/全图已与基线逐项对拍通过（含 4000 种子 sha256 一致）；
-  未 push / 未打包 / 未改全局版本元数据**
+- 状态：**2026-12-04 已接入应用默认路径（H1 默认启用，`SLIME_RING_H1=0` 可回退基线）；
+  半图/全图与基线逐项对拍通过；GUI k3 E2E 134.153s 质量一致；未 push/未打包/未改版本元数据**
 - 相关文件：`src/gpu/slime_kernel.cl`（新增 `density_stream_h1`）、`src/gpu/GpuSession.cpp`（宿主选择 + 内核创建 + 日志）
-- 下游：不改变基线 `density_stream` 的任何一行语义；`SLIME_RING_H1` 未设置时行为逐字节不变。
+- 下游：不改变基线 `density_stream` 的任何一行语义；`SLIME_RING_H1=0` 时行为逐字节不变。
 
 ## 1. 目标与约束
 
@@ -14,7 +14,7 @@
 - **精确性**：同一 seed、同一 g=15、同一阈值（生产 0.20）、同一范围下，发射的 `(cx,cz,count)` 多重集
   必须与基线完全相同；不允许提前停止、不允许结果缓存、不允许质量近似；
 - **只优化窗口阶段**：哈希阶段（每 32 区块一个 32-bit 字的判定）保持不变；
-- 默认关闭（`SLIME_RING_H1=1` 才启用），基线可随时回退。
+- 默认启用（`SLIME_RING_H1=0` 可回退基线；内核缺失/g≠15/early-stop 自动回退）。
 
 ## 2. 算法
 
@@ -156,8 +156,9 @@ build\slime_ring_fullmap_bench.exe
 4. **顺序不保证逐条一致**：H1 的发射顺序与基线不同（GPU 原子顺序本身也不保证）；本轮按
    「排序后的 (cx,cz,count) 多重集」对拍，半图 4000/4000 逐项一致且 sha256 相同，
    全图最终质量逐字段一致。若后续出现 topPerBand 截断边界 tie 顺序差异，需按同一口径比较集合。
-5. **未接入 GUI/生产默认**：仅由环境变量启用；GUI 的 k3 预筛调用 `prescanDensitySeeds` →
-   `matchDensityStream`，理论上设置该环境变量后同样生效（本轮未用 GUI 验证，未改任何默认值）。
+5. **已接入 GUI/生产默认**：`GpuSession` 默认选择 H1（`SLIME_RING_H1=0` 回退）；
+   GUI k3 全图 E2E（offscreen GPU，无缓存）：`搜索完成…覆盖=14739 用时=134.153s`，
+   `[PROBE] RESULT … blocks=14739 weight=14598.356105`，`seedCache=false`。
 6. 本轮不改版本元数据（`CMakeLists.txt`/`version.json`/`MainWindow*` 均未动），不 push/不打包。
 
 ## 6. 证据文件
