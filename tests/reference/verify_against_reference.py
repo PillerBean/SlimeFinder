@@ -7,8 +7,9 @@ verify_against_reference.py - 新引擎 (slime_tests) 与参考实现 (SlimeChec
   1) Java 版扫描：随机种子 × 多区域（含 int32 溢出边界坐标）坐标集合完全一致
   2) 基岩版扫描：区域坐标集合完全一致
   3) 严格图案匹配（方向锁定）：窗口集合完全一致（含任务书验收场景）
-  4) 密度搜索：窗口集合 + 密度值完全一致（含任务书验收场景）
-  5) GUI 排序等价性：按查询起点距离排序的最近 N 个与 Python GUI 逻辑一致
+  4) GUI 排序等价性：按查询起点距离排序的最近 N 个与 Python GUI 逻辑一致
+
+注：方形密度搜索已在 v3.15.0 删除，本脚本不再包含密度用例。
 
 用法：
   python verify_against_reference.py [参考exe路径] [新slime_tests路径]
@@ -66,13 +67,13 @@ def report(ok, name, detail=""):
         print(f"  [FAIL] {name} {detail}")
 
 def run_ref(args):
-    r = subprocess.run([REF] + args, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([REF] + args, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
     if r.returncode != 0:
         raise RuntimeError(f"参考程序失败 {args}: {r.stderr[:300]}")
     return r.stdout
 
 def run_our(args):
-    r = subprocess.run([OUR] + args, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([OUR] + args, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
     if r.returncode != 0:
         raise RuntimeError(f"新引擎失败 {args}: {r.stderr[:300]}")
     return r.stdout
@@ -177,27 +178,6 @@ for (name, rows, cols, cells) in patterns:
                    "" if ok else f"ref={len(ref)} our={len(our)} 差异={len(ref ^ our)}")
     os.unlink(pf)
 
-# ---------- 4) 密度搜索 ----------
-print("\n[4] 密度搜索窗口一致性")
-for (grid, thr) in [(5, 0.3), (2, 0.5), (3, 0.4), (8, 0.2), (5, 0.05)]:
-    for (minx, maxx, minz, maxz) in [(-300, 300, -300, 300), (-200, 200, -100, 400)]:
-        for seed in ([0] if grid != 5 else [0, 987654321]):
-            args = ["0", str(seed), str(minx), str(maxx), str(minz), str(maxz), "2", str(grid), f"{thr:.3f}"]
-            ref = parse_windows(run_ref(args), with_density=True)
-            our = parse_windows(run_our(args), with_density=True)
-            refk = {(a, b, c, d) for (a, b, c, d, _) in ref}
-            ourk = {(a, b, c, d) for (a, b, c, d, _) in our}
-            ok = refk == ourk
-            detail = ""
-            if ok:
-                # 密度数值一致性
-                rd = {(a, b, c, d): e for (a, b, c, d, e) in ref}
-                od = {(a, b, c, d): e for (a, b, c, d, e) in our}
-                bad = [k for k in refk if not near_equal(rd[k], od[k], rel=1e-4)]
-                ok = len(bad) == 0
-                detail = f"密度不一致 {len(bad)}" if bad else ""
-            report(ok, f"密度 g={grid} thr={thr} seed={seed} region=({minx},{maxx}) 窗口={len(refk)}", detail)
-
 # ---------- 5) GUI 排序等价性（最近 N 个） ----------
 print("\n[5] GUI 最近 N 个排序等价性（对照 Python GUI 逻辑）")
 
@@ -247,17 +227,6 @@ for (startx, startz, n, region) in [(0, 0, 30, (-400, 400, -400, 400)), (17, -23
     cases.append(("strict-2x2", pf22, "1", [pf22, "1"], startx, startz, n, region))
 for (startx, startz, n) in [(0, 0, 25), (100, -50, 10)]:
     cases.append(("strict-3x3", strict_pat, "1", [strict_pat, "1"], startx, startz, n, (-300, 300, -300, 300)))
-# 密度
-for (startx, startz, n) in [(0, 0, 30), (-20, 30, 15)]:
-    cases.append(("density-g5-0.3", None, "2", ["5", "0.3"], startx, startz, n, (-400, 400, -400, 400)))
-for (startx, startz, n) in [(7, 7, 8)]:
-    cases.append(("density-g3-0.5", None, "2", ["3", "0.5"], startx, startz, n, (-200, 200, -200, 200)))
-# v3.6.16：最小密度 = 1.0（窗口必须全是史莱姆区块）—— 引擎新加的 AND 快路必须与参考实现一致
-for (startx, startz, n) in [(0, 0, 10), (-33, 21, 6)]:
-    cases.append(("density-g3-1.0", None, "2", ["3", "1.0"], startx, startz, n, (-160, 160, -160, 160)))
-for (startx, startz, n) in [(5, -5, 8)]:
-    cases.append(("density-g2-1.0", None, "2", ["2", "1.0"], startx, startz, n, (-120, 120, -120, 120)))
-
 for (name, pf, mode, modeargs, startx, startz, n, region) in cases:
     (minx, maxx, minz, maxz) = region
     seed = 0

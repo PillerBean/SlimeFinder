@@ -41,6 +41,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -63,7 +64,9 @@ static std::string usage()
         "  扫描/基准: slime_tests --bench\n"
         "  环形基准: slime_tests --bench-ring [参数]\n"
         "  耗时模型诊断: slime_tests --bench-timing [samples.tsv]\n"
-        "  （v3.15.0：方形密度搜索及其命令行参考模式已删除；引擎只支持严格图案搜索）\n";
+        "  参考扫描: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> [--threads N]\n"
+        "  参考图案: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> 1 <patfile> <lock> [--threads N]\n"
+        "  GUI序: slime_tests --near <version> <seed> <minX> <maxX> <minZ> <maxZ> 1 <patfile> <lock> <startX> <startZ> <N> [--smart] [--stop] [--threads N]\n";
 }
 
 static int findThreads(int argc, char** argv)
@@ -149,6 +152,97 @@ static SearchOutcome runOnce(const SearchOptions& opt, std::atomic<bool>* cancel
     SlimeEngine engine;
     engine.run(opt, cancel ? *cancel : localCancel, prog, out);
     return out;
+}
+
+// 参考兼容模式：只保留图案引擎仍支持的「区块扫描 / 严格图案」两种输出。
+static int cmdReference(const std::vector<std::string>& a, int threads)
+{
+    size_t idx = 0;
+    Version version;
+    int64_t seed;
+    int minX, maxX, minZ, maxZ;
+    if (!parseCommon(a, idx, version, seed, minX, maxX, minZ, maxZ)) {
+        std::cerr << usage();
+        return 2;
+    }
+    const int mode = (idx < a.size()) ? std::stoi(a[idx++]) : 0;
+    if (mode == 0) {
+        std::set<std::pair<int, int>> out;
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) {
+                if (SlimeEngine::isSlimeChunk(version, seed, x, z)) out.emplace(x, z);
+            }
+        }
+        for (const auto& p : out) std::cout << p.first << ' ' << p.second << '\n';
+        return 0;
+    }
+    if (mode == 1) {
+        if (a.size() - idx < 2) { std::cerr << usage(); return 2; }
+        const std::string patFile = a[idx];
+        const bool lock = std::stoi(a[idx + 1]) != 0;
+        Pattern pat;
+        std::string err;
+        if (!readPatternFile(patFile, pat, err)) { std::cerr << err << '\n'; return 2; }
+        SearchOptions opt;
+        opt.version = version; opt.worldSeed = seed;
+        opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
+        opt.pattern = pat; opt.directionLocked = lock;
+        opt.targetCount = std::numeric_limits<int64_t>::max();
+        opt.threads = threads;
+        SearchOutcome r = runOnce(opt);
+        if (!r.ok) { std::cerr << r.error << '\n'; return 3; }
+        for (const MatchResult& m : r.results) {
+            std::cout << m.minX << ' ' << m.maxX << ' ' << m.minZ << ' ' << m.maxZ << '\n';
+        }
+        return 0;
+    }
+    std::cerr << "未知 mode\n";
+    return 2;
+}
+
+// GUI 等价列表：严格图案的最近 N 个（按窗口中心到起点的距离稳定排序）。
+static int cmdNear(const std::vector<std::string>& a, int threads)
+{
+    size_t idx = 0;
+    Version version;
+    int64_t seed;
+    int minX, maxX, minZ, maxZ;
+    if (!parseCommon(a, idx, version, seed, minX, maxX, minZ, maxZ)) return 2;
+    if (idx >= a.size()) return 2;
+    const int mode = std::stoi(a[idx++]);
+    if (mode != 1) return 2; // v3.15.0：只支持严格图案
+    if (a.size() - idx < 2) return 2;
+    Pattern pat;
+    std::string err;
+    if (!readPatternFile(a[idx], pat, err)) { std::cerr << err << '\n'; return 2; }
+    SearchOptions opt;
+    opt.version = version;
+    opt.worldSeed = seed;
+    opt.minX = minX; opt.maxX = maxX; opt.minZ = minZ; opt.maxZ = maxZ;
+    opt.pattern = pat;
+    opt.directionLocked = std::stoi(a[idx + 1]) != 0;
+    idx += 2;
+    if (a.size() - idx < 3) return 2;
+    opt.startX = std::stoll(a[idx]);
+    opt.startZ = std::stoll(a[idx + 1]);
+    opt.targetCount = std::stoll(a[idx + 2]);
+    idx += 3;
+    for (; idx < a.size(); ++idx) {
+        if (a[idx] == "--smart") opt.smartRange = true;
+        else if (a[idx] == "--stop") opt.stopAtTarget = true;
+    }
+    opt.threads = threads;
+    SearchOutcome r = runOnce(opt);
+    if (!r.ok) { std::cerr << r.error << '\n'; return 3; }
+    std::cout.precision(12);
+    for (const MatchResult& m : r.results) {
+        const double cx = (static_cast<double>(m.minX) + m.maxX) / 2.0;
+        const double cz = (static_cast<double>(m.minZ) + m.maxZ) / 2.0;
+        const double dist = std::hypot(cx - static_cast<double>(opt.startX),
+                                       cz - static_cast<double>(opt.startZ));
+        std::cout << dist << ' ' << m.minX << ' ' << m.maxX << ' ' << m.minZ << ' ' << m.maxZ << '\n';
+    }
+    return 0;
 }
 
 
@@ -3622,7 +3716,10 @@ int main(int argc, char** argv)
         std::printf("%s", tm.diagnosticsReport().c_str());
         return 0;
     }
-    // v3.15.0：方形密度搜索及其 CLI 参考/近邻/压力模式已随密度引擎删除。
+    // 参考兼容模式：剥离 --threads N 后交给严格图案/扫描分支。
+    if (first == "--near") return cmdNear(argsRest(argc, argv, "--near"), findThreads(argc, argv));
+    const auto rest = argsRest(argc, argv, "");
+    if (!rest.empty()) return cmdReference(rest, findThreads(argc, argv));
     std::cerr << usage();
     return 2;
 }

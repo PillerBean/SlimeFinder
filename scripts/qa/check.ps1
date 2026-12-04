@@ -60,7 +60,7 @@ if ($Level -ne "fast") {
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $LogDir "kernel.log") | Select-Object -Last 15; throw "kernel failed" }
         Get-Content (Join-Path $LogDir "kernel.log") | Select-String "RESULT"
     }
-    $timings["reference"] = Step "reference 111" {
+    $timings["reference"] = Step "reference (strict)" {
         & py -3 tests\reference\verify_against_reference.py *> (Join-Path $LogDir "reference.log")
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $LogDir "reference.log") | Select-Object -Last 10; throw "reference failed" }
         Get-Content (Join-Path $LogDir "reference.log") | Select-String "汇总"
