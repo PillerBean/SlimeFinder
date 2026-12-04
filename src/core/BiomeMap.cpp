@@ -1,4 +1,4 @@
-﻿// v3.5.2（任务 2/3 的公共底座）：群系地图 —— 实现（cubiomes，MIT）
+// v3.5.2（任务 2/3 的公共底座）：群系地图 —— 实现（cubiomes，MIT）
 #include "core/BiomeMap.h"
 
 #include <algorithm>
@@ -19,6 +19,33 @@ struct BiomeColorEntry {
 };
 
 #include "core/BiomePalette.inc"
+
+// v3.14.2：cubiomes 的变异群系使用 base+128 规则，旧调色板部分历史 ID 不匹配
+// （例如 140 被标成 dark_forest_hills，160/163/165 缺失）。这些 override 优先于旧表，
+// 否则高版本地图会把 ice_spikes/old_growth_* 显示成错误名称，甚至「未知群系」。
+struct BiomeOverride {
+    int id;
+    const char* name;
+    uint32_t rgb;
+};
+const BiomeOverride kBiomeOverrides[] = {
+    { 140, "ice_spikes", 0xDFF2FA },
+    { 149, "modified_jungle", 0x2C7A3F },
+    { 151, "modified_jungle_edge", 0x3F8A50 },
+    { 155, "old_growth_birch_forest", 0x5E9A5A },
+    { 156, "tall_birch_hills", 0x548E52 },
+    { 157, "dark_forest_hills", 0x2A5B3A },
+    { 158, "snowy_taiga_mountains", 0x4C7C7A },
+    { 160, "old_growth_spruce_taiga", 0x3F6B4A },
+    { 161, "giant_spruce_taiga_hills", 0x37603F },
+    { 162, "windswept_gravelly_hills", 0xA8A8A8 },
+    { 163, "windswept_savanna", 0xC9A75B },
+    { 164, "shattered_savanna_plateau", 0xBF9C4E },
+    { 165, "eroded_badlands", 0xD98B45 },
+    { 166, "modified_wooded_badlands_plateau", 0xB5763A },
+    { 167, "modified_badlands_plateau", 0xCC7F3D },
+};
+const int kBiomeOverrideCount = (int)(sizeof(kBiomeOverrides) / sizeof(kBiomeOverrides[0]));
 
 // 版本表（cubiomes 枚举值只在 .cpp 内出现，避免把 C 头暴露给 GUI）
 struct VersionRow {
@@ -226,6 +253,8 @@ bool BiomeMap::genArea(int scale, int blockX, int blockZ, int wCells, int hCells
 
 uint32_t BiomeMap::colorFor(int biomeId)
 {
+    for (int i = 0; i < kBiomeOverrideCount; ++i)
+        if (kBiomeOverrides[i].id == biomeId) return kBiomeOverrides[i].rgb;
     for (int i = 0; i < kBiomePaletteSize; ++i)
         if (kBiomePalette[i].id == biomeId) return kBiomePalette[i].rgb;
     // v3.6.7：未收录的 ID 用「按 id 散列」的稳定配色 —— 不同群系颜色不同，
@@ -240,6 +269,8 @@ uint32_t BiomeMap::colorFor(int biomeId)
 
 const char* BiomeMap::nameFor(int biomeId)
 {
+    for (int i = 0; i < kBiomeOverrideCount; ++i)
+        if (kBiomeOverrides[i].id == biomeId) return kBiomeOverrides[i].name;
     for (int i = 0; i < kBiomePaletteSize; ++i)
         if (kBiomePalette[i].id == biomeId) return kBiomePalette[i].name;
     return "unknown";

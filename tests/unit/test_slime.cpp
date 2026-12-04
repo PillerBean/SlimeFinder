@@ -3497,6 +3497,13 @@ static void testBiomeMap()
     CHECK(slime::BiomeMap::colorFor(188) == 0xEB9234u, "26.3 斑驳森林配色");
     CHECK(slime::BiomeMap::colorFor(189) == 0x37C5C8u, "26.4 冰洞配色（预留）");
     CHECK(std::string(slime::BiomeMap::nameFor(188)) == "dappled_forest", "26.3 新群系名称映射");
+    // v3.14.2：变异群系 ID 必须能命名/上色，不能出现 unknown
+    CHECK(std::string(slime::BiomeMap::nameFor(140)) == "ice_spikes", "140 = ice_spikes（不是 dark_forest_hills）");
+    CHECK(std::string(slime::BiomeMap::nameFor(160)) == "old_growth_spruce_taiga", "160 = old_growth_spruce_taiga");
+    CHECK(std::string(slime::BiomeMap::nameFor(163)) == "windswept_savanna", "163 = windswept_savanna");
+    CHECK(std::string(slime::BiomeMap::nameFor(165)) == "eroded_badlands", "165 = eroded_badlands");
+    CHECK(slime::BiomeMap::colorFor(140) == 0xDFF2FAu && slime::BiomeMap::colorFor(160) == 0x3F6B4Au,
+          "变异群系使用对应语义配色");
     CHECK(bm.valid(), "初始化后 valid() 为真");
     if (ok) {
         const int a = bm.biomeAt(0, 0, 4);
@@ -3514,6 +3521,25 @@ static void testBiomeMap()
             if (id >= 0 && id < 256 && !seen[id]) { seen[id] = 1; ++distinct; }
         std::printf("      1024 格内群系种类 = %d\n", distinct);
         CHECK(distinct >= 2, "采样范围内出现多种群系（海陆差异）");
+        // v3.14.2：高版本全量扫描不能出现 unknown 群系（调色板必须覆盖生成的 ID）
+        {
+            std::vector<int> broad;
+            const bool broadOk = bm.genArea(4, -1024, -1024, 2048, 2048, broad);
+            CHECK(broadOk, "高版本大范围群系扫描成功");
+            int unknownIds = 0;
+            std::set<int> seenBroad;
+            if (broadOk) {
+                for (int id : broad) {
+                    if (seenBroad.insert(id).second &&
+                        std::string(slime::BiomeMap::nameFor(id)) == "unknown") {
+                        std::printf("      未知群系 id=%d\n", id);
+                        ++unknownIds;
+                    }
+                }
+            }
+            std::printf("      大范围扫描：%zu 个群系 ID，未知 %d 个\n", seenBroad.size(), unknownIds);
+            CHECK(unknownIds == 0, "高版本地图不出现 unknown 群系（调色板覆盖完整）");
+        }
         const int idx = 32 * 64 + 32;
         const int single = bm.biomeAt(-1024 + 32 * 4, -1024 + 32 * 4, 4);
         CHECK(ids[idx] == single, "批量采样与单点查询结果一致（坐标语义正确）");
