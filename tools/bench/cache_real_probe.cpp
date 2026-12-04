@@ -1,4 +1,4 @@
-﻿// Probe real CacheStore banded search vs plain Bedrock search.
+// Probe real CacheStore banded search vs plain Bedrock search.
 #include "cache/CacheStore.h"
 #include "core/CacheManager.h"
 #include "core/SlimeEngine.h"
@@ -33,7 +33,6 @@ int main(int argc, char** argv)
     opt.mode = slime::Mode::Density;
     opt.gridSize = 5;
     opt.minDensity = 0.2;
-    opt.algorithm = slime::Algorithm::Exact;
     opt.threads = 1;
     opt.targetCount = 10;
     opt.useCache = true;

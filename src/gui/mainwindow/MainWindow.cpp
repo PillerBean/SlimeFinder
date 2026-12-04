@@ -351,16 +351,6 @@ QString formatDurationRange(double loSec, double hiSec)
 }
 
 // ---------------- v3.3.0：config.json 极简读取（本项目自写的扁平 JSON） ----------------
-// 算法模式名（日志/配置键）
-const char* algorithmDisplayName(Algorithm a)
-{
-    switch (a) {
-    case Algorithm::Layered: return "layered";
-    case Algorithm::Sample: return "sample";
-    case Algorithm::Brute: return "brute";
-    default: return "exact";
-    }
-}
 // v3.4.12：与 jsonEscapeUtf8 对称 —— 读回时还原 JSON 转义（引号 / 反斜杠 / \n \t \r \b \f / \uXXXX）。
 // 为什么必须对称：写入端现在会把 `C:\Temp` 写成 `C:\\Temp`，读回若不还原，缓存目录就会变成双反斜杠。
 static std::string jsonUnescape(const std::string& s)
@@ -609,20 +599,15 @@ LegacyCacheMigration migrateLegacyCachesOnce(const std::filesystem::path& dir, i
 // 百分比只由 progressPercent 显示；预计剩余只由状态栏 progressEta 显示。
 // v3.3.7.2（任务书 1.4）：阶段短语**按模式与算法分派** ——
 // 密度模式的第二阶段是「密度匹配（窗口统计）」，不是「匹配图案」；快速估算走「估算」措辞。
-QString progressStageName(int stage, slime::Mode mode, slime::Algorithm alg)
+QString progressStageName(int stage, slime::Mode mode)
 {
     const bool density = (mode == slime::Mode::Density);
-    const bool sample = (alg == slime::Algorithm::Sample);
     switch (stage) {
     case 0: return slime::ui::t("ui.b0894e1c9f9a");
     case 1:
-        return sample      ? slime::ui::t("ui.45a5facab1ca")
-               : density   ? slime::ui::t("ui.c7709064a72b")
-                           : slime::ui::t("ui.6df614a8dce8");
+        return density ? slime::ui::t("ui.c7709064a72b") : slime::ui::t("ui.6df614a8dce8");
     case 2:
-        return sample    ? slime::ui::t("ui.6a6660d8c144")
-               : density ? slime::ui::t("ui.1e28c06fde93")
-                         : slime::ui::t("ui.5b0b37bab0a8");
+        return density ? slime::ui::t("ui.1e28c06fde93") : slime::ui::t("ui.5b0b37bab0a8");
     case 3: return slime::ui::t("ui.0133025c537b");
     case 4: return slime::ui::t("ui.8174d1168fce");
     case 5: return slime::ui::t("ui.a5ffdc95eeb0");

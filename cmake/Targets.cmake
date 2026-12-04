@@ -644,11 +644,9 @@ target_include_directories(slime_kernel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 # 内核实现随 slime_core 链接（FastMt/FastMatch 在 CMake 中单独加 /arch:AVX2）。
 target_link_libraries(slime_kernel_tests PRIVATE slime_core)
 
-# ---------------------------------------------------------------- E3.3.1：GPU 密度匹配内核（暂停开发）
-# 按 E3.3.1 交付决定：GPU 密度匹配内核（含其独立自检 tests/gpu_density_selftest.cpp）
-# 停止开发，全部代码保留在 src/gpu/experimental/（不加入构建），作为 E3.4.0 起点。
-# 恢复步骤见 src/gpu/experimental/README.md；引擎侧接口（GpuScan::matchDensity）与
-# 单元测试 [17]/[18] 已就绪，E3.4.0 只需实现该接口即可生效。
+# ---------------------------------------------------------------- E3.3.1：GPU 密度匹配内核（已废弃）
+# v3.15.0：方形密度搜索已从引擎删除，GPU 密度匹配接口（GpuScan::matchDensity）、其单元测试
+# 与独立自检程序一并删除；src/gpu/experimental/ 仅保留历史 .wip 快照（不加入构建）。
 
 # ---------------------------------------------------------------- 编译选项
 if(MSVC)

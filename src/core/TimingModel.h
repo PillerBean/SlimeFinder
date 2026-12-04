@@ -27,7 +27,6 @@ struct TimingContext {
     TimingKind kind = TimingKind::Window;
     Version version = Version::Java;
     Mode mode = Mode::Strict;
-    Algorithm algorithm = Algorithm::Exact;
     int sourceClass = 0;   // Window: 0=CPU, 1=GPU；Ring: 0=快速抽样, 1=GPU预筛, 2=缓存/种子缓存命中
     int variant = 0;       // Ring: 0=快速 1=精确 2=自动预筛 3=k3；Window: 0
     bool gpuUsed = false;
@@ -61,7 +60,7 @@ struct TimingPrediction {
     int sampleCount = 0;
     std::string modelName;      // fallback/constant/linear/log/quadratic/piecewise
     std::string formula;        // 内置公式文本（如 T = 6.19 + 1.386e-11 × N），便于日志/校验
-    int groupLevel = 0;         // 命中层级：1=精确分组 2=放宽目标数 3=再放宽线程 4=再放宽模式/算法 5=再放宽缓存；-1=内置粗估
+    int groupLevel = 0;         // 命中层级：1=精确分组 2=放宽目标数 3=再放宽线程 4=再放宽缓存 5=再放宽模式；-1=内置粗估
 };
 
 class TimingModel {
@@ -82,7 +81,7 @@ public:
     // 记录一条样本（自动落盘；超过上限丢弃最旧）。
     void observe(const TimingSample& sample);
 
-    // 预测（只读；按 kind/version/mode/algorithm/sourceClass/设备 分组）。
+    // 预测（只读；按 kind/version/mode/sourceClass/设备 分组）。
     TimingPrediction predict(const TimingContext& ctx) const;
 
     // 离线诊断：按精确分组做留一交叉验证，输出每个分组的样本数/模型/MAPE。

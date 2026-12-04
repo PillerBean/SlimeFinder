@@ -193,7 +193,6 @@ void MainWindow::runRingSearch()
         tc.kind = slime::TimingKind::Ring;
         tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
         tc.mode = slime::Mode::Strict;
-        tc.algorithm = slime::Algorithm::Exact;
         tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
         tc.variant = predictMode;
         tc.gpuUsed = tc.sourceClass == 1;
@@ -1148,7 +1147,6 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.ctx.kind = slime::TimingKind::Ring;
         sample.ctx.version = result->version;
         sample.ctx.mode = slime::Mode::Strict;
-        sample.ctx.algorithm = slime::Algorithm::Exact;
         sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
         sample.ctx.variant = result->k3Used ? 3
                                             : (result->autoPrescan ? 2

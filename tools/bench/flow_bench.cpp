@@ -33,7 +33,6 @@ slime::SearchOptions makeOptions(slime::Version version, slime::Mode mode, int s
     o.minZ = -side / 2;
     o.maxZ = side / 2 - 1;
     o.mode = mode;
-    o.algorithm = slime::Algorithm::Exact;
     o.gridSize = 5;
     o.minDensity = 0.3;
     o.targetCount = target;

@@ -278,13 +278,11 @@ private:
     void writePerformanceLog(const SearchOutcome& out, const RunInfo& info) const;
     // v3.3.0：算法模式（精确/分层/快速估算；v3.14 撤除保守对照）
     void saveUiStateToConfig();        // 写回 config.json（保留其它配置块）
-    QString algorithmDisplayName(Algorithm a) const;
+    QString algorithmDisplayName() const;
     void writeConfigFile(bool gpuEnabled, const QStringList& terminalHistory); // 整体写回
     // v3.3.0：界面截图（SLIME_SHOT=<前缀> 时自检过程中输出，便于核对文字是否被遮挡）
     void saveWindowShot(const QString& prefix, const QString& tag);
     void reserveWrappedHeight(QLabel* label); // 依据文本与可用宽度预留换行高度（防裁剪）
-    // 非精确模式的结果差异校验（小范围自动跑一次精确对照，用于性能日志“与精确模式差异”）
-    bool crossCheckExact(const SearchOptions& opt, int64_t sampleFound, int64_t* exactFound) const;
     // v3.2.1：GPU 加速（默认关闭，完全由用户勾选控制；不可用自动回退 CPU）
     bool gpuEnabledFromConfig() const;          // 读取 config.json 的 gpu.enabled（缺省 false）
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json

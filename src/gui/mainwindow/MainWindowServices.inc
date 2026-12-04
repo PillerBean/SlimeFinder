@@ -393,7 +393,7 @@ void MainWindow::onModeChanged(){
 
 // v3.15.0：旧密度算法选择器/分层/采样配置已删除。
 
-QString MainWindow::algorithmDisplayName(Algorithm) const
+QString MainWindow::algorithmDisplayName() const
 {
     // 旧密度算法选择已删除；结果文本统一标注“精确（严格判定）”。
     return slime::ui::t("ui.73b75d28b4b7");
@@ -440,31 +440,6 @@ QStringList MainWindow::loadTerminalHistoryFromConfig()
     }
     while (out.size() > 100) out.removeFirst();
     return out;
-}
-
-// 非精确模式的差异校验：小范围（≤256×256 区块）自动跑一次精确对照
-bool MainWindow::crossCheckExact(const SearchOptions& opt, int64_t sampleFound, int64_t* exactFound) const
-{
-    *exactFound = -1;
-    const int64_t w = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
-    const int64_t h = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
-    if (w <= 0 || h <= 0 || w * h > 256LL * 256LL) return false; // 范围过大：不做自动对照
-    if (opt.mode != Mode::Density || opt.algorithm == Algorithm::Exact) return false;
-    SearchOptions omp = opt;
-    omp.algorithm = Algorithm::Exact;
-    omp.useCache = false;
-    omp.cache = nullptr;
-    omp.cacheWrite = nullptr;
-    omp.stopAtTarget = false;
-    omp.gpuScan = nullptr;
-    SearchOutcome out;
-    std::atomic<bool> cancel{ false };
-    SlimeEngine engine;
-    engine.run(omp, cancel, nullptr, out);
-    if (!out.ok) return false;
-    *exactFound = out.totalFound;
-    (void)sampleFound;
-    return true;
 }
 
 // ---------------- 预设与边界 ----------------
@@ -545,12 +520,6 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     opt.ignoreThreshold = m_w->ignoreThreshold && m_w->ignoreThreshold->isChecked();
     if (opt.ignoreThreshold) { opt.stopAtTarget = false; opt.smartRange = false; }
     opt.smartRange = m_w->smartRange->isChecked();
-    // v3.4.8：整图估算原来漏了搜索算法与分层/采样参数 ⇒ 估算永远按「精确」算，与实际要跑的算法不符
-    opt.algorithm = Algorithm::Exact;
-    opt.layerBlock = 16;
-    opt.layerRatio = 1.0;
-    opt.sampleStep = 8;
-    opt.sampleExact = false;
     opt.threads = m_w->threads->value();
     // v3.3.9（任务书 2.2）：CPU 占用率上限（按逻辑核心折算线程数）
     {

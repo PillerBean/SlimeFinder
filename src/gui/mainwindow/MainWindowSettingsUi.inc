@@ -737,7 +737,6 @@ struct PresetDef {
     bool stop;
     bool smart;
     bool ignore;   // 最优候选（忽略阈值）
-    int algorithm; // 0=精确 1=分层 2=估算（v3.14 撤除 3=保守）
     int homogeneous; // -1=跟随设置，0=关闭，1=允许
     int lockDir;     // -1=不改，0=四方向，1=锁定
     int target;      // <=0=不改
@@ -746,23 +745,23 @@ struct PresetDef {
     double minDensity; // <0 = 不改；密度方案 = 0.3（默认），环形方案 = 0.0
 };
 const PresetDef kPresetDensity[] = {
-    { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, false, 0, 1, -1, -1, 0.3 },
-    { "ui.preset.all", "ui.preset.hint_all", false, false, false, 0, 1, -1, -1, 0.3 },
-    { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, false, 0, 0, -1, -1, 0.3 },
-    { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, false, 0, 0, -1, -1, 0.3 },
-    { "ui.preset.best_ignore", "ui.preset.hint_best_ignore", false, false, true, 0, 1, -1, 1, 0.3 },
-    { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, false, 0, 1, -1, -1, 0.3 },
-    { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, false, 0, 0, -1, -1, 0.3 },
-    { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, false, 2, 1, -1, -1, 0.3 },
+    { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, false, 1, -1, -1, 0.3 },
+    { "ui.preset.all", "ui.preset.hint_all", false, false, false, 1, -1, -1, 0.3 },
+    { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, false, 0, -1, -1, 0.3 },
+    { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, false, 0, -1, -1, 0.3 },
+    { "ui.preset.best_ignore", "ui.preset.hint_best_ignore", false, false, true, 1, -1, 1, 0.3 },
+    { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, false, 1, -1, -1, 0.3 },
+    { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, false, 0, -1, -1, 0.3 },
+    { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, false, 1, -1, -1, 0.3 },
 };
 const PresetDef kPresetPattern[] = {
-    { "ui.preset.pattern_single", "ui.preset.hint_pattern_single", true, false, false, 0, -1, 1, -1, -1.0 },
-    { "ui.preset.pattern_four", "ui.preset.hint_pattern_four", true, false, false, 0, -1, 0, -1, -1.0 },
-    { "ui.preset.pattern_all", "ui.preset.hint_pattern_all", false, false, false, 0, -1, -1, -1, -1.0 },
+    { "ui.preset.pattern_single", "ui.preset.hint_pattern_single", true, false, false, -1, 1, -1, -1.0 },
+    { "ui.preset.pattern_four", "ui.preset.hint_pattern_four", true, false, false, -1, 0, -1, -1.0 },
+    { "ui.preset.pattern_all", "ui.preset.hint_pattern_all", false, false, false, -1, -1, -1, -1.0 },
 };
 const PresetDef kPresetRing[] = {
-    { "ui.preset.ring_max", "ui.preset.hint_ring_max", false, false, false, 0, 1, -1, -1, 0.0 },
-    { "ui.preset.ring_distinct", "ui.preset.hint_ring_distinct", false, false, false, 0, 0, -1, -1, 0.0 },
+    { "ui.preset.ring_max", "ui.preset.hint_ring_max", false, false, false, 1, -1, -1, 0.0 },
+    { "ui.preset.ring_distinct", "ui.preset.hint_ring_distinct", false, false, false, 0, -1, -1, 0.0 },
 };
 } // namespace
 

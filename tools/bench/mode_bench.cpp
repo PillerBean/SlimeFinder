@@ -38,7 +38,7 @@ struct Row {
     std::string error;
 };
 
-slime::SearchOptions baseOptions(slime::Version version, slime::Mode mode, slime::Algorithm alg)
+slime::SearchOptions baseOptions(slime::Version version, slime::Mode mode)
 {
     slime::SearchOptions o;
     o.version = version;
@@ -48,7 +48,6 @@ slime::SearchOptions baseOptions(slime::Version version, slime::Mode mode, slime
     o.minZ = -(gSide / 2);
     o.maxZ = gSide / 2 - 1;
     o.mode = mode;
-    o.algorithm = alg;
     o.gridSize = 5;
     o.minDensity = 0.3;
     o.targetCount = 200000;
@@ -148,44 +147,16 @@ int main()
     for (slime::Version version : { slime::Version::Java, slime::Version::Bedrock }) {
         const std::string v = version == slime::Version::Java ? "Java-" : "Bedrock-";
         {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Strict,
-                                                 slime::Algorithm::Exact);
+            slime::SearchOptions o = baseOptions(version, slime::Mode::Strict);
             o.pattern = p2;
             o.directionLocked = true;
             print(runOne(v + "pattern", "CPU", o, nullptr));
             if (gpu) print(runOne(v + "pattern", "GPU", o, gpu.get()));
         }
         {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density,
-                                                 slime::Algorithm::Exact);
+            slime::SearchOptions o = baseOptions(version, slime::Mode::Density);
             print(runOne(v + "density-exact", "CPU", o, nullptr));
             if (gpu) print(runOne(v + "density-exact", "GPU", o, gpu.get()));
-        }
-        {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density,
-                                                 slime::Algorithm::Layered);
-            o.layerBlock = 16;
-            o.layerRatio = 0.8;
-            print(runOne(v + "density-layered", "CPU", o, nullptr));
-        }
-        {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density,
-                                                 slime::Algorithm::Sample);
-            o.sampleStep = 8;
-            o.sampleExact = false;
-            print(runOne(v + "density-sample", "CPU", o, nullptr));
-        }
-        {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density,
-                                                 slime::Algorithm::Sample);
-            o.sampleStep = 8;
-            o.sampleExact = true;
-            print(runOne(v + "density-sample-exact", "CPU", o, nullptr));
-        }
-        {
-            slime::SearchOptions o = baseOptions(version, slime::Mode::Density,
-                                                 slime::Algorithm::Brute);
-            print(runOne(v + "density-brute", "CPU", o, nullptr));
         }
     }
     return 0;

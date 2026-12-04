@@ -39,8 +39,7 @@ bool MainWindow::gpuEnabledFromConfig() const
         if (std::string(env) == "1") return true;
     }
     bool enabled = false; // v3.2.1：默认关闭
-    // v3.3.0：改为精确取值 —— 旧写法“取 enabled 之后整段文本里是否含 1/true”会被
-    // algorithm 块中的数字（layerBlock 等）误判为启用。
+    // v3.3.0：改为精确取值 —— 旧写法“取 enabled 之后整段文本里是否含 1/true”会被其它配置块的数字误判为启用。
     enabled = cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false);
     return enabled;
 }
@@ -50,7 +49,7 @@ void MainWindow::saveGpuEnabledToConfig(bool enabled)
     writeConfigFile(enabled, m_terminal ? m_terminal->history() : QStringList());
 }
 
-// v3.3.0：统一 config.json 写回（version / search / cache / gpu / log / algorithm / terminal 整体覆盖）。
+// v3.3.0：统一 config.json 写回（version / search / cache / gpu / log / terminal 整体覆盖）。
 // 注意：先读取需保留的值，再截断写入（否则会读到自己清空后的文件）。
 // ---------------- v3.4.12：config.json 写入的 JSON 转义 ----------------
 // 为什么需要：本项目自写的 config.json 是「手工拼接」出来的，字符串值原先原样写入。

@@ -1,5 +1,5 @@
 // Search speed matrix for SlimeFinder 3.13.12.
-// Covers mode/algorithm/backend/stop/smart/threads and ETA vs actual.
+// Covers mode/backend/stop/smart/threads and ETA vs actual.
 #include "core/SlimeEngine.h"
 #include "gpu/GpuScanAdapter.h"
 
@@ -14,7 +14,7 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
-slime::SearchOptions makeOptions(int side, slime::Mode mode, slime::Algorithm alg)
+slime::SearchOptions makeOptions(int side, slime::Mode mode)
 {
     slime::SearchOptions o;
     o.version = slime::Version::Java;
@@ -24,7 +24,6 @@ slime::SearchOptions makeOptions(int side, slime::Mode mode, slime::Algorithm al
     o.minZ = -(side / 2);
     o.maxZ = side / 2 - 1;
     o.mode = mode;
-    o.algorithm = alg;
     o.gridSize = 5;
     o.minDensity = 0.3;
     o.targetCount = 200000;
@@ -90,40 +89,31 @@ int main()
             const slime::GpuScan* g = std::string(backend) == "gpu" ? gpu.get() : nullptr;
             if (std::string(backend) == "gpu" && !g) continue;
             {
-                slime::SearchOptions o = makeOptions(side, slime::Mode::Density, slime::Algorithm::Exact);
+                slime::SearchOptions o = makeOptions(side, slime::Mode::Density);
                 runOne((tag + "-density-exact-" + backend).c_str(), o, g, true);
             }
             {
-                slime::SearchOptions o = makeOptions(side, slime::Mode::Strict, slime::Algorithm::Exact);
+                slime::SearchOptions o = makeOptions(side, slime::Mode::Strict);
                 o.pattern = greenPattern(2);
                 runOne((tag + "-pattern-" + backend).c_str(), o, g, true);
             }
             {
-                slime::SearchOptions o = makeOptions(side, slime::Mode::Density, slime::Algorithm::Exact);
+                slime::SearchOptions o = makeOptions(side, slime::Mode::Density);
                 o.stopAtTarget = true;
                 o.targetCount = 10;
                 runOne((tag + "-density-stop10-" + backend).c_str(), o, g, true);
             }
             {
-                slime::SearchOptions o = makeOptions(side, slime::Mode::Density, slime::Algorithm::Exact);
+                slime::SearchOptions o = makeOptions(side, slime::Mode::Density);
                 o.smartRange = true;
                 runOne((tag + "-density-smart-" + backend).c_str(), o, g, true);
             }
-        }
-        for (slime::Algorithm alg : { slime::Algorithm::Layered, slime::Algorithm::Sample,
-                                      slime::Algorithm::Brute }) {
-            slime::SearchOptions o = makeOptions(side, slime::Mode::Density, alg);
-            if (alg == slime::Algorithm::Layered) { o.layerBlock = 16; o.layerRatio = 0.8; }
-            if (alg == slime::Algorithm::Sample) { o.sampleStep = 8; o.sampleExact = false; }
-            const char* algName = alg == slime::Algorithm::Layered ? "layered"
-                                : alg == slime::Algorithm::Sample ? "sample" : "brute";
-            runOne((tag + "-density-" + algName + "-cpu").c_str(), o, nullptr, true);
         }
     }
 
     // Thread scaling (CPU density exact, same range).
     for (int threads : { 1, 4, 0 }) {
-        slime::SearchOptions o = makeOptions(4096, slime::Mode::Density, slime::Algorithm::Exact);
+        slime::SearchOptions o = makeOptions(4096, slime::Mode::Density);
         o.threads = threads;
         runOne(("s4096-threads" + std::to_string(threads)).c_str(), o, nullptr, true);
     }

@@ -11,7 +11,6 @@ int main()
     opt.minZ = -256;
     opt.maxZ = 255;
     opt.mode = slime::Mode::Strict;
-    opt.algorithm = slime::Algorithm::Exact;
     opt.pattern = slime::Pattern(1, 1);
     opt.pattern.set(0, 0, slime::CellState::Green);
     opt.directionLocked = true;

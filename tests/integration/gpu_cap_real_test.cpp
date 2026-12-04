@@ -22,7 +22,6 @@ int main()
     opt.minZ = -2048;
     opt.maxZ = 2047;
     opt.mode = slime::Mode::Density;
-    opt.algorithm = slime::Algorithm::Exact;
     opt.gridSize = 5;
     opt.minDensity = 0.3;
     opt.targetCount = 50;

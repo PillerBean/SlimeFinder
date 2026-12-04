@@ -313,14 +313,7 @@ BuiltinFormula builtinFormula(const TimingContext& ctx)
         f.linearPerChunk = (ctx.version == Version::Bedrock) ? 2.53e-9 : 1.014e-11;
         return f;
     }
-    // 窗口搜索
-    if (ctx.algorithm == Algorithm::Sample) {
-        // 抽样算法（含勾 GPU，实际 CPU 路径）：回归 C=0.28s、a=2.147e-9、b=1.718e-8
-        f.constantSec = 0.28;
-        f.linearPerChunk = 2.147e-9;
-        f.perThreadPerChunk = 1.718e-8;
-        return f;
-    }
+    // 窗口搜索（图案模式，精确判定）
     if (ctx.version == Version::Bedrock) {
         f.constantSec = 0.3;
         if (ctx.gpuUsed) {
@@ -335,14 +328,10 @@ BuiltinFormula builtinFormula(const TimingContext& ctx)
         f.linearPerChunk = 3.20e-11;   // 实测 250k/500k 两点回归（截距≈0）
         return f;
     }
-    // Java CPU：实测回归 C=0.27s、a=1.641e-10、b=1.303e-9（Layered ×1.09）
+    // Java CPU：实测回归 C=0.27s、a=1.641e-10、b=1.303e-9
     f.constantSec = 0.27;
     f.linearPerChunk = 1.641e-10;
     f.perThreadPerChunk = 1.303e-9;
-    if (ctx.algorithm == Algorithm::Layered) {
-        f.linearPerChunk *= 1.09;
-        f.perThreadPerChunk *= 1.09;
-    }
     return f;
 }
 
@@ -373,10 +362,9 @@ bool ctxMatchesAtLevel(const TimingContext& a, const TimingContext& b, int level
     if (a.kind != b.kind || a.version != b.version) return false;
     if (a.sourceClass != b.sourceClass || a.gpuUsed != b.gpuUsed) return false;
     if (a.variant != b.variant) return false;
-    // v3.15.x（样本测试教训）：算法差异会带来数量级差异，任何层级都不混用算法。
+    // v3.15.x（样本测试教训）：搜索大类差异会带来数量级差异，任何层级都不混用。
     // level1=精确（含目标数/线程/模式/缓存）；2=放宽目标数；3=再放宽线程；
     // 4=再放宽缓存来源；5=再放宽模式（Strict/Density）。
-    if (a.algorithm != b.algorithm) return false;
     if (level <= 2 && a.targetCount != b.targetCount) return false;
     if (level <= 3 && a.threads != b.threads) return false;
     if (level <= 4 && a.cacheUsed != b.cacheUsed) return false;
@@ -457,7 +445,7 @@ std::string TimingModel::contextKey(const TimingContext& c)
 {
     std::ostringstream os;
     os << "k" << static_cast<int>(c.kind) << "|v" << static_cast<int>(c.version) << "|m"
-       << static_cast<int>(c.mode) << "|a" << static_cast<int>(c.algorithm) << "|s" << c.sourceClass
+       << static_cast<int>(c.mode) << "|s" << c.sourceClass
        << "|gpu" << (c.gpuUsed ? 1 : 0) << "|cache" << (c.cacheUsed ? 1 : 0) << "|thr" << c.threads
        << "|tgt" << c.targetCount << "|var" << c.variant;
     return os.str();
@@ -554,7 +542,7 @@ void TimingModel::load()
         s.ctx.kind = static_cast<TimingKind>(std::atoi(cols[2].c_str()));
         s.ctx.version = static_cast<Version>(std::atoi(cols[3].c_str()));
         s.ctx.mode = static_cast<Mode>(std::atoi(cols[4].c_str()));
-        s.ctx.algorithm = static_cast<Algorithm>(std::atoi(cols[5].c_str()));
+        // cols[5] = 旧算法列（已废弃，保留占位以兼容既有 TSV 格式；恒为 0）
         s.ctx.sourceClass = std::atoi(cols[6].c_str());
         s.ctx.gpuUsed = std::atoi(cols[7].c_str()) != 0;
         s.ctx.cacheUsed = std::atoi(cols[8].c_str()) != 0;
@@ -592,7 +580,7 @@ bool TimingModel::save() const
         for (const auto& s : impl.samples) {
             f << s.timestamp << '\t' << s.appVersion << '\t' << static_cast<int>(s.ctx.kind) << '\t'
               << static_cast<int>(s.ctx.version) << '\t' << static_cast<int>(s.ctx.mode) << '\t'
-              << static_cast<int>(s.ctx.algorithm) << '\t' << s.ctx.sourceClass << '\t'
+              << 0 << '\t' << s.ctx.sourceClass << '\t'
               << (s.ctx.gpuUsed ? 1 : 0) << '\t' << (s.ctx.cacheUsed ? 1 : 0) << '\t' << s.ctx.threads
               << '\t' << s.ctx.workChunks << '\t' << s.ctx.targetCount << '\t' << s.ctx.deviceKey << '\t'
               << s.prescanMs << '\t' << s.matchMs << '\t' << s.refineMs << '\t' << s.sortMs << '\t'

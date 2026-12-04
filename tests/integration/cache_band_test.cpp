@@ -64,7 +64,6 @@ int main()
     strict.minX = -160; strict.maxX = 159;
     strict.minZ = -160; strict.maxZ = 159;
     strict.mode = slime::Mode::Strict;
-    strict.algorithm = slime::Algorithm::Exact;
     strict.threads = 1;
     strict.targetCount = 200;
     strict.pattern = slime::Pattern(2, 2);

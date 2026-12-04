@@ -2,7 +2,7 @@
 
 // v3.9.10（流程优化/设置重构 阶段 A）：把「结果要求」与「运行环境」拆开。
 //
-//   SearchPlan  —— 只含**会改变结果**的开关（模式、目标数量、阈值/图案、停止策略、精度算法、最优候选…）。
+//   SearchPlan  —— 只含**会改变结果**的开关（模式、目标数量、阈值/图案、停止策略、最优候选…）。
 //                  快捷方案（预设）只允许设置这些字段；用户改动任何一项 ⇒ 方案变为「自定义」。
 //   RuntimeEnv  —— 只含**不影响结果**的开关（GPU、线程、内存、缓存、进度回调指针、种子/版本）。
 //                  方案/预设**不读写**这里任何字段；切换方案不得改变 GPU 等开关状态。
@@ -40,13 +40,6 @@ struct SearchPlan {
     // 图案模式（严格匹配；无匹配要求开关）
     Pattern pattern;
     bool directionLocked = true;
-
-    // 精度算法（会改变结果，因此属于结果要求；放高级区）
-    Algorithm algorithm = Algorithm::Exact;
-    int layerBlock = 16;
-    double layerRatio = 0.8;
-    int sampleStep = 8;
-    bool sampleExact = false;
 };
 
 // 运行环境（只影响速度/资源；方案不可见、不可改）
@@ -130,11 +123,6 @@ inline SearchOptions toOptions(const SearchPlan& plan, const RuntimeEnv& env) no
     o.pattern = plan.pattern;
     o.directionLocked = plan.directionLocked;
     o.ignoreThreshold = plan.ignoreThreshold;
-    o.algorithm = plan.algorithm;
-    o.layerBlock = plan.layerBlock;
-    o.layerRatio = plan.layerRatio;
-    o.sampleStep = plan.sampleStep;
-    o.sampleExact = plan.sampleExact;
     return o;
 }
 

@@ -30,13 +30,6 @@ class CacheManager;
 enum class Version : uint8_t { Java = 0, Bedrock = 1 };
 enum class Mode : uint8_t { Strict = 1, Density = 2 };
 
-// v3.3.0：搜索算法模式（与 Mode 正交；精确模式必须与 v3.2.1 结果 100% 一致）
-//   Exact   精确模式（默认）：全部优化（密度滑动窗口 + 严格匹配 AVX2/位并行）
-//   Layered 分层模式：粗块密度剪枝后再精搜（更快，可能漏检边缘情况）
-//   Sample  快速估算模式：网格采样估算密度（估算值，非精确结果）
-//   Brute   保守模式：纯暴力（等价 v3.2.1 旧实现），用于对照/校验
-enum class Algorithm : uint8_t { Exact = 0, Layered = 1, Sample = 2, Brute = 3 };
-
 // v3.2.0：GPU 扫描提供者最小接口（引擎不依赖具体实现；实现位于 slime_gpu 模块，
 // 通过 SearchOptions::gpuScan 注入。引擎在“可用 + 超过阈值”时自动使用，
 // 运行失败自动回退 CPU 扫描路径——两种路径的位图/结果逐位一致）。
@@ -280,18 +273,6 @@ struct SearchOptions {
     bool gpuResultSelfOptimize = false;
 
     Mode mode = Mode::Strict;
-
-    // v3.3.0：算法模式与参数（见 Algorithm 注释）
-    Algorithm algorithm = Algorithm::Exact;
-    int layerBlock = 16;       // 分层模式粗块边长（16 或 32 区块）
-    double layerRatio = 0.8;   // 分层模式阈值比例（粗密度 ≥ 目标密度 × 该比例才精搜）
-    int sampleStep = 8;        // 快速估算模式采样间隔（每 step×step 采 1 块）
-    // 估算模式精度开关（仅 Algorithm::Sample 生效）：
-    //   false（默认）：只扫描采样网格上的区块，窗口密度按采样点比例估计 —— 最快，
-    //                  但估算值与真实密度的相关性上限为 1/step（采样估计的数学上界）。
-    //   true（精算采样）：扫描采样锚点窗口所需的全部区块，逐窗精算密度 —— 结果与精确
-    //                  模式在同一锚点上的密度完全一致（无假阳性），加速比低于前者。
-    bool sampleExact = false;
 
     // 严格图案匹配参数
     Pattern pattern;             // 0 度朝向（UI 编辑结果）

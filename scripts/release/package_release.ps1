@@ -164,13 +164,6 @@ $cfgText = @"
     "netdiskLocal": "https://wwben.lanzoul.com/b01d7e5k0h",
     "netdiskLarge": "https://wwben.lanzoul.com/b01d7e5kah",
     "netdiskAll": "https://wwben.lanzoul.com/b01d7e94ch"
-  },
-  "algorithm": {
-    "mode": "exact",
-    "layerBlock": 16,
-    "layerRatio": 1,
-    "sampleStep": 8,
-    "sampleExact": false
   }
 }
 "@

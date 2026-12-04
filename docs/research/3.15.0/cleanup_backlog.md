@@ -18,11 +18,12 @@
 
 ## 遗留清单
 
-1. **`SlimeEngine` 的密度模式及分层/采样算法（构建缓存已解耦，待删引擎）**
+1. **`SlimeEngine` 的密度模式（构建缓存已解耦，待删引擎）**
    - 构建缓存已改用 Strict + 1×1 占位图案，不再依赖 `Mode::Density`（b7caafc）；
    - 前后对比：256×256 Bedrock 区域下 strict/density 构建的缓存条目数、范围数、覆盖完全一致；
-   - 现在只剩引擎本体、旧单元测试和 experimental GPU 自检仍引用密度模式；
-   - 下一步是删除 `Mode::Density`、`Algorithm::Layered/Sample`、`gridSize/minDensity/...` 及旧测试/实验代码。
+   - 分层/采样/保守算法（`Algorithm::Layered/Sample/Brute`）已删除（本轮 commit，`layerBlock/layerRatio/sampleStep/sampleExact` 及对应代码/测试一并移除）；
+   - 现在只剩引擎本体（`Mode::Density`、`gridSize/minDensity`、`runBestDensity`、密度 GPU 匹配等）、旧单元测试和 experimental GPU 自检仍引用密度模式；
+   - 下一步是删除 `Mode::Density`、`gridSize/minDensity`、密度匹配内核与旧测试。
 
 2. ~~隐藏的 GUI 算法控件/配置~~ **已完成（a9aa114）**
    - 已删除匹配算法单选/分层/采样控件、默认算法设置、algorithm config 块、命令/持久化入口；
@@ -45,8 +46,9 @@
 - GUI 算法/配置清理：`a9aa114`
 - 结果算法字段清理：`63a17b5`
 - 构建缓存与密度模式解耦：`b7caafc`
+- 分层/采样/保守算法删除（含 timing/cfg/bench/自检清理）：见本轮 commit
 - 验证：SlimeFinder 构建、单元测试、多人农场测试、GUI `[UI315] ALL PASS` 均通过
-- 剩余：删除底层密度引擎本体、旧单元测试和 experimental GPU 自检（生产调用已解耦）
+- 剩余：删除底层密度引擎本体（`Mode::Density`）与旧密度单元测试（生产调用已全部解耦）
 
 ## 验收基线
 
