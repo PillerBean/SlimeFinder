@@ -531,7 +531,10 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     opt.maxX = halfSpan;
     opt.minZ = -halfSpan;
     opt.maxZ = halfSpan;
-    opt.mode = m_w->densityRadio->isChecked() ? Mode::Density : Mode::Strict;
+    opt.mode = Mode::Strict;
+    Pattern estimatePattern(1, 1);
+    estimatePattern.set(0, 0, CellState::Green);
+    opt.pattern = estimatePattern;
     opt.directionLocked = m_w->lockDir->isChecked();
     opt.gridSize = 1;
     opt.minDensity = m_w->minDensity->value();

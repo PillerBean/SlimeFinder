@@ -8,7 +8,7 @@ QString MainWindow::successProbabilityText(int64_t areaX, int64_t areaZ) const
     }
 
     slime::SearchOptions opt;
-    opt.mode = patternMode ? slime::Mode::Strict : slime::Mode::Density;
+    opt.mode = slime::Mode::Strict;
     opt.minX = 0;
     opt.minZ = 0;
     opt.maxX = static_cast<int>((std::max)(int64_t{0}, areaX - 1));
@@ -174,9 +174,6 @@ void MainWindow::startSearch()
     // v3.15.x（P1）：同质化由搜索页 ③ 结果要求里的可见开关决定（方案预设会同步勾选）。
     opt.allowHomogeneousResults =
         m_w->allowHomogeneous ? m_w->allowHomogeneous->isChecked() : m_settings.allowHomogeneousResults;
-    if (!buildModeActive() && opt.mode == Mode::Density && !opt.allowHomogeneousResults) {
-        addFeedback(2, slime::ui::t("ui.homogeneous_off_note"));
-    }
     if (m_cacheStore) m_cacheStore->setPackCacheLimitBytes(memoryBudget.packCacheBytes);
     Logger::info("RAM预算: " + std::string(memoryBudget.automatic ? "自动" : "手动") +
                  " 总量=" + std::to_string(memoryBudget.totalBytes / (1024 * 1024)) +
@@ -425,8 +422,11 @@ void MainWindow::startSearch()
     //   构建只做史莱姆判定 + 写缓存，不做图案匹配；若界面还停在「严格图案匹配」且未画图案，
     //   引擎 validate() 会判「图案为空」⇒ 用户就会被要求去设置搜索模式。
     if (buildModeActive()) {
-        opt.mode = Mode::Density;
-        opt.pattern = Pattern();
+        opt.mode = Mode::Strict;
+        Pattern cachePattern(1, 1);
+        cachePattern.set(0, 0, CellState::Green);
+        opt.pattern = cachePattern;
+        opt.directionLocked = true;
         opt.algorithm = Algorithm::Exact;
     }
 
@@ -935,7 +935,13 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     opt.cacheWriteDisabled = false;
     opt.buildMode = true;
     opt.algorithm = Algorithm::Exact;
-    opt.mode = Mode::Density;   // 判定路径与密度搜索共用填充（不做匹配）
+    opt.mode = Mode::Strict;    // 专用填充：1x1 占位图案；构建模式不做匹配
+    {
+        Pattern cachePattern(1, 1);
+        cachePattern.set(0, 0, CellState::Green);
+        opt.pattern = cachePattern;
+        opt.directionLocked = true;
+    }
     opt.gridSize = 1;
     opt.stopAtTarget = false;
     opt.smartRange = false;

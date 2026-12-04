@@ -26,7 +26,7 @@ enum class TimingKind : uint8_t {
 struct TimingContext {
     TimingKind kind = TimingKind::Window;
     Version version = Version::Java;
-    Mode mode = Mode::Density;
+    Mode mode = Mode::Strict;
     Algorithm algorithm = Algorithm::Exact;
     int sourceClass = 0;   // Window: 0=CPU, 1=GPU；Ring: 0=快速抽样, 1=GPU预筛, 2=缓存/种子缓存命中
     int variant = 0;       // Ring: 0=快速 1=精确 2=自动预筛 3=k3；Window: 0

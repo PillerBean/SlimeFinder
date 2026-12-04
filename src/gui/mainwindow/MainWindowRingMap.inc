@@ -192,7 +192,7 @@ void MainWindow::runRingSearch()
         slime::TimingContext tc;
         tc.kind = slime::TimingKind::Ring;
         tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
-        tc.mode = slime::Mode::Density;
+        tc.mode = slime::Mode::Strict;
         tc.algorithm = slime::Algorithm::Exact;
         tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
         tc.variant = predictMode;
@@ -1147,7 +1147,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.appVersion = kAppVersion;
         sample.ctx.kind = slime::TimingKind::Ring;
         sample.ctx.version = result->version;
-        sample.ctx.mode = slime::Mode::Density;
+        sample.ctx.mode = slime::Mode::Strict;
         sample.ctx.algorithm = slime::Algorithm::Exact;
         sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
         sample.ctx.variant = result->k3Used ? 3
@@ -1202,7 +1202,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     out.stats.scanMs = secs * 1000.0;
     RunInfo info;
     info.version = result->version;
-    info.mode = Mode::Density;
+    info.mode = Mode::Strict;
     info.startX = result->startX;
     info.startZ = result->startZ;
     info.region = result->region;
@@ -1782,7 +1782,7 @@ void MainWindow::showRingInterimResults()
     out.totalFound = static_cast<int>(interim.size());
     RunInfo info;
     info.version = m_ringUiState->version;
-    info.mode = slime::Mode::Density;
+    info.mode = slime::Mode::Strict;
     info.startX = m_ringUiState->startX;
     info.startZ = m_ringUiState->startZ;
     info.region = m_ringUiState->region;
