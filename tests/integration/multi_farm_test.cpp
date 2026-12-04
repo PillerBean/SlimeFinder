@@ -53,6 +53,11 @@ int main()
             check(p.scoreScaled == 65536LL * 1000000000LL, "single window score 65536");
             check(std::abs(p.score - 65536.0) < 1e-6, "single window double score");
             check(p.smallMaxX >= p.smallMinX && p.smallMaxZ >= p.smallMinZ, "small rect valid");
+            check(!p.tools.empty(), "single window tools present");
+            bool sameScore = true;
+            for (const auto& b : r.best) sameScore = sameScore && b.scoreScaled == p.scoreScaled;
+            check(sameScore, "all tied plans have exactly the same score");
+            check(static_cast<int>(r.best.size()) <= 20, "ties capped at 20");
         }
     }
 

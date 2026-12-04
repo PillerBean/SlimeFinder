@@ -343,7 +343,8 @@ int main(int argc, char* argv[])
     if (qEnvironmentVariableIsSet("SLIME_RING_PROBE")) {
         const int rc = window.runRingProbe();
         slime::IncidentLog::sessionEndClean();
-        return rc;
+        std::fflush(nullptr);
+        std::_Exit(rc);
     }
 
     // 无界面自检模式：SLIME_SELFTEST=1 ./SlimeFinder.exe

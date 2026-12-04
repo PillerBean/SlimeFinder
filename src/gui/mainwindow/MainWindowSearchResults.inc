@@ -13,7 +13,7 @@ QString MainWindow::successProbabilityText(int64_t areaX, int64_t areaZ) const
     opt.minZ = 0;
     opt.maxX = static_cast<int>((std::max)(int64_t{0}, areaX - 1));
     opt.maxZ = static_cast<int>((std::max)(int64_t{0}, areaZ - 1));
-    opt.gridSize = (std::max)(1, m_w->gridSize ? m_w->gridSize->value() : 5);
+    opt.gridSize = 1;
     opt.minDensity = (std::max)(0.0, (std::min)(1.0, m_w->minDensity ? m_w->minDensity->value() : 0.0));
     opt.pattern = m_pattern;
     opt.directionLocked = m_w->lockDir && m_w->lockDir->isChecked();
@@ -737,7 +737,6 @@ void MainWindow::updateBuildHintUi()
         static_cast<QWidget*>(m_w->seedEdit),         // v3.4.8：构建不需要种子（基岩版判定与种子无关）
         static_cast<QWidget*>(m_w->lockDir)           // v3.4.8：构建不做匹配 ⇒ 方向锁定同样无关
     };
-    if (m_w->gridSize) irrelevant << m_w->gridSize;          // 网格/密度：只服务匹配阶段
     if (m_w->minDensity) irrelevant << m_w->minDensity;
     if (m_w->drawPattern) irrelevant << m_w->drawPattern; // 图案绘制入口：只服务严格匹配
     for (QWidget* w : irrelevant) {
@@ -951,7 +950,7 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     opt.buildMode = true;
     opt.algorithm = Algorithm::Exact;
     opt.mode = Mode::Density;   // 判定路径与密度搜索共用填充（不做匹配）
-    opt.gridSize = (std::max)(1, m_w->gridSize ? m_w->gridSize->value() : 5);
+    opt.gridSize = 1;
     opt.stopAtTarget = false;
     opt.smartRange = false;
     opt.targetCount = 1;

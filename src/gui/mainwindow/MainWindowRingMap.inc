@@ -467,7 +467,7 @@ void MainWindow::runRingSearch()
                                      : m_settings.cacheDir.toUtf8().toStdString();
         state->appDir = appDirUtf8;
     }
-    state->gridSize = m_w->gridSize ? m_w->gridSize->value() : 5;
+    state->gridSize = 5;
     state->uiMinDensity = m_w->minDensity ? m_w->minDensity->value() : 0.3;
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
     state->requestedTopN = requestedTopN;

@@ -858,7 +858,6 @@ void MainWindow::updateAdvancedVisibility()
 {
     if (!m_w) return;
     if (isMultiFarmMode()) {
-        if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
         if (m_w->lockDir) m_w->lockDir->setVisible(false);
         return;
     }
@@ -867,7 +866,6 @@ void MainWindow::updateAdvancedVisibility()
     const int customIdx = pattern ? 3 : (single ? 2 : 8);
     const bool custom = m_w->presetCombo && m_w->presetCombo->currentIndex() == customIdx;
     // 方形密度已移除：不再显示网格高级项
-    if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
     if (m_w->lockDir) m_w->lockDir->setVisible(custom && pattern);
     updatePresetDisclaimer();
 }
@@ -922,8 +920,6 @@ void MainWindow::updateSearchShapeEnabled()
     }
     if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(!multi && !single);
     // 方形密度已彻底移除；保留对象但永不可见（后续清理）
-    if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
-    if (m_w->squareOpts) m_w->squareOpts->setVisible(false);
 
     const bool bedrockVersion = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
     if (m_w->simDistanceRow) m_w->simDistanceRow->setVisible(single && bedrockVersion);

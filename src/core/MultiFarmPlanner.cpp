@@ -528,7 +528,45 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 return a.nx < b.nx;
             });
             const int pick = (std::min)(opts.portalCount, static_cast<int>(cs.size()));
-            std::vector<Candidate> picked(cs.begin(), cs.begin() + pick);
+            std::vector<int> sel(pick);
+            std::vector<char> inSel(cs.size(), 0);
+            for (int i = 0; i < pick; ++i) { sel[i] = i; inSel[i] = 1; }
+            auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
+                std::vector<Candidate> trial;
+                trial.reserve(idx.size());
+                for (int i : idx) trial.push_back(cs[static_cast<size_t>(i)]);
+                ScoreMap sm;
+                buildScoreMap(trial, sm);
+                return sm.score;
+            };
+            int64_t bestLocal = scoreOnly(sel);
+            const int poolN = (std::min)(static_cast<int>(cs.size()),
+                                        (std::max)(pick + 8, pick * 4));
+            // 局域交换：修正“单窗口分数前 K 名可能高度重叠”导致的并集损失。
+            for (int pass = 0; pass < 3 && !cancelled(opts); ++pass) {
+                bool improved = false;
+                for (int si = 0; si < pick && !improved; ++si) {
+                    for (int ci = 0; ci < poolN; ++ci) {
+                        if (inSel[static_cast<size_t>(ci)]) continue;
+                        std::vector<int> trial = sel;
+                        trial[static_cast<size_t>(si)] = ci;
+                        const int64_t v = scoreOnly(trial);
+                        if (v > bestLocal) {
+                            inSel[static_cast<size_t>(sel[static_cast<size_t>(si)])] = 0;
+                            inSel[static_cast<size_t>(ci)] = 1;
+                            sel = std::move(trial);
+                            bestLocal = v;
+                            improved = true;
+                            break;
+                        }
+                    }
+                }
+                if (!improved) break;
+                if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) break;
+            }
+            std::vector<Candidate> picked;
+            picked.reserve(sel.size());
+            for (int i : sel) picked.push_back(cs[static_cast<size_t>(i)]);
             MultiFarmPlan plan = makePlan(small, picked);
             offer(plan);
             ++processed;

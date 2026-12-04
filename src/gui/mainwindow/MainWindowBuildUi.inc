@@ -689,27 +689,7 @@ void MainWindow::buildUi()
     }
     requirementsLay->addWidget(m_w->densityThresholdRow);
 
-    // 自定义方案才显示：正方形网格等高级项（环形/图案模式整块隐藏）
-    m_w->densityAdvanced = new QWidget(gRequirements);
-    auto* advancedLay = new QVBoxLayout(m_w->densityAdvanced);
-    advancedLay->setContentsMargins(12, 0, 6, 0);
-    advancedLay->setSpacing(4);    // 正方形专属：网格大小
-    m_w->squareOpts = new QWidget(m_w->densityAdvanced);
-    auto* squareLay = new QVBoxLayout(m_w->squareOpts);
-    squareLay->setContentsMargins(0, 0, 0, 0);
-    squareLay->setSpacing(4);
-    auto* densRow = new QHBoxLayout();
-    densRow->addWidget(new QLabel(slime::ui::t("ui.28e8f6817207"), m_w->squareOpts));
-    m_w->gridSize = new QSpinBox(m_w->squareOpts);
-    m_w->gridSize->setRange(1, 512);
-    m_w->gridSize->setValue(5);
-    m_w->gridSize->setToolTip(slime::ui::t("ui.830890653be7"));
-    densRow->addWidget(m_w->gridSize);
-    densRow->addStretch();
-    squareLay->addLayout(densRow);
-    m_w->squareOpts->setVisible(true);
-    advancedLay->addWidget(m_w->squareOpts);
-    requirementsLay->addWidget(m_w->densityAdvanced);
+    // v3.15.0：方形密度专属高级项（正方形网格）已移除。
 
     // 环形专属选项：仅基岩版显示「模拟距离」；Java 环带固定 [24,128]。
     // v3.14.1：移除内/外环尺寸设置项，环带由平台规则推导。

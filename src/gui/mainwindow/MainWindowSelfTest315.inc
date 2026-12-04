@@ -239,3 +239,140 @@ int MainWindow::runMultiFarmProbe()
     std::fprintf(stderr, "[MULTIPROBE] UI_OK=%d\n", uiOk ? 1 : 0);
     return uiOk ? 0 : 1;
 }
+
+
+// v3.15.0：新的自检入口（旧的方形密度自检已删除）。
+int MainWindow::runSelfTest()
+{
+    return runSelfTest315();
+}
+
+int MainWindow::runRingProbe()
+{
+    auto envInt = [](const char* name, int def) {
+        const char* v = std::getenv(name);
+        return v && *v ? std::atoi(v) : def;
+    };
+    const char* seed = std::getenv("SLIME_PROBE_SEED");
+    if (!seed || !*seed) {
+        std::fprintf(stderr, "[PROBE] SLIME_PROBE_SEED required\n");
+        return 2;
+    }
+    const int mode = envInt("SLIME_PROBE_MODE", 3);
+    const int inner = envInt("SLIME_PROBE_INNER", 24);
+    const int outer = envInt("SLIME_PROBE_OUTER", 128);
+    const int target = envInt("SLIME_PROBE_TARGET", 1);
+    const int range = envInt("SLIME_PROBE_RANGE", 1875000);
+    const int timeoutMs = envInt("SLIME_PROBE_TIMEOUT_MS", 1200000);
+    m_uiQuiet = true;
+    showPage(kPageSearch);
+    const char* verText = std::getenv("SLIME_PROBE_VERSION");
+    const bool probeBedrock = verText && std::string(verText) == "bedrock";
+    if (probeBedrock) {
+        if (m_w->bedrockRadio) m_w->bedrockRadio->setChecked(true);
+    } else {
+        if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
+    }
+    onVersionChanged();
+    if (m_w->seedEdit) m_w->seedEdit->setText(probeBedrock ? QStringLiteral("0") : QString::fromUtf8(seed));
+    // v3.15.x：普通（窗口）搜索探针 —— 用于批量采集各组合的真实耗时样本/验证内置组合函数。
+    const bool searchProbe = std::getenv("SLIME_PROBE_SEARCH") &&
+                             std::string(std::getenv("SLIME_PROBE_SEARCH")) == "1";
+    if (searchProbe) {
+        const char* modeName = std::getenv("SLIME_PROBE_MODE_UI");
+        const bool strictMode = modeName && std::string(modeName) == "strict";
+        if (strictMode) {
+            if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
+        } else if (m_w->densityRadio) {
+            m_w->densityRadio->setChecked(true);
+        }
+        const char* algName = std::getenv("SLIME_PROBE_ALG");
+        const std::string alg = algName ? algName : "exact";
+        if (alg == "layered" && m_w->algLayeredRadio) m_w->algLayeredRadio->setChecked(true);
+        else if (alg == "sample" && m_w->algSampleRadio) m_w->algSampleRadio->setChecked(true);
+        else if (m_w->algExactRadio) m_w->algExactRadio->setChecked(true);
+        const int threads = envInt("SLIME_PROBE_THREADS", 0);
+        if (m_w->threads && threads > 0) m_w->threads->setValue(threads);
+        const int scTarget = envInt("SLIME_PROBE_TARGET", 1);
+        if (m_w->targetCount) m_w->targetCount->setValue(scTarget);
+        const bool useCache = envInt("SLIME_PROBE_CACHE", 0) != 0;
+        if (m_w->useCache) m_w->useCache->setChecked(useCache);
+        if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(envInt("SLIME_PROBE_STOP", 0) != 0);
+        if (m_w->smartRange) m_w->smartRange->setChecked(false);
+        const bool gpuWanted = envInt("SLIME_PROBE_GPU", 0) != 0;
+        if (m_w->gpuCheck) {
+            m_w->gpuCheck->setChecked(gpuWanted);
+            if (gpuWanted) ensureGpuScanOnce();
+        }
+        if (m_w->minX) m_w->minX->setValue(-range);
+        if (m_w->maxX) m_w->maxX->setValue(range);
+        if (m_w->minZ) m_w->minZ->setValue(-range);
+        if (m_w->maxZ) m_w->maxZ->setValue(range);
+        const int timeout = envInt("SLIME_PROBE_TIMEOUT_MS", 600000);
+        std::fprintf(stderr,
+                     "[SEARCHPROBE] start version=%s seed=%s ui=%s alg=%s range=%d threads=%d target=%d "
+                     "gpu=%d cache=%d timeout_ms=%d\n",
+                     probeBedrock ? "bedrock" : "java", seed, strictMode ? "strict" : "density",
+                     alg.c_str(), range, m_w->threads ? m_w->threads->value() : 0,
+                     m_w->targetCount ? m_w->targetCount->value() : 0, gpuWanted ? 1 : 0,
+                     useCache ? 1 : 0, timeout);
+        startSearch();
+        bool finished = false;
+        for (int waited = 0; waited < timeout; waited += 50) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            if (!m_running) {
+                finished = true;
+                break;
+            }
+            QThread::msleep(50);
+        }
+        const double actualMs = m_lastOutcome.stats.totalMs;
+        std::fprintf(stderr,
+                     "[SEARCHPROBE] done finished=%d actual_ms=%.1f actual_s=%.2f results=%zu "
+                     "scanned=%lld totalFound=%d gpuScan=%d gpuMatch=%d cacheFillSkipped=%d mode=%d alg=%d\n",
+                     finished ? 1 : 0, actualMs, actualMs / 1000.0, m_lastOutcome.results.size(),
+                     static_cast<long long>(m_lastOutcome.stats.scannedChunks),
+                     m_lastOutcome.totalFound, m_lastOutcome.gpuScanUsed ? 1 : 0,
+                     m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0,
+                     static_cast<int>(m_lastInfo.mode), static_cast<int>(m_lastInfo.algorithm));
+        return finished ? 0 : 1;
+    }
+    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+    updateSearchShapeEnabled();
+    if (m_w->ringScanCombo) {
+        const int idx = m_w->ringScanCombo->findData(mode);
+        if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
+    }
+    if (m_w->targetCount) m_w->targetCount->setValue(target);
+    if (m_w->minDensity) m_w->minDensity->setValue(0.0);
+    if (m_w->simDistance) m_w->simDistance->setValue(8);
+    m_settings.bedrockSimulationDistance = 8;
+    if (m_w->gpuCheck) {
+        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+        ensureGpuScanOnce();   // 配置里已勾选时启动阶段不会初始化，这里强制探测一次
+    }
+    if (m_w->minX) m_w->minX->setValue(-range);
+    if (m_w->maxX) m_w->maxX->setValue(range);
+    if (m_w->minZ) m_w->minZ->setValue(-range);
+    if (m_w->maxZ) m_w->maxZ->setValue(range);
+    m_lastAfk.clear();
+    std::fprintf(stderr, "[PROBE] start version=%s seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu=%d\n",
+                 probeBedrock ? "bedrock" : "java", seed, mode, inner, outer, target, range,
+                 m_gpuAvailable ? 1 : 0);
+    runRingSearch();
+    const bool ok = waitForRingSearchIdle(timeoutMs);
+    std::fprintf(stderr, "[PROBE] done ok=%d candidates=%zu outer=%d\n", ok ? 1 : 0, m_lastAfk.size(),
+                 m_lastRingOuter);
+    const size_t top = m_lastAfk.size() < 10 ? m_lastAfk.size() : 10;
+    for (size_t i = 0; i < top; ++i) {
+        const auto& c = m_lastAfk[i];
+        std::fprintf(stderr,
+                     "[PROBE] RESULT rank=%zu x=%d z=%d blocks=%lld weight=%.6f hasHeight=%d H=%d "
+                     "effArea=%.3f hBlocks=%lld\n",
+                     i + 1, c.x, c.z, static_cast<long long>(c.coveredBlocks), c.coveredWeight,
+                     c.hasHeight ? 1 : 0, c.bestHeight, c.effectiveArea,
+                     static_cast<long long>(c.heightBlocks));
+    }
+    return ok ? 0 : 1;
+}

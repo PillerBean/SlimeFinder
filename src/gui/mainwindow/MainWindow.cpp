@@ -756,11 +756,8 @@ struct MainWindow::Widgets {
     QCheckBox* lockDir = nullptr;
     QPushButton* drawPattern = nullptr;   // 旧弹窗入口（保留成员避免牵连其它代码）
     slime::PatternEditorPanel* inlinePattern = nullptr;   // v3.5.18：内嵌图案编辑器
-    QWidget* squareOpts = nullptr;        // v3.5.18：正方形专属选项容器
     QWidget* ringOpts = nullptr;          // v3.5.18：环形专属选项容器
     QLabel* patternInfo = nullptr;
-    QWidget* densityAdvanced = nullptr;   // 自定义方案才显示：正方形网格
-    QSpinBox* gridSize = nullptr;
     QDoubleSpinBox* minDensity = nullptr;
     QCheckBox* ignoreThreshold = nullptr;   // v3.9.12：最优候选模式（忽略阈值）
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
@@ -1378,7 +1375,6 @@ static bool selftestArea(const char* area)
     return false;
 }
 
-#include "MainWindowSelfTest.inc"
 #include "MainWindowSelfTest315.inc"
 
 } // namespace slime

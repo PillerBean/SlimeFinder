@@ -217,7 +217,7 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->presetNear, m_w->presetLocal, m_w->presetGlobal, m_w->presetWorld, m_w->presetBedrock,
         m_w->strictRadio, m_w->densityRadio,
         m_w->lockDir, m_w->drawPattern, m_w->inlinePattern,
-        m_w->gridSize, m_w->minDensity, m_w->ignoreThreshold, m_w->presetCombo,
+        m_w->minDensity, m_w->ignoreThreshold, m_w->presetCombo,
         m_w->importCache, m_w->clearCache, m_w->useCache,
         m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
@@ -630,7 +630,7 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     opt.maxZ = halfSpan;
     opt.mode = m_w->densityRadio->isChecked() ? Mode::Density : Mode::Strict;
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.gridSize = m_w->gridSize->value();
+    opt.gridSize = 1;
     opt.minDensity = m_w->minDensity->value();
     opt.startX = m_w->startX->value();
     opt.startZ = m_w->startZ->value();
