@@ -151,6 +151,12 @@ int MapPreviewWidget::effectiveBiomeScale() const
     return biomeScaleForScale(m_scale);
 }
 
+void MapPreviewWidget::setMultiFarmOverlay(const MultiFarmOverlay& o)
+{
+    m_multiFarm = o;
+    update();
+}
+
 void MapPreviewWidget::setView(double centerXBlock, double centerZBlock, double pxPerBlock)
 {
     const bool scaleChanged = std::abs(m_scale - pxPerBlock) > 1e-12;
@@ -671,6 +677,35 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
         p.setPen(dark ? QColor(200, 200, 200) : QColor(90, 90, 90));
         p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, m_placeholder);
         return;
+    }
+
+    // v3.15.0：多人农场覆盖层（大/小方形 + K 个窗口 + 映射中心 + 工具人）
+    if (m_multiFarm.active) {
+        const auto drawBlockRect = [&](const QRect& r, const QColor& pen, const QColor& fill,
+                                       Qt::PenStyle style = Qt::SolidLine, qreal width = 1.5) {
+            const QPointF tl = blockToPx(QPointF(r.left(), r.top()));
+            const QPointF br = blockToPx(QPointF(r.right() + 1, r.bottom() + 1));
+            QPen pn(pen, width, style);
+            p.setPen(pn);
+            p.setBrush(fill);
+            p.drawRect(QRectF(tl, br));
+            p.setBrush(Qt::NoBrush);
+        };
+        if (m_multiFarm.bigRect.isValid())
+            drawBlockRect(m_multiFarm.bigRect, QColor(50, 120, 230), QColor(50, 120, 230, 22), Qt::DashLine, 2.2);
+        if (m_multiFarm.smallRect.isValid())
+            drawBlockRect(m_multiFarm.smallRect, QColor(255, 196, 34), QColor(255, 196, 34, 30), Qt::DashLine, 2.6);
+        for (const QRect& w : m_multiFarm.windows)
+            drawBlockRect(w, QColor(40, 190, 96), QColor(40, 190, 96, 22), Qt::SolidLine, 1.6);
+        p.setPen(QPen(QColor(20, 20, 20, 160), 1.0));
+        p.setBrush(QColor(220, 60, 50));
+        for (const QPoint& c : m_multiFarm.portalCenters)
+            p.drawEllipse(blockToPx(QPointF(c.x() + 0.5, c.y() + 0.5)), 5.0, 5.0);
+        p.setPen(QPen(QColor(255, 255, 255, 220), 1.2));
+        p.setBrush(QColor(32, 96, 210));
+        for (const QPoint& t : m_multiFarm.tools)
+            p.drawEllipse(blockToPx(QPointF(t.x() + 0.5, t.y() + 0.5)), 6.0, 6.0);
+        p.setBrush(Qt::NoBrush);
     }
 
     // 4) 搜索结果（环形模式下改用候选圆点表示，不画方块，避免杂乱）

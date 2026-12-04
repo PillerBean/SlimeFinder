@@ -169,6 +169,15 @@ bool BiomeMap::init(int versionId, int64_t seed)
     return true;
 }
 
+int BiomeMap::biomeAtY(int blockX, int blockY, int blockZ, int scale) const
+{
+    if (!m_valid || !m_impl || !m_impl->ready) return -1;
+    const int s = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
+    const int y = (s == 1) ? blockY : (blockY >= 0 ? blockY / 4 : -(((-blockY) + 3) / 4));
+    std::lock_guard<std::mutex> lk(m_mu);
+    return getBiomeAt(&m_impl->g, s, cellCoord(blockX, s), y, cellCoord(blockZ, s));
+}
+
 int BiomeMap::biomeAt(int blockX, int blockZ, int scale) const
 {
     if (!m_valid || !m_impl || !m_impl->ready) return -1;

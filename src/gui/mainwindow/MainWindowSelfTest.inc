@@ -4,6 +4,8 @@
 
 int MainWindow::runSelfTest()
 {
+    // v3.15.0：新模式下的自检入口。旧的方形密度自检仅在 SLIME_LEGACY_SELFTEST=1 时保留。
+    if (!qEnvironmentVariableIsSet("SLIME_LEGACY_SELFTEST")) return runSelfTest315();
     // v3.5.27：自检固定用中文跑 —— 断言里比对的是中文分组名/导航名，
     //   用户把界面切成英文时不该让自检假失败。
     slime::ui::setLanguage(slime::ui::Language::Chinese);

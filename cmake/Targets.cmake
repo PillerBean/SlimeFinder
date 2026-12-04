@@ -88,7 +88,8 @@ add_library(slime_core STATIC
     src/core/SearchReport.cpp
     src/core/SearchJob.cpp
     src/core/MemoryBudget.cpp
-    src/core/AfkPlanner.cpp   # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
+    src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
+    src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
@@ -464,6 +465,16 @@ if(MSVC)
     target_compile_options(slime_homogeneous_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
+# v3.15.0: multiplayer farm core tests
+add_executable(slime_multi_farm_tests
+    tests/integration/multi_farm_test.cpp
+)
+target_include_directories(slime_multi_farm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_tests PRIVATE /utf-8)
+endif()
 add_executable(slime_afk_cancel_tests
     tests/integration/afk_cancel_test.cpp
 )

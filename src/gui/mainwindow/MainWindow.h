@@ -35,11 +35,13 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "core/CacheManager.h"
 #include "core/MemoryBudget.h"
 #include "cache/CacheStore.h"
+#include "core/MultiFarmPlanner.h"
 #include "core/SearchTask.h"
 #include "core/SlimeEngine.h"
 #include "core/TimingModel.h"   // v3.15.x：本机耗时函数拟合
@@ -102,6 +104,8 @@ public:
 
     // v3.15.x（质量验证）：无界面“全图环形搜索”探针（env 驱动，输出最终候选表，供质量对照）。
     int runRingProbe();
+    int runMultiFarmProbe();
+    int runSelfTest315();
 
     // v3.3.4（任务书 2.4）：命令终端宿主 —— 命令执行与搜索线程独立，立即生效（可插队）
     QString runCommand(const QString& cmd, const QStringList& args) override;
@@ -256,6 +260,14 @@ private:
     bool waitForRingSearchIdle(int timeoutMs);   // GUI 自检：泵事件直到环形任务结束
     void showRingInterimResults();                // v3.15.x：消费渐进式中间候选并刷新结果列表
     void updateSearchShapeEnabled(); // v3.5.6：环形模式下置灰无关选项
+    // v3.16.x：搜索大类 / 农场子模式
+    bool isPatternSearch() const;
+    bool isFarmSearch() const;
+    bool isSingleFarmMode() const;
+    bool isMultiFarmMode() const;
+    void runMultiFarmSearch();
+    void onMultiFarmFinished(const MultiFarmResult& result);
+    void stopMultiFarmForShutdown();
     void toggleResultPane();
     void adjustMapSquare();
     void fillResultTable();
@@ -473,6 +485,11 @@ private:
     // v3.15.x（UX-4）：正在运行的环形任务（GUI 线程只读 phase，用于顶部进度行/底部进度流水）。
     RingSearchResultPtr m_ringUiState;
     bool m_ringSearching = false;             // v3.10.12.11：环形搜索（含预筛）进行中
+    // v3.15.0：多人农场后台搜索状态
+    bool m_multiFarmSearching = false;
+    std::atomic<bool> m_multiFarmCancel{ false };
+    std::thread m_multiThread;
+    std::vector<MultiFarmPlan> m_multiPlans;
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器
     QPushButton* m_mapIconBtn = nullptr;   // v3.6.1：左栏图标条里的地图开关

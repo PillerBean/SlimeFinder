@@ -1,0 +1,79 @@
+#pragma once
+
+// v3.15.0：多人农场（极限模式）核心规划器。
+// 输入为 Overworld 搜索参数与两个回调（史莱姆区块判定 + 区块群系权重），
+// 输出 K 个 Nether 单方块传送门、对应 Overworld 窗口、加权有效面积和近似最少挂机点。
+// 该模块不依赖 Qt/GUI，便于单元测试与后续 GPU 扩展。
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "core/SlimeEngine.h"
+
+namespace slime {
+
+struct MultiFarmPortal {
+    int netherX = 0;   // 地狱单方块传送门 X
+    int netherZ = 0;   // 地狱单方块传送门 Z
+    int overX = 0;     // 映射后的主世界窗口中心 X（=8*netherX）
+    int overZ = 0;     // 映射后的主世界窗口中心 Z（=8*netherZ）
+};
+
+struct MultiFarmWindow {
+    int minX = 0;
+    int maxX = 0;      // inclusive
+    int minZ = 0;
+    int maxZ = 0;      // inclusive
+};
+
+struct MultiFarmTool {
+    int x = 0;
+    int y = 0;
+    int z = 0;
+};
+
+struct MultiFarmPlan {
+    std::vector<MultiFarmPortal> portals;
+    std::vector<MultiFarmWindow> windows;
+    std::vector<MultiFarmTool> tools;
+    int64_t scoreScaled = 0;   // 1×1 面积 × 权重，权重按 1e9 定点
+    double score = 0.0;
+    int smallMinX = 0;
+    int smallMinZ = 0;
+    int smallMaxX = 0;
+    int smallMaxZ = 0;
+};
+
+struct MultiFarmOptions {
+    Version version = Version::Java;
+    int64_t seed = 0;
+    int centerX = 0;          // Overworld 搜索中心
+    int centerZ = 0;
+    int searchHalf = 1024;    // 大方形 1/2 边长（block）
+    int scatterHalf = 512;    // 小方形 1/2 边长（block），程序自动放置
+    int portalCount = 1;      // K
+    int64_t timeBudgetMs = 60000; // 0 = infinite
+    int toolY = 64;           // 挂机点输出 Y（无硬限制；由调用方决定）
+    const GpuScan* gpu = nullptr;
+    std::function<bool(int chunkX, int chunkZ)> isSlimeChunk;
+    std::function<double(int chunkX, int chunkZ)> chunkWeight;
+    std::atomic<bool>* cancel = nullptr;
+    std::function<void(double progress, int64_t bestScore)> progress;
+};
+
+struct MultiFarmResult {
+    bool ok = false;
+    std::string error;
+    std::vector<MultiFarmPlan> best; // 1..20 exact ties
+    bool cancelled = false;
+    bool complete = false;
+    bool gpuUsed = false;
+    int64_t elapsedMs = 0;
+};
+
+MultiFarmResult planMultiFarm(const MultiFarmOptions& opts);
+
+} // namespace slime

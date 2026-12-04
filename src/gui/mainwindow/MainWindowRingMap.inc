@@ -1441,27 +1441,49 @@ void MainWindow::clearResultsForNewSearch()
         m_map->setResults({});
         m_map->setAfkCandidates({});
         m_map->setFocusedAfk(-1);
+        m_map->setMultiFarmOverlay(MapPreviewWidget::MultiFarmOverlay{});
     }
     if (m_w->infoStats) m_w->infoStats->setText(slime::ui::t("ui.bff5b3f4bbe4"));
     if (m_w->resultView) m_w->resultView->clear();
+    // 单人/图案搜索恢复普通结果表；多人农场在完成时再切回文本报告。
+    if (m_w->resultView) m_w->resultView->hide();
+    if (m_w->resultTable) m_w->resultTable->show();
+    m_multiPlans.clear();
     // 结果文本区在 v3.5.x 起默认折叠：清空时保持折叠状态即可
 }
 
 void MainWindow::updateStartEnabled()
 {
     if (!m_w || !m_w->start) return;
+    if (m_multiFarmSearching) { m_w->start->setEnabled(false); return; }
     if (m_running) { m_w->start->setEnabled(false); return; }
     const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
     const QString seedText = m_w->seedEdit ? m_w->seedEdit->text().trimmed() : QString();
     int64_t parsedSeed = 0;
     const bool seedOk = parseSeedForVersion(seedText, bedrock ? slime::Version::Bedrock : slime::Version::Java,
                                             &parsedSeed);
-    const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
+    const bool patternMode = isPatternSearch();
     const bool hasPattern = m_patternSet && m_pattern.activeCount() > 0;
     const bool buildMode = m_buildActive;
+    const bool multiFarm = isMultiFarmMode();
 
     QString why;
-    if (!bedrock && (seedText.isEmpty() || !seedOk)) why = slime::ui::t("ui.5344ca1e9e8b");
+    if (multiFarm) {
+        if (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
+            why = slime::ui::t("ui.multiFarm.onlyJava");
+        } else if (seedText.isEmpty() || !seedOk) {
+            why = slime::ui::t("ui.multiFarm.seedRequired");
+        } else if (!m_w->multiSearchHalf || !m_w->multiScatterHalf ||
+                   m_w->multiSearchHalf->value() <= 0 || m_w->multiScatterHalf->value() <= 0 ||
+                   m_w->multiScatterHalf->value() > m_w->multiSearchHalf->value()) {
+            why = slime::ui::t("ui.multiFarm.badHalves");
+        } else {
+            const int k = m_w->multiPortalCount ? m_w->multiPortalCount->value() : 0;
+            const int half = m_w->multiScatterHalf->value();
+            const int lattice = (2 * half) / 8 + 1;
+            if (k <= 0 || k > lattice * lattice) why = slime::ui::t("ui.multiFarm.tooManyPoints");
+        }
+    } else if (!bedrock && (seedText.isEmpty() || !seedOk)) why = slime::ui::t("ui.5344ca1e9e8b");
     else if (bedrock && !seedText.isEmpty() && !seedOk) why = slime::ui::t("ui.seed_range_bedrock").arg(seedText);
     // v3.12.3：缓存构建页不需要种子；此前这里仍要求 seed，导致选好范围/预算后
     // 「开始构建」一直灰掉。构建模式只依赖范围和预算。

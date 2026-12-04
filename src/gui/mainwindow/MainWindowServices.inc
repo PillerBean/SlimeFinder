@@ -227,7 +227,9 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->layerBlock, m_w->layerRatio, m_w->sampleStep, m_w->sampleExact,
         m_w->shapeSquareRadio, m_w->shapeRingRadio,
         m_w->ringScanCombo, m_w->simDistance,
-        m_w->gpuStreamCheck, m_w->gpuSelfOptCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck
+        m_w->gpuStreamCheck, m_w->gpuSelfOptCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
+        m_w->multiCenterX, m_w->multiCenterZ, m_w->multiSearchHalf, m_w->multiScatterHalf,
+        m_w->multiPortalCount, m_w->multiTimeMinutes, m_w->multiInfiniteTime
     };
     for (QWidget* w : controls) w->setEnabled(on);
     applyVersionUi(); // 版本相关禁用状态（种子/缓存/预设仅限对应版本）

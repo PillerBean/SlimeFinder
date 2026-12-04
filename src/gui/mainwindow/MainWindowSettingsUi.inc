@@ -857,19 +857,21 @@ void MainWindow::updatePresetDisclaimer()
 void MainWindow::updateAdvancedVisibility()
 {
     if (!m_w) return;
-    const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
-    const bool ringShape = !patternMode && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = patternMode ? 3 : (ringShape ? 2 : 8);
+    if (isMultiFarmMode()) {
+        if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
+        if (m_w->lockDir) m_w->lockDir->setVisible(false);
+        return;
+    }
+    const bool pattern = isPatternSearch();
+    const bool single = isSingleFarmMode();
+    const int customIdx = pattern ? 3 : (single ? 2 : 8);
     const bool custom = m_w->presetCombo && m_w->presetCombo->currentIndex() == customIdx;
-    const bool showAdvanced = custom;
-    // v3.16.x（搜索页四组重排）：③「结果要求」与其中的目标数量/停止方式**始终可见**，
-    //   方案冲突只用控件自身 enable/disable 表达（applyResultConflicts），不再整组收起。
-    //   ②「搜索方式」里显示哪一块由 updateSearchShapeEnabled 决定（环形=扫描方式，其它=匹配算法）。
-    //   densityAdvanced 只剩「正方形网格」，仅自定义方案 + 正方形密度显示（环形/图案模式整块隐藏）。
-    if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(showAdvanced && !patternMode && !ringShape);
-    if (m_w->lockDir) m_w->lockDir->setVisible(showAdvanced && patternMode);
+    // 方形密度已移除：不再显示网格高级项
+    if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
+    if (m_w->lockDir) m_w->lockDir->setVisible(custom && pattern);
     updatePresetDisclaimer();
 }
+
 
 void MainWindow::markPresetCustom(const QString& reason)
 {
@@ -892,44 +894,69 @@ void MainWindow::markPresetCustom(const QString& reason)
 void MainWindow::updateSearchShapeEnabled()
 {
     if (!m_w || !m_w->shapeRow) return;
-    // v3.5.18（用户要求）：一级二选一 → 下方只显示能调的选项，不再简单置灰。
-    const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
-    const bool ringShape = m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    // 环形只适用于密度模式；切到图案模式时强制回到方形，避免留下不可见的环形状态。
-    if (patternMode && ringShape && m_w->shapeSquareRadio) {
-        m_w->shapeSquareRadio->setChecked(true);
-        return;
-    }
+    const bool pattern = isPatternSearch();
+    const bool multi = isMultiFarmMode();
+    const bool single = isSingleFarmMode();
 
-    // ① 搜索内容：图案模式显示图案编辑器；密度模式显示区域形状（方形 / 环形）。
-    if (m_w->strictPanel) m_w->strictPanel->setVisible(patternMode);
-    if (m_w->shapeRow) m_w->shapeRow->setVisible(!patternMode);
-    // ③ 结果要求：最低密度 / 忽略阈值只属于密度模式，图案模式整行隐藏（密度模式下常显）。
-    if (m_w->densityThresholdRow) m_w->densityThresholdRow->setVisible(!patternMode);
-    // v3.9.11：模式决定方案数量与内容（仅在模式真正变化时重建，避免重置用户选择）
-    const int expectedPresetCount = patternMode ? 4 : (ringShape ? 3 : 9);
-    if (m_w->presetCombo && (m_presetPatternMode != (patternMode ? 1 : 0) ||
-                              m_w->presetCombo->count() != expectedPresetCount))
-        rebuildPresets();
-    applyResultConflicts();
-    // ③ 结果要求：正方形网格 / 环形选项按形状二选一。
-    if (m_w->squareOpts) m_w->squareOpts->setVisible(!patternMode && !ringShape);
-    if (m_w->ringOpts) m_w->ringOpts->setVisible(!patternMode && ringShape);
-    // v3.14.1：模拟距离仅 Bedrock 显示；Java 固定 [24,128]。
+    // ① 搜索内容：图案编辑器 / 农场类型（单人、多人）
+    if (m_w->strictPanel) m_w->strictPanel->setVisible(pattern);
+    if (m_w->shapeRow) m_w->shapeRow->setVisible(!pattern);
+    if (m_w->multiFarmPanel) m_w->multiFarmPanel->setVisible(multi);
+
+    // 多人农场：隐藏普通范围/方案/目标要求，使用专用输入面板
+    if (m_w->searchMethodGroup) m_w->searchMethodGroup->setVisible(single);
+    if (m_w->requirementGroup) m_w->requirementGroup->setVisible(!multi);
+    if (m_w->presetCombo) m_w->presetCombo->setVisible(!multi);
+    if (m_w->presetHint) m_w->presetHint->setVisible(!multi);
+    if (m_w->presetDisclaimer) m_w->presetDisclaimer->setVisible(false);
+
+    // ③ 结果要求：单人农场保留原环形要求；图案保留图案要求；多人农场整套隐藏
+    if (m_w->densityThresholdRow) m_w->densityThresholdRow->setVisible(single);
+    if (m_w->ringOpts) m_w->ringOpts->setVisible(single);
+    if (m_w->ringScanRow) m_w->ringScanRow->setVisible(single);
+    // 方形密度已移除：匹配算法块不再出现在任何模式。
+    if (m_w->matchGroup) m_w->matchGroup->setVisible(false);
+    if (m_w->smartRange) {
+        m_w->smartRange->setVisible(false);
+        m_w->smartRange->setEnabled(false);
+    }
+    if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(!multi && !single);
+    // 方形密度已彻底移除；保留对象但永不可见（后续清理）
+    if (m_w->densityAdvanced) m_w->densityAdvanced->setVisible(false);
+    if (m_w->squareOpts) m_w->squareOpts->setVisible(false);
+
     const bool bedrockVersion = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
-    if (m_w->simDistanceRow) m_w->simDistanceRow->setVisible(!patternMode && ringShape && bedrockVersion);
+    if (m_w->simDistanceRow) m_w->simDistanceRow->setVisible(single && bedrockVersion);
     updateSimDistanceNote();
-    // ② 搜索方式：环形显示「环形扫描方式」，图案 / 正方形显示「匹配方式」。
-    if (m_w->ringScanRow) m_w->ringScanRow->setVisible(!patternMode && ringShape);
-    if (m_w->matchGroup) m_w->matchGroup->setVisible(!ringShape);
-    if (m_w->smartRange) m_w->smartRange->setVisible(!ringShape);
-    if (m_w->smartRange) m_w->smartRange->setEnabled(!ringShape);
-    if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(!ringShape);
-    // 兼容：仍然按模式更新状态提示
-    if (ringShape && !patternMode) {
+
+    if (m_w->presetCombo && !multi) {
+        const int expectedPresetCount = pattern ? 4 : 3;
+        if (m_presetPatternMode != (pattern ? 1 : 0) || m_w->presetCombo->count() != expectedPresetCount)
+            rebuildPresets();
+    }
+    applyResultConflicts();
+    if (single) {
         setStatus(slime::ui::tr(slime::ui::t("ui.9e6da9fa6c38")));
     }
     updateAdvancedVisibility();
+}
+
+// v3.16.x：搜索大类 / 农场子模式
+bool MainWindow::isPatternSearch() const
+{
+    return m_w && m_w->strictRadio && m_w->strictRadio->isChecked();
+}
+bool MainWindow::isFarmSearch() const
+{
+    return m_w && m_w->densityRadio && m_w->densityRadio->isChecked();
+}
+bool MainWindow::isSingleFarmMode() const
+{
+    return isFarmSearch() && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
+}
+bool MainWindow::isMultiFarmMode() const
+{
+    return isFarmSearch() && m_w->shapeSquareRadio && m_w->shapeSquareRadio->isChecked();
 }
 
 // v3.5.5：环形覆盖搜索 —— 1 格精度找「半径 128 内覆盖史莱姆刷怪面积最大」的站位

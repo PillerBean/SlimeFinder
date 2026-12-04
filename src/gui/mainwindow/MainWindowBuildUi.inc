@@ -272,8 +272,8 @@ void MainWindow::buildUi()
 
     // ===== 一级：图案 / 密度（v3.5.18 用户要求）=====
     auto* modeRow = new QHBoxLayout();
-    m_w->strictRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ModePattern), gContent);
-    m_w->densityRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ModeDensity), gContent);
+    m_w->strictRadio = new QRadioButton(slime::ui::t("ui.searchKind.pattern"), gContent);
+    m_w->densityRadio = new QRadioButton(slime::ui::t("ui.searchKind.farm"), gContent);
     {
         auto* modeBtnGroup = new QButtonGroup(gContent);
         modeBtnGroup->addButton(m_w->strictRadio, 0);
@@ -281,8 +281,8 @@ void MainWindow::buildUi()
         m_w->modeButtonGroup = modeBtnGroup;
     }
     m_w->strictRadio->setChecked(true);
-    m_w->strictRadio->setToolTip(slime::ui::text(slime::ui::Key::ModePatternTip));
-    m_w->densityRadio->setToolTip(slime::ui::text(slime::ui::Key::ModeDensityTip));
+    m_w->strictRadio->setToolTip(slime::ui::t("ui.searchKind.patternTip"));
+    m_w->densityRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
     modeRow->addWidget(m_w->strictRadio);
     modeRow->addWidget(m_w->densityRadio);
     modeRow->addStretch();
@@ -349,12 +349,12 @@ void MainWindow::buildUi()
         auto* shapeRowLay = new QHBoxLayout(m_w->shapeRow);
         shapeRowLay->setContentsMargins(12, 0, 0, 0);
         shapeRowLay->setSpacing(6);
-        shapeRowLay->addWidget(new QLabel(slime::ui::t("ui.34a2f8af72f5"), m_w->shapeRow));
-        m_w->shapeSquareRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ShapeSquare), m_w->shapeRow);
-        m_w->shapeRingRadio = new QRadioButton(slime::ui::text(slime::ui::Key::ShapeRing), m_w->shapeRow);
-        m_w->shapeSquareRadio->setChecked(true);
-        m_w->shapeSquareRadio->setToolTip(slime::ui::text(slime::ui::Key::ShapeSquareTip));
-        m_w->shapeRingRadio->setToolTip(slime::ui::text(slime::ui::Key::ShapeRingTip));
+        shapeRowLay->addWidget(new QLabel(slime::ui::t("ui.farmMode.label"), m_w->shapeRow));
+        m_w->shapeSquareRadio = new QRadioButton(slime::ui::t("ui.farmMode.multi"), m_w->shapeRow);
+        m_w->shapeRingRadio = new QRadioButton(slime::ui::t("ui.farmMode.single"), m_w->shapeRow);
+        m_w->shapeRingRadio->setChecked(true);
+        m_w->shapeSquareRadio->setToolTip(slime::ui::t("ui.farmMode.multiTip"));
+        m_w->shapeRingRadio->setToolTip(slime::ui::t("ui.farmMode.singleTip"));
         shapeRowLay->addWidget(m_w->shapeSquareRadio);
         shapeRowLay->addWidget(m_w->shapeRingRadio);
         shapeRowLay->addStretch();
@@ -364,6 +364,87 @@ void MainWindow::buildUi()
         m_w->shapeButtonGroup = shapeGroup;
     }
     contentLay->addWidget(m_w->shapeRow);
+
+    // ===== 多人农场（极限模式）输入面板：仅农场搜索 + 多人农场显示 =====
+    m_w->multiFarmPanel = new QWidget(gContent);
+    {
+        auto* multiLay = new QVBoxLayout(m_w->multiFarmPanel);
+        multiLay->setContentsMargins(12, 0, 6, 0);
+        multiLay->setSpacing(4);
+        auto* title = new QLabel(slime::ui::t("ui.multiFarm.title"), m_w->multiFarmPanel);
+        title->setStyleSheet(QStringLiteral("font-weight:bold;"));
+        multiLay->addWidget(title);
+
+        auto makeMultiSpin = [&](int lo, int hi, int val, QWidget* parent) {
+            auto* s = new QSpinBox(parent);
+            s->setRange(lo, hi);
+            s->setValue(val);
+            s->setGroupSeparatorShown(true);
+            s->setKeyboardTracking(false);
+            s->setMinimumWidth(90);
+            return s;
+        };
+        const int kBound = 30000000;
+        auto* centerRow = new QHBoxLayout();
+        centerRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.center"), m_w->multiFarmPanel));
+        m_w->multiCenterX = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
+        m_w->multiCenterZ = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
+        centerRow->addWidget(m_w->multiCenterX);
+        centerRow->addWidget(new QLabel(QStringLiteral("Z"), m_w->multiFarmPanel));
+        centerRow->addWidget(m_w->multiCenterZ);
+        centerRow->addStretch();
+        multiLay->addLayout(centerRow);
+
+        auto* halfRow = new QHBoxLayout();
+        halfRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.searchHalf"), m_w->multiFarmPanel));
+        m_w->multiSearchHalf = makeMultiSpin(1, 30000000, 2048, m_w->multiFarmPanel);
+        halfRow->addWidget(m_w->multiSearchHalf);
+        halfRow->addStretch();
+        multiLay->addLayout(halfRow);
+
+        auto* scatterRow = new QHBoxLayout();
+        scatterRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.scatterHalf"), m_w->multiFarmPanel));
+        m_w->multiScatterHalf = makeMultiSpin(1, 30000000, 512, m_w->multiFarmPanel);
+        scatterRow->addWidget(m_w->multiScatterHalf);
+        scatterRow->addStretch();
+        multiLay->addLayout(scatterRow);
+
+        auto* countRow = new QHBoxLayout();
+        countRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.count"), m_w->multiFarmPanel));
+        m_w->multiPortalCount = makeMultiSpin(1, 4096, 4, m_w->multiFarmPanel);
+        countRow->addWidget(m_w->multiPortalCount);
+        countRow->addStretch();
+        multiLay->addLayout(countRow);
+
+        auto* timeRow = new QHBoxLayout();
+        timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
+        m_w->multiTimeMinutes = makeMultiSpin(1, 1000000, 10, m_w->multiFarmPanel);
+        timeRow->addWidget(m_w->multiTimeMinutes);
+        m_w->multiInfiniteTime = new QCheckBox(slime::ui::t("ui.multiFarm.infinite"), m_w->multiFarmPanel);
+        timeRow->addWidget(m_w->multiInfiniteTime);
+        timeRow->addStretch();
+        multiLay->addLayout(timeRow);
+
+        m_w->multiHint = new QLabel(slime::ui::t("ui.multiFarm.hint"), m_w->multiFarmPanel);
+        m_w->multiHint->setWordWrap(true);
+        m_w->multiHint->setObjectName(QStringLiteral("topSummary"));
+        multiLay->addWidget(m_w->multiHint);
+
+        QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
+            if (m_w && m_w->multiTimeMinutes) m_w->multiTimeMinutes->setEnabled(!on);
+        });
+        QObject::connect(m_w->multiSearchHalf, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+            if (m_w && m_w->multiScatterHalf && m_w->multiScatterHalf->value() > v)
+                m_w->multiScatterHalf->setValue(v);
+            updateStartEnabled();
+        });
+        QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateStartEnabled(); });
+        QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateStartEnabled(); });
+        m_w->multiFarmPanel->setVisible(false);
+        contentLay->addWidget(m_w->multiFarmPanel);
+    }
 
     // ---------- ② 搜索方式：环形 = 环形扫描四档；图案 / 正方形密度 = 匹配算法 ----------
     auto* gSearchMethod = new QGroupBox(slime::ui::t("ui.search_method_group"), groupsHost);
