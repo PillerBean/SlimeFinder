@@ -22,16 +22,21 @@ API 提交不会出现在本地历史里，一旦本地继续提交就会分叉�
 ### 1. 本地准备
 
 - 工作区干净：`git status --porcelain` 为空；
-- 版本号一致：
+- 版本号一致（**唯一来源 = `src/platform/windows/app.rc` 的 `APP_VERSION`**，发布前用静态校验确认）：
+  - `src/platform/windows/app.rc`（`APP_VERSION` + `FILEVERSION/PRODUCTVERSION` 固定值）
   - `CMakeLists.txt`
-  - `src/main.cpp`（`kVersion` / `applicationVersion`）
-  - `src/app.rc`
+  - `src/app/main.cpp`（`kVersion` / `applicationVersion`）
+  - `src/gui/mainwindow/MainWindow.cpp`（`kAppVersion`）
   - `packaging/windows/install.nsi`
-  - `scripts/release/build_installer.ps1`
-  - 更新历史、Release Notes、README
+  - `scripts/release/{package_release,build_installer,build_setup_release}.ps1`（默认 `-Version`）
+  - 更新历史、Release Notes、README（三语版本声明）
+- 跑检查：`scripts/release/verify_package_content.ps1`（版本/安装器/payload 静态校验）、单元测试、
+  参考对拍、完整性审计、GUI 自检；
+- 发布说明必须包含 `兼容性` / `已知限制` / `验证` / `安装包` 段落；稳定版升级兼容结论见
+  `docs/research/3.15.5/upgrade_compat.md`，安装/升级风险矩阵见 `docs/research/3.15.5/install_readiness.md`；
 - **更新说明必须写明：自 v3.12.3 起只提示新版本，用户需手动下载安装，不自动下载/安装。**
-- 跑检查：单元测试、参考对拍、GUI 自检；
-- 打包前确认只出 Setup（不再出便携 zip）。
+- 手动覆盖安装（不带 `/UPDATE=1`）会重置用户 config，发布说明需引导用户走程序内更新入口；
+- 打包前确认只出 Setup（不再出便携 zip），且 Setup payload 不得含 `config.json`。
 
 ### 2. 同步远端
 

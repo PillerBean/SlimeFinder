@@ -61,6 +61,14 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 
 更多见 [Wiki / 常见问题](https://github.com/PillerBean/SlimeFinder/wiki) 或 [Issues](https://github.com/PillerBean/SlimeFinder/issues)。
 
+## 已知限制
+
+- **仅支持 Windows 10 1809+ / Windows 11 x64**；没有 macOS / Linux 官方构建，32 位 Windows 与 Windows 11 ARM64 非官方支持（本包为 x64）。
+- **安装包未做代码签名**，SmartScreen 或部分杀毒软件可能提示/误报；请只从本仓库 Releases 下载并核对 `SHA256SUMS`。
+- **内部诊断文本为简体中文**：日志、错误详情等诊断信息按设计不随界面语言切换（界面本身支持简中/繁中/英文）。
+- **卸载会删除安装目录内容**：用户配置、缓存与日志都在安装目录内，卸载前请备份需要保留的 `config.json` 或缓存。
+- **GPU 加速是可选路径**：没有可用 OpenCL 驱动时自动回退 CPU，结果不变；超大范围搜索仍可能需要较长时间或依赖缓存构建。
+
 ## 从源码构建
 
 ```bat
@@ -73,7 +81,8 @@ build\slime_tests.exe --unit
 
 ## 版本与发布规则
 
-- 版本号统一四段，例如 `3.10.12.10`；
+- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源（当前为三段 `X.Y.Z`，例如 `3.15.5`）；
+  发布前运行 `scripts/release/verify_package_content.ps1` 校验各版本字面量一致；
 - **正式发布**：Release 不勾 `Pre-release` ⇒ 成为 Latest（作为手动下载入口，不再自动更新）；
 - **测试发布**：勾选 `Pre-release` ⇒ 不会成为 Latest；
 - Latest 由发布者手动控制；完整流程见 [docs/GITHUB_PUBLISH_GUIDE.md](docs/GITHUB_PUBLISH_GUIDE.md)。

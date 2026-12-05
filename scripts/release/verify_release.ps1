@@ -3,16 +3,18 @@
 # Runs the full delivery gate on a frozen source tree and prints a summary table:
 #   1) clean full rebuild (exit code + error-line count checked)
 #   2) unit tests          : build\slime_tests.exe --unit
-#   3) reference comparison: py -3 tests\reference\verify_against_reference.py (111 items)
+#   3) reference comparison: py -3 tests\reference\verify_against_reference.py (case count printed by the script)
 #   4) OpenCL probe        : build\slime_ocl_probe.exe
 #   5) standalone SIMD kernel self-test : build\slime_kernel_tests.exe
 #      (includes the embedded-OpenCL-kernel byte-exactness check, section D)
 #   6) GUI self-test       : SLIME_SELFTEST=1, config gpu.enabled = false and true
 #   7) benchmark           : build\slime_tests.exe --bench (+ v3.2.1 baseline when present)
 #   8) dist self-test + hash consistency (build vs dist vs extracted zip)
+#   9) static package content / version metadata (scripts\release\verify_package_content.ps1:
+#      version sources, install.nsi gates, payload files/runtime, forbidden leftovers; no elevation)
 #
-# Note (v3.3.1): the GPU density-match kernel was paused by delivery instruction and is
-# parked in src/gpu/experimental/ (not built); there is no GPU density self-test target.
+# Note (v3.15.x): the legacy density algorithms were removed in 3.15.0; the search engine is
+# strict-pattern-only. Parked experimental GPU sources in src/gpu/experimental/ are not built.
 #
 # Usage (from the SlimeFinder directory, or pass -Repo):
 #   pwsh -File scripts\release\verify_release.ps1 -Zip dist\SlimeFinder-3.10.12.11-win64.zip
@@ -105,15 +107,15 @@ $unitExit = $LASTEXITCODE
 $unitTail = (Get-Content $unitLog -Encoding UTF8 -Tail 1)
 Add-Result "unit tests" ($unitExit -eq 0) "exit=$unitExit, $unitTail"
 
-# ---------------------------------------------------------------- 3) 111 reference comparison
+# ---------------------------------------------------------------- 3) reference comparison
 $refPath = Find-Reference $Repo
 if (-not [string]::IsNullOrWhiteSpace($refPath) -and (Test-Path $refPath)) {
-    $refLog = Join-Path $logDir "reference111.log"
+    $refLog = Join-Path $logDir "reference_comparison.log"
     & py -3 (Join-Path $Repo "tests\reference\verify_against_reference.py") $refPath (Join-Path $Repo "build\slime_tests.exe") *> $refLog
     $refExit = $LASTEXITCODE
-    Add-Result "reference 111" ($refExit -eq 0) "exit=$refExit, ref=$refPath, log=$refLog"
+    Add-Result "reference comparison" ($refExit -eq 0) "exit=$refExit, ref=$refPath, log=$refLog"
 } else {
-    Add-Result "reference 111" $false "SlimeChecker.exe not found (searched repo parent; use -Reference <path>)"
+    Add-Result "reference comparison" $false "SlimeChecker.exe not found (searched repo parent; use -Reference <path>)"
 }
 
 # ---------------------------------------------------------------- 4) OpenCL probe
@@ -216,6 +218,20 @@ if (Test-Path $distExe) {
     }
 } else {
     Add-Result "dist self-test" $false "dist exe missing: $distExe"
+}
+
+# ---------------------------------------------------------------- 9) static package content / version metadata
+# READ-ONLY, no elevation: validates version-metadata consistency, install.nsi gates,
+# payload expected files/runtime and forbidden runtime leftovers (see the script header).
+$pkgVerifier = Join-Path $Repo "scripts\release\verify_package_content.ps1"
+if (Test-Path $pkgVerifier) {
+    $pkgLog = Join-Path $logDir "package_content.log"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $pkgVerifier -Repo $Repo *> $pkgLog
+    $pkgExit = $LASTEXITCODE
+    $pkgTail = (Get-Content $pkgLog -Encoding UTF8 | Select-String -Pattern "STATIC PACKAGE|total=" | Select-Object -Last 1)
+    Add-Result "static package content" ($pkgExit -eq 0) "exit=$pkgExit, $($pkgTail.Line), log=$pkgLog"
+} else {
+    Add-Result "static package content" $false "missing $pkgVerifier"
 }
 
 # ---------------------------------------------------------------- summary

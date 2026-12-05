@@ -125,7 +125,7 @@ Write-Host ("  + build_date.txt = {0}" -f $buildDate)
 
 # ---------------------------------------------------------------- 3) cleanup
 Write-Host "== 3) clean runtime leftovers ==" -ForegroundColor Cyan
-foreach ($p in @("logs", "crashes", "cache")) {
+foreach ($p in @("logs", "crashes", "cache", "prescan_cache", "selftest_logs")) {
     $d = Join-Path $distDir $p
     if (Test-Path $d) {
         Get-ChildItem $d -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -139,6 +139,16 @@ foreach ($pat in @("*.slimecache", "*.cache")) {
 # install must run the migration check itself instead of inheriting this machine's marker.
 Get-ChildItem $distDir -Filter "slime_cache.migrated*" -File -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
+# v3.15.5 (install readiness audit): state/timing/legacy-rename files written next to the exe
+# while testing the payload directory must never travel inside the installer.
+#   * gpu_session.flag would make the first installed run think the last session crashed on GPU;
+#   * timing_*.tsv are machine-local calibration samples (also listed in .gitignore);
+#   * config.json.legacy / *.legacy are renamed old user data kept by the installer itself.
+foreach ($pat in @("gpu_session.flag", "timing_samples.tsv", "timing_calibration.tsv",
+                   "timing_predictions.tsv", "config.json.legacy", "*.legacy")) {
+    Get-ChildItem $distDir -Filter $pat -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
 Get-ChildItem $distDir -Recurse -File -Include "*.log", "*.dmp" -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
 # ship a clean default config (GPU off, exact algorithm, current version field).
@@ -187,6 +197,19 @@ $distHelp = Join-Path $distDir "assets\help"
 New-Item -ItemType Directory -Force -Path $distHelp | Out-Null
 Copy-Item (Join-Path $Repo "assets\help\*.html") $distHelp -Force
 Write-Host ("  + assets/help: {0} files" -f (Get-ChildItem $distHelp -File).Count)
+# v3.15.5 (install readiness audit): the Bedrock full-map prescan seed table is read at runtime from
+# <appDir>/assets/prescan/bedrock_fullmap.seeds (MainWindowRingMap.inc). Without it the Bedrock ring
+# prescan cache fast path is unavailable until the user builds a cache; ship the 48 KB table like
+# assets/i18n and assets/help.
+$distPrescan = Join-Path $distDir "assets\prescan"
+New-Item -ItemType Directory -Force -Path $distPrescan | Out-Null
+$prescanSrc = Join-Path $Repo "assets\prescan\*.seeds"
+if (Test-Path $prescanSrc) {
+    Copy-Item $prescanSrc $distPrescan -Force
+    Write-Host ("  + assets/prescan: {0} files" -f (Get-ChildItem $distPrescan -File).Count)
+} else {
+    Write-Warning "assets/prescan/bedrock_fullmap.seeds missing; Bedrock ring prescan fast path will be absent"
+}
 
 # ---------------------------------------------------------------- 4) zip
 Write-Host "== 4) compress ==" -ForegroundColor Cyan

@@ -69,6 +69,14 @@ See [docs/privacy.md](docs/privacy.md) for details.
 
 More in the [Wiki / FAQ](https://github.com/PillerBean/SlimeFinder/wiki) or [Issues](https://github.com/PillerBean/SlimeFinder/issues).
 
+## Known limitations
+
+- **Windows 10 1809+ / Windows 11 x64 only**; no official macOS/Linux build, and 32-bit Windows / Windows 11 ARM64 are not officially supported (this package is x64).
+- **The installer is not code-signed**; SmartScreen or some antivirus tools may warn or misreport it. Download only from this repository's Releases and verify `SHA256SUMS`.
+- **Internal diagnostics are Simplified Chinese by design**: logs and detailed error information do not follow the UI language (the UI itself supports Simplified/Traditional Chinese and English).
+- **Uninstalling removes the install directory contents**: user config, cache and logs live there; back up any `config.json` or cache you need before uninstalling.
+- **GPU acceleration is optional**: without a working OpenCL driver the app falls back to CPU with identical results; very large searches may still take a long time or need a built cache.
+
 ## Building from source
 
 ```bat
@@ -81,7 +89,8 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- Version numbers have four segments, e.g. `3.10.12.10`;
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` (currently three segments, e.g. `3.15.5`);
+  run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;
 - Latest is controlled manually by the maintainer; full process in [docs/GITHUB_PUBLISH_GUIDE.md](docs/GITHUB_PUBLISH_GUIDE.md).
