@@ -1,0 +1,25 @@
+﻿Multiplayer farm result
+Score (1×1 weighted area): 13633.100684
+Simulated upper bound (q=5.00%): 14742.63
+Current best / simulated upper bound: 92.47%
+Change vs previous best: +128.19% (+7658.73 points)
+Simulation model: reference model · uncalibrated ⓘ
+Effective coverage (after subtracting every helper's 24-block spawn-proof sphere): 13533.071837 (exact coverage stats: yes)
+Tied optimal plans: 1 (at most 20 shown)
+Search center (Overworld blocks): (16, -16), big-square search half-side 256 blocks
+Helper spawn/AFK layer: Y=39 (Java slime spawn layer y<40; floating platforms allowed)
+Collection range (small-square half-side): 8 Nether blocks (= 64 Overworld blocks)
+Small-square collection range (Overworld blocks): X[96..224] Z[96..224]
+Nether portals used for collection K: 2
+Collection portals (Nether block X/Z) -> Overworld window centers (blocks):
+  #1  Nether (14, 28)  ->  Overworld (112, 224) blocks
+  #2  Nether (28, 23)  ->  Overworld (224, 184) blocks
+AFK spots (Overworld X/Y/Z, blocks): 6
+  #1  (128, 39, 224)
+  #2  (288, 39, 192)
+  #3  (-16, 39, 224)
+  #4  (224, 39, -32)
+  #5  (64, 39, 240)
+  #6  (-48, 39, -16)
+Note: windows are 256x256 and mapped from integer Nether points x8; helper coverage is near-optimal.
+Status: search complete.

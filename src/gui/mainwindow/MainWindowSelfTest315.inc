@@ -11,6 +11,15 @@ int MainWindow::runSelfTest315()
             std::fprintf(stderr, "[UI315 FAIL] %s\n", name);
         }
     };
+    // v3.15.4（小数输入回归）：模拟用户在 QDoubleSpinBox 里键入文本并回车/失焦提交。
+    // 只使用公开 API（QLineEdit 是 spin box 的子控件，interpretText() 为公开槽），
+    // 以便断言「键入 1.01/1.25/2.34」这类第二位小数输入。
+    const auto typedSpinValue = [](QDoubleSpinBox* spin, const char* text) -> double {
+        if (!spin) return 0.0;
+        if (auto* le = spin->findChild<QLineEdit*>()) le->setText(QString::fromLatin1(text));
+        spin->interpretText();
+        return spin->value();
+    };
     showPage(kPageSearch);
     if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
     onVersionChanged();
@@ -1122,6 +1131,78 @@ int MainWindow::runSelfTest315()
                 m_w->multiTimeHours->setValue(8.0);
                 check(m_w->multiTimeHours->value() == 8.0, "多人农场：时间预算支持 8.0 小时");
                 m_w->multiTimeHours->setValue(0.5);
+            }
+            // v3.15.4（用户反馈：多农场时间预算第二位小数无法调整；同类小数控件一并检查）：
+            //   步长必须是「1 个最小显示单位」，且键盘输入/箭头步进都要能落到第二位小数。
+            if (auto* hours = m_w->multiTimeHours) {
+                check(hours->decimals() == 2, "多人农场：时间预算保留 2 位小数");
+                check(std::fabs(hours->singleStep() - 0.01) < 1e-12,
+                      "多人农场：时间预算步长 0.01（箭头可调第二位小数）");
+                check(hours->locale().decimalPoint() == QLatin1Char('.'),
+                      "多人农场：时间预算小数点固定为 '.'（不受系统 locale 影响）");
+                check(std::fabs(typedSpinValue(hours, "1.01") - 1.01) < 1e-9,
+                      "多人农场：时间预算可键入 1.01 小时");
+                check(std::fabs(typedSpinValue(hours, "1.25") - 1.25) < 1e-9,
+                      "多人农场：时间预算可键入 1.25 小时");
+                check(std::fabs(typedSpinValue(hours, "2.34") - 2.34) < 1e-9,
+                      "多人农场：时间预算可键入 2.34 小时");
+                check(std::fabs(typedSpinValue(hours, "0.05") - 0.05) < 1e-9,
+                      "多人农场：时间预算可键入 0.05 小时（下限放宽到 0.01）");
+                typedSpinValue(hours, "1.01");
+                hours->stepUp();
+                const double evUp = hours->value();
+                check(std::fabs(evUp - 1.02) < 1e-9,
+                      "多人农场：时间预算 ↑ 从 1.01 到 1.02（第二位小数生效）");
+                hours->stepDown();
+                hours->stepDown();
+                const double evDown = hours->value();
+                check(std::fabs(evDown - 1.00) < 1e-9,
+                      "多人农场：时间预算 ↓ 从 1.02 到 1.00");
+                // 键入 1.25 后直接按箭头：以键入值为基准逐 0.01 调整（1.25 → 1.26）。
+                typedSpinValue(hours, "1.25");
+                hours->stepUp();
+                check(std::fabs(hours->value() - 1.26) < 1e-9,
+                      "多人农场：键入 1.25 后直接按 ↑ 得到 1.26（第二位小数可微调）");
+                std::fprintf(stderr,
+                             "[UI315] decimal-spin: step=%.2f typed=[1.01/1.25/2.34/0.05] "
+                             "up=%.2f down2=%.2f typed125up=%.2f\n",
+                             hours->singleStep(), evUp, evDown, hours->value());
+                // 对照旧实现（decimals=2 + step=0.5 + keyboardTracking=false）：
+                //   箭头/stepUp 每次固定加 0.5 —— 从 1.00 只能到 1.50，键入 1.25 后按 ↑ 到 1.75，
+                //   因此第二位小数无法用箭头调到（用户反馈的场景）。
+                {
+                    QDoubleSpinBox legacy;
+                    legacy.setRange(0.1, 1000000.0);
+                    legacy.setDecimals(2);
+                    legacy.setSingleStep(0.5);
+                    legacy.setKeyboardTracking(false);
+                    legacy.setValue(1.0);
+                    legacy.stepUp();
+                    const double legacyUp = legacy.value();
+                    typedSpinValue(&legacy, "1.25");
+                    legacy.stepUp();
+                    const double legacyTypedUp = legacy.value();
+                    std::fprintf(stderr,
+                                 "[UI315] decimal-spin-legacy: up_from_1.00=%.2f typed_1.25_up=%.2f\n",
+                                 legacyUp, legacyTypedUp);
+                }
+                hours->setValue(0.5);
+            }
+            if (auto* q = m_w->multiSimQ) {
+                check(std::fabs(q->singleStep() - 0.01) < 1e-12, "模拟上界：q 步长 0.01%");
+                check(std::fabs(typedSpinValue(q, "5.13") - 5.13) < 1e-9,
+                      "模拟上界：q 可键入 5.13%");
+                q->stepUp();
+                check(std::fabs(q->value() - 5.14) < 1e-9, "模拟上界：q ↑ 从 5.13 到 5.14");
+                q->setValue(5.00);
+            }
+            if (auto* cov = m_w->minCoverage) {
+                check(std::fabs(cov->singleStep() - 0.001) < 1e-12, "最小密度：步长 0.001");
+                check(std::fabs(typedSpinValue(cov, "0.301") - 0.301) < 1e-9,
+                      "最小密度：可键入 0.301");
+                cov->stepUp();
+                check(std::fabs(cov->value() - 0.302) < 1e-9, "最小密度：↑ 从 0.301 到 0.302");
+                cov->setValue(0.3);
             }
             updateMultiFarmEstimate();
             check(m_w->multiEstimate && m_w->multiEstimate->text().contains(QStringLiteral("小时")),
