@@ -39,20 +39,15 @@ Results match the verified reference implementation bit-for-bit.
 
 ## Features
 
-- **Java / Bedrock** slime chunk detection, matching the reference implementation 117/117 case-by-case
-- **Density mode**: threshold matching, best N results, early stop, smart range, layered/sampling algorithms
-- **Pattern mode**: custom patterns (2×2, border, single cell, …) with rotation matching
-- **Ring mode**: AFK ring coverage planning
-- **GPU acceleration** (OpenCL): automatic detection, automatic CPU fallback on failure; optional pattern GPU streaming on AMD
-- **Large-range search**: whole Java map / Bedrock precision bounds (±131,072 chunks) with bounded per-tile memory
-- **Update check**: GitHub Releases official channel; **automatic mirror speed test** when the official channel is unreachable; manual Lanzou cloud fallback
-- Historical cache, command terminal, logs, dark mode, built-in tutorial
+- **Java / Bedrock** slime chunk detection; strict pattern/scan paths are cross-checked against the reference implementation
+- **Pattern search**: custom patterns (2×2, border, single cell, …) with rotation matching
+- **Farm search**: single-farm AFK ring coverage planning; multi-farm joint optimization for multiple portals
 
 ## Quick start
 
 1. Get `SlimeFinder-*-Setup.exe` from Releases and follow the installer (administrator permission required);
 2. Launch `SlimeFinder.exe` from the Start menu or desktop;
-3. Choose Java/Bedrock, the world seed, search range, and density/pattern mode, then click **Start search**;
+3. Choose Java/Bedrock, the world seed, search range, and pattern or farm search (single/multi), then click **Start search**;
 4. GPU acceleration is optional (Settings → Performance); enable it for newer GPUs.
 
 ## System requirements

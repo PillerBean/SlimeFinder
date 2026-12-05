@@ -124,11 +124,10 @@ scripts/qa/run_all_tests.ps1 -SkipGui
    - 原因：每带 `topPerBand` 边界出现大量 `count=43` 平局，GPU `partial_sort` 只比较 count，平局顺序不确定；
    - 修复：`GpuScanAdapter` 带内排序改为「count 降序、cx 升序、cz 升序」，与 CPU 确定性次序一致；
    - 复核：`k3_prescan_parity_probe` 修复后 2048²/8192² 全用例逐种子一致（8192² 生产参数 227/227），exit=0。
-2. **命名遗留**
-   - 环形预筛的 `gridSize/minDensity`、`DensityPrescanParams`、`GpuScan::prescanDensitySeeds`；
-   - GUI 内部 `densityRadio` 现表示“农场搜索”，`m_w->minDensity` 现表示“覆盖率下限”；
-   - i18n 中仍保留未被代码引用的旧密度文案键。
-   - 以上不参与方形密度搜索，保留以降低回归风险；可后续单独改名/清理。
+2. ~~命名遗留~~ **已清理（2026-12-05）**
+   - 环形预筛统一为 `PrescanParams/PrescanSeed/prescanSeeds/windowSize/minCoverage`；
+   - GUI 内部统一为 `farmRadio/coverageThresholdRow/minCoverage`；
+   - 删除 3 个语言文件中的 80 个未引用密度/网格/算法文案键，并同步精简 `UiStrings`。
 3. **未覆盖**
    - 真实远程缓存下载（只测本地流式 manifest；未访问公网）；
    - 数十 GB 级真实缓存构建；

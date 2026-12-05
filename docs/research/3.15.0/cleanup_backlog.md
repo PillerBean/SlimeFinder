@@ -27,7 +27,7 @@
      `DensityMatchParams`）、密度滑窗（vertSum）与 AVX2 密度内核、`MatchResult::density`、
      `SearchStats::slideWindowMs`、`SearchOutcome::windowsSkipped/ignoredThreshold` 等全部移除；
    - 保留：严格图案匹配（位并行/AVX2）、GPU 判定扫描、GPU 图案流式匹配、环形/k3 预筛
-     （`DensityPrescanParams` / `DensitySeed` 命名保留，语义是「正方形窗口预筛种子」）、缓存构建/读写、
+     （预筛命名已改为 `PrescanParams` / `PrescanSeed` / `prescanSeeds`）、缓存构建/读写、
      分块/分带执行、提前停止、进度/取消；
    - 旧密度相关测试组、基准、集成测试与 experimental GPU 自检一并删除；其余测试改为全绿图案等价覆盖。
 
@@ -76,3 +76,10 @@ $env:QT_QPA_PLATFORM='offscreen'; $env:SLIME_SELFTEST='1'; build\SlimeFinder.exe
 - 全目标干净重建、单元/内核/严格参考 91 项、集成测试、缓存构建/导入/分带、GPU、GUI 自检均通过。
 - 修复模式切换残留/单选回退（8bea54d）、恢复严格参考 CLI（b1ab018）、修复全量回归脚本。
 - 详细报告：`docs/research/3.15.0/integrity_audit.md`。
+
+## 2026-12-05 命名与 i18n 清理
+
+- 环形预筛/农场覆盖率遗留命名已统一：`DensitySeed`→`PrescanSeed`、`DensityPrescanParams`→`PrescanParams`、`prescanDensitySeeds`→`prescanSeeds`、`gridSize`→`windowSize`、`minDensity`→`minCoverage`。
+- GUI 内部 `densityRadio`→`farmRadio`、`densityThresholdRow`→`coverageThresholdRow`、`minDensity`→`minCoverage`。
+- 删除 3 个语言文件中 80 个未被引用的密度/网格/算法文案键，以及 `UiStrings` 中对应死枚举。
+- README 三语恢复为「图案搜索 / 农场搜索（单人/多人）」描述。
