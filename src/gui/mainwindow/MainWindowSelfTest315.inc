@@ -17,11 +17,13 @@ int MainWindow::runSelfTest315()
     if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("12345"));
     if (m_w->multiCenterX) m_w->multiCenterX->setValue(0);
     if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(0);
-    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(256);
-    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(64);
+    // v3.15.2：输入单位 = 主世界区块 / 地狱格 / 小时；这里用「16 区块 = 256 方块、
+    // 8 地狱格 = 64 方块、0.5 小时」的等价配置，搜索规模与旧自检一致。
+    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(16);   // 16 区块 = 256 方块
+    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(8);  // 8 地狱格 = 64 方块
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
-    if (m_w->multiTimeMinutes) m_w->multiTimeMinutes->setValue(1);
+    if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(0.5);
 
     // 1) 搜索大类与农场子模式标签
     check(m_w->strictRadio && m_w->farmRadio, "两类搜索单选存在");
@@ -67,8 +69,46 @@ int MainWindow::runSelfTest315()
     check(m_w->requirementGroup && !m_w->requirementGroup->isVisible(), "多人：普通要求隐藏");
     check(m_w->searchMethodGroup && !m_w->searchMethodGroup->isVisible(), "多人：算法组隐藏");
     check(m_w->multiCenterX && m_w->multiSearchHalf && m_w->multiScatterHalf &&
-              m_w->multiPortalCount && m_w->multiTimeMinutes && m_w->multiInfiniteTime,
+              m_w->multiPortalCount && m_w->multiTimeHours && m_w->multiInfiniteTime,
           "多人：搜索中心/大小/K/时间预算控件存在");
+    // v3.15.2（UI 需求 2）：控件单位与名称（主世界区块 / 地狱格 / 小时）。
+    check(m_w->multiTimeHours && m_w->multiTimeHours->decimals() >= 1,
+          "多人：时间预算为支持小数的小时输入框（QDoubleSpinBox）");
+    check(m_w->multiSearchHalf && m_w->multiSearchHalf->maximum() >= 1000000,
+          "多人：搜索范围输入单位为区块（上限 1,875,000 区块 = 30M 方块）");
+    check(m_w->multiScatterHalf && m_w->multiScatterHalf->maximum() >= 3000000,
+          "多人：收集范围输入单位为地狱格（上限 3,750,000 格 = 30M 方块）");
+    {
+        int unitOverworld = 0;
+        int unitNether = 0;
+        int unitHours = 0;
+        int unitCount = 0;
+        int labelCenter = 0;
+        int labelSearch = 0;
+        int labelCollect = 0;
+        int labelPortalCount = 0;
+        if (m_w->multiFarmPanel) {
+            for (QLabel* l : m_w->multiFarmPanel->findChildren<QLabel*>()) {
+                if (!l) continue;
+                if (l->text() == slime::ui::t("ui.multiFarm.unit.overworldChunks")) ++unitOverworld;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.netherBlocks")) ++unitNether;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.hours")) ++unitHours;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.count")) ++unitCount;
+                if (l->text() == slime::ui::t("ui.multiFarm.center")) ++labelCenter;
+                if (l->text() == slime::ui::t("ui.multiFarm.searchHalf")) ++labelSearch;
+                if (l->text() == slime::ui::t("ui.multiFarm.scatterHalf")) ++labelCollect;
+                if (l->text() == slime::ui::t("ui.multiFarm.count")) ++labelPortalCount;
+            }
+        }
+        check(unitOverworld >= 2, "多人：中心/搜索范围单位为「主世界 / 区块」");
+        check(unitNether >= 1, "多人：收集范围单位为「地狱 / 格」");
+        check(unitHours >= 1, "多人：时间预算单位为「小时」");
+        check(unitCount >= 1, "多人：K 带「个」单位");
+        check(labelCenter == 1, "多人：名称「搜索中心 X/Z」");
+        check(labelSearch == 1, "多人：名称「搜索范围」");
+        check(labelCollect == 1, "多人：名称「收集范围」");
+        check(labelPortalCount == 1, "多人：名称「收集所用地狱门数」");
+    }
     updateStartEnabled();
     check(m_w->start && m_w->start->isEnabled(), "多人：合法输入开始可用");
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(100000);
@@ -76,6 +116,33 @@ int MainWindow::runSelfTest315()
     check(m_w->start && !m_w->start->isEnabled(), "多人：非法 K 开始禁用");
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
     updateStartEnabled();
+    // 输入单位换算校验：搜索范围（区块）→ 收集范围上限（地狱格 ×2），越界会被自动收窄。
+    if (m_w->multiSearchHalf && m_w->multiScatterHalf) {
+        m_w->multiSearchHalf->setValue(10);          // 10 区块 = 160 方块
+        m_w->multiScatterHalf->setValue(200);        // 200 地狱格 = 1600 方块 > 160 → 应被收窄到 20
+        check(m_w->multiScatterHalf->value() == 20,
+              "多人：收集范围（地狱格）不得超过搜索范围（区块×2）");
+        m_w->multiSearchHalf->setValue(16);
+        m_w->multiScatterHalf->setValue(8);
+        updateStartEnabled();
+    }
+    // v3.15.2（审计修复回归）：收集范围很大时 lattice² 超过 32 位；原 int 溢出（有符号 UB）
+    // 会把合法输入误判成「K 过多」而禁用开始按钮。改用 64 位后该输入应通过 K 校验。
+    // 注：该配置的搜索本身不可行（快速档会显式报 scatter too large；精确档内存不足），
+    // 这里只断言输入校验不再被整数溢出污染。
+    if (m_w->multiSearchHalf && m_w->multiScatterHalf && m_w->multiPortalCount &&
+        m_w->multiTimeHours) {
+        m_w->multiSearchHalf->setValue(20000);     // 20000 主世界区块 = 320000 方块
+        m_w->multiScatterHalf->setValue(25000);    // 25000 地狱格 = 200000 方块（≤ 搜索范围）
+        m_w->multiPortalCount->setValue(4);
+        updateStartEnabled();
+        check(m_w->start && m_w->start->isEnabled(),
+              "多人：大收集范围不被点阵校验误判（lattice² 32 位溢出回归）");
+        m_w->multiSearchHalf->setValue(16);
+        m_w->multiScatterHalf->setValue(8);
+        m_w->multiPortalCount->setValue(2);
+        updateStartEnabled();
+    }
 
     // 4.5) 单人农场（原环形搜索）仍可用
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
@@ -100,6 +167,16 @@ int MainWindow::runSelfTest315()
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     m_multiPlans.clear();
     if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("0"));
+    // v3.15.2：区块/地狱格/小时单位下的等价搜索参数（内部 256/64 方块）。
+    if (m_w->multiCenterX) m_w->multiCenterX->setValue(1);    // 1 主世界区块 = 16 方块
+    if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(-1);   // -1 主世界区块 = -16 方块
+    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(16);   // 16 区块
+    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(8);  // 8 地狱格
+    if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
+    if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
+    if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(1.25);   // 小数小时（1.25 h）
+    updateStartEnabled();
+    const int streamLinesBefore = m_progressStream ? m_progressStream->lineCount() : 0;
     runMultiFarmSearch();
     bool finished = false;
     for (int waited = 0; waited < 60000; waited += 25) {
@@ -109,6 +186,7 @@ int MainWindow::runSelfTest315()
     }
     check(finished, "多人：后台搜索结束");
     check(!m_multiPlans.empty(), "多人：至少一个已知最优结果");
+    // 5.1) 输入单位换算 + 并集边界（地图覆盖层）验证
     if (!m_multiPlans.empty()) {
         const auto& plan = m_multiPlans.front();
         check(plan.portals.size() == 2, "多人：K=2 传送门");
@@ -121,21 +199,438 @@ int MainWindow::runSelfTest315()
             check(p.overX == p.netherX * 8 && p.overZ == p.netherZ * 8,
                   "多人：地狱 X/Z 与主世界中心映射一致");
         }
-        check(m_w->resultView && m_w->resultView->toPlainText().contains(QStringLiteral("收集传送门")),
-              "多人：结果文本包含传送门组");
-        check(m_w->resultView && m_w->resultView->toPlainText().contains(QStringLiteral("挂机点")),
-              "多人：结果文本包含挂机点组");
+        const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+        check(report.contains(QStringLiteral("收集传送门")), "多人：结果文本包含传送门组");
+        check(report.contains(QStringLiteral("挂机点")), "多人：结果文本包含挂机点组");
+        check(report.contains(QStringLiteral("地狱格")) && report.contains(QStringLiteral("方块")),
+              "多人：结果文本标注地狱格/方块单位");
+        check(report.contains(QStringLiteral("K：2")), "多人：结果文本包含收集所用地狱门数 K");
+        // v3.15.2（AFK 口径）：Java 刷怪层 y<40，挂机点默认 Y=39（允许空中平台）。
+        check(report.contains(QStringLiteral("Y=39")), "多人：结果文本标注工具人刷怪层 Y=39");
+        {
+            bool toolsAtSpawnY = true;
+            for (const auto& t : plan.tools)
+                if (t.y != 39) toolsAtSpawnY = false;
+            check(toolsAtSpawnY, "多人：挂机点 Y 输出为 39（Java y<40）");
+        }
         if (m_map) {
             const auto overlay = m_map->multiFarmOverlay();
             check(overlay.active && !overlay.windows.empty(), "多人：地图覆盖层激活");
+            // v3.15.2（UI 需求 2）：搜索中心 1 区块 → 16 方块、搜索范围 16 区块 → 半边 256 方块。
+            check(overlay.bigRect == QRect(16 - 256, -16 - 256, 512, 512),
+                  "多人：搜索中心/搜索范围按「区块→×16 方块」换算进覆盖层");
+            const auto& ub = m_map->multiFarmUnionBoundary();
+            check(ub.componentCount >= 1 &&
+                      ub.componentCount <= static_cast<int>(overlay.windows.size()),
+                  "多人：并集边界连通分量数合法");
+            check(!ub.boundary.empty(), "多人：并集边界非空");
+            long long fillArea = 0;
+            for (const QRect& r : ub.fill)
+                fillArea += static_cast<long long>(r.width()) * static_cast<long long>(r.height());
+            // 独立网格 oracle：并集面积按窗口端点压缩网格逐格统计。
+            std::vector<int> gx, gz;
+            for (const QRect& w : overlay.windows) {
+                gx.push_back(w.left());
+                gx.push_back(w.left() + w.width());
+                gz.push_back(w.top());
+                gz.push_back(w.top() + w.height());
+            }
+            std::sort(gx.begin(), gx.end());
+            gx.erase(std::unique(gx.begin(), gx.end()), gx.end());
+            std::sort(gz.begin(), gz.end());
+            gz.erase(std::unique(gz.begin(), gz.end()), gz.end());
+            const auto covered = [&overlay](double x, double z) {
+                for (const QRect& r : overlay.windows) {
+                    if (x >= r.left() && x < r.left() + r.width() && z >= r.top() &&
+                        z < r.top() + r.height())
+                        return true;
+                }
+                return false;
+            };
+            long long oracleArea = 0;
+            for (size_t xi = 0; xi + 1 < gx.size(); ++xi) {
+                for (size_t zi = 0; zi + 1 < gz.size(); ++zi) {
+                    const double cx = (gx[xi] + gx[xi + 1]) / 2.0;
+                    const double cz = (gz[zi] + gz[zi + 1]) / 2.0;
+                    if (covered(cx, cz))
+                        oracleArea += static_cast<long long>(gx[xi + 1] - gx[xi]) *
+                                      static_cast<long long>(gz[zi + 1] - gz[zi]);
+                }
+            }
+            check(fillArea == oracleArea, "多人：并集填充面积 = 独立网格统计面积");
+            // 充分性：每条边界线段两侧覆盖恰好一侧。
+            bool eachEdgeSeparates = true;
+            for (const auto& seg : ub.boundary) {
+                if (seg.x0 == seg.x1) {
+                    const double zMid = (seg.z0 + seg.z1) / 2.0;
+                    if (covered(seg.x0 - 0.5, zMid) == covered(seg.x0 + 0.5, zMid))
+                        eachEdgeSeparates = false;
+                } else {
+                    const double xMid = (seg.x0 + seg.x1) / 2.0;
+                    if (covered(xMid, seg.z0 - 0.5) == covered(xMid, seg.z0 + 0.5))
+                        eachEdgeSeparates = false;
+                }
+            }
+            check(eachEdgeSeparates, "多人：每条并集边界线段两侧覆盖恰好一侧（无内部多余线条）");
+            // 必要性：压缩网格上所有覆盖变化处都必须被边界线段覆盖（不是仅外接矩形）。
+            bool allTransitionsCovered = true;
+            const auto hasVertical = [&ub](int x, double z) {
+                for (const auto& seg : ub.boundary) {
+                    if (seg.x0 == seg.x1 && seg.x0 == x && seg.z0 <= z && z < seg.z1) return true;
+                }
+                return false;
+            };
+            const auto hasHorizontal = [&ub](int z, double x) {
+                for (const auto& seg : ub.boundary) {
+                    if (seg.z0 == seg.z1 && seg.z0 == z && seg.x0 <= x && x < seg.x1) return true;
+                }
+                return false;
+            };
+            for (size_t xi = 1; xi + 1 < gx.size(); ++xi) {
+                for (size_t zi = 0; zi + 1 < gz.size(); ++zi) {
+                    const double cz = (gz[zi] + gz[zi + 1]) / 2.0;
+                    if (covered(gx[xi] - 0.5, cz) != covered(gx[xi] + 0.5, cz) &&
+                        !hasVertical(gx[xi], cz))
+                        allTransitionsCovered = false;
+                }
+            }
+            for (size_t zi = 1; zi + 1 < gz.size(); ++zi) {
+                for (size_t xi = 0; xi + 1 < gx.size(); ++xi) {
+                    const double cx = (gx[xi] + gx[xi + 1]) / 2.0;
+                    if (covered(cx, gz[zi] - 0.5) != covered(cx, gz[zi] + 0.5) &&
+                        !hasHorizontal(gz[zi], cx))
+                        allTransitionsCovered = false;
+                }
+            }
+            check(allTransitionsCovered, "多人：所有覆盖交界处都有边界线段（并集边界完整）");
+            std::fprintf(stderr,
+                         "[UI315] union-boundary: windows=%zu components=%d segments=%zu "
+                         "fillRects=%zu unionArea=%lld\n",
+                         overlay.windows.size(), ub.componentCount, ub.boundary.size(),
+                         ub.fill.size(), fillArea);
+            // 证据截图：真实多人农场覆盖层（只应看到并集外轮廓，不应有窗口内部线条）。
+            const QString unionShotDir = qEnvironmentVariable("SLIME_UI315_SHOT_DIR");
+            if (!unionShotDir.isEmpty()) {
+                QDir().mkpath(unionShotDir);
+                // 清掉「请先填写种子」占位提示并同步群系底图，否则地图只截到占位文字。
+                if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("0"));
+                if (m_mapPanel) m_mapPanel->setVisible(true);
+                m_map->setVisible(true);
+                updateMapFromForm(true);
+                // 截图时关掉群系/史莱姆底图：让「绿色并集边界」在纯色画布上可像素级核对
+                // （底图本身也大量偏绿，会让绿色像素统计失焦）。
+                const MapPreviewWidget::Layer keepSnapshotLayer = m_map->layer();
+                MapPreviewWidget::Layer snapLayer = keepSnapshotLayer;
+                snapLayer.showBiome = false;
+                snapLayer.showSlime = false;
+                snapLayer.showAfk = false;
+                snapLayer.showResults = false;
+                m_map->setLayer(snapLayer);
+                // 再按并集范围定位视图（保证覆盖层完整入镜）。
+                QRect unionShotRect;
+                for (const QRect& w : overlay.windows) unionShotRect = unionShotRect.united(w);
+                if (!unionShotRect.isEmpty()) {
+                    const double sx = static_cast<double>((std::max)(200, m_map->width())) /
+                                      (std::max)(1, unionShotRect.width()) * 0.82;
+                    const double sz = static_cast<double>((std::max)(200, m_map->height())) /
+                                      (std::max)(1, unionShotRect.height()) * 0.82;
+                    m_map->setView(unionShotRect.center().x() + 0.5,
+                                   unionShotRect.center().y() + 0.5,
+                                   (std::max)(0.02, (std::min)(sx, sz)));
+                }
+                m_map->refreshNow();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 300);
+                const auto countBoundaryGreen = [](const QImage& img) {
+                    int n = 0;
+                    for (int y = 0; y < img.height(); y += 2) {
+                        for (int x = 0; x < img.width(); x += 2) {
+                            const QColor c = img.pixelColor(x, y);
+                            if (c.green() > 120 && c.red() < 110 && c.blue() < 120) ++n;
+                        }
+                    }
+                    return n;
+                };
+                const QPixmap shotPm = m_map->grab();
+                const QString path =
+                    unionShotDir + QStringLiteral("/ui315_06_multi_union_boundary.png");
+                if (shotPm.save(path))
+                    std::fprintf(stderr, "[UI315] evidence=%s\n", path.toUtf8().constData());
+                const QImage shotImg = shotPm.toImage();
+                const int greenPixels = countBoundaryGreen(shotImg);
+                check(greenPixels > 300, "多人：地图截图包含足够的绿色并集边界像素");
+                std::fprintf(stderr, "[UI315] union-boundary-shot: greenPixels=%d mapSize=%dx%d\n",
+                             greenPixels, shotImg.width(), shotImg.height());
+
+                // 合成覆盖层截图（L 形重叠 + 一个不连续窗口）：
+                // 能一眼看出「不是外接矩形」且「断开分量各自成环」，并且 L 形凹角内部无多余线条。
+                MapPreviewWidget::MultiFarmOverlay synth;
+                synth.active = true;
+                synth.windows = { QRect(0, 0, 256, 256), QRect(128, 128, 256, 256),
+                                  QRect(640, 0, 256, 256) };
+                synth.portalCenters = { QPoint(128, 128), QPoint(384, 384) };
+                synth.tools = { QPoint(128, 128) };
+                m_map->setMultiFarmOverlay(synth);
+                const auto& synthUnion = m_map->multiFarmUnionBoundary();
+                check(synthUnion.componentCount == 2,
+                      "并集截图：L 形 + 分离窗口 = 2 个连通分量");
+                check(synthUnion.boundary.size() == 12,
+                      "并集截图：L 形 8 边 + 分离矩形 4 边，各分量独立成环");
+                m_map->setView(448.0, 192.0, 0.5);
+                m_map->refreshNow();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 250);
+                const QPixmap synthPm = m_map->grab();
+                const QString synthPath =
+                    unionShotDir + QStringLiteral("/ui315_07_multi_union_synthetic.png");
+                if (synthPm.save(synthPath))
+                    std::fprintf(stderr, "[UI315] evidence=%s\n",
+                                 synthPath.toUtf8().constData());
+                check(countBoundaryGreen(synthPm.toImage()) > 300,
+                      "并集截图：合成覆盖层绿色边界像素存在");
+                // 还原真实覆盖层与底图开关（后续断言/最终截图使用）。
+                m_map->setMultiFarmOverlay(overlay);
+                m_map->setLayer(keepSnapshotLayer);
+                m_map->refreshNow();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
+            }
         } else {
             check(false, "多人：地图控件存在");
         }
     }
+    // 5.2) 并集边界几何单测（纯几何、合成矩形；覆盖相邻/重叠/L 形/断开/带洞）。
+    {
+        using UB = MapPreviewWidget::UnionBoundary;
+        const auto fillAreaOf = [](const UB& u) {
+            long long area = 0;
+            for (const QRect& r : u.fill)
+                area += static_cast<long long>(r.width()) * static_cast<long long>(r.height());
+            return area;
+        };
+        // 相邻两个 256×256 窗口 → 512×256 矩形：4 条边、1 个分量、内部无多余线条。
+        {
+            const std::vector<QRect> ws{ QRect(0, 0, 256, 256), QRect(256, 0, 256, 256) };
+            const UB u = MapPreviewWidget::computeUnionBoundary(ws);
+            check(u.componentCount == 1, "并集几何：相邻窗口属于同一连通分量");
+            check(u.boundary.size() == 4, "并集几何：相邻窗口并集是矩形（4 条边）");
+            check(fillAreaOf(u) == 512LL * 256, "并集几何：相邻窗口填充面积正确");
+        }
+        // 错位重叠 → L 形：8 条边（外包框只有 4 条，能证明不是简单外接矩形）。
+        {
+            const std::vector<QRect> ws{ QRect(0, 0, 256, 256), QRect(128, 128, 256, 256) };
+            const UB u = MapPreviewWidget::computeUnionBoundary(ws);
+            check(u.componentCount == 1, "并集几何：重叠窗口属于同一连通分量");
+            check(u.boundary.size() == 8, "并集几何：L 形凹角输出 8 条边（非外接矩形）");
+            check(fillAreaOf(u) == 2LL * 256 * 256 - 128LL * 128,
+                  "并集几何：L 形并集面积扣除重叠部分");
+        }
+        // 不连续 → 2 个连通分量，各 4 条边（共 8 条）。
+        {
+            const std::vector<QRect> ws{ QRect(0, 0, 256, 256), QRect(512, 0, 256, 256) };
+            const UB u = MapPreviewWidget::computeUnionBoundary(ws);
+            check(u.componentCount == 2, "并集几何：不连续窗口拆成 2 个连通分量");
+            check(u.boundary.size() == 8, "并集几何：每个断开分量各自成环（4+4 条边）");
+            check(fillAreaOf(u) == 2LL * 256 * 256, "并集几何：断开分量面积正确");
+        }
+        // 3×3 少中心 → 环形：外环 4 + 内环 4 = 8 条边，中心空洞不被填充。
+        {
+            std::vector<QRect> ws;
+            for (int ix = 0; ix < 3; ++ix)
+                for (int iz = 0; iz < 3; ++iz) {
+                    if (ix == 1 && iz == 1) continue;
+                    ws.emplace_back(ix * 256, iz * 256, 256, 256);
+                }
+            const UB u = MapPreviewWidget::computeUnionBoundary(ws);
+            check(u.componentCount == 1, "并集几何：环形窗口属于同一连通分量");
+            check(u.boundary.size() == 8, "并集几何：内部空洞单独成环（外 4 + 内 4 条边）");
+            check(fillAreaOf(u) == 8LL * 256 * 256, "并集几何：环形并集面积不含中心空洞");
+        }
+        // v3.15.2（审计）：边/角接触、重复窗口，以及随机矩形集合 vs 独立逐格 oracle。
+        {
+            // 角接触：两个方形只在一个点相接 → 共线合并后轮廓应为 6 条轴对齐线段。
+            const std::vector<QRect> touch{ QRect(0, 0, 256, 256), QRect(256, 256, 256, 256) };
+            const UB ut = MapPreviewWidget::computeUnionBoundary(touch);
+            check(ut.componentCount == 1, "并集几何：角接触的两窗口属于同一连通分量");
+            check(fillAreaOf(ut) == 2LL * 256 * 256, "并集几何：角接触并集面积正确");
+            check(ut.boundary.size() == 6, "并集几何：角接触轮廓共线合并为 6 条边");
+            // 重复窗口（同一矩形传两次）不得改变边界或把半透明填充叠加两次。
+            const std::vector<QRect> dup{ QRect(0, 0, 256, 256), QRect(128, 64, 256, 256),
+                                          QRect(0, 0, 256, 256) };
+            const std::vector<QRect> one{ QRect(0, 0, 256, 256), QRect(128, 64, 256, 256) };
+            const UB uu = MapPreviewWidget::computeUnionBoundary(dup);
+            const UB u1 = MapPreviewWidget::computeUnionBoundary(one);
+            check(uu.boundary.size() == u1.boundary.size() && fillAreaOf(uu) == fillAreaOf(u1),
+                  "并集几何：重复窗口不改变并集边界/填充面积");
+        }
+        {
+            // 随机矩形集合（32 格点阵，覆盖 L 形/重叠/断开/贴边/重复等组合）vs 独立逐格 oracle：
+            //   (1) fill 矩形两两不重叠且面积 = 并集逐格面积；
+            //   (2) 每条边界线段两侧覆盖恰好一侧（无内部多余线）；
+            //   (3) 所有覆盖变化处都必须有边界线段（不丢边、不是外接矩形）。
+            const auto coveredBlock = [](const std::vector<QRect>& rs, int bx, int bz) {
+                for (const QRect& r : rs) {
+                    if (bx >= r.left() && bx < r.left() + r.width() && bz >= r.top() &&
+                        bz < r.top() + r.height())
+                        return true;
+                }
+                return false;
+            };
+            uint32_t rng = 0x9e3779b9u;
+            const auto nextRandom = [&rng]() {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                return rng;
+            };
+            bool fuzzOk = true;
+            int fuzzCases = 0;
+            int fuzzSegments = 0;
+            for (int iter = 0; iter < 60; ++iter) {
+                const int gw = 3 + static_cast<int>(nextRandom() % 6U);   // 3..8 个 32 格
+                const int gh = 3 + static_cast<int>(nextRandom() % 6U);
+                const int n = 1 + static_cast<int>(nextRandom() % 6U);
+                std::vector<QRect> rs;
+                rs.reserve(static_cast<size_t>(n));
+                for (int i = 0; i < n; ++i) {
+                    const int x0 = static_cast<int>(nextRandom() % static_cast<uint32_t>(gw));
+                    const int z0 = static_cast<int>(nextRandom() % static_cast<uint32_t>(gh));
+                    const int w =
+                        1 + static_cast<int>(nextRandom() % static_cast<uint32_t>(gw - x0));
+                    const int h =
+                        1 + static_cast<int>(nextRandom() % static_cast<uint32_t>(gh - z0));
+                    rs.emplace_back(x0 * 32, z0 * 32, w * 32, h * 32);
+                }
+                const UB u = MapPreviewWidget::computeUnionBoundary(rs);
+                ++fuzzCases;
+                fuzzSegments += static_cast<int>(u.boundary.size());
+                bool fillOk = true;
+                for (size_t i = 0; i < u.fill.size(); ++i) {
+                    const QRect& a = u.fill[i];
+                    if (a.width() <= 0 || a.height() <= 0) fillOk = false;
+                    for (size_t j = i + 1; j < u.fill.size(); ++j)
+                        if (a.intersects(u.fill[j])) fillOk = false;
+                }
+                long long oracleArea = 0;
+                for (int z = 0; z < gh; ++z)
+                    for (int x = 0; x < gw; ++x)
+                        if (coveredBlock(rs, x * 32 + 16, z * 32 + 16)) oracleArea += 32LL * 32;
+                if (!fillOk || fillAreaOf(u) != oracleArea) fuzzOk = false;
+                bool separates = true;
+                for (const auto& s : u.boundary) {
+                    if (s.x0 == s.x1) {
+                        for (int bz = s.z0; bz < s.z1 && separates; ++bz)
+                            if (coveredBlock(rs, s.x0 - 1, bz) == coveredBlock(rs, s.x0, bz))
+                                separates = false;
+                    } else if (s.z0 == s.z1) {
+                        for (int bx = s.x0; bx < s.x1 && separates; ++bx)
+                            if (coveredBlock(rs, bx, s.z0 - 1) == coveredBlock(rs, bx, s.z0))
+                                separates = false;
+                    } else {
+                        separates = false;   // 必须是轴对齐线段
+                    }
+                }
+                if (!separates) fuzzOk = false;
+                bool complete = true;
+                for (int z = 0; z < gh && complete; ++z) {
+                    for (int x = 1; x <= gw && complete; ++x) {
+                        if (coveredBlock(rs, x * 32 - 1, z * 32 + 16) ==
+                            coveredBlock(rs, x * 32, z * 32 + 16))
+                            continue;
+                        bool has = false;
+                        for (const auto& s : u.boundary) {
+                            if (s.x0 == s.x1 && s.x0 == x * 32 && s.z0 <= z * 32 + 16 &&
+                                z * 32 + 16 < s.z1) {
+                                has = true;
+                                break;
+                            }
+                        }
+                        if (!has) complete = false;
+                    }
+                }
+                for (int x = 0; x < gw && complete; ++x) {
+                    for (int z = 1; z <= gh && complete; ++z) {
+                        if (coveredBlock(rs, x * 32 + 16, z * 32 - 1) ==
+                            coveredBlock(rs, x * 32 + 16, z * 32))
+                            continue;
+                        bool has = false;
+                        for (const auto& s : u.boundary) {
+                            if (s.z0 == s.z1 && s.z0 == z * 32 && s.x0 <= x * 32 + 16 &&
+                                x * 32 + 16 < s.x1) {
+                                has = true;
+                                break;
+                            }
+                        }
+                        if (!has) complete = false;
+                    }
+                }
+                if (!complete) fuzzOk = false;
+            }
+            check(fuzzOk, "并集几何：60 组随机矩形 vs 独立逐格 oracle（面积/边界充分必要/无内部线）");
+            std::fprintf(stderr, "[UI315] union-fuzz: cases=%d segments=%d ok=%d\n", fuzzCases,
+                         fuzzSegments, fuzzOk ? 1 : 0);
+        }
+        // 空输入：无边界、无填充。
+        {
+            const UB u = MapPreviewWidget::computeUnionBoundary({});
+            check(u.componentCount == 0 && u.boundary.empty() && u.fill.empty(),
+                  "并集几何：空窗口输入安全返回空结果");
+        }
+    }
+    // 5.3) 「过程 · 进度」流水：多人农场运行中/结束后都必须有反馈（UI 需求 3）。
+    {
+        const int streamAfter = m_progressStream ? m_progressStream->lineCount() : 0;
+        const QString streamText = m_progressStream ? m_progressStream->allText() : QString();
+        check(streamAfter > streamLinesBefore, "过程·进度：多人农场运行后追加了流水行");
+        check(streamText.contains(QStringLiteral("多人农场开始")), "过程·进度：包含开始行");
+        check(streamText.contains(QStringLiteral("搜索中")), "过程·进度：包含运行中的进度行");
+        check(streamText.contains(QStringLiteral("更新已知最优")), "过程·进度：包含已知最优更新行");
+        check(streamText.contains(QStringLiteral("多人农场结束")), "过程·进度：包含结束汇总行");
+        check(streamText.contains(QStringLiteral("1.25 小时")),
+              "过程·进度：时间预算按小数小时显示（1.25 小时）");
+        std::fprintf(stderr, "[UI315] progress-stream: linesBefore=%d linesAfter=%d\n",
+                     streamLinesBefore, streamAfter);
+    }
+    // 5.5) 运行中持续更新：真实搜索尚未结束时观察流水行数至少两次增长。
+    {
+        if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(128);   // 128 区块 = 2048 方块
+        if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(64);  // 64 地狱格 = 512 方块
+        if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(true);
+        updateStartEnabled();
+        const int liveStart = m_progressStream ? m_progressStream->lineCount() : 0;
+        runMultiFarmSearch();
+        int growthSteps = 0;
+        int lastCount = liveStart;
+        bool grewWhileRunning = false;
+        for (int waited = 0; waited < 3000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (m_progressStream) {
+                const int lines = m_progressStream->lineCount();
+                if (lines > lastCount) {
+                    ++growthSteps;
+                    lastCount = lines;
+                    if (m_multiFarmSearching) grewWhileRunning = true;
+                }
+            }
+            if (!m_multiFarmSearching) break;
+            if (growthSteps >= 2) break;
+            QThread::msleep(10);
+        }
+        check(grewWhileRunning, "过程·进度：搜索运行期间流水持续更新（限速后仍多次增长）");
+        if (m_multiFarmSearching) cancelSearch();
+        bool liveFinished = false;
+        for (int waited = 0; waited < 60000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) { liveFinished = true; break; }
+            QThread::msleep(10);
+        }
+        check(liveFinished, "多人：运行中进度验证后取消可正常收尾");
+        check(m_progressStream && m_progressStream->lineCount() > liveStart,
+              "过程·进度：运行中新增流水行已写入面板");
+    }
 
     // 6) 取消/超时仍返回结果：再启动后立即取消
-    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(512);
-    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(256);
+    if (m_w->multiCenterX) m_w->multiCenterX->setValue(0);
+    if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(0);
+    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(32);    // 32 区块 = 512 方块
+    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(16);   // 16 地狱格 = 256 方块
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(8);
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(true);
     updateStartEnabled();
@@ -149,6 +644,12 @@ int MainWindow::runSelfTest315()
     }
     check(cancelFinished, "多人：取消后搜索结束");
     check(!m_multiPlans.empty(), "多人：取消后仍有已知最优结果");
+    // v3.15.2（UI 需求 3）：取消动作也要出现在「过程 · 进度」。
+    {
+        const QString streamText = m_progressStream ? m_progressStream->allText() : QString();
+        check(streamText.contains(QStringLiteral("已请求取消")),
+              "过程·进度：取消动作有流水记录");
+    }
 
     // 7) 模式切换必须清空多人农场结果/地图覆盖层
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
@@ -237,31 +738,74 @@ int MainWindow::runSelfTest315()
         if (m_w->ringScanCombo)
             check(m_w->ringScanCombo->minimumSizeHint().width() < 300, "布局：环形扫描下拉宽度正常");
 
-        // 2) 多人农场数值输入带单位
+        // 2) 多人农场数值输入：新单位（主世界区块 / 地狱格 / 小时）+ 换行不裁剪
         if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
         updateSearchShapeEnabled();
         QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
         if (m_w->multiFarmPanel) {
-            int unitBlocks = 0;
+            int unitOverworld = 0;
+            int unitNether = 0;
+            int unitHours = 0;
             int unitCount = 0;
-            int unitMinutes = 0;
             const auto labels = m_w->multiFarmPanel->findChildren<QLabel*>();
             for (QLabel* l : labels) {
                 if (!l) continue;
-                if (l->text() == slime::ui::t("ui.multiFarm.unit.blocks")) ++unitBlocks;
+                if (l->text() == slime::ui::t("ui.multiFarm.unit.overworldChunks")) ++unitOverworld;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.netherBlocks")) ++unitNether;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.hours")) ++unitHours;
                 else if (l->text() == slime::ui::t("ui.multiFarm.unit.count")) ++unitCount;
-                else if (l->text() == slime::ui::t("ui.multiFarm.unit.minutes")) ++unitMinutes;
             }
-            check(unitBlocks >= 3, "多人农场：坐标/边长输入带「方块」单位");
-            check(unitCount >= 1, "多人农场：撒点数 K 带单位");
-            check(unitMinutes >= 1, "多人农场：时间预算带「分钟」单位");
+            check(unitOverworld >= 2, "多人农场：搜索中心/搜索范围带「主世界 / 区块」单位");
+            check(unitNether >= 1, "多人农场：收集范围带「地狱 / 格」单位");
+            check(unitHours >= 1, "多人农场：时间预算带「小时」单位");
+            check(unitCount >= 1, "多人农场：收集所用地狱门数带「个」单位");
+            // 换行：多人面板提示必须自动换行且不被裁剪；左栏在 1280 / 1000 宽都不应出现横向滚动条。
+            check(m_w->multiHint && m_w->multiHint->wordWrap(), "多人农场：提示文本自动换行");
+            if (m_w->multiHint) {
+                const QFontMetrics fm(m_w->multiHint->font());
+                const int need = fm.boundingRect(
+                                        QRect(0, 0, (std::max)(1, m_w->multiHint->width()), 100000),
+                                        Qt::TextWordWrap, m_w->multiHint->text())
+                                     .height();
+                check(m_w->multiHint->height() + 1 >= need, "多人农场：提示换行后高度足够（不裁剪）");
+            }
+            bool unitLabelsFit = true;
+            for (QLabel* l : labels) {
+                if (!l || !l->isVisible() || l->text().isEmpty()) continue;
+                if (l->wordWrap()) continue;   // 自动换行标签的宽度可以小于整行文本宽度
+                const QFontMetrics fm(l->font());
+                if (fm.horizontalAdvance(l->text()) > l->width() + 2) unitLabelsFit = false;
+            }
+            check(unitLabelsFit, "多人农场：名称/单位标签不被裁剪");
+            checkLeftPanelFits("布局：多人农场左栏无横向滚动条（1280 宽）");
             maybeShot(QStringLiteral("ui315_03_multi_farm_units"), m_w->multiFarmPanel);
+            resize(1000, 650);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+            checkLeftPanelFits("布局：多人农场左栏无横向滚动条（1000 宽）");
+            maybeShot(QStringLiteral("ui315_03b_multi_farm_narrow"),
+                      (m_w->mainScroll ? static_cast<QWidget*>(m_w->mainScroll)
+                                       : static_cast<QWidget*>(this)));
+            resize(1280, 860);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
             if (m_w->multiPortalCount) {
                 const int keep = m_w->multiPortalCount->value();
                 m_w->multiPortalCount->setValue(3);
                 check(m_w->multiPortalCount->value() == 3, "多人农场：K 值读写解析不变");
                 m_w->multiPortalCount->setValue(keep);
             }
+            // v3.15.2：小数小时预算输入（QDoubleSpinBox）读写正确。
+            if (m_w->multiTimeHours) {
+                m_w->multiTimeHours->setValue(0.5);
+                check(m_w->multiTimeHours->value() == 0.5, "多人农场：时间预算支持 0.5 小时");
+                m_w->multiTimeHours->setValue(1.5);
+                check(m_w->multiTimeHours->value() == 1.5, "多人农场：时间预算支持 1.5 小时");
+                m_w->multiTimeHours->setValue(8.0);
+                check(m_w->multiTimeHours->value() == 8.0, "多人农场：时间预算支持 8.0 小时");
+                m_w->multiTimeHours->setValue(0.5);
+            }
+            updateMultiFarmEstimate();
+            check(m_w->multiEstimate && m_w->multiEstimate->text().contains(QStringLiteral("小时")),
+                  "多人农场：耗时估计同时给出小时量级");
         }
 
         // 3) 结果列表：紧凑行高 + 按数据自适应列宽 + 浅色模式高亮行可读
@@ -392,6 +936,38 @@ int MainWindow::runSelfTest315()
         QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
     }
 
+    // v3.15.2：最终截图同时覆盖「多人农场新单位输入」与「过程 · 进度」的多农场流水。
+    //   - 切到多人农场，用区块 / 地狱格 / 小时参数跑一次小范围搜索；
+    //   - 展开底部过程面板并停在「进度」分类，让截图能人工复核单位、换行与流水文本。
+    {
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("0"));
+        if (m_w->multiCenterX) m_w->multiCenterX->setValue(0);
+        if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(0);
+        if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(16);   // 16 区块
+        if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(8);  // 8 地狱格
+        if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
+        if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
+        if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(1.5);    // 1.5 小时
+        resize(1280, 860);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+        runMultiFarmSearch();
+        for (int waited = 0; waited < 60000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) break;
+            QThread::msleep(10);
+        }
+        check(!m_multiFarmSearching, "多人：最终截图前搜索已结束");
+        // 停靠面板：折叠时先展开（showDock 对「已展开的同一页签」是收起语义，不能无条件调用）。
+        if (m_dockCollapsed) showDock(0);
+        selectBottomCategory(0);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 300);
+        check(m_progressStream && m_progressStream->isVisible() &&
+                  m_progressStream->lineCount() > 0,
+              "过程·进度：最终截图时面板可见且有多人农场流水");
+    }
     const char* shot = std::getenv("SLIME_SELFTEST_SHOT");
     if (shot && *shot) {
         if (grab().save(QString::fromLocal8Bit(shot)))
@@ -425,11 +1001,13 @@ int MainWindow::runMultiFarmProbe()
     updateSearchShapeEnabled();
     if (m_w->multiCenterX) m_w->multiCenterX->setValue(envInt("SLIME_MULTI_CENTER_X", 0));
     if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(envInt("SLIME_MULTI_CENTER_Z", 0));
-    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(envInt("SLIME_MULTI_SEARCH_HALF", 256));
-    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(envInt("SLIME_MULTI_SCATTER_HALF", 64));
+    // v3.15.2：探针单位与 UI 一致 —— 中心/搜索范围=主世界区块，收集范围=地狱格，预算=小时（毫小时）。
+    if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(envInt("SLIME_MULTI_SEARCH_HALF", 16));
+    if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(envInt("SLIME_MULTI_SCATTER_HALF", 8));
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(envInt("SLIME_MULTI_K", 2));
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
-    if (m_w->multiTimeMinutes) m_w->multiTimeMinutes->setValue(envInt("SLIME_MULTI_MINUTES", 1));
+    if (m_w->multiTimeHours)
+        m_w->multiTimeHours->setValue(envInt("SLIME_MULTI_HOURS_MILLI", 500) / 1000.0);
     // v3.15.x（perf-multi-farm）：探针可指定位置评估线程数（缺省沿用当前控件值=逻辑核心数）。
     if (m_w->threads && std::getenv("SLIME_MULTI_THREADS"))
         m_w->threads->setValue(envInt("SLIME_MULTI_THREADS", m_w->threads->value()));
@@ -446,10 +1024,12 @@ int MainWindow::runMultiFarmProbe()
     std::fprintf(stderr, "[MULTIPROBE] estimate=%s\n",
                  m_w->multiEstimate ? m_w->multiEstimate->text().toUtf8().constData() : "-");
     const int timeoutMs = envInt("SLIME_MULTI_TIMEOUT_MS", 120000);
-    std::fprintf(stderr, "[MULTIPROBE] start seed=%s center=(%d,%d) half=%d scatter=%d K=%d minutes=%d threads=%d mode=%d\n",
+    std::fprintf(stderr,
+                 "[MULTIPROBE] start seed=%s center=(%d,%d) chunks half=%d chunks scatter=%d nether "
+                 "K=%d hours=%.2f threads=%d mode=%d\n",
                  seed, envInt("SLIME_MULTI_CENTER_X", 0), envInt("SLIME_MULTI_CENTER_Z", 0),
-                 envInt("SLIME_MULTI_SEARCH_HALF", 256), envInt("SLIME_MULTI_SCATTER_HALF", 64),
-                 envInt("SLIME_MULTI_K", 2), envInt("SLIME_MULTI_MINUTES", 1),
+                 envInt("SLIME_MULTI_SEARCH_HALF", 16), envInt("SLIME_MULTI_SCATTER_HALF", 8),
+                 envInt("SLIME_MULTI_K", 2), envInt("SLIME_MULTI_HOURS_MILLI", 500) / 1000.0,
                  m_w->threads ? m_w->threads->value() : 0,
                  m_w->multiMode ? m_w->multiMode->currentIndex() : 0);
     QElapsedTimer searchTimer;
@@ -500,10 +1080,23 @@ int MainWindow::runMultiFarmProbe()
     }
     if (m_map) {
         const auto overlay = m_map->multiFarmOverlay();
-        uiOk = uiOk && overlay.active && !overlay.windows.empty();
-        std::fprintf(stderr, "[MULTIPROBE] MAP overlay=%d windows=%zu portals=%zu tools=%zu\n",
+        const auto& ub = m_map->multiFarmUnionBoundary();
+        uiOk = uiOk && overlay.active && !overlay.windows.empty() && !ub.boundary.empty();
+        std::fprintf(stderr,
+                     "[MULTIPROBE] MAP overlay=%d windows=%zu portals=%zu tools=%zu unionComponents=%d "
+                     "unionSegments=%zu unionFill=%zu\n",
                      overlay.active ? 1 : 0, overlay.windows.size(), overlay.portalCenters.size(),
-                     overlay.tools.size());
+                     overlay.tools.size(), ub.componentCount, ub.boundary.size(), ub.fill.size());
+    } else {
+        uiOk = false;
+    }
+    if (m_progressStream) {
+        const QString streamText = m_progressStream->allText();
+        const bool streamOk = streamText.contains(QStringLiteral("多人农场开始")) &&
+                              streamText.contains(QStringLiteral("多人农场结束"));
+        uiOk = uiOk && streamOk;
+        std::fprintf(stderr, "[MULTIPROBE] PROGRESS_STREAM ok=%d lines=%d\n", streamOk ? 1 : 0,
+                     m_progressStream->lineCount());
     } else {
         uiOk = false;
     }

@@ -190,6 +190,20 @@ int main()
             check(std::abs(p.score - 65536.0) < 1e-6, "single window double score");
             check(p.smallMaxX >= p.smallMinX && p.smallMaxZ >= p.smallMinZ, "small rect valid");
             check(!p.tools.empty(), "single window tools present");
+            // v3.15.2：挂机点 Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）。
+            check(p.toolY == 39 && p.spawnPlaneY == 39, "single window auto tool Y=39");
+            check(p.spawnPlaneY >= -64 && p.spawnPlaneY <= 39, "single window spawn plane in band");
+            bool allY39 = true;
+            for (const auto& t : p.tools) allY39 = allY39 && t.y == 39;
+            check(allY39, "single window every tool Y=39");
+            // 挂机点后处理后的有效覆盖：恒等式与上界。
+            check(p.effectiveScoreScaled > 0, "single window effective score positive");
+            check(p.effectiveScoreScaled <= p.scoreScaled, "single window effective <= raw");
+            check(p.effectiveScoreScaled + p.suppressedScoreScaled +
+                          p.unactivatedScoreScaled ==
+                      p.scoreScaled,
+                  "single window coverage invariant");
+            check(p.coverageExact, "single window coverage exact");
             bool sameScore = true;
             for (const auto& b : r.best) sameScore = sameScore && b.scoreScaled == p.scoreScaled;
             check(sameScore, "all tied plans have exactly the same score");
@@ -416,6 +430,18 @@ int main()
         check(r.complete, "fast mode completes unlimited search");
         check(plansWellFormed(r, 2, 1024), "fast mode plan well formed");
         check(r.best.front().scoreScaled > 0, "fast mode positive score");
+        // v3.15.2：快速档同样使用自动挂机 Y 与有效覆盖模型。
+        const auto& fp = r.best.front();
+        check(fp.toolY == 39 && fp.spawnPlaneY == 39, "fast mode auto tool Y=39");
+        check(!fp.tools.empty(), "fast mode tools present");
+        bool fastAllY39 = true;
+        for (const auto& t : fp.tools) fastAllY39 = fastAllY39 && t.y == 39;
+        check(fastAllY39, "fast mode every tool Y=39");
+        check(fp.effectiveScoreScaled > 0 && fp.effectiveScoreScaled <= fp.scoreScaled,
+              "fast mode effective coverage bounded");
+        check(fp.effectiveScoreScaled + fp.suppressedScoreScaled + fp.unactivatedScoreScaled ==
+                  fp.scoreScaled,
+              "fast mode coverage invariant");
     }
 
     // 16) v3.15.x：快速全图档时间预算/立即取消路径都不能为空。
@@ -457,6 +483,84 @@ int main()
         check(rf.best.front().scoreScaled > 0, "fast vs exhaustive positive score");
         check(rf.best.front().scoreScaled <= re.best.front().scoreScaled,
               "fast tier best score not above exhaustive");
+    }
+
+    // 18) v3.15.2：挂机 Y 可配置（autoToolY=false 保留旧的手动语义），并自动钳制到刷怪带。
+    {
+        MultiFarmOptions o = baseOptions();
+        o.autoToolY = false;
+        o.toolY = -63;
+        o.portalCount = 1;
+        o.searchHalf = 64;
+        o.scatterHalf = 16;
+        o.timeBudgetMs = 0;
+        o.threads = 1;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && !r.best.empty(), "manual tool Y plan");
+        if (r.ok && !r.best.empty()) {
+            const auto& p = r.best.front();
+            check(p.toolY == -63 && p.spawnPlaneY == -63, "manual tool Y kept (-63)");
+            bool allManual = true;
+            for (const auto& t : p.tools) allManual = allManual && t.y == -63;
+            check(allManual, "manual every tool Y=-63");
+            check(p.effectiveScoreScaled + p.suppressedScoreScaled + p.unactivatedScoreScaled ==
+                      p.scoreScaled,
+                  "manual coverage invariant");
+            check(!p.tools.empty(), "manual tools present");
+        }
+    }
+
+    // 19) v3.15.2：稠密全史莱姆窗口下 24 格禁刷球必然造成损失，必须被精确计入有效覆盖。
+    {
+        MultiFarmOptions o = baseOptions();
+        o.portalCount = 1;
+        o.searchHalf = 16;
+        o.scatterHalf = 8;
+        o.timeBudgetMs = 0;
+        o.threads = 1;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && !r.best.empty(), "dense suppression plan");
+        if (r.ok && !r.best.empty()) {
+            const auto& p = r.best.front();
+            check(!p.tools.empty(), "dense suppression tools present");
+            check(p.suppressedScoreScaled > 0, "dense suppression accounted (>0)");
+            check(p.effectiveScoreScaled < p.scoreScaled, "dense effective < raw");
+            check(p.effectiveScoreScaled > 0, "dense effective > 0");
+            check(p.effectiveScoreScaled + p.suppressedScoreScaled +
+                          p.unactivatedScoreScaled ==
+                      p.scoreScaled,
+                  "dense coverage invariant");
+            check(p.toolY == 39 && p.spawnPlaneY == 39, "dense auto Y=39");
+        }
+    }
+
+    // 20) v3.15.2：多挂机点同时存在；任一方案都至少保留一个合法挂机点列表（非取消/非零权重时）。
+    {
+        MultiFarmOptions o = baseOptions();
+        o.portalCount = 4;
+        o.searchHalf = 256;
+        o.scatterHalf = 64;
+        o.timeBudgetMs = 0;
+        o.threads = 2;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && !r.best.empty(), "multi-tool plan");
+        if (r.ok && !r.best.empty()) {
+            const auto& p = r.best.front();
+            check(!p.tools.empty(), "multi-tool tools non-empty");
+            bool inBand = true;
+            for (const auto& t : p.tools) inBand = inBand && t.y == 39;
+            check(inBand, "multi-tool all Y inside spawn band");
+            // 挂机点之间没有完全重复的位置（确定性 + 唯一性）。
+            bool distinct = true;
+            for (size_t i = 0; i < p.tools.size() && distinct; ++i)
+                for (size_t j = i + 1; j < p.tools.size(); ++j)
+                    if (p.tools[i].x == p.tools[j].x && p.tools[i].z == p.tools[j].z) {
+                        distinct = false;
+                        break;
+                    }
+            check(distinct, "multi-tool positions distinct");
+            check(p.effectiveScoreScaled > 0, "multi-tool effective positive");
+        }
     }
 
     if (g_fail == 0) {

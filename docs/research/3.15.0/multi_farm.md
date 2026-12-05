@@ -115,3 +115,17 @@ $env:SLIME_MULTI_K='2'
 $env:SLIME_MULTI_MINUTES='1'
 build\SlimeFinder.exe
 ```
+
+## v3.15.2：挂机点（工具人）模型重做
+
+旧实现把挂机点当后处理：固定 Y=-63、24..128 水平环带、整块覆盖、点与点之间不检查互相压制。
+v3.15.2 改为独立模块 `src/core/MultiFarmTools.h/.cpp`：
+
+- 每个假人独立 24 格 **3D 球体**禁刷区，全部假人禁刷区取并集后从有效覆盖中扣除（全局生效）；
+- 128 格球形激活范围按玩家独立计算，并实现「目标区块中心与玩家水平距离 ≤128」原版规则；
+- Y 自动取 Java 史莱姆刷怪带内安全高度（刷怪位置 y<40 → 默认 39，允许空中平台），
+  可用 `autoToolY=false + toolY` 手动覆盖；
+- 后处理优化器：候选网格 + 精确块级掩码贪心（新增激活 − 禁刷损失）+ 删除冗余，
+  输出 effectiveScore/suppressedScore/unactivatedScore 等字段；精确档与快速全图档共用。
+
+详见 `docs/research/3.15.2/afk_spawn_model.md`（含机制依据、公式、前后对比、局限）。

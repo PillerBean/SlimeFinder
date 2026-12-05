@@ -90,7 +90,10 @@ add_library(slime_core STATIC
     src/core/MemoryBudget.cpp
     src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
     src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
+    src/core/MultiFarmTools.cpp   # v3.15.2：多人农场挂机点（24 格禁刷球/128 球/Y 自动）模型与后处理
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
+    src/core/MultiFarmPrune.cpp # v3.15.2（brute）：精确窗口得分表 + 可证明上界剪枝基础件
+    src/core/MultiFarmStream.cpp # v3.15.2（brute-stream 研究原型）：全图流式精确档
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
@@ -450,6 +453,18 @@ endif()
 
 
 
+# v3.15.2（fast-tier 研究）：多人农场快速全图档探针（真实 SlimeEngine + BiomeMap 回调，
+# 可用预算/耗时/得分批量对比快速档与精确档；不参与发布包）。
+add_executable(slime_multi_farm_fast_probe
+    tools/bench/multi_farm_fast_probe.cpp
+)
+target_include_directories(slime_multi_farm_fast_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_fast_probe PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_fast_probe PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_fast_probe PRIVATE /utf-8 /EHsc /permissive- /O2)
+endif()
+
 # v3.15.0: multiplayer farm core tests
 add_executable(slime_multi_farm_tests
     tests/integration/multi_farm_test.cpp
@@ -460,6 +475,17 @@ if(MSVC)
     target_link_libraries(slime_multi_farm_tests PRIVATE dbghelp)
     target_compile_options(slime_multi_farm_tests PRIVATE /utf-8)
 endif()
+
+# v3.15.2：多人农场挂机点模型/优化器单元测试（24 格禁刷球全局并集、128 格激活球、Y 自动选择）。
+add_executable(slime_multi_farm_tools_tests
+    tests/integration/multi_farm_tools_test.cpp
+)
+target_include_directories(slime_multi_farm_tools_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_tools_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_tools_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_tools_tests PRIVATE /utf-8)
+endif()
 add_executable(slime_afk_cancel_tests
     tests/integration/afk_cancel_test.cpp
 )
@@ -467,6 +493,17 @@ target_include_directories(slime_afk_cancel_tests PRIVATE \/src)
 target_link_libraries(slime_afk_cancel_tests PRIVATE slime_core)
 if(MSVC)
     target_compile_options(slime_afk_cancel_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+
+# v3.15.2: 快速全图档预算/质量专项测试（预算驱动、取消/超时、不限时收敛、估计模型、回调契约）
+add_executable(slime_multi_farm_fast_tests
+    tests/integration/multi_farm_fast_test.cpp
+)
+target_include_directories(slime_multi_farm_fast_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_fast_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_fast_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_fast_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
 
@@ -652,7 +689,8 @@ endif()
 # 所有目标的源文件显式依赖全部项目头文件（含构建期生成的 slime_kernel_embed.h）：
 # 任何头文件变更都会重编译受影响的对象，不依赖 /showIncludes（本地化前缀不可靠）。
 if(MSVC)
-    foreach(_tgt SlimeFinder slime_core slime_tests slime_gpu slime_ocl_probe slime_kernel_tests)
+    foreach(_tgt SlimeFinder slime_core slime_tests slime_gpu slime_ocl_probe slime_kernel_tests
+                  slime_multi_farm_tests slime_multi_farm_tools_tests)
         get_target_property(_srcs ${_tgt} SOURCES)
         if(_srcs)
             set_source_files_properties(${_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
@@ -693,6 +731,53 @@ if(MSVC)
 endif()
 if(WIN32)
     target_link_libraries(cache_prescan_compare PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute）：多人农场「保最优性」加速/上界剪枝基础件测试。
+#   unit 部分：窗口得分表 vs 朴素实现、区域 top-K 上界 vs 暴力并集、排名/收集等价。
+add_executable(slime_multi_farm_prune_tests
+    tests/unit/multi_farm_prune_test.cpp
+)
+target_include_directories(slime_multi_farm_prune_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_prune_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_prune_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_prune_tests PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute-stream 研究原型）：全图流式精确档与生产 Exhaustive 档的逐位等价/确定性测试。
+# 只新增原型测试；生产路径（MultiFarmPlanner）行为不变。
+add_executable(slime_multi_farm_stream_tests
+    tests/integration/multi_farm_stream_test.cpp
+)
+target_include_directories(slime_multi_farm_stream_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_stream_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_stream_tests PRIVATE /utf-8 /EHsc /permissive-)
+    # 与其它测试目标一致：显式绑定项目头文件依赖，保证 MultiFarmStream.h 变更后必然重编译
+    # （本机 MSVC /showIncludes 前缀被本地化，Ninja 头文件依赖不可靠）。
+    get_target_property(_stream_srcs slime_multi_farm_stream_tests SOURCES)
+    if(_stream_srcs)
+        set_source_files_properties(${_stream_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
+    endif()
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_stream_tests PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute）：精确档剪枝开/关、串行/并行 的最优分与同分方案集合逐位等价测试。
+add_executable(slime_multi_farm_prune_equiv_tests
+    tests/integration/multi_farm_prune_equiv_test.cpp
+)
+target_include_directories(slime_multi_farm_prune_equiv_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_prune_equiv_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE dbghelp)
 endif()
 
 

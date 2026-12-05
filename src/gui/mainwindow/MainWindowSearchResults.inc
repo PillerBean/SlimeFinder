@@ -1134,8 +1134,11 @@ void MainWindow::cancelSearch()
         m_multiFarmCancel.store(true, std::memory_order_relaxed);
         if (m_w && m_w->cancel) m_w->cancel->setEnabled(false);
         if (m_w && m_w->progressInfo)
-            m_w->progressInfo->setText(QStringLiteral("多人农场：取消中，正在返回已知最优…"));
-        setStatus(QStringLiteral("多人农场取消中…"));
+            m_w->progressInfo->setText(slime::ui::t("ui.multiFarm.cancelling"));
+        // v3.15.2（UI 需求 3）：取消动作也要在「过程 · 进度」留痕（随后仍会有完成行）。
+        appendMultiFarmStreamLine(slime::ui::t("ui.multiFarm.streamCancelRequested"),
+                                  m_multiStreamLastMs, true);
+        setStatus(slime::ui::t("ui.multiFarm.cancellingStatus"));
         return;
     }
     // v3.14.5（flow-ring-async）：环形规划在后台 SearchJob 中运行 —— 取消按钮只做

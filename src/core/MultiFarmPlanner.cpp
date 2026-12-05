@@ -22,10 +22,21 @@
 //   位置仍按顺序归并，最终至少保留中心初始解，结果永不为空；
 // - threads=1 或位置总数很小时走原始串行路径；SLIME_MULTI_SERIAL=1 可强制串行，
 //   用于对照测试。
+//
+// v3.15.2（brute 研究）：保最优性（结果逐位不变）的精确加速 + 可证明上界剪枝。
+// 理论/实验/全图投影见 docs/research/3.15.2/brute_pruning.md；实现件在 MultiFarmPrune.h。
+// - 无 GPU 窗口得分时，启动阶段用二维可分离前缀和一次算出同一张 8 格点阵 256×256 窗口
+//   得分表（整数运算，与 GPU/逐窗口 CPU 逐位同值），搜索期单窗口得分 O(1)；
+// - K ≤ 8 时局部交换的并集评分改为「8 格微格前缀和 + 容斥」精确 O(2^K) 矩形查询，
+//   与掩码 OR 路径逐位同值；同时跳过掩码/网格物化；
+// - 可证明上界剪枝：满覆盖区域上界（候选扫描前、O(1)）+ top-K 单窗口和上界（池构建后），
+//   仅当上界严格小于当前已接受最优分时跳过该位置 ⇒ 不改变最优分与同分方案集合；
+// - 受控开关 SLIME_MULTI_PRUNE：0=旧路径，1=全部（默认），2=仅窗口表，3=窗口表+容斥。
 
 #include "core/MultiFarmPlanner.h"
 
 #include "core/MultiFarmFastPlanner.h"
+#include "core/MultiFarmPrune.h"
 
 #include <algorithm>
 #include <array>
@@ -167,6 +178,7 @@ struct PositionWorkspace {
 // 一个位置的全部结果；valid=false 表示该位置被跳过/被取消/超时中断。
 struct PositionResult {
     bool valid = false;
+    bool pruned = false;   // v3.15.2（brute）：被可证明上界剪枝（必然进不了最优/同分集合）
     SmallRect small{};
     int64_t score = 0;
     int32_t pickCount = 0;
@@ -275,6 +287,31 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
     return estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
 }
 
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode, int threads,
+                                        int64_t timeBudgetMs)
+{
+    // v3.15.2：展示用估计。快速档直接使用本轮小时预算规划；精确档以串行回归为基线，
+    // 按线程数折算并行收益并加固定启动成本。该函数只影响 UI 文案，不参与规划决策。
+    if (mode == MultiFarmSearchMode::FastFullMap)
+        return estimateMultiFarmFastTime(searchHalf, scatterHalf, portalCount, timeBudgetMs);
+    MultiFarmEstimate e = estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+    if (!e.ok) return e;
+    int n = threads > 0 ? threads : 8;
+    if (n < 1) n = 1;
+    if (n > 64) n = 64;
+    // 12 线程实测 3.15.1 精确档约 5.4x；brute 档还会进一步加速。保守取 1+0.55*(n-1)，上限 6.5。
+    double speedup = 1.0 + static_cast<double>(n - 1) * 0.55;
+    if (speedup > 6.5) speedup = 6.5;
+    const double fixed = 0.15;
+    e.seconds = e.seconds / speedup + fixed;
+    e.lowSeconds = e.lowSeconds / speedup + fixed * 0.5;
+    e.highSeconds = e.highSeconds / speedup + fixed * 1.5;
+    if (e.lowSeconds > e.seconds) e.lowSeconds = e.seconds * 0.75;
+    if (e.highSeconds < e.seconds) e.highSeconds = e.seconds * 1.35;
+    return e;
+}
+
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 {
     // v3.15.x：算法档位分派。快速全图档完全独立实现（不预计算全范围栅格）。
@@ -302,9 +339,12 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     if (opts.portalCount <= 0) return fail("invalid portal count");
     const int freeHalf = opts.searchHalf - opts.scatterHalf;
     if (freeHalf < 0) return fail("small square cannot fit in big square");
+    // v3.15.2（审计修复）：lattice² 在大 scatterHalf 下超过 32 位（有符号溢出 UB），
+    // 会让合法输入被误判为「too many portal points」；点阵总数按 64 位计算。
     {
-        const int lattice = (2 * opts.scatterHalf) / 8 + 1;
-        if (opts.portalCount > lattice * lattice) return fail("too many portal points");
+        const int64_t lattice = (2 * static_cast<int64_t>(opts.scatterHalf)) / 8 + 1;
+        if (static_cast<int64_t>(opts.portalCount) > lattice * lattice)
+            return fail("too many portal points");
     }
 
     // 区块范围：大方形 + 窗口外扩，供可选 GPU 位图与权重缓存使用。
@@ -323,6 +363,20 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int64_t cw = static_cast<int64_t>(maxCX) - minCX + 1;
     const int64_t ch = static_cast<int64_t>(maxCZ) - minCZ + 1;
     if (cw <= 0 || ch <= 0) return fail("empty chunk range");
+    // v3.15.2（audit）：精确档需要全范围 chunk 位图/权重/前缀表，O(range²) 内存。
+    // 超大范围（例如 Java 全图）不是“算得慢”，而是启动即不可分配；在触碰大数组前
+    // 给出明确错误并建议 FastFullMap，避免 OOM/卡死。流式精确档属于后续研究路径。
+    {
+        constexpr int64_t kMaxExactChunkCells = 32LL * 1024 * 1024;  // 约 32M chunk 格
+        const long double cells = static_cast<long double>(cw) * static_cast<long double>(ch);
+        if (cells > static_cast<long double>(kMaxExactChunkCells)) {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf),
+                          "exhaustive search range too large: %lld x %lld chunks; use FastFullMap tier or reduce range",
+                          static_cast<long long>(cw), static_cast<long long>(ch));
+            return fail(buf);
+        }
+    }
 
     SlimeBits bits;
     // GPU：仅对中等大小区域预取 slime 位图；超大范围退回回调，避免显存/内存爆炸。
@@ -360,12 +414,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     // 候选中心都在 8 格点阵上，后续单窗口得分变成 O(1) 查表，GPU 承担主要计算量。
     bool gpuScoreUsed = false;
     std::vector<int64_t> windowScoreCache;
-    int scoreNxMin = 0, scoreNxMax = 0, scoreNzMin = 0, scoreNzMax = 0;
+    // v3.15.2（brute）：候选窗口中心的点阵范围与 GPU 无关，先无条件算好；无 GPU 时
+    // CPU 精确窗口得分表（见下）也要用同一范围。
+    const int scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
+    const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
+    const int scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
+    const int scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
     if (bits.valid && bits.gpu && opts.gpu) {
-        scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
-        scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
-        scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
-        scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
         WindowScoreParams wsp;
         wsp.regionMinCX = minCX;
         wsp.regionMinCZ = minCZ;
@@ -407,6 +462,72 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     }
 
+    // v3.15.2（brute）：研究用受控开关（A/B 对照与回退）。
+    //   SLIME_MULTI_PRUNE 未设置或 =1：精确窗口表 + 容斥局部评分 + 可证明上界剪枝（默认）；
+    //   =2：只启用精确窗口得分表；=3：精确窗口表 + 容斥局部评分（不剪枝）；
+    //   =0：完全回退旧路径（不建表、不剪枝），用于逐位对照与问题二分。
+    const char* pruneModeEnv = std::getenv("SLIME_MULTI_PRUNE");
+    const int pruneMode = (pruneModeEnv && *pruneModeEnv) ? std::atoi(pruneModeEnv) : 1;
+    const bool scoreFrameEnabled = pruneMode != 0;
+    const bool microScoreEnabled = pruneMode == 1 || pruneMode == 3;
+    const bool pruneEnabled = pruneMode == 1;
+
+    // v3.15.2（brute）：无 GPU 窗口得分时，用 CPU 二维可分离前缀和一次算出同一张
+    // 8 格点阵 256×256 窗口得分表。整数运算与逐窗口 CPU 实现（以及 GPU windowScores）
+    // 逐位一致；之后搜索期每个候选的单窗口得分从 O(窗口 chunk 数) 降为 O(1)。
+    // 只改变速度、不改变任何得分/方案。
+    multifarm::WindowScoreFrame cpuScoreFrame;
+    bool cpuScoreFrameUsed = false;
+    if (scoreFrameEnabled && !gpuScoreUsed && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
+        multifarm::GridView scoreGridView;
+        scoreGridView.minCX = minCX;
+        scoreGridView.minCZ = minCZ;
+        scoreGridView.w = static_cast<int>(cw);
+        scoreGridView.h = static_cast<int>(ch);
+        scoreGridView.slime = slimeGrid.data();
+        scoreGridView.weight = chunkWeightGrid.data();
+        // 预算：结果表 + 行前缀；表本身约 8B/候选窗口中心。超限自动放弃（回退逐窗口）。
+        constexpr int64_t kScoreFrameBudget = 512LL * 1024 * 1024;
+        cpuScoreFrameUsed = multifarm::buildWindowScoreFrame(
+            scoreGridView, scoreNxMin, scoreNxMax, scoreNzMin, scoreNzMax, kScoreFrameBudget,
+            cpuScoreFrame);
+    }
+
+    // v3.15.2（brute）：满覆盖区域上界前缀和（剪枝用）。任意位置的 K 个窗口并集 ⊆ 小方形
+    // 外扩 128 的区域 R，故并集得分 ≤ 256·Σ_{chunk∈R} v_chunk；v_chunk 用与搜索一致的
+    // 「史莱姆区块 × 1e9 定点权重」。二维前缀和让每个位置 O(1) 得到该上界。
+    multifarm::ChunkWeightPrefix fullCoverPrefix;
+    bool fullCoverBoundEnabled = false;
+    if (pruneEnabled) {
+        multifarm::GridView prefixGridView;
+        prefixGridView.minCX = minCX;
+        prefixGridView.minCZ = minCZ;
+        prefixGridView.w = static_cast<int>(cw);
+        prefixGridView.h = static_cast<int>(ch);
+        prefixGridView.slime = slimeGrid.data();
+        prefixGridView.weight = chunkWeightGrid.data();
+        fullCoverBoundEnabled = multifarm::buildChunkWeightPrefix(prefixGridView, fullCoverPrefix);
+    }
+
+    // v3.15.2（brute）：8 格微格权重前缀和 —— K ≤ 8 时局部交换用容斥 O(2^K) 次 O(1) 矩形
+    // 查询精确求并集得分（与掩码 OR 逐位同值）。额外内存约 (2·chunks+1)²·8B，超预算放弃。
+    multifarm::MicrocellWeightPrefix microPrefix;
+    bool microScoreUsed = false;
+    if (microScoreEnabled && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
+        multifarm::GridView microGridView;
+        microGridView.minCX = minCX;
+        microGridView.minCZ = minCZ;
+        microGridView.w = static_cast<int>(cw);
+        microGridView.h = static_cast<int>(ch);
+        microGridView.slime = slimeGrid.data();
+        microGridView.weight = chunkWeightGrid.data();
+        constexpr int64_t kMicroPrefixBudget = 256LL * 1024 * 1024;
+        const int64_t microBytes =
+            (2LL * cw + 1) * (2LL * ch + 1) * static_cast<int64_t>(sizeof(int64_t));
+        if (microBytes <= kMicroPrefixBudget)
+            microScoreUsed = multifarm::buildMicrocellWeightPrefix(microGridView, microPrefix);
+    }
+
     // ---- 以下均为只读查询，供串行/并行路径共用；搜索期间不再修改任何共享状态 ----
 
     auto slimeAt = [&](int cx, int cz) -> bool {
@@ -432,9 +553,18 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     auto cachedWindowScore = [&](int cx, int cz, bool* found) -> int64_t {
         *found = false;
-        if (!gpuScoreUsed || (cx % 8) != 0 || (cz % 8) != 0) return 0;
+        if ((cx % 8) != 0 || (cz % 8) != 0) return 0;
         const int nx = cx / 8;
         const int nz = cz / 8;
+        // v3.15.2（brute）：无 GPU 时命中 CPU 精确窗口得分表（与 GPU 表逐位同值）。
+        if (cpuScoreFrameUsed) {
+            if (cpuScoreFrame.contains(nx, nz)) {
+                *found = true;
+                return cpuScoreFrame.at(nx, nz);
+            }
+            return 0;
+        }
+        if (!gpuScoreUsed) return 0;
         if (nx < scoreNxMin || nx > scoreNxMax || nz < scoreNzMin || nz > scoreNzMax) return 0;
         const size_t ix = static_cast<size_t>(nx - scoreNxMin);
         const size_t iz = static_cast<size_t>(nz - scoreNzMin);
@@ -583,108 +713,67 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return r;
     };
 
-    // 近似工具人覆盖：把每个有覆盖的有效区块中心当作目标点，用 24~128 环的候选点贪心覆盖。
-    // 1×1 格子的精确几何集合覆盖代价很高；这里输出近似最少人数（目标区块必被覆盖）。
-    // 只在被接受的最优/同分方案上调用（主线程）。
+    // v3.15.2：挂机点后处理（core/MultiFarmTools）。
+    // - 每个挂机点（假人）独立的 24 格球形禁刷区，全部挂机点的禁刷区取并集后从有效覆盖扣除；
+    // - 128 格球形激活范围按玩家独立计算；Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）；
+    // - 目标为窗口并集中所有「史莱姆区块 ∩ 权重>0」的 1×1 格（区块级 16×16 掩码）。
+    // MultiFarmPlan::scoreScaled 保持窗口并集原始口径；挂机点优化后的有效覆盖写入
+    // effectiveScoreScaled/suppressedScoreScaled/unactivatedScoreScaled。
+    const bool profile = std::getenv("SLIME_MULTI_PROFILE") != nullptr;
+    int acceptedPlans = 0;
+    int64_t toolBuildUs = 0;
     auto buildTools = [&](const ScoreMap& sm, MultiFarmPlan& plan) {
-        std::vector<std::pair<int, int>> targets; // block coords of chunk centers
+        const int64_t tBuild = profile ? nowUs() : 0;
+        std::vector<MultiFarmToolChunk> targets;
         targets.reserve(sm.masks.size());
         for (const auto& kv : sm.masks) {
             const int cx = static_cast<int>(kv.first >> 32);
             const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
-            if (!slimeAt(cx, cz) || weightAt(cx, cz) <= 0) continue;
+            if (!slimeAt(cx, cz)) continue;
+            const int64_t w = weightAt(cx, cz);
+            if (w <= 0) continue;
             bool any = false;
             for (uint64_t v : kv.second.w) any = any || v != 0;
-            if (any) targets.emplace_back(cx * kChunk + 8, cz * kChunk + 8);
+            if (!any) continue;
+            MultiFarmToolChunk t;
+            t.cx = cx;
+            t.cz = cz;
+            t.weightScaled = w;
+            t.blocks = kv.second.w;
+            targets.push_back(t);
         }
-        if (targets.empty()) return;
-        struct ToolCand {
-            int x, z;
-            std::vector<int> cover;
-        };
-        std::vector<std::pair<int, int>> centers;
-        centers.reserve(targets.size() * 8);
-        static const int off[8][2] = { { 72, 0 }, { -72, 0 }, { 0, 72 }, { 0, -72 },
-                                        { 51, 51 }, { -51, 51 }, { 51, -51 }, { -51, -51 } };
-        for (const auto& t : targets) {
-            if (cancelled(opts)) return;
-            for (const auto& d : off) centers.emplace_back(t.first + d[0], t.second + d[1]);
-        }
-        std::sort(centers.begin(), centers.end());
-        centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
-        std::vector<ToolCand> cands;
-        cands.reserve(centers.size());
-        for (const auto& c : centers) {
-            ToolCand tc;
-            tc.x = c.first;
-            tc.z = c.second;
-            tc.cover.reserve(targets.size());
-            for (size_t i = 0; i < targets.size(); ++i) {
-                // 目标是一个 16×16 区块：候选工具必须让整块都落在 24..128 环带内。
-                const int x0 = targets[i].first - 8;
-                const int x1 = targets[i].first + 7;
-                const int z0 = targets[i].second - 8;
-                const int z1 = targets[i].second + 7;
-                const double ddx = (c.first < x0) ? (x0 - c.first) : (c.first > x1 ? c.first - x1 : 0);
-                const double ddz = (c.second < z0) ? (z0 - c.second) : (c.second > z1 ? c.second - z1 : 0);
-                const double inner = std::sqrt(ddx * ddx + ddz * ddz);
-                const double farX = (std::max)(std::abs(c.first - x0), std::abs(c.first - x1));
-                const double farZ = (std::max)(std::abs(c.second - z0), std::abs(c.second - z1));
-                const double outer = std::sqrt(farX * farX + farZ * farZ);
-                if (inner >= 24.0 && outer <= 128.0) tc.cover.push_back(static_cast<int>(i));
-            }
-            if (!tc.cover.empty()) cands.push_back(std::move(tc));
-        }
-        std::vector<char> covered(targets.size(), 0);
-        size_t left = targets.size();
-        std::unordered_set<int64_t> used;
-        while (left > 0) {
-            if (cancelled(opts)) return;
-            int best = -1;
-            size_t bestGain = 0;
-            for (size_t ci = 0; ci < cands.size(); ++ci) {
-                if ((ci & 255) == 0 && cancelled(opts)) return;
-                const int64_t key = (static_cast<int64_t>(cands[ci].x) << 32) ^
-                                    static_cast<uint32_t>(cands[ci].z);
-                if (used.count(key)) continue;
-                size_t gain = 0;
-                for (int idx : cands[ci].cover) gain += covered[static_cast<size_t>(idx)] ? 0 : 1;
-                if (gain > bestGain) {
-                    bestGain = gain;
-                    best = static_cast<int>(ci);
-                }
-            }
-            if (best < 0) {
-                // 兜底：给每个未覆盖目标单独放一个偏移 72 的挂机点
-                for (size_t i = 0; i < targets.size(); ++i) {
-                    if (covered[i]) continue;
-                    MultiFarmTool t;
-                    t.x = targets[i].first + 72;
-                    t.y = opts.toolY;
-                    t.z = targets[i].second;
-                    plan.tools.push_back(t);
-                    covered[i] = 1;
-                    --left;
-                }
-                break;
-            }
-            MultiFarmTool t;
-            t.x = cands[best].x;
-            t.y = opts.toolY;
-            t.z = cands[best].z;
-            plan.tools.push_back(t);
-            const int64_t key = (static_cast<int64_t>(t.x) << 32) ^ static_cast<uint32_t>(t.z);
-            used.insert(key);
-            for (int idx : cands[best].cover) {
-                if (!covered[static_cast<size_t>(idx)]) {
-                    covered[static_cast<size_t>(idx)] = 1;
-                    --left;
-                }
-            }
-        }
+        MultiFarmToolOptions toolOpts;
+        toolOpts.autoToolY = opts.autoToolY;
+        toolOpts.toolY = opts.toolY;
+        toolOpts.autoSpawnPlaneY = opts.autoSpawnPlaneY;
+        toolOpts.spawnPlaneY = opts.spawnPlaneY;
+        toolOpts.cancel = opts.cancel;
+        MultiFarmToolBuildResult built = buildMultiFarmTools(targets, toolOpts);
+        plan.tools = std::move(built.tools);
+        plan.effectiveScoreScaled = built.coverage.effectiveScoreScaled;
+        plan.effectiveScore =
+            static_cast<double>(built.coverage.effectiveScoreScaled) / static_cast<double>(kWeightScale);
+        plan.suppressedScoreScaled = built.coverage.suppressedScoreScaled;
+        plan.unactivatedScoreScaled = built.coverage.unactivatedScoreScaled;
+        plan.toolY = built.coverage.toolY;
+        plan.spawnPlaneY = built.coverage.spawnPlaneY;
+        plan.coverageExact = built.coverage.exact;
+        ++acceptedPlans;
+        if (profile) toolBuildUs += nowUs() - tBuild;
     };
 
     // ---- 结果归并（只在调用线程/主线程执行，回调天然串行） ----
+
+    // v3.15.2（brute）：当前已接受的最优分（只增不减），供工作线程做上界剪枝。
+    // 写方只有主线程；读方读到偏小的旧值只会让剪枝更保守，不会破坏正确性。
+    std::atomic<int64_t> bestSeenScore{ std::numeric_limits<int64_t>::min() };
+    std::atomic<int64_t> prunedPositions{ 0 };
+    auto noteAcceptedScore = [&](int64_t score) {
+        int64_t prev = bestSeenScore.load(std::memory_order_relaxed);
+        while (score > prev &&
+               !bestSeenScore.compare_exchange_weak(prev, score, std::memory_order_relaxed)) {
+        }
+    };
 
     int64_t lastBestMs = startMs;
     int64_t lastBestNotifyMs = 0;
@@ -759,6 +848,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                           int count) {
         bool newBest = false;
         if (!acceptScore(score, picks, count, &newBest)) return;
+        noteAcceptedScore(score); // v3.15.2（brute）：剪枝下界（只增不减）
         // 只有真正进入候选集的方案才构造昂贵的挂机点覆盖列表；绝大多数位置不需要。
         std::vector<Candidate> cs;
         cs.reserve(static_cast<size_t>(count));
@@ -806,6 +896,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         bool newBest = false;
         if (!acceptScore(plan.scoreScaled, picks.data(), static_cast<int>(picks.size()), &newBest))
             return;
+        noteAcceptedScore(plan.scoreScaled); // v3.15.2（brute）：初始可行解即剪枝下界
         ScoreMap sm;
         buildScoreMap(cs, sm);
         buildTools(sm, plan);
@@ -846,7 +937,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int maxRing = freeHalf;
     const int step = 8;
     int64_t lastProgressMs = startMs;
-    const bool profile = std::getenv("SLIME_MULTI_PROFILE") != nullptr;
     int64_t tPlanUs = 0;
     int processed = 0;
     int totalSmallSquares = 0;
@@ -928,6 +1018,22 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         const int64_t totalCandidates = static_cast<int64_t>(nMaxX - nMinX + 1) *
                                         static_cast<int64_t>(nMaxZ - nMinZ + 1);
         if (totalCandidates < opts.portalCount) return false;
+        // v3.15.2（brute）：满覆盖上界是 O(1) 的，可在候选扫描之前直接剪枝。
+        // 任意位置 K 窗口并集 ⊆ 小方形外扩 128 的区域 R ⇒ score ≤ 256·Σ_{chunk∈R} v。
+        // （严格不等式：同分方案不可能被丢，理由见文件各处注释与研究文档的证明。）
+        if (pruneEnabled && fullCoverBoundEnabled) {
+            const int rMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
+            const int rMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
+            const int rMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
+            const int rMaxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+            const int64_t fullUb =
+                multifarm::fullCoverUpperBound(fullCoverPrefix, rMinCX, rMaxCX, rMinCZ, rMaxCZ);
+            if (fullUb < bestSeenScore.load(std::memory_order_relaxed)) {
+                out.pruned = true;
+                prunedPositions.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
         const auto betterSingle = [](const Candidate& a, const Candidate& b) {
             if (a.singleScore != b.singleScore) return a.singleScore > b.singleScore;
             if (a.nz != b.nz) return a.nz < b.nz;
@@ -1006,12 +1112,45 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
         if (profile) stats.candidateUs += nowUs() - tStage0;
 
+        // v3.15.2（brute）：可证明上界剪枝（严格不等式 ⇒ 保最优性）。
+        // 上界一：ws.candidates 已按 betterSingle 排序 ⇒ 前 pick 个即池内单窗口得分最大的
+        //   pick 个；任意 pick 窗口并集得分 ≤ 这些窗口单窗口得分之和 ≤ 前 pick 个之和。
+        // 上界二：并集 ⊆ 小方形外扩 128 的区域 R ⇒ 得分 ≤ 256·Σ_{chunk∈R} v_chunk（满覆盖）。
+        // 取两者最小值作为 ub。ub < 当前已接受最优分（只增不减）时，本位置的贪心结果严格
+        // 小于最优分，不可能改写最优/同分集合。同分方案也不会被丢：同分需要
+        // ub ≥ 最终最优分 ≥ 当前已接受最优分。
+        if (pruneEnabled && pick > 0) {
+            int64_t ub = 0;
+            for (int i = 0; i < pick; ++i)
+                ub += ws.candidates[static_cast<size_t>(i)].singleScore;
+            if (fullCoverBoundEnabled) {
+                const int rMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
+                const int rMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
+                const int rMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
+                const int rMaxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+                const int64_t fullUb =
+                    multifarm::fullCoverUpperBound(fullCoverPrefix, rMinCX, rMaxCX, rMinCZ, rMaxCZ);
+                if (fullUb < ub) ub = fullUb;
+            }
+            const int64_t bestNow = bestSeenScore.load(std::memory_order_relaxed);
+            if (ub < bestNow) {
+                out.pruned = true;
+                prunedPositions.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+
         ws.selection.resize(static_cast<size_t>(pick));
         ws.inSelection.assign(ws.candidates.size(), 0);
         for (int i = 0; i < pick; ++i) {
             ws.selection[static_cast<size_t>(i)] = i;
             ws.inSelection[static_cast<size_t>(i)] = 1;
         }
+        // v3.15.2（brute）：局部交换评分路径选择。
+        // K ≤ 8 且微格前缀可用时，用容斥 O(2^K) 次 O(1) 矩形查询精确求并集得分
+        // （与掩码 OR 路径逐位同值）；否则保留原掩码路径（K 大时 2^K 不划算）。
+        const bool useMicroScore =
+            microScoreUsed && pick >= 1 && pick <= multifarm::kMaxInclusionExclusionWindows;
         const int gridMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
         const int gridMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
         const int gridMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
@@ -1019,27 +1158,43 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         const int gridW = gridMaxCX - gridMinCX + 1;
         const int gridH = gridMaxCZ - gridMinCZ + 1;
         const int64_t tMask0 = profile ? nowUs() : 0;
-        ws.gridCellWeight.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-        for (int lz = 0; lz < gridH; ++lz) {
-            for (int lx = 0; lx < gridW; ++lx) {
-                const int cx = gridMinCX + lx;
-                const int cz = gridMinCZ + lz;
-                int64_t w = slimeAt(cx, cz) ? weightAt(cx, cz) : 0;
-                ws.gridCellWeight[static_cast<size_t>(lz) * static_cast<size_t>(gridW) +
-                                   static_cast<size_t>(lx)] = (w > 0) ? w : 0;
+        if (!useMicroScore) {
+            ws.gridCellWeight.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            for (int lz = 0; lz < gridH; ++lz) {
+                for (int lx = 0; lx < gridW; ++lx) {
+                    const int cx = gridMinCX + lx;
+                    const int cz = gridMinCZ + lz;
+                    int64_t w = slimeAt(cx, cz) ? weightAt(cx, cz) : 0;
+                    ws.gridCellWeight[static_cast<size_t>(lz) * static_cast<size_t>(gridW) +
+                                       static_cast<size_t>(lx)] = (w > 0) ? w : 0;
+                }
             }
+            ws.maskRefs.resize(static_cast<size_t>(poolN));
+            for (int i = 0; i < poolN; ++i)
+                ws.maskRefs[static_cast<size_t>(i)] =
+                    maskRefFor(ws.candidates[static_cast<size_t>(i)]);
         }
-        ws.maskRefs.resize(static_cast<size_t>(poolN));
-        for (int i = 0; i < poolN; ++i)
-            ws.maskRefs[static_cast<size_t>(i)] =
-                maskRefFor(ws.candidates[static_cast<size_t>(i)]);
         if (profile) stats.maskUs += nowUs() - tMask0;
 
         const int64_t tScore0 = profile ? nowUs() : 0;
-        ws.unionMasks.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-        ws.unionStamp.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-        ws.unionTouched.reserve(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-        auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
+        auto scoreIe = [&](const std::vector<int>& idx) -> int64_t {
+            int minXs[multifarm::kMaxInclusionExclusionWindows];
+            int maxXs[multifarm::kMaxInclusionExclusionWindows];
+            int minZs[multifarm::kMaxInclusionExclusionWindows];
+            int maxZs[multifarm::kMaxInclusionExclusionWindows];
+            for (int i = 0; i < pick; ++i) {
+                const Candidate& c =
+                    ws.candidates[static_cast<size_t>(idx[static_cast<size_t>(i)])];
+                minXs[i] = c.cx - kWindowHalf;
+                maxXs[i] = c.cx + kWindowHalf - 1;
+                minZs[i] = c.cz - kWindowHalf;
+                maxZs[i] = c.cz + kWindowHalf - 1;
+            }
+            return multifarm::unionScoreInclusionExclusion(microPrefix, minXs, maxXs, minZs, maxZs,
+                                                           pick);
+        };
+        // 掩码 OR 评分（K > 8 或微格前缀不可用时使用；与容斥路径逐位同值）。
+        auto scoreMask = [&](const std::vector<int>& idx) -> int64_t {
             ++ws.unionGeneration;
             if (ws.unionGeneration == 0) {
                 std::fill(ws.unionStamp.begin(), ws.unionStamp.end(), 0);
@@ -1077,7 +1232,15 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             }
             return score;
         };
-        int64_t bestLocal = scoreOnly(ws.selection);
+        int64_t bestLocal = 0;
+        if (useMicroScore) {
+            bestLocal = scoreIe(ws.selection);
+        } else {
+            ws.unionMasks.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            ws.unionStamp.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            ws.unionTouched.reserve(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            bestLocal = scoreMask(ws.selection);
+        }
         for (int pass = 0; pass < 2; ++pass) {
             if (abortState.check()) return false;
             bool improved = false;
@@ -1086,7 +1249,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     if (ws.inSelection[static_cast<size_t>(ci)]) continue;
                     ws.trial = ws.selection;
                     ws.trial[static_cast<size_t>(si)] = ci;
-                    const int64_t v = scoreOnly(ws.trial);
+                    const int64_t v = useMicroScore ? scoreIe(ws.trial) : scoreMask(ws.trial);
                     if (v > bestLocal) {
                         ws.inSelection[static_cast<size_t>(ws.selection[static_cast<size_t>(si)])] = 0;
                         ws.inSelection[static_cast<size_t>(ci)] = 1;
@@ -1288,7 +1451,16 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     evaluatePosition(wavePos[i], ws, waveResults[i], ws.serialPicks.data(),
                                      workerStats[0]);
                     if (profile) tEvalUs += nowUs() - tEval0;
-                    if (!waveResults[i].valid) continue;
+                    if (!waveResults[i].valid) {
+                        // v3.15.2（brute）：被上界剪枝的位置在旧路径里会产生 valid 结果，
+                        // 这里同样计入 anySmall/processed，保证 complete 标志与进度语义一致。
+                        if (waveResults[i].pruned) {
+                            anySmall = true;
+                            ++processed;
+                            progressCadence();
+                        }
+                        continue;
+                    }
                     anySmall = true;
                     const int64_t tPlan0 = profile ? nowUs() : 0;
                     offerPicks(waveResults[i].small, waveResults[i].score, ws.serialPicks.data(),
@@ -1303,7 +1475,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 if (profile) tEvalUs += nowUs() - tEval0;
                 const int64_t tPlan0 = profile ? nowUs() : 0;
                 for (int i = 0; i < cnt; ++i) {
-                    if (!waveResults[i].valid) continue;
+                    if (!waveResults[i].valid) {
+                        if (waveResults[i].pruned) { // v3.15.2（brute）：剪枝位置语义同旧路径
+                            anySmall = true;
+                            ++processed;
+                            progressCadence();
+                        }
+                        continue;
+                    }
                     anySmall = true;
                     offerPicks(waveResults[i].small, waveResults[i].score,
                                wavePicks.data() +
@@ -1327,6 +1506,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && anySmall;
+    result.prunedPositions = prunedPositions.load(std::memory_order_relaxed);
     if (result.best.empty()) return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
@@ -1341,13 +1521,17 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
         std::fprintf(stderr,
                      "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms "
-                     "eval=%lldms small=%d threads=%d\n",
+                     "eval=%lldms tools=%lldms accepted=%d small=%d threads=%d "
+                     "pruned=%lld prune_mode=%d frame=%d micro=%d\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(tCandidateUs / 1000),
                      static_cast<long long>(tMasksUs / 1000),
                      static_cast<long long>(tScoreUs / 1000),
                      static_cast<long long>(tPlanUs / 1000),
-                     static_cast<long long>(tEvalUs / 1000), processed, workerCount);
+                     static_cast<long long>(tEvalUs / 1000),
+                     static_cast<long long>(toolBuildUs / 1000), acceptedPlans, processed,
+                     workerCount, static_cast<long long>(prunedPositions.load(std::memory_order_relaxed)),
+                     pruneMode, cpuScoreFrameUsed ? 1 : 0, microScoreUsed ? 1 : 0);
     }
     return result;
 }
