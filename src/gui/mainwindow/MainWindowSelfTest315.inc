@@ -442,8 +442,22 @@ int MainWindow::runMultiFarmProbe()
     searchTimer.start();
     runMultiFarmSearch();
     bool finished = false;
+    bool loggedProgress = false;
+    bool loggedInterim = false;
     for (int waited = 0; waited < timeoutMs; waited += 50) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (!loggedProgress && waited >= 500 && m_w->progressInfo) {
+            loggedProgress = true;
+            std::fprintf(stderr, "[MULTIPROBE] progress_info=%s\n",
+                         m_w->progressInfo->text().toUtf8().constData());
+        }
+        if (!loggedInterim && waited >= 1500 && m_w->resultView) {
+            const QString interim = m_w->resultView->toPlainText();
+            if (interim.contains(QStringLiteral("搜索中"))) {
+                loggedInterim = true;
+                std::fprintf(stderr, "[MULTIPROBE] interim_list_chars=%d\n", interim.size());
+            }
+        }
         if (!m_multiFarmSearching) { finished = true; break; }
         QThread::msleep(50);
     }
