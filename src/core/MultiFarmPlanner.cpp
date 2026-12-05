@@ -8,20 +8,44 @@
 //   保证同分比较是精确整数。
 // - 小方形按方形海螺轨迹从搜索中心向外移动；用户只给大小，位置由本模块选择。
 // - 时间预算内做启发式搜索；取消/超时返回当前已知最优。工具人数量为近似最优。
+//
+// v3.15.x（perf-multi-farm）：多核加速
+// - 启动阶段把史莱姆位图、区块权重网格、GPU 窗口得分全部物化为只读数组，搜索期间不再
+//   触碰任何回调/缓存/哈希表；
+// - 每个小方形位置的评估（候选枚举、单窗口预筛、K 点局域交换、并集评分）抽成只读输入的
+//   纯任务；原先在循环里反复分配的 gridCellWeight/掩码/并集缓冲搬进每线程复用的
+//   PositionWorkspace，互不共享；
+// - 逐环（方形海螺的每一圈）把位置静态分配给有界线程池（std::thread）并发计算，主线程
+//   按海螺顺序归并结果并串行触发 progress/onBest 回调 —— 因此不限时搜索结果与单线程
+//   逐位一致（同一最优分、同分方案顺序一致）；
+// - 取消/时间预算通过原子停止位向所有工作线程传播；超时/取消只丢弃未完成位置，已完成的
+//   位置仍按顺序归并，最终至少保留中心初始解，结果永不为空；
+// - threads=1 或位置总数很小时走原始串行路径；SLIME_MULTI_SERIAL=1 可强制串行，
+//   用于对照测试。
 
 #include "core/MultiFarmPlanner.h"
 
+#include "core/MultiFarmFastPlanner.h"
+
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
-#include <bit>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
+#include <functional>
 #include <limits>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace slime {
 namespace {
@@ -31,6 +55,10 @@ constexpr int kWindowSide = kWindowHalf * 2;
 constexpr int kChunk = 16;
 constexpr int64_t kWeightScale = 1000000000LL;
 constexpr int kMaxTiePlans = 20;
+constexpr int kMaxCandidates = 20000;  // 候选过多时的预筛上限（与原实现一致）
+constexpr int kMaxWorkerThreads = 256;
+constexpr int64_t kPositionWavePickBudget = 1LL << 20;  // 每批最多缓存约 8MB 选中点
+constexpr int64_t kWorkspaceMemoryBudget = 512LL * 1024 * 1024;  // 所有工作线程暂存上限
 
 int64_t nowMs()
 {
@@ -102,20 +130,116 @@ struct Candidate {
     int64_t singleScore = 0;
 };
 
+// 只保存“下界整数坐标”的选中候选点：cx/cz 恒等于 nx*8/nz*8，可在归并时重建。
+struct PickedCenter {
+    int nx = 0;
+    int nz = 0;
+};
+
+struct MaskTemplate {
+    int dx = 0;
+    int dz = 0;
+    ChunkMask mask;
+};
+
+struct CandidateMaskRef {
+    const std::vector<MaskTemplate>* tmpl = nullptr;
+    int baseCX = 0;
+    int baseCZ = 0;
+};
+
+// 每个工作线程独占的位置级临时缓冲。原实现每个小方形都重新分配这些容器
+// （unionMasks 可达数百 KB），并发时既慢又会争抢堆；这里改为线程内复用。
+struct PositionWorkspace {
+    std::vector<Candidate> candidates;      // 当前小方形的所有候选中心
+    std::vector<int> selection;             // 现行 K 点选择
+    std::vector<int> trial;                 // 交换试算缓冲（复用分配）
+    std::vector<char> inSelection;          // 候选是否已被选中
+    std::vector<int64_t> gridCellWeight;    // 小方形固定网格上的史莱姆权重
+    std::vector<CandidateMaskRef> maskRefs; // 候选 → 窗口掩码模板引用
+    std::vector<ChunkMask> unionMasks;      // 并集临时掩码
+    std::vector<uint32_t> unionStamp;       // 并集临时掩码的 generation 标记
+    std::vector<int> unionTouched;          // 本轮写过的格点下标
+    uint32_t unionGeneration = 0;
+    std::vector<PickedCenter> serialPicks;  // 串行路径的选中点暂存
+};
+
+// 一个位置的全部结果；valid=false 表示该位置被跳过/被取消/超时中断。
+struct PositionResult {
+    bool valid = false;
+    SmallRect small{};
+    int64_t score = 0;
+    int32_t pickCount = 0;
+};
+
+// 仅在开启 SLIME_MULTI_PROFILE 时累计；按工作线程分别累加，最后求和。
+struct WorkerStats {
+    int64_t candidateUs = 0;
+    int64_t maskUs = 0;
+    int64_t scoreUs = 0;
+};
+
+// 跨线程的取消/超时停止信号。所有字段为原子量，读多写少。
+struct SearchAbort {
+    const MultiFarmOptions* opts = nullptr;
+    int64_t startMs = 0;
+    std::atomic<bool> cancelSeen{ false };
+    std::atomic<bool> timeSeen{ false };
+    std::atomic<bool> stop{ false };
+
+    bool check()
+    {
+        if (stop.load(std::memory_order_relaxed)) return true;
+        if (opts->cancel && opts->cancel->load(std::memory_order_relaxed)) {
+            cancelSeen.store(true, std::memory_order_relaxed);
+            stop.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        if (opts->timeBudgetMs > 0 && nowMs() - startMs >= opts->timeBudgetMs) {
+            timeSeen.store(true, std::memory_order_relaxed);
+            stop.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        return false;
+    }
+};
+
+// 线程池与主线程之间的一圈（或一批）位置任务。
+struct WaveShared {
+    std::mutex mutex;
+    std::condition_variable cvWork;
+    std::condition_variable cvDone;
+    uint64_t generation = 0;
+    bool stop = false;
+    int pending = 0;
+    std::atomic<int> nextIndex{ 0 };
+    const SmallRect* positions = nullptr;
+    int positionCount = 0;
+    std::vector<PositionResult>* results = nullptr;
+    PickedCenter* picks = nullptr;
+    std::exception_ptr workerException;
+    bool hasException = false;
+};
+
 bool cancelled(const MultiFarmOptions& o)
 {
     return o.cancel && o.cancel->load(std::memory_order_relaxed);
 }
 
-bool samePlanPortals(const MultiFarmPlan& a, const MultiFarmPlan& b)
+// 线程数解析：opts.threads（0=自动）→ 环境变量覆盖（测试/基准用）。
+int resolveMultiFarmThreads(const MultiFarmOptions& opts)
 {
-    if (a.portals.size() != b.portals.size()) return false;
-    for (size_t i = 0; i < a.portals.size(); ++i) {
-        if (a.portals[i].netherX != b.portals[i].netherX ||
-            a.portals[i].netherZ != b.portals[i].netherZ)
-            return false;
+    int threads = opts.threads;
+    if (const char* serial = std::getenv("SLIME_MULTI_SERIAL")) {
+        if (*serial && std::atoi(serial) != 0) threads = 1;
     }
-    return true;
+    if (threads <= 0) {
+        const unsigned hw = std::thread::hardware_concurrency();
+        threads = hw > 0 ? static_cast<int>(hw) : 1;
+    }
+    if (threads < 1) threads = 1;
+    if (threads > kMaxWorkerThreads) threads = kMaxWorkerThreads;
+    return threads;
 }
 
 } // namespace
@@ -142,8 +266,20 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
     return e;
 }
 
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode)
+{
+    // v3.15.x：快速全图档使用「粗采样 + 细化」的样本数模型；精确档沿用原回归公式。
+    if (mode == MultiFarmSearchMode::FastFullMap)
+        return estimateMultiFarmFastTime(searchHalf, scatterHalf, portalCount);
+    return estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+}
+
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 {
+    // v3.15.x：算法档位分派。快速全图档完全独立实现（不预计算全范围栅格）。
+    if (opts.mode == MultiFarmSearchMode::FastFullMap) return planMultiFarmFast(opts);
+
     const int64_t startMs = nowMs();
     MultiFarmResult result;
     result.error.clear();
@@ -209,47 +345,19 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     }
 
-    std::unordered_map<int64_t, int64_t> weightScaled;
-    std::unordered_map<int64_t, bool> slimeCache;
-    std::vector<int64_t> chunkWeightGrid;   // 先声明，填表后供高频查表使用
-    auto chunkSlime = [&](int cx, int cz) -> bool {
-        if (bits.valid) return bits.at(cx, cz);
-        const int64_t k = chunkKey(cx, cz);
-        auto it = slimeCache.find(k);
-        if (it != slimeCache.end()) return it->second;
-        const bool v = opts.isSlimeChunk(cx, cz);
-        slimeCache.emplace(k, v);
-        return v;
-    };
-    auto chunkWeightScaled = [&](int cx, int cz) -> int64_t {
-        if (!chunkWeightGrid.empty()) {
-            const int lx = cx - minCX;
-            const int lz = cz - minCZ;
-            if (lx >= 0 && lz >= 0 && lx < cw && lz < ch)
-                return chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) +
-                                       static_cast<size_t>(lx)];
-        }
-        const int64_t k = chunkKey(cx, cz);
-        auto it = weightScaled.find(k);
-        if (it != weightScaled.end()) return it->second;
-        double w = opts.chunkWeight(cx, cz);
-        if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
-        const int64_t s = static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
-        weightScaled.emplace(k, s);
-        return s;
-    };
-
-    // v3.15.1：先把权重网格准备好，并一次性用 GPU 计算全搜索范围的 256×256 窗口得分。
-    // 候选中心都在 8 格点阵上，后续单窗口得分变成 O(1) 查表，GPU 承担主要计算量。
-    chunkWeightGrid.assign(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
-    for (int lz = 0; lz < ch; ++lz) {
-        for (int lx = 0; lx < cw; ++lx) {
+    // v3.15.x（perf-multi-farm）：权重网格在启动阶段一次算好，之后所有线程只读。
+    std::vector<int64_t> chunkWeightGrid(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
+    for (int lz = 0; lz < static_cast<int>(ch); ++lz) {
+        for (int lx = 0; lx < static_cast<int>(cw); ++lx) {
             double w = opts.chunkWeight(minCX + lx, minCZ + lz);
             if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
             chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) + static_cast<size_t>(lx)] =
                 static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
         }
     }
+
+    // v3.15.1：一次性用 GPU 计算全搜索范围的 256×256 窗口得分。
+    // 候选中心都在 8 格点阵上，后续单窗口得分变成 O(1) 查表，GPU 承担主要计算量。
     bool gpuScoreUsed = false;
     std::vector<int64_t> windowScoreCache;
     int scoreNxMin = 0, scoreNxMax = 0, scoreNzMin = 0, scoreNzMax = 0;
@@ -284,6 +392,44 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             }
         }
     }
+
+    // v3.15.x（perf-multi-farm）：史莱姆判定也物化成只读位图。GPU 位图直接展开；
+    // 否则在启动阶段（单线程）把回调结果全部取好 —— 搜索期间不再访问可变缓存，
+    // 位置评估可以安全地并发执行。总量与旧实现的惰性缓存最终访问量相同。
+    std::vector<uint8_t> slimeGrid(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
+    for (int lz = 0; lz < static_cast<int>(ch); ++lz) {
+        for (int lx = 0; lx < static_cast<int>(cw); ++lx) {
+            const int cx = minCX + lx;
+            const int cz = minCZ + lz;
+            const bool s = bits.valid ? bits.at(cx, cz) : opts.isSlimeChunk(cx, cz);
+            slimeGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) + static_cast<size_t>(lx)] =
+                s ? 1 : 0;
+        }
+    }
+
+    // ---- 以下均为只读查询，供串行/并行路径共用；搜索期间不再修改任何共享状态 ----
+
+    auto slimeAt = [&](int cx, int cz) -> bool {
+        const int lx = cx - minCX;
+        const int lz = cz - minCZ;
+        if (lx >= 0 && lz >= 0 && lx < cw && lz < ch)
+            return slimeGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) +
+                             static_cast<size_t>(lx)] != 0;
+        // 几何上不会发生（窗口永远落在网格范围内）；保留回调兜底。
+        if (bits.valid) return bits.at(cx, cz);
+        return opts.isSlimeChunk(cx, cz);
+    };
+    auto weightAt = [&](int cx, int cz) -> int64_t {
+        const int lx = cx - minCX;
+        const int lz = cz - minCZ;
+        if (lx >= 0 && lz >= 0 && lx < cw && lz < ch)
+            return chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) +
+                                   static_cast<size_t>(lx)];
+        double w = opts.chunkWeight(cx, cz);
+        if (!(w > 0.0) || !std::isfinite(w)) return 0;
+        return static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
+    };
+
     auto cachedWindowScore = [&](int cx, int cz, bool* found) -> int64_t {
         *found = false;
         if (!gpuScoreUsed || (cx % 8) != 0 || (cz % 8) != 0) return 0;
@@ -299,17 +445,20 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return windowScoreCache[iz * nxCount + ix];
     };
 
-    auto insideSmall = [](const SmallRect& r, int cx, int cz) {
-        return cx >= r.minX && cx <= r.maxX && cz >= r.minZ && cz <= r.maxZ;
+    // 候选点阵范围（8 格点阵）：min/max nether 坐标。
+    auto candidateBounds = [](const SmallRect& small, int& nMinX, int& nMaxX, int& nMinZ,
+                              int& nMaxZ) -> bool {
+        nMinX = ceilDiv(small.minX, 8);
+        nMaxX = floorDiv(small.maxX, 8);
+        nMinZ = ceilDiv(small.minZ, 8);
+        nMaxZ = floorDiv(small.maxZ, 8);
+        return nMaxX >= nMinX && nMaxZ >= nMinZ;
     };
 
     auto candidateCenters = [&](const SmallRect& small, std::vector<Candidate>& out) {
         out.clear();
-        const int nMinX = ceilDiv(small.minX, 8);
-        const int nMaxX = floorDiv(small.maxX, 8);
-        const int nMinZ = ceilDiv(small.minZ, 8);
-        const int nMaxZ = floorDiv(small.maxZ, 8);
-        if (nMaxX < nMinX || nMaxZ < nMinZ) return false;
+        int nMinX = 0, nMaxX = 0, nMinZ = 0, nMaxZ = 0;
+        if (!candidateBounds(small, nMinX, nMaxX, nMinZ, nMaxZ)) return false;
         out.reserve(static_cast<size_t>(nMaxX - nMinX + 1) * static_cast<size_t>(nMaxZ - nMinZ + 1));
         for (int nz = nMinZ; nz <= nMaxZ; ++nz) {
             for (int nx = nMinX; nx <= nMaxX; ++nx) {
@@ -335,8 +484,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         int64_t score = 0;
         for (int ccz = floorDiv(minZ, kChunk); ccz <= floorDiv(maxZ, kChunk); ++ccz) {
             for (int ccx = floorDiv(minX, kChunk); ccx <= floorDiv(maxX, kChunk); ++ccx) {
-                if (!chunkSlime(ccx, ccz)) continue;
-                const int64_t w = chunkWeightScaled(ccx, ccz);
+                if (!slimeAt(ccx, ccz)) continue;
+                const int64_t w = weightAt(ccx, ccz);
                 if (w <= 0) continue;
                 const int x0 = (std::max)(minX, ccx * kChunk);
                 const int x1 = (std::min)(maxX, ccx * kChunk + kChunk - 1);
@@ -353,7 +502,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         sm.masks.clear();
         sm.score = 0;
         for (const Candidate& c : cs) {
-            if (cancelled(opts)) break;
             const int minX = c.cx - kWindowHalf;
             const int maxX = c.cx + kWindowHalf - 1;
             const int minZ = c.cz - kWindowHalf;
@@ -379,8 +527,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         for (const auto& kv : sm.masks) {
             const int cx = static_cast<int>(kv.first >> 32);
             const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
-            if (!chunkSlime(cx, cz)) continue;
-            const int64_t w = chunkWeightScaled(cx, cz);
+            if (!slimeAt(cx, cz)) continue;
+            const int64_t w = weightAt(cx, cz);
             if (w <= 0) continue;
             int blocks = 0;
             for (uint64_t v : kv.second.w) blocks += std::popcount(v);
@@ -390,12 +538,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // v3.15.2：窗口中心在 8 格点阵，chunk 对齐只有 4 种余数；预生成 4 套掩码模板，
     // 局部交换时直接按模板合并到小方形固定网格，避免为每个候选/每次 trial 重建掩码。
-    struct MaskTemplate {
-        int dx = 0;
-        int dz = 0;
-        ChunkMask mask;
-    };
-    auto buildMaskTemplates = [&](int parityX, int parityZ) {
+    auto buildMaskTemplates = [](int parityX, int parityZ) {
         std::vector<MaskTemplate> out;
         const int cx = parityX ? 8 : 0;
         const int cz = parityZ ? 8 : 0;
@@ -429,11 +572,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     for (int pz = 0; pz < 2; ++pz)
         for (int px = 0; px < 2; ++px)
             maskTemplates[static_cast<size_t>(pz * 2 + px)] = buildMaskTemplates(px, pz);
-    struct CandidateMaskRef {
-        const std::vector<MaskTemplate>* tmpl = nullptr;
-        int baseCX = 0;
-        int baseCZ = 0;
-    };
+
     auto maskRefFor = [&](const Candidate& c) {
         const int parityX = (((c.cx % 16) + 16) % 16 == 8) ? 1 : 0;
         const int parityZ = (((c.cz % 16) + 16) % 16 == 8) ? 1 : 0;
@@ -446,13 +585,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // 近似工具人覆盖：把每个有覆盖的有效区块中心当作目标点，用 24~128 环的候选点贪心覆盖。
     // 1×1 格子的精确几何集合覆盖代价很高；这里输出近似最少人数（目标区块必被覆盖）。
+    // 只在被接受的最优/同分方案上调用（主线程）。
     auto buildTools = [&](const ScoreMap& sm, MultiFarmPlan& plan) {
         std::vector<std::pair<int, int>> targets; // block coords of chunk centers
         targets.reserve(sm.masks.size());
         for (const auto& kv : sm.masks) {
             const int cx = static_cast<int>(kv.first >> 32);
             const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
-            if (!chunkSlime(cx, cz) || chunkWeightScaled(cx, cz) <= 0) continue;
+            if (!slimeAt(cx, cz) || weightAt(cx, cz) <= 0) continue;
             bool any = false;
             for (uint64_t v : kv.second.w) any = any || v != 0;
             if (any) targets.emplace_back(cx * kChunk + 8, cz * kChunk + 8);
@@ -475,8 +615,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         std::vector<ToolCand> cands;
         cands.reserve(centers.size());
         for (const auto& c : centers) {
-            double dx = static_cast<double>(c.first - targets.front().first);
-            (void)dx;
             ToolCand tc;
             tc.x = c.first;
             tc.z = c.second;
@@ -546,7 +684,22 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     };
 
-    auto makePlan = [&](const SmallRect& small, const std::vector<Candidate>& cs, int64_t score) {
+    // ---- 结果归并（只在调用线程/主线程执行，回调天然串行） ----
+
+    int64_t lastBestMs = startMs;
+    int64_t lastBestNotifyMs = 0;
+    auto notifyBest = [&](const MultiFarmPlan& p) {
+        const int64_t now = nowMs();
+        lastBestMs = now;
+        // GUI 刷新限速约 10Hz；实际“最近一次最优更新”时间仍按每次最优精确记录。
+        if (opts.onBest && (lastBestNotifyMs == 0 || now - lastBestNotifyMs >= 100)) {
+            lastBestNotifyMs = now;
+            opts.onBest(p, now - startMs);
+        }
+    };
+
+    auto makePlanFromCandidates = [&](const SmallRect& small, const std::vector<Candidate>& cs,
+                                      int64_t score) {
         MultiFarmPlan p;
         p.smallMinX = small.minX;
         p.smallMinZ = small.minZ;
@@ -573,43 +726,94 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return p;
     };
 
-    int64_t lastBestMs = startMs;
-    int64_t lastBestNotifyMs = 0;
-    auto notifyBest = [&](const MultiFarmPlan& p) {
-        const int64_t now = nowMs();
-        lastBestMs = now;
-        // GUI 刷新限速约 10Hz；实际“最近一次最优更新”时间仍按每次最优精确记录。
-        if (opts.onBest && (lastBestNotifyMs == 0 || now - lastBestNotifyMs >= 100)) {
-            lastBestNotifyMs = now;
-            opts.onBest(p, now - startMs);
-        }
-    };
-    auto offer = [&](MultiFarmPlan& p, const std::vector<Candidate>& cs) {
-        bool accepted = false;
-        bool newBest = false;
+    // 只做接受判定：与旧 offer 的“最优/同分”规则逐条一致，但不构造昂贵的工具人列表。
+    auto acceptScore = [&](int64_t score, const PickedCenter* picks, int count,
+                           bool* newBest) -> bool {
+        *newBest = false;
         if (result.best.empty()) {
-            accepted = true;
-            newBest = true;
-        } else if (p.scoreScaled > result.best.front().scoreScaled) {
-            result.best.clear();
-            accepted = true;
-            newBest = true;
-        } else if (p.scoreScaled == result.best.front().scoreScaled) {
-            for (const auto& b : result.best) {
-                if (samePlanPortals(b, p)) return;
-            }
-            accepted = static_cast<int>(result.best.size()) < kMaxTiePlans;
+            *newBest = true;
+            return true;
         }
-        if (!accepted) return;
-        // 只有真正进入候选集的方案才构造昂贵的挂机点覆盖列表；绝大多数 trial 不需要。
-        ScoreMap sm;
-        buildScoreMap(cs, sm);
-        buildTools(sm, p);
-        result.best.push_back(p);
-        if (newBest) notifyBest(p);
+        if (score > result.best.front().scoreScaled) {
+            result.best.clear();
+            *newBest = true;
+            return true;
+        }
+        if (score != result.best.front().scoreScaled) return false;
+        for (const MultiFarmPlan& kept : result.best) {
+            if (static_cast<int>(kept.portals.size()) != count) continue;
+            bool same = true;
+            for (int i = 0; i < count; ++i) {
+                if (kept.portals[static_cast<size_t>(i)].netherX != picks[i].nx ||
+                    kept.portals[static_cast<size_t>(i)].netherZ != picks[i].nz) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return false;
+        }
+        return static_cast<int>(result.best.size()) < kMaxTiePlans;
     };
 
-    auto progress = [&](double value) {
+    auto offerPicks = [&](const SmallRect& small, int64_t score, const PickedCenter* picks,
+                          int count) {
+        bool newBest = false;
+        if (!acceptScore(score, picks, count, &newBest)) return;
+        // 只有真正进入候选集的方案才构造昂贵的挂机点覆盖列表；绝大多数位置不需要。
+        std::vector<Candidate> cs;
+        cs.reserve(static_cast<size_t>(count));
+        MultiFarmPlan plan;
+        plan.smallMinX = small.minX;
+        plan.smallMinZ = small.minZ;
+        plan.smallMaxX = small.maxX;
+        plan.smallMaxZ = small.maxZ;
+        plan.scoreScaled = score;
+        plan.score = static_cast<double>(score) / static_cast<double>(kWeightScale);
+        plan.portals.reserve(static_cast<size_t>(count));
+        plan.windows.reserve(static_cast<size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            Candidate c;
+            c.nx = picks[i].nx;
+            c.nz = picks[i].nz;
+            c.cx = c.nx * 8;
+            c.cz = c.nz * 8;
+            cs.push_back(c);
+            MultiFarmPortal port;
+            port.netherX = c.nx;
+            port.netherZ = c.nz;
+            port.overX = c.cx;
+            port.overZ = c.cz;
+            plan.portals.push_back(port);
+            MultiFarmWindow w;
+            w.minX = c.cx - kWindowHalf;
+            w.maxX = c.cx + kWindowHalf - 1;
+            w.minZ = c.cz - kWindowHalf;
+            w.maxZ = c.cz + kWindowHalf - 1;
+            plan.windows.push_back(w);
+        }
+        ScoreMap sm;
+        buildScoreMap(cs, sm);
+        buildTools(sm, plan);
+        result.best.push_back(std::move(plan));
+        if (newBest) notifyBest(result.best.back());
+    };
+
+    // 中心初始解（构造于搜索开始前，保证任何取消/超时路径都至少有一个可行结果）。
+    auto offerInitial = [&](MultiFarmPlan& plan, const std::vector<Candidate>& cs) {
+        std::vector<PickedCenter> picks;
+        picks.reserve(cs.size());
+        for (const Candidate& c : cs) picks.push_back(PickedCenter{ c.nx, c.nz });
+        bool newBest = false;
+        if (!acceptScore(plan.scoreScaled, picks.data(), static_cast<int>(picks.size()), &newBest))
+            return;
+        ScoreMap sm;
+        buildScoreMap(cs, sm);
+        buildTools(sm, plan);
+        result.best.push_back(plan);
+        if (newBest) notifyBest(result.best.back());
+    };
+
+    auto progressNow = [&](double value) {
         if (!opts.progress) return;
         MultiFarmProgress mp;
         mp.fraction = value;
@@ -642,11 +846,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int maxRing = freeHalf;
     const int step = 8;
     int64_t lastProgressMs = startMs;
-    std::vector<int64_t> gridCellWeight;
     const bool profile = std::getenv("SLIME_MULTI_PROFILE") != nullptr;
-    int64_t tCandidatesUs = 0;
-    int64_t tMasksUs = 0;
-    int64_t tScoreUs = 0;
     int64_t tPlanUs = 0;
     int processed = 0;
     int totalSmallSquares = 0;
@@ -671,187 +871,483 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             cs.resize(static_cast<size_t>(opts.portalCount));
             ScoreMap sm;
             buildScoreMap(cs, sm);
-            MultiFarmPlan initial = makePlan(small, cs, sm.score);
-            offer(initial, cs);
-            progress(0.01);
+            MultiFarmPlan initial = makePlanFromCandidates(small, cs, sm.score);
+            offerInitial(initial, cs);
+            progressNow(0.01);
         }
     }
 
+    // ---- 并发/串行搜索 ----
+
     bool anySmall = false;
+
+    // 每个位置最多保存 min(K, 20000) 个选中点（候选过多时原实现同样截断到 20000）。
+    const int pickAlloc = (std::min)(opts.portalCount, kMaxCandidates);
+    int resolvedThreads = resolveMultiFarmThreads(opts);
+    // 每个线程的暂存内存估算：网格掩码/权重 + 候选/掩码引用。极端参数下限制线程数，
+    // 避免相对原单线程实现成倍放大内存。
+    int64_t perWorkerBytes = 0;
+    {
+        const int64_t gridSpan = 2LL * opts.scatterHalf + 2LL * kWindowHalf;
+        const int64_t gridDim = gridSpan / kChunk + 3;
+        const int64_t gridCells = gridDim * gridDim;
+        const int64_t candPerDim = 2LL * opts.scatterHalf / 8 + 2;
+        const int64_t candidates = candPerDim * candPerDim;
+        perWorkerBytes = gridCells * static_cast<int64_t>(sizeof(ChunkMask) + sizeof(int64_t) +
+                                                          sizeof(uint32_t))
+                       + candidates * static_cast<int64_t>(sizeof(Candidate) + 1)
+                       + candidates * static_cast<int64_t>(sizeof(CandidateMaskRef))
+                       + 64 * 1024;
+    }
+    int workerCount = resolvedThreads;
+    if (workerCount > 1 && perWorkerBytes > 0 &&
+        perWorkerBytes * static_cast<int64_t>(workerCount) > kWorkspaceMemoryBudget) {
+        const int64_t allowed = kWorkspaceMemoryBudget / perWorkerBytes;
+        workerCount = static_cast<int>((std::max)(int64_t(2), allowed));
+        if (workerCount > resolvedThreads) workerCount = resolvedThreads;
+    }
+    if (static_cast<int64_t>(totalSmallSquares) <= static_cast<int64_t>(workerCount))
+        workerCount = 1;
+
+    std::vector<PositionWorkspace> workspaces(static_cast<size_t>(workerCount));
+    std::vector<WorkerStats> workerStats(static_cast<size_t>(workerCount));
+
+    SearchAbort abortState;
+    abortState.opts = &opts;
+    abortState.startMs = startMs;
+
+    // 单位置评估：只读取上面的只读数据 + 本线程 workspace；返回结果写入 out/picks。
+    auto evaluatePosition = [&](const SmallRect& small, PositionWorkspace& ws, PositionResult& out,
+                                PickedCenter* picks, WorkerStats& stats) -> bool {
+        out = PositionResult{};
+        out.small = small;
+        if (abortState.check()) return false;
+        const int64_t tStage0 = profile ? nowUs() : 0;
+        int nMinX = 0, nMaxX = 0, nMinZ = 0, nMaxZ = 0;
+        if (!candidateBounds(small, nMinX, nMaxX, nMinZ, nMaxZ)) return false;
+        const int64_t totalCandidates = static_cast<int64_t>(nMaxX - nMinX + 1) *
+                                        static_cast<int64_t>(nMaxZ - nMinZ + 1);
+        if (totalCandidates < opts.portalCount) return false;
+        const auto betterSingle = [](const Candidate& a, const Candidate& b) {
+            if (a.singleScore != b.singleScore) return a.singleScore > b.singleScore;
+            if (a.nz != b.nz) return a.nz < b.nz;
+            return a.nx < b.nx;
+        };
+        int pick = 0;
+        int poolN = 0;
+        if (totalCandidates > kMaxCandidates) {
+            // 候选很多时按与搜索中心的距离预筛（与原实现一致），再对窗口分数排序。
+            candidateCenters(small, ws.candidates);
+            std::sort(ws.candidates.begin(), ws.candidates.end(),
+                      [&](const Candidate& a, const Candidate& b) {
+                          const int64_t da = (int64_t)(a.cx - opts.centerX) * (a.cx - opts.centerX) +
+                                             (int64_t)(a.cz - opts.centerZ) * (a.cz - opts.centerZ);
+                          const int64_t db = (int64_t)(b.cx - opts.centerX) * (b.cx - opts.centerX) +
+                                             (int64_t)(b.cz - opts.centerZ) * (b.cz - opts.centerZ);
+                          if (da != db) return da < db;
+                          if (a.nz != b.nz) return a.nz < b.nz;
+                          return a.nx < b.nx;
+                      });
+            ws.candidates.resize(kMaxCandidates);
+            pick = (std::min)(opts.portalCount, static_cast<int>(ws.candidates.size()));
+            poolN = (std::min)(static_cast<int>(ws.candidates.size()),
+                               (std::max)(pick + 8, pick * 4));
+            for (int i = 0; i < static_cast<int>(ws.candidates.size()); ++i) {
+                Candidate& c = ws.candidates[static_cast<size_t>(i)];
+                c.singleScore = singleWindowScore(c.cx, c.cz);
+                if ((i & 1023) == 1023 && abortState.check()) return false;
+            }
+            if (poolN < static_cast<int>(ws.candidates.size())) {
+                std::partial_sort(ws.candidates.begin(), ws.candidates.begin() + poolN,
+                                  ws.candidates.end(), betterSingle);
+                ws.candidates.resize(static_cast<size_t>(poolN));
+            } else {
+                std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+            }
+        } else {
+            // v3.15.x（perf-multi-farm）：直接在点阵上在线筛选单窗口分数最高的 poolN 个候选，
+            // 不再先物化全部候选再 partial_sort —— 每个位置省掉数百 KB 的内存写，
+            // 多线程下也显著降低 L3/内存带宽压力。筛选排序结果与原 partial_sort 逐位一致。
+            pick = (std::min)(opts.portalCount, static_cast<int>(totalCandidates));
+            poolN = (std::min)(static_cast<int>(totalCandidates),
+                               (std::max)(pick + 8, pick * 4));
+            ws.candidates.clear();
+            ws.candidates.reserve(static_cast<size_t>(poolN) + 1);
+            bool sorted = false;
+            int64_t scanned = 0;
+            for (int nz = nMinZ; nz <= nMaxZ; ++nz) {
+                for (int nx = nMinX; nx <= nMaxX; ++nx) {
+                    if ((scanned++ & 1023) == 1023 && abortState.check()) return false;
+                    Candidate c;
+                    c.nx = nx;
+                    c.nz = nz;
+                    c.cx = nx * 8;
+                    c.cz = nz * 8;
+                    c.singleScore = singleWindowScore(c.cx, c.cz);
+                    const size_t size = ws.candidates.size();
+                    if (size < static_cast<size_t>(poolN)) {
+                        ws.candidates.push_back(c);
+                        if (size + 1 == static_cast<size_t>(poolN)) {
+                            std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+                            sorted = true;
+                        }
+                    } else if (betterSingle(c, ws.candidates.back())) {
+                        const auto pos = std::upper_bound(
+                            ws.candidates.begin(), ws.candidates.end(), c,
+                            [&](const Candidate& value, const Candidate& element) {
+                                return betterSingle(value, element);
+                            });
+                        ws.candidates.insert(pos, c);
+                        ws.candidates.pop_back();
+                    }
+                }
+            }
+            if (!sorted) std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+        }
+        if (profile) stats.candidateUs += nowUs() - tStage0;
+
+        ws.selection.resize(static_cast<size_t>(pick));
+        ws.inSelection.assign(ws.candidates.size(), 0);
+        for (int i = 0; i < pick; ++i) {
+            ws.selection[static_cast<size_t>(i)] = i;
+            ws.inSelection[static_cast<size_t>(i)] = 1;
+        }
+        const int gridMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
+        const int gridMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
+        const int gridMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
+        const int gridMaxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+        const int gridW = gridMaxCX - gridMinCX + 1;
+        const int gridH = gridMaxCZ - gridMinCZ + 1;
+        const int64_t tMask0 = profile ? nowUs() : 0;
+        ws.gridCellWeight.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+        for (int lz = 0; lz < gridH; ++lz) {
+            for (int lx = 0; lx < gridW; ++lx) {
+                const int cx = gridMinCX + lx;
+                const int cz = gridMinCZ + lz;
+                int64_t w = slimeAt(cx, cz) ? weightAt(cx, cz) : 0;
+                ws.gridCellWeight[static_cast<size_t>(lz) * static_cast<size_t>(gridW) +
+                                   static_cast<size_t>(lx)] = (w > 0) ? w : 0;
+            }
+        }
+        ws.maskRefs.resize(static_cast<size_t>(poolN));
+        for (int i = 0; i < poolN; ++i)
+            ws.maskRefs[static_cast<size_t>(i)] =
+                maskRefFor(ws.candidates[static_cast<size_t>(i)]);
+        if (profile) stats.maskUs += nowUs() - tMask0;
+
+        const int64_t tScore0 = profile ? nowUs() : 0;
+        ws.unionMasks.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+        ws.unionStamp.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+        ws.unionTouched.reserve(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+        auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
+            ++ws.unionGeneration;
+            if (ws.unionGeneration == 0) {
+                std::fill(ws.unionStamp.begin(), ws.unionStamp.end(), 0);
+                ws.unionGeneration = 1;
+            }
+            ws.unionTouched.clear();
+            for (int i : idx) {
+                const CandidateMaskRef& ref = ws.maskRefs[static_cast<size_t>(i)];
+                for (const MaskTemplate& mt : *ref.tmpl) {
+                    const int ccx = ref.baseCX + mt.dx;
+                    const int ccz = ref.baseCZ + mt.dz;
+                    const int localIdx = (ccz - gridMinCZ) * gridW + (ccx - gridMinCX);
+                    const size_t at = static_cast<size_t>(localIdx);
+                    if (ws.unionStamp[at] != ws.unionGeneration) {
+                        ws.unionStamp[at] = ws.unionGeneration;
+                        ws.unionMasks[at] = mt.mask;
+                        ws.unionTouched.push_back(localIdx);
+                    } else {
+                        ChunkMask& dst = ws.unionMasks[at];
+                        dst.w[0] |= mt.mask.w[0];
+                        dst.w[1] |= mt.mask.w[1];
+                        dst.w[2] |= mt.mask.w[2];
+                        dst.w[3] |= mt.mask.w[3];
+                    }
+                }
+            }
+            int64_t score = 0;
+            for (int localIdx : ws.unionTouched) {
+                const int64_t w = ws.gridCellWeight[static_cast<size_t>(localIdx)];
+                if (w <= 0) continue;
+                int blocks = 0;
+                for (uint64_t v : ws.unionMasks[static_cast<size_t>(localIdx)].w)
+                    blocks += std::popcount(v);
+                score += static_cast<int64_t>(blocks) * w;
+            }
+            return score;
+        };
+        int64_t bestLocal = scoreOnly(ws.selection);
+        for (int pass = 0; pass < 2; ++pass) {
+            if (abortState.check()) return false;
+            bool improved = false;
+            for (int si = 0; si < pick && !improved; ++si) {
+                for (int ci = 0; ci < poolN; ++ci) {
+                    if (ws.inSelection[static_cast<size_t>(ci)]) continue;
+                    ws.trial = ws.selection;
+                    ws.trial[static_cast<size_t>(si)] = ci;
+                    const int64_t v = scoreOnly(ws.trial);
+                    if (v > bestLocal) {
+                        ws.inSelection[static_cast<size_t>(ws.selection[static_cast<size_t>(si)])] = 0;
+                        ws.inSelection[static_cast<size_t>(ci)] = 1;
+                        ws.selection.swap(ws.trial);
+                        bestLocal = v;
+                        improved = true;
+                        break;
+                    }
+                    if ((ci & 31) == 31 && abortState.check()) return false;
+                }
+            }
+            if (!improved) break;
+            if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) return false;
+        }
+        if (profile) stats.scoreUs += nowUs() - tScore0;
+
+        for (int i = 0; i < pick; ++i) {
+            const Candidate& c = ws.candidates[static_cast<size_t>(ws.selection[static_cast<size_t>(i)])];
+            picks[static_cast<size_t>(i)].nx = c.nx;
+            picks[static_cast<size_t>(i)].nz = c.nz;
+        }
+        out.score = bestLocal;
+        out.pickCount = static_cast<int32_t>(pick);
+        out.valid = true;
+        return true;
+    };
+
+    // 每批位置任务上限：避免 K 很大时把整圈结果同时放在内存里。
+    int64_t wavePositionCap = kPositionWavePickBudget / (std::max)(1, pickAlloc);
+    if (wavePositionCap < 1) wavePositionCap = 1;
+    if (wavePositionCap > (1LL << 20)) wavePositionCap = 1LL << 20;
+    const int maxWavePositions = static_cast<int>(wavePositionCap);
+
+    WaveShared wave;
+    auto workerMain = [&](int wid) {
+        PositionWorkspace& ws = workspaces[static_cast<size_t>(wid)];
+        WorkerStats& stats = workerStats[static_cast<size_t>(wid)];
+        uint64_t seenGeneration = 0;
+        for (;;) {
+            const SmallRect* wavePositions = nullptr;
+            int waveCount = 0;
+            std::vector<PositionResult>* waveResults = nullptr;
+            PickedCenter* wavePicks = nullptr;
+            {
+                std::unique_lock<std::mutex> lk(wave.mutex);
+                wave.cvWork.wait(lk, [&] { return wave.generation != seenGeneration || wave.stop; });
+                if (wave.stop) return;
+                seenGeneration = wave.generation;
+                wavePositions = wave.positions;
+                waveCount = wave.positionCount;
+                waveResults = wave.results;
+                wavePicks = wave.picks;
+            }
+            try {
+                // 动态领取本批位置：负载均衡交给原子计数器（结果仍按位置下标归并，确定性不变）。
+                for (;;) {
+                    const int i = wave.nextIndex.fetch_add(1, std::memory_order_relaxed);
+                    if (i >= waveCount) break;
+                    if (abortState.check()) continue;
+                    evaluatePosition(wavePositions[i], ws,
+                                     (*waveResults)[static_cast<size_t>(i)],
+                                     wavePicks + static_cast<size_t>(i) *
+                                                     static_cast<size_t>(pickAlloc),
+                                     stats);
+                }
+            } catch (...) {
+                {
+                    std::lock_guard<std::mutex> lk(wave.mutex);
+                    if (!wave.hasException) {
+                        wave.workerException = std::current_exception();
+                        wave.hasException = true;
+                    }
+                    wave.stop = true;
+                }
+                wave.cvWork.notify_all();
+            }
+            bool last = false;
+            {
+                std::lock_guard<std::mutex> lk(wave.mutex);
+                last = (--wave.pending == 0);
+            }
+            if (last) wave.cvDone.notify_one();
+        }
+    };
+
+    std::vector<std::thread> workerThreads;
+    auto stopWorkers = [&]() {
+        if (workerThreads.empty()) return;
+        {
+            std::lock_guard<std::mutex> lk(wave.mutex);
+            wave.stop = true;
+        }
+        wave.cvWork.notify_all();
+        for (std::thread& t : workerThreads) {
+            if (t.joinable()) t.join();
+        }
+        workerThreads.clear();
+    };
+    struct WorkerJoinGuard {
+        std::function<void()> stop;
+        ~WorkerJoinGuard() { stop(); }
+    } workerJoinGuard{ stopWorkers };
+
+    if (workerCount > 1) {
+        workerThreads.reserve(static_cast<size_t>(workerCount));
+        for (int w = 0; w < workerCount; ++w)
+            workerThreads.emplace_back([&, w] { workerMain(w); });
+    }
+
+    std::vector<SmallRect> positions;
+    std::vector<PositionResult> waveResults;
+    std::vector<PickedCenter> wavePicks;
+    PickedCenter* dispatchPicks = nullptr;
+
+    auto dispatchWave = [&](const SmallRect* wavePositions, int waveCount,
+                            std::vector<PositionResult>& resultsOut) {
+        {
+            std::lock_guard<std::mutex> lk(wave.mutex);
+            wave.positions = wavePositions;
+            wave.positionCount = waveCount;
+            wave.results = &resultsOut;
+            wave.picks = dispatchPicks;
+            wave.nextIndex.store(0, std::memory_order_relaxed);
+            wave.pending = workerCount;
+            ++wave.generation;
+        }
+        wave.cvWork.notify_all();
+        {
+            std::unique_lock<std::mutex> lk(wave.mutex);
+            wave.cvDone.wait(lk, [&] { return wave.pending == 0; });
+            if (wave.hasException) {
+                std::exception_ptr ex = wave.workerException;
+                wave.workerException = nullptr;
+                wave.hasException = false;
+                std::rethrow_exception(ex);
+            }
+        }
+    };
+
+    // v3.15.x（perf-multi-farm）：并行归并时结果会在极短时间内批量到达，若沿用“每 4 个位置
+    // 一次”会向 GUI 事件队列一次灌入成千上万个进度回调（实测小规模搜索多出约 90ms 界面开销）。
+    // 这里改为按墙钟限速（50ms），只影响进度回调的频率，不影响搜索结果与回调语义。
+    auto progressCadence = [&]() {
+        if (!opts.progress) return;
+        const int64_t nowProgress = nowMs();
+        if (nowProgress - lastProgressMs < 50) return;
+        lastProgressMs = nowProgress;
+        progressNow(totalSmallSquares > 0
+                        ? (std::min)(0.99, static_cast<double>(processed) /
+                                               static_cast<double>(totalSmallSquares))
+                        : 0.0);
+    };
+
     bool cancelledByUser = false;
     bool outOfTime = false;
-    for (int ring = 0; ring <= maxRing && !cancelled(opts) && !outOfTime; ring += step) {
-        const int positions = (ring == 0) ? 1 : 4 * (2 * ring / step);
-        for (int pi = 0; pi < positions; ++pi) {
-            if (cancelled(opts)) { cancelledByUser = true; break; }
-            if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) { outOfTime = true; break; }
-            if (ring < 0) continue;
+    int64_t tEvalUs = 0;
+
+    for (int ring = 0; ring <= maxRing; ring += step) {
+        if (cancelled(opts)) {
+            cancelledByUser = true;
+            break;
+        }
+        if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) {
+            outOfTime = true;
+            break;
+        }
+        const int ringPositions = (ring == 0) ? 1 : 4 * (2 * ring / step);
+        positions.clear();
+        for (int pi = 0; pi < ringPositions; ++pi) {
             int ox = 0, oz = 0;
             spiralCenter(ring, pi, step, ox, oz);
             if (std::abs(ox) > freeHalf || std::abs(oz) > freeHalf) continue;
-            SmallRect small{ opts.centerX + ox - opts.scatterHalf, opts.centerZ + oz - opts.scatterHalf,
-                             opts.centerX + ox + opts.scatterHalf, opts.centerZ + oz + opts.scatterHalf };
-            if (small.minX < opts.centerX - opts.searchHalf || small.maxX > opts.centerX + opts.searchHalf ||
-                small.minZ < opts.centerZ - opts.searchHalf || small.maxZ > opts.centerZ + opts.searchHalf)
+            SmallRect small{ opts.centerX + ox - opts.scatterHalf,
+                             opts.centerZ + oz - opts.scatterHalf,
+                             opts.centerX + ox + opts.scatterHalf,
+                             opts.centerZ + oz + opts.scatterHalf };
+            if (small.minX < opts.centerX - opts.searchHalf ||
+                small.maxX > opts.centerX + opts.searchHalf ||
+                small.minZ < opts.centerZ - opts.searchHalf ||
+                small.maxZ > opts.centerZ + opts.searchHalf)
                 continue;
-            const int64_t tStage0 = profile ? nowUs() : 0;
-            std::vector<Candidate> cs;
-            if (!candidateCenters(small, cs)) continue;
-            if (static_cast<int>(cs.size()) < opts.portalCount) continue;
-            anySmall = true;
-            // 候选很多时按单窗口分数预筛，减小暴力规模；每个小方形取前 K*8 再贪心加固。
-            if (cs.size() > 20000) {
-                std::sort(cs.begin(), cs.end(), [&](const Candidate& a, const Candidate& b) {
-                    const int64_t da = (int64_t)(a.cx - opts.centerX) * (a.cx - opts.centerX) +
-                                       (int64_t)(a.cz - opts.centerZ) * (a.cz - opts.centerZ);
-                    const int64_t db = (int64_t)(b.cx - opts.centerX) * (b.cx - opts.centerX) +
-                                       (int64_t)(b.cz - opts.centerZ) * (b.cz - opts.centerZ);
-                    if (da != db) return da < db;
-                    if (a.nz != b.nz) return a.nz < b.nz;
-                    return a.nx < b.nx;
-                });
-                cs.resize(20000);
-            }
-            const int pick = (std::min)(opts.portalCount, static_cast<int>(cs.size()));
-            const int poolN = (std::min)(static_cast<int>(cs.size()),
-                                        (std::max)(pick + 8, pick * 4));
-            for (Candidate& c : cs) c.singleScore = singleWindowScore(c.cx, c.cz);
-            // 只需要单窗口分数最高的 poolN 个候选；partial_sort 避免对上千候选全排序。
-            const auto betterSingle = [](const Candidate& a, const Candidate& b) {
-                if (a.singleScore != b.singleScore) return a.singleScore > b.singleScore;
-                if (a.nz != b.nz) return a.nz < b.nz;
-                return a.nx < b.nx;
-            };
-            if (poolN < static_cast<int>(cs.size())) {
-                std::partial_sort(cs.begin(), cs.begin() + poolN, cs.end(), betterSingle);
-                cs.resize(static_cast<size_t>(poolN));
-            } else {
-                std::sort(cs.begin(), cs.end(), betterSingle);
-            }
-            if (profile) tCandidatesUs += nowUs() - tStage0;
-            std::vector<int> sel(pick);
-            std::vector<char> inSel(cs.size(), 0);
-            for (int i = 0; i < pick; ++i) { sel[i] = i; inSel[i] = 1; }
-            const int gridMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
-            const int gridMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
-            const int gridMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
-            const int gridMaxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
-            const int gridW = gridMaxCX - gridMinCX + 1;
-            const int gridH = gridMaxCZ - gridMinCZ + 1;
-            const int64_t tMask0 = profile ? nowUs() : 0;
-            gridCellWeight.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-            for (int lz = 0; lz < gridH; ++lz) {
-                for (int lx = 0; lx < gridW; ++lx) {
-                    const int cx = gridMinCX + lx;
-                    const int cz = gridMinCZ + lz;
-                    int64_t w = chunkSlime(cx, cz) ? chunkWeightScaled(cx, cz) : 0;
-                    gridCellWeight[static_cast<size_t>(lz) * static_cast<size_t>(gridW) +
-                                   static_cast<size_t>(lx)] = (w > 0) ? w : 0;
-                }
-            }
-            std::vector<CandidateMaskRef> maskRefs(static_cast<size_t>(poolN));
-            for (int i = 0; i < poolN; ++i) maskRefs[static_cast<size_t>(i)] = maskRefFor(cs[static_cast<size_t>(i)]);
-            if (profile) tMasksUs += nowUs() - tMask0;
-            const int64_t tScore0 = profile ? nowUs() : 0;
-            std::vector<ChunkMask> unionMasks(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-            std::vector<uint32_t> unionStamp(unionMasks.size(), 0);
-            std::vector<int> unionTouched;
-            unionTouched.reserve(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
-            uint32_t unionGeneration = 0;
-            auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
-                ++unionGeneration;
-                if (unionGeneration == 0) {
-                    std::fill(unionStamp.begin(), unionStamp.end(), 0);
-                    unionGeneration = 1;
-                }
-                unionTouched.clear();
-                for (int i : idx) {
-                    const CandidateMaskRef& ref = maskRefs[static_cast<size_t>(i)];
-                    for (const MaskTemplate& mt : *ref.tmpl) {
-                        const int ccx = ref.baseCX + mt.dx;
-                        const int ccz = ref.baseCZ + mt.dz;
-                        const int localIdx = (ccz - gridMinCZ) * gridW + (ccx - gridMinCX);
-                        const size_t at = static_cast<size_t>(localIdx);
-                        if (unionStamp[at] != unionGeneration) {
-                            unionStamp[at] = unionGeneration;
-                            unionMasks[at] = mt.mask;
-                            unionTouched.push_back(localIdx);
-                        } else {
-                            ChunkMask& dst = unionMasks[at];
-                            dst.w[0] |= mt.mask.w[0];
-                            dst.w[1] |= mt.mask.w[1];
-                            dst.w[2] |= mt.mask.w[2];
-                            dst.w[3] |= mt.mask.w[3];
-                        }
-                    }
-                }
-                int64_t score = 0;
-                for (int localIdx : unionTouched) {
-                    const int64_t w = gridCellWeight[static_cast<size_t>(localIdx)];
-                    if (w <= 0) continue;
-                    int blocks = 0;
-                    for (uint64_t v : unionMasks[static_cast<size_t>(localIdx)].w) blocks += std::popcount(v);
-                    score += static_cast<int64_t>(blocks) * w;
-                }
-                return score;
-            };
-            int64_t bestLocal = scoreOnly(sel);
-            for (int pass = 0; pass < 2 && !cancelled(opts); ++pass) {
-                bool improved = false;
-                for (int si = 0; si < pick && !improved; ++si) {
-                    for (int ci = 0; ci < poolN; ++ci) {
-                        if (inSel[static_cast<size_t>(ci)]) continue;
-                        std::vector<int> trial = sel;
-                        trial[static_cast<size_t>(si)] = ci;
-                        const int64_t v = scoreOnly(trial);
-                        if (v > bestLocal) {
-                            inSel[static_cast<size_t>(sel[static_cast<size_t>(si)])] = 0;
-                            inSel[static_cast<size_t>(ci)] = 1;
-                            sel = std::move(trial);
-                            bestLocal = v;
-                            improved = true;
-                            break;
-                        }
-                    }
-                }
-                if (!improved) break;
-                if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) break;
-            }
-            if (profile) tScoreUs += nowUs() - tScore0;
-            std::vector<Candidate> picked;
-            picked.reserve(sel.size());
-            for (int i : sel) picked.push_back(cs[static_cast<size_t>(i)]);
-            const int64_t tPlan0 = profile ? nowUs() : 0;
-            MultiFarmPlan plan = makePlan(small, picked, bestLocal);
-            offer(plan, picked);
-            if (profile) tPlanUs += nowUs() - tPlan0;
-            ++processed;
-            const int64_t nowProgress = nowMs();
-            if (opts.progress && ((processed % 4) == 0 || nowProgress - lastProgressMs >= 100)) {
-                lastProgressMs = nowProgress;
-                progress(totalSmallSquares > 0 ? (std::min)(0.99, static_cast<double>(processed) /
-                                                                     static_cast<double>(totalSmallSquares))
-                                              : 0.0);
-            }
+            positions.push_back(small);
         }
-        if (cancelledByUser || outOfTime) break;
+        if (positions.empty()) continue;
+        const int positionCount = static_cast<int>(positions.size());
+        for (int base = 0; base < positionCount; base += maxWavePositions) {
+            const int cnt = (std::min)(maxWavePositions, positionCount - base);
+            const SmallRect* wavePos = positions.data() + base;
+            waveResults.assign(static_cast<size_t>(cnt), PositionResult{});
+            wavePicks.resize(static_cast<size_t>(cnt) * static_cast<size_t>(pickAlloc));
+            dispatchPicks = wavePicks.data();
+            if (workerCount <= 1) {
+                // 串行：逐位置评估并立即归并，与原实现顺序完全一致（也是 SLIME_MULTI_SERIAL 路径）。
+                for (int i = 0; i < cnt; ++i) {
+                    if (abortState.check()) break;
+                    PositionWorkspace& ws = workspaces[0];
+                    ws.serialPicks.resize(static_cast<size_t>(pickAlloc));
+                    const int64_t tEval0 = profile ? nowUs() : 0;
+                    evaluatePosition(wavePos[i], ws, waveResults[i], ws.serialPicks.data(),
+                                     workerStats[0]);
+                    if (profile) tEvalUs += nowUs() - tEval0;
+                    if (!waveResults[i].valid) continue;
+                    anySmall = true;
+                    const int64_t tPlan0 = profile ? nowUs() : 0;
+                    offerPicks(waveResults[i].small, waveResults[i].score, ws.serialPicks.data(),
+                               waveResults[i].pickCount);
+                    if (profile) tPlanUs += nowUs() - tPlan0;
+                    ++processed;
+                    progressCadence();
+                }
+            } else {
+                const int64_t tEval0 = profile ? nowUs() : 0;
+                dispatchWave(wavePos, cnt, waveResults);
+                if (profile) tEvalUs += nowUs() - tEval0;
+                const int64_t tPlan0 = profile ? nowUs() : 0;
+                for (int i = 0; i < cnt; ++i) {
+                    if (!waveResults[i].valid) continue;
+                    anySmall = true;
+                    offerPicks(waveResults[i].small, waveResults[i].score,
+                               wavePicks.data() +
+                                   static_cast<size_t>(i) * static_cast<size_t>(pickAlloc),
+                               waveResults[i].pickCount);
+                    ++processed;
+                    progressCadence();
+                }
+                if (profile) tPlanUs += nowUs() - tPlan0;
+            }
+            if (abortState.cancelSeen.load(std::memory_order_relaxed)) cancelledByUser = true;
+            if (abortState.timeSeen.load(std::memory_order_relaxed)) outOfTime = true;
+            if (cancelledByUser || outOfTime || abortState.stop.load(std::memory_order_relaxed))
+                break;
+        }
+        if (cancelledByUser || outOfTime || abortState.stop.load(std::memory_order_relaxed)) break;
     }
     if (cancelled(opts)) cancelledByUser = true;
 
+    stopWorkers();
+
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && anySmall;
-    if (result.best.empty())
-        return fail("no feasible plan");
+    if (result.best.empty()) return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
     if (profile) {
+        int64_t tCandidateUs = 0;
+        int64_t tMasksUs = 0;
+        int64_t tScoreUs = 0;
+        for (const WorkerStats& st : workerStats) {
+            tCandidateUs += st.candidateUs;
+            tMasksUs += st.maskUs;
+            tScoreUs += st.scoreUs;
+        }
         std::fprintf(stderr,
-                     "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms small=%d\n",
+                     "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms "
+                     "eval=%lldms small=%d threads=%d\n",
                      static_cast<long long>(result.elapsedMs),
-                     static_cast<long long>(tCandidatesUs / 1000),
+                     static_cast<long long>(tCandidateUs / 1000),
                      static_cast<long long>(tMasksUs / 1000),
                      static_cast<long long>(tScoreUs / 1000),
-                     static_cast<long long>(tPlanUs / 1000), processed);
+                     static_cast<long long>(tPlanUs / 1000),
+                     static_cast<long long>(tEvalUs / 1000), processed, workerCount);
     }
     return result;
 }

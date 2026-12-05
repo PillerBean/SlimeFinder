@@ -56,7 +56,16 @@ struct MultiFarmEstimate {
     double highSeconds = 0.0;
 };
 
+// v3.15.x：多人农场搜索算法档位。
+enum class MultiFarmSearchMode {
+    Exhaustive = 0,  // 8 格点阵全量海螺；结果质量最高，大范围无法完成
+    FastFullMap = 1, // 粗→细自适应采样；可在超大/全图范围完成，明确不保证全局最优
+};
+
 MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount);
+// v3.15.x：按算法档位估计（FastFullMap 使用粗采样+细化的样本数模型）。
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode);
 
 struct MultiFarmProgress {
     double fraction = 0.0;
@@ -73,6 +82,8 @@ struct MultiFarmOptions {
     int searchHalf = 1024;    // 大方形 1/2 边长（block）
     int scatterHalf = 512;    // 小方形 1/2 边长（block），程序自动放置
     int portalCount = 1;      // K
+    MultiFarmSearchMode mode = MultiFarmSearchMode::Exhaustive;  // v3.15.x：算法档位
+    int threads = 0;          // v3.15.x：位置评估线程数；0=自动（逻辑核心数），1=串行
     int64_t timeBudgetMs = 60000; // 0 = infinite
     int toolY = 64;           // 挂机点输出 Y（无硬限制；由调用方决定）
     const GpuScan* gpu = nullptr;
