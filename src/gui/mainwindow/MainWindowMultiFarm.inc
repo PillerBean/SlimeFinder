@@ -463,8 +463,12 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                  .arg(centerX)
                  .arg(centerZ)
                  .arg(searchHalfBlocks);
+    const int shownToolY = plan.toolY > 0 ? plan.toolY : kMultiFarmSpawnY;
+    const int shownSpawnY = plan.spawnPlaneY > 0 ? plan.spawnPlaneY : shownToolY;
     lines << QStringLiteral("工具人刷怪/挂机层：Y=%1（Java 史莱姆刷怪层 y<40；允许空中平台）")
-                 .arg(kMultiFarmSpawnY);
+                 .arg(shownToolY);
+    if (shownSpawnY != shownToolY)
+        lines << QStringLiteral("有效覆盖评估刷怪平台层：Y=%1").arg(shownSpawnY);
     lines << QStringLiteral("收集范围（小方形半边）：%1 地狱格（= %2 主世界方块）")
                  .arg(scatterHalfNether)
                  .arg(scatterHalfBlocks);

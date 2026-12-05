@@ -107,3 +107,16 @@
   ② 共享 `BiomeMap`（生产 GUI 回调形态）的互斥把物化 CPU 放大 8×（8.90→72.3 µs/位置）。
 - 收敛路径投影：候选 2D 区间 top-K 索引（5–10×）+ 批量群系采样/更大瓦片（3–5×）⇒
   0.7–1.0 年量级（投影，未实现）；**不声称已达成 1 年**。详见 `brute_streaming.md`。
+
+## 2026-12-05 收尾验证（flow-315-2）
+
+- 独立审计（verify-3152, adfbed1）：单位换算、并集边界、进度流水、AFK 球体/激活/有效覆盖、精确档 PRUNE=0/1 等价、快速档预算遵守均 PASS；发现并修复 32 位 lattice 平方溢出（收集范围≥23170 地狱格）与 60 组随机矩形 oracle 回归。
+- FastFullMap 预算单调性修复（fast-hours, e107243）：改为 canonical 2 次幂前缀采样阶梯，预算只截断序列；全图 seed=0/K=4：
+  - 2s 25475.96（002ms）、5s 25602.73（005ms）、20s 28635.08、60s 28635.08；重复运行逐位一致，2s<5s<20s=60s。
+  - 预算感知估计修正：60s 实际 75345 样本 / 60.13s vs 模型 78582 / 60.0s（+4.3% 样本、-0.2% 墙钟）。
+  - 300s/900s 探针显示该配置目标函数饱和（score 28635～28939；tail 贡献 0），"数小时更好"需未饱和配置验证；已写入文档。
+- 精确流式原型（brute-stream, 5bce686，生产路径未切换）：2D tile + 精确窗口表 + z 行块全局排名 + 微格容斥 + U1/U2 剪枝；H=32768、0.876µs/position、内存~68MB/12线程；全图投影≈1.56年（未达1年，差距在候选保留/chunk materialization；下一步 2D range-top-K + 批量群系采样投影0.7～1.0年）。
+- 精确档新增范围前置守卫：全图精确档立即返回明确错误并建议 FastFullMap，避免 OOM/卡死（流式路径为后续研究）。
+- 结果文本 Y 改为读取 plan.toolY/spawnPlaneY，不再硬编码；README 三语版本补 v3.15.2 开发中，audit_corruption CLEAN。
+- 最终检查：GUI [UI315] ALL PASS；K3 全部一致；reference 91/91；kernel ALL PASS；stream 103 checks PASS；UI text 1493×3 OK；audit CLEAN；clean build 全目标通过。全量回归脚本已复跑（见日志）。
+- 本轮只提交代码，未打包/未发布。

@@ -363,6 +363,20 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int64_t cw = static_cast<int64_t>(maxCX) - minCX + 1;
     const int64_t ch = static_cast<int64_t>(maxCZ) - minCZ + 1;
     if (cw <= 0 || ch <= 0) return fail("empty chunk range");
+    // v3.15.2（audit）：精确档需要全范围 chunk 位图/权重/前缀表，O(range²) 内存。
+    // 超大范围（例如 Java 全图）不是“算得慢”，而是启动即不可分配；在触碰大数组前
+    // 给出明确错误并建议 FastFullMap，避免 OOM/卡死。流式精确档属于后续研究路径。
+    {
+        constexpr int64_t kMaxExactChunkCells = 32LL * 1024 * 1024;  // 约 32M chunk 格
+        const long double cells = static_cast<long double>(cw) * static_cast<long double>(ch);
+        if (cells > static_cast<long double>(kMaxExactChunkCells)) {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf),
+                          "exhaustive search range too large: %lld x %lld chunks; use FastFullMap tier or reduce range",
+                          static_cast<long long>(cw), static_cast<long long>(ch));
+            return fail(buf);
+        }
+    }
 
     SlimeBits bits;
     // GPU：仅对中等大小区域预取 slime 位图；超大范围退回回调，避免显存/内存爆炸。
