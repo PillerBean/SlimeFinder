@@ -77,3 +77,16 @@
 - 全图 1 年可行性：当前架构全图内存不可行（TB 级）；研究文档给出「条带流式 + 条带局部排名 +
   微格容斥」路径与 1.0–1.5 年量级投影（未实现，列后续里程碑）。
 - 详见 `docs/research/3.15.2/brute_pruning.md`。
+
+## 2026-12-05 集成阶段（flow-315-2）
+
+- 合并四条分支：UI/单位/绿框并集边界/进度流水；AFK 3D 球体模型与 Y=39；精确档可证明剪枝 + 精确窗口表/微格容斥；FastFullMap 预算驱动质量阶梯。
+- clean build 全部成功；单元、multi_farm、tools、fast、prune、prune_equiv、kernel、K3、reference 91、GUI 自检全部通过。
+- 精确档（GPU 开，seed=0 center=(0,0)，K=4，12 线程，Y=39 权重口径）：
+  - half=512/scatter=128：GUI search ~230ms（PRUNE=1；pruned=49/9409）。
+  - half=2048/scatter=512：GUI search ~3306ms（PRUNE=1，pruned=41609/148225）；PRUNE=0 ~5209ms，score 均为 39398.464030（同分/方案一致；score 较 3.15.0 历史值提高是因为群系权重采样从 Y=-63 改为实际刷怪层 Y=39）。
+- FastFullMap 核心探针（真实 Baseline/BiomeMap，12 线程）：
+  - full map half=30,000,000/scatter=128/K=4，budget 60s：elapsed 60002ms，score 28938.6307，complete=0；预算感知估计 samples=33741/17.2s。
+  - 当前 GUI 时间预算单位为小时（QDoubleSpinBox 最小 0.1h），核心对 budget 检查在核心探针中有效；GUI 全图小时级长跑待验证。
+- 已知：精确档全图仍无法启动（O(range²) 表/内存）；当前架构投影约34年，需要流式/局部排名才能逼近1年目标，已另开研究线。
+- 本轮不打包、不发布；版本元数据已升至 3.15.2。
