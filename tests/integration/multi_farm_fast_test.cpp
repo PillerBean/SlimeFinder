@@ -155,15 +155,21 @@ int main()
             bool elapsedMonotone = true;
             int64_t lastBest = 0;
             bool bestMonotone = true;
+            int64_t lastSamples = 0;
+            bool sampleMonotone = true;
             o.progress = [&](const MultiFarmProgress& p) {
                 ++progressCount;
                 if (p.fraction + 1e-9 < lastFraction) fractionMonotone = false;
                 if (!(p.fraction >= 0.0 && p.fraction <= 1.0)) fractionInRange = false;
                 if (p.elapsedMs + 1 < lastElapsed) elapsedMonotone = false;
                 if (p.bestScore + 1 < lastBest) bestMonotone = false;
+                // v3.15.2（sim-upper）：逐采样位置得分统计单调暴露。
+                if (p.sampleCount + 1 < lastSamples) sampleMonotone = false;
+                if (p.sampleCount > 0 && p.sampleStddev < 0.0) sampleMonotone = false;
                 lastFraction = p.fraction;
                 lastElapsed = p.elapsedMs;
                 lastBest = p.bestScore;
+                lastSamples = p.sampleCount;
             };
             o.onBest = [&](const MultiFarmPlan&, int64_t) { ++bestNotifies; };
             const int64_t t0 = nowMsSteady();
@@ -185,6 +191,13 @@ int main()
             check(fractionInRange, "budget: progress fraction in [0,1]");
             check(elapsedMonotone, "budget: progress elapsed monotone");
             check(bestMonotone, "budget: progress bestScore monotone");
+            check(sampleMonotone, "budget: progress sample stats monotone/non-negative");
+            check(lastSamples > 0, "budget: progress exposes sample count");
+            check(r.scoreStats.sampleCount >= lastSamples, "budget: final stats >= last progress");
+            check(r.scoreStats.mean > 0.0 && std::isfinite(r.scoreStats.mean),
+                  "budget: final score stats mean positive");
+            check(r.scoreStats.stddev() > 0.0 && std::isfinite(r.scoreStats.stddev()),
+                  "budget: final score stats stddev positive");
             if (r.ok && !r.best.empty()) scores[i] = r.best.front().scoreScaled;
         }
         check(scores[0] > 0, "budget: 0.2s positive score");

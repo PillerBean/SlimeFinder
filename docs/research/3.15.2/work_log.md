@@ -139,3 +139,23 @@
 - 空间相关性修正：1024² 周期 10% 网格蒙特卡洛显示 10万原始窗口位置的等效独立候选仅约 60～213 个；
   实际应用需标定 R_eff、n_eff，否则会高估极端上界概率。
 - 结论："类似对数"只在中间段近似；极端值理论下期望最佳≈μ+σ√(2ln n)，接近上界时由尾部概率支配，成本陡增。
+
+## 2026-12-05 多人农场「模拟上界」V1（sim-upper）
+
+- 新增 `core/MultiFarmPredictor.h/.cpp`（纯计算，Qt 无关）：候选数 N_pos=1+4n(n+1)、
+  正态极值近似 U=mean+stddev*Φ⁻¹(1-q/N_pos)、ratio=currentBest/U（>100% 如实保留，不钳制）。
+  明确 `calibrated=false`、`modelTag=multi-farm-sim-upper-v1`。
+- 新增 `MultiFarmScoreStats`（Welford count/mean/M2，O(1) 内存）；精确档统计有效评估位置
+  （剪枝位置不计，注释/文档已注明），快速档统计每个有效采样结果（accept 之前）；
+  `MultiFarmProgress` 暴露 sampleCount/sampleMean/sampleStddev，`MultiFarmResult.scoreStats` 携带最终统计。
+- GUI：多人农场左栏新增「模拟上界（模拟 · 未标定）」分组：q 默认 5.00%、范围 0.1%~25%、2 位小数、
+  后缀 %，tooltip 说明「统计模拟参考，不是严格数学上界」；面板显示模拟上界、当前最优/模拟上界
+  （进度条）、较上次最优（首次/+x.xx%/+x.xx 分/同分）、剩余差距、未标定徽标；q 随搜索输入锁定；
+  progress 样本≥64 且 stddev>0 冻结 U；结束时用最终统计兜底；空闲参数/q 变化清空面板。
+  右侧结果文本新增三行模拟上界信息；底部「过程 · 进度」在新最优/收尾时限速追加模拟上界比值与提升行。
+- i18n：zh-CN / zh-TW / en-US 各新增 17 个 `ui.multiFarm.sim.*` 键，键集合/占位符一致（1510×3）。
+- 测试：新增 `slime_multi_farm_predictor_tests`（候选数/分位数/U(q) 单调/非法输入/ratio/大 N 稳定性）；
+  `slime_multi_farm_tests`、`slime_multi_farm_fast_tests` 增加 Welford/progress 统计断言；
+  GUI 自检新增模拟上界控件/措辞/真实搜索比值/结果文本/流水断言与截图（ui315_08_multi_sim_upper.png）。
+- 口径声明：**模拟/未标定**，不声称校准准确率；V1 未做 R_eff/c_n 标定，N_pos 会高估等价独立候选数、
+  U 往往偏乐观。详见 `sim_upper_model.md`。

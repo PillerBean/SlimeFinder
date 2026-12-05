@@ -109,6 +109,65 @@ int MainWindow::runSelfTest315()
         check(labelCollect == 1, "多人：名称「收集范围」");
         check(labelPortalCount == 1, "多人：名称「收集所用地狱门数」");
     }
+    // v3.15.2（sim-upper）：「模拟上界」分组控件、q 默认/范围/精度、徽标与「模拟上界」措辞。
+    {
+        check(m_w->multiSimGroup != nullptr && m_w->multiSimQ != nullptr,
+              "模拟上界：分组与 q 输入存在");
+        check(m_w->multiSimUpper && m_w->multiSimRatio && m_w->multiSimRatioBar &&
+                  m_w->multiSimPrevious && m_w->multiSimGap && m_w->multiSimWarning &&
+                  m_w->multiSimModel,
+              "模拟上界：面板行控件齐全");
+        if (m_w->multiSimGroup) {
+            check(m_w->multiSimGroup->title().contains(QStringLiteral("模拟上界")),
+                  "模拟上界：分组标题使用「模拟上界」措辞");
+            check(m_w->multiSimGroup->title().contains(QStringLiteral("未标定")),
+                  "模拟上界：分组标题带「模拟 · 未标定」徽标");
+        }
+        if (m_w->multiSimQ) {
+            check(std::fabs(m_w->multiSimQ->value() - 5.00) < 1e-9,
+                  "模拟上界：q 默认为 5.00%");
+            check(std::fabs(m_w->multiSimQ->minimum() - 0.10) < 1e-9 &&
+                      std::fabs(m_w->multiSimQ->maximum() - 25.00) < 1e-9,
+                  "模拟上界：q 范围 0.1%~25%");
+            check(m_w->multiSimQ->decimals() == 2, "模拟上界：q 保留 2 位小数");
+            check(m_w->multiSimQ->suffix().contains(QStringLiteral("%")),
+                  "模拟上界：q 带 % 后缀");
+            check(m_w->multiSimQ->toolTip().contains(QStringLiteral("模拟上界")) &&
+                      m_w->multiSimQ->toolTip().contains(QStringLiteral("不是严格数学上界")),
+                  "模拟上界：q tooltip 说明统计模拟参考口径");
+        }
+        if (m_w->multiSimModel) {
+            check(m_w->multiSimModel->text().contains(QStringLiteral("模拟")),
+                  "模拟上界：模型徽标文案带「模拟」");
+            check(m_w->multiSimModel->text().contains(QStringLiteral("未标定")),
+                  "模拟上界：模型徽标标明「未标定」");
+        }
+        // q 行标签必须写完整的「模拟上界存在概率」。
+        int qLabelCount = 0;
+        if (m_w->multiSimGroup) {
+            for (QLabel* l : m_w->multiSimGroup->findChildren<QLabel*>()) {
+                if (l && l->text() == slime::ui::t("ui.multiFarm.sim.q")) ++qLabelCount;
+            }
+        }
+        check(qLabelCount == 1, "模拟上界：q 行标签为「模拟上界存在概率」");
+        // 面板内所有出现「上界」的文案必须是「模拟上界」，不允许单独出现「上界」。
+        bool wordingOk = true;
+        if (m_w->multiSimGroup) {
+            for (QLabel* l : m_w->multiSimGroup->findChildren<QLabel*>()) {
+                if (!l) continue;
+                const QString text = l->text();
+                if (!text.contains(QStringLiteral("上界"))) continue;
+                if (!text.contains(QStringLiteral("模拟上界"))) wordingOk = false;
+            }
+        }
+        check(wordingOk, "模拟上界：面板文案只使用「模拟上界」，不出现裸「上界」");
+        resetMultiFarmSimulationForSearch(2401, 0.05);
+        check(m_w->multiSimUpper && m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+              "模拟上界：无统计时模拟上界显示 —");
+        check(m_w->multiSimRatio && m_w->multiSimRatio->text().contains(QStringLiteral("—")),
+              "模拟上界：无统计时比值显示 —");
+        invalidateMultiFarmSimulation();
+    }
     updateStartEnabled();
     check(m_w->start && m_w->start->isEnabled(), "多人：合法输入开始可用");
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(100000);
@@ -588,6 +647,114 @@ int MainWindow::runSelfTest315()
         std::fprintf(stderr, "[UI315] progress-stream: linesBefore=%d linesAfter=%d\n",
                      streamLinesBefore, streamAfter);
     }
+    // 5.4) v3.15.2（sim-upper）：「模拟上界」面板/比值/较上次最优/结果文本/流水断言 + 截图证据。
+    {
+        // 上一步真实搜索（16 区块 / 8 地狱格 / K=2 / 1.25h）结束后应已生成模拟上界。
+        check(m_multiSim.has, "模拟上界：多人农场搜索后已生成模拟上界");
+        check(m_multiSim.frozen, "模拟上界：本次搜索的模拟上界已冻结");
+        check(m_multiSim.sampleCount >= 2, "模拟上界：统计样本数 >= 2");
+        check(std::isfinite(m_multiSim.upperScore) && m_multiSim.upperScore > 0.0,
+              "模拟上界：模拟上界有限且 > 0");
+        check(std::fabs(m_multiSim.q - 0.05) < 1e-12,
+              "模拟上界：搜索开始快照 q=5.00%");
+        check(m_multiSim.candidateCount > 0, "模拟上界：全区域候选数 > 0");
+        const double ratioPct =
+            m_multiSim.upperScore > 0.0
+                ? static_cast<double>(m_multiSim.currentBestScaled) / 1e9 / m_multiSim.upperScore *
+                      100.0
+                : 0.0;
+        check(std::isfinite(ratioPct) && ratioPct > 0.0, "模拟上界：当前最优/模拟上界 > 0");
+        if (m_w->multiSimUpper) {
+            check(m_w->multiSimUpper->text().contains(QStringLiteral("模拟上界")) &&
+                      !m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+                  "模拟上界：面板显示模拟上界数值");
+        }
+        if (m_w->multiSimRatio) {
+            check(m_w->multiSimRatio->text().contains(QStringLiteral("模拟上界")) &&
+                      m_w->multiSimRatio->text().contains(QStringLiteral("%")),
+                  "模拟上界：面板显示当前最优/模拟上界百分比");
+        }
+        if (m_w->multiSimRatioBar) {
+            const int expectedPermille =
+                static_cast<int>(std::llround(std::clamp(ratioPct, 0.0, 100.0) * 10.0));
+            check(std::abs(m_w->multiSimRatioBar->value() - expectedPermille) <= 1,
+                  "模拟上界：进度条 = 比值（0~100% 钳制）");
+        }
+        if (m_w->multiSimPrevious) {
+            check(m_w->multiSimPrevious->text().contains(QStringLiteral("较上次最优")) &&
+                      (m_w->multiSimPrevious->text().contains(QStringLiteral("首次")) ||
+                       m_w->multiSimPrevious->text().contains(QStringLiteral("+"))),
+                  "模拟上界：面板显示「较上次最优」（首次/提升幅度）");
+        }
+        if (m_w->multiSimGap) {
+            check(m_w->multiSimGap->text().contains(QStringLiteral("剩余差距")),
+                  "模拟上界：面板显示剩余差距");
+        }
+        if (m_w->multiSimWarning) {
+            check(m_w->multiSimWarning->isHidden() == (ratioPct <= 100.0),
+                  "模拟上界：比值 >100% 时才显示「模拟口径超出，需标定」");
+        }
+        // 右侧结果文本三行（模拟上界（q=…）/ 当前最优/模拟上界 / 较上次最优）。
+        {
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const QString upperPrefix =
+                slime::ui::t("ui.multiFarm.sim.resultUpper")
+                    .arg(QStringLiteral("5.00"))
+                    .section(QStringLiteral("%2"), 0, 0);
+            const QString ratioPrefix =
+                slime::ui::t("ui.multiFarm.sim.ratio").section(QStringLiteral("%1"), 0, 0);
+            const QString previousPrefix =
+                slime::ui::t("ui.multiFarm.sim.previous").section(QStringLiteral("%1"), 0, 0);
+            check(report.contains(QStringLiteral("模拟上界（q=5.00%）")),
+                  "模拟上界：结果文本标注 q=5.00%");
+            check(report.contains(upperPrefix), "模拟上界：结果文本包含模拟上界行");
+            check(report.contains(ratioPrefix), "模拟上界：结果文本包含当前最优/模拟上界行");
+            check(report.contains(previousPrefix), "模拟上界：结果文本包含较上次最优行");
+            check(report.contains(QStringLiteral("模拟模型：参考模型 · 未标定")),
+                  "模拟上界：结果文本重复声明未标定口径");
+        }
+        // 底部「过程 · 进度」流水：新最优/收尾时带比值与提升幅度。
+        {
+            const QString streamText = m_progressStream ? m_progressStream->allText() : QString();
+            const QString simStreamPrefix =
+                slime::ui::t("ui.multiFarm.sim.streamBest").section(QStringLiteral("%1"), 0, 0);
+            check(streamText.contains(simStreamPrefix),
+                  "模拟上界：过程·进度包含模拟上界比值流水行");
+        }
+        // 证据截图：单独截多人农场左栏（含模拟上界分组），并输出面板关键数值到日志。
+        const QString shotDir = qEnvironmentVariable("SLIME_UI315_SHOT_DIR");
+        if (!shotDir.isEmpty() && m_w->multiFarmPanel) {
+            QDir().mkpath(shotDir);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+            const QString path = shotDir + QStringLiteral("/ui315_08_multi_sim_upper.png");
+            if (m_w->multiFarmPanel->grab().save(path))
+                std::fprintf(stderr, "[UI315] evidence=%s\n", path.toUtf8().constData());
+            const QString fullPath = shotDir + QStringLiteral("/ui315_08b_multi_sim_upper_window.png");
+            if (grab().save(fullPath))
+                std::fprintf(stderr, "[UI315] evidence=%s\n", fullPath.toUtf8().constData());
+        }
+        std::fprintf(stderr,
+                     "[UI315] sim-upper: q=%.2f%% candidates=%lld samples=%lld mean=%.3f sd=%.3f "
+                     "U=%.3f best=%.6f ratio=%.4f improvement='%s' warning=%d\n",
+                     m_multiSim.q * 100.0, static_cast<long long>(m_multiSim.candidateCount),
+                     static_cast<long long>(m_multiSim.sampleCount), m_multiSim.mean,
+                     m_multiSim.stddev, m_multiSim.upperScore,
+                     static_cast<double>(m_multiSim.currentBestScaled) / 1e9, ratioPct,
+                     m_multiSim.improvement.toUtf8().constData(), m_multiSim.warning ? 1 : 0);
+        // 空闲时 q 变化 → 旧模拟必须清空为「—」（不能把旧 q 的模拟当成当前值）。
+        if (m_w->multiSimQ) {
+            const double keepQ = m_w->multiSimQ->value();
+            m_w->multiSimQ->setValue(keepQ == 7.5 ? 6.5 : 7.5);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+            check(!m_multiSim.has, "模拟上界：空闲时 q 变化清空旧模拟");
+            check(m_w->multiSimUpper && m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+                  "模拟上界：空闲时 q 变化后模拟上界显示 —");
+            check(m_w->multiSimRatio && m_w->multiSimRatio->text().contains(QStringLiteral("—")),
+                  "模拟上界：空闲时 q 变化后比值显示 —");
+            m_w->multiSimQ->setValue(5.00);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+        }
+    }
     // 5.5) 运行中持续更新：真实搜索尚未结束时观察流水行数至少两次增长。
     {
         if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(128);   // 128 区块 = 2048 方块
@@ -596,6 +763,9 @@ int MainWindow::runSelfTest315()
         updateStartEnabled();
         const int liveStart = m_progressStream ? m_progressStream->lineCount() : 0;
         runMultiFarmSearch();
+        // v3.15.2（sim-upper）：搜索中 q 与其它输入一起锁定。
+        check(m_multiFarmSearching && m_w->multiSimQ && !m_w->multiSimQ->isEnabled(),
+              "模拟上界：搜索中 q 输入锁定");
         int growthSteps = 0;
         int lastCount = liveStart;
         bool grewWhileRunning = false;
@@ -622,6 +792,8 @@ int MainWindow::runSelfTest315()
             QThread::msleep(10);
         }
         check(liveFinished, "多人：运行中进度验证后取消可正常收尾");
+        check(!m_multiFarmSearching && m_w->multiSimQ && m_w->multiSimQ->isEnabled(),
+              "模拟上界：搜索结束后 q 输入恢复可编辑");
         check(m_progressStream && m_progressStream->lineCount() > liveStart,
               "过程·进度：运行中新增流水行已写入面板");
     }

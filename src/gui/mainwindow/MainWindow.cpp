@@ -808,6 +808,16 @@ struct MainWindow::Widgets {
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
     QLabel* multiEstimate = nullptr;   // v3.15.0：多人农场全图预计耗时
+    // v3.15.2（sim-upper）：多人农场「模拟上界」分组（非严格数学上界，明确未标定）。
+    QGroupBox* multiSimGroup = nullptr;      // 「模拟上界（模拟 · 未标定）」分组
+    QDoubleSpinBox* multiSimQ = nullptr;     // 模拟上界存在概率 q（%，默认 5.00）
+    QLabel* multiSimUpper = nullptr;         // 模拟上界：<score or —>
+    QLabel* multiSimRatio = nullptr;         // 当前最优/模拟上界：<xx.xx%>
+    QProgressBar* multiSimRatioBar = nullptr; // 当前最优/模拟上界 进度条
+    QLabel* multiSimPrevious = nullptr;      // 较上次最优：首次 / +x.xx%（+x.xx 分）/ 同分
+    QLabel* multiSimGap = nullptr;           // 剩余差距：<x.xx%（约 x.xx 分）>
+    QLabel* multiSimWarning = nullptr;       // 模拟口径超出，需标定（ratio > 100% 时显示）
+    QLabel* multiSimModel = nullptr;         // 模拟 · 未标定 徽标 + 模型说明（tooltip）
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）

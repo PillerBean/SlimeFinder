@@ -83,11 +83,31 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
                                         MultiFarmSearchMode mode, int threads,
                                         int64_t timeBudgetMs);
 
+// v3.15.2（sim-upper）：逐「已评估小方形位置最优分」的流式统计（Welford）。
+// 只保存 count / mean / M2，不保存无界样本向量，内存 O(1)。
+// 分值与 MultiFarmPlan::scoreScaled 同单位（1e9 定点加权面积）。
+// 精确档：只统计真正评估成功的位置；被可证明上界剪枝的位置不产生得分，因此不计入
+// （剪枝位置必然 < 当时最优分，计入会系统性拉低均值；研究文档已注明该口径）。
+// 快速档：每个有效采样结果在进入最优/同分集合判定之前统计（含未被接受的样本）。
+struct MultiFarmScoreStats {
+    int64_t sampleCount = 0;
+    double mean = 0.0;   // 算术均值（定点单位）
+    double m2 = 0.0;     // 平方偏差和（sum (x-mean)^2），用于样本方差
+    void add(double x);
+    double variance() const;  // 样本方差（n>1 时为 m2/(n-1)，否则 0）
+    double stddev() const;    // sqrt(variance())
+};
+
 struct MultiFarmProgress {
     double fraction = 0.0;
     int64_t bestScore = 0;
     int64_t elapsedMs = 0;
     int64_t sinceBestMs = 0;
+    // v3.15.2（sim-upper）：本次搜索已评估位置得分的流式统计（与 bestScore 同单位）。
+    // 仅给「模拟上界」研究/展示使用，不参与规划决策。
+    int64_t sampleCount = 0;
+    double sampleMean = 0.0;
+    double sampleStddev = 0.0;
 };
 
 struct MultiFarmOptions {
@@ -129,6 +149,8 @@ struct MultiFarmResult {
     int64_t elapsedMs = 0;
     // v3.15.2（brute）：被可证明上界剪枝的位置数（只做统计/研究，不参与任何判定）。
     int64_t prunedPositions = 0;
+    // v3.15.2（sim-upper）：最终逐位置得分统计（与 scoreScaled 同单位），供「模拟上界」模型使用。
+    MultiFarmScoreStats scoreStats;
 };
 
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts);
