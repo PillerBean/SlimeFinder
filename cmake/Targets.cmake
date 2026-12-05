@@ -460,7 +460,9 @@ add_executable(slime_multi_farm_fast_probe
     tools/bench/multi_farm_fast_probe.cpp
 )
 target_include_directories(slime_multi_farm_fast_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(slime_multi_farm_fast_probe PRIVATE slime_core)
+# v3.15.5（fast-gpu）：探针可注入真实 GpuScan（SLIME_MF_GPU=1），用于 GPU/CPU 对照与
+# GPU 微基准；不注入时不触碰 OpenCL（保持原有数据点可比）。
+target_link_libraries(slime_multi_farm_fast_probe PRIVATE slime_core slime_gpu)
 if(MSVC)
     target_link_libraries(slime_multi_farm_fast_probe PRIVATE dbghelp)
     target_compile_options(slime_multi_farm_fast_probe PRIVATE /utf-8 /EHsc /permissive- /O2)

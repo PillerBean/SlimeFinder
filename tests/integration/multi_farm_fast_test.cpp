@@ -8,8 +8,14 @@
 // - 不限时（预算 0）逐级加密到 8 格点阵全枚举：并行/串行结果一致，且与精确档同分；
 // - 时间预算 0=不限时语义、数小时预算在可收敛范围不会空耗预算；
 // - 估计模型：三参数「质量档」为小时级（全图），预算感知版本随预算单调；
-// - progress / onBest 回调契约（fraction 单调、elapsed 单调、bestScore 不降）。
+// - progress / onBest 回调契约（fraction 单调、elapsed 单调、bestScore 不降）；
+// - v3.15.5（fast-gpu）：合成世界一致的 GpuScan mock 下
+//   * GPU/CPU 逐位等价（不限时收敛 + 固定预算内收敛两种口径）；
+//   * GPU 未注入时零调用、零标志；GPU 注入时 gpuUsed/gpuScoreUsed 与实际路径一致；
+//   * 全图局部模式注入 GPU 仍合法、预算受控、标志/原因自洽（不伪造 GPU 使用）；
+//   * 一致性探针（窗口得分表/稠密瓦片栅格）+ 上限/收益门槛纯函数边界。
 #include "core/MultiFarmFastPlanner.h"
+#include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPlanner.h"
 
 #include <algorithm>
@@ -72,8 +78,94 @@ struct SynthWorld {
     }
 };
 
-MultiFarmOptions synthOptions(const SynthWorld& world, int searchHalf, int scatterHalf, int portalCount,
-                              int64_t budgetMs)
+// v3.15.5（fast-gpu）：与 SynthWorld 一致的 GpuScan mock。
+// 位图/窗口得分都按同一合成世界计算（不触碰 OpenCL），用于验证快速档 GPU 路径与 CPU
+// 路径逐位一致；calls 统计「是否真的调用了 GPU 接口」，用于断言 GPU 未注入时零调用。
+class SynthMockGpu final : public GpuScan {
+public:
+    explicit SynthMockGpu(const SynthWorld& world) : m_world(world) {}
+    bool available() const noexcept override { return true; }
+    uint64_t globalMemBytes() const noexcept override { return 10ULL * 1024 * 1024 * 1024; }
+    uint32_t computeUnits() const noexcept override { return 18; }
+
+    bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&,
+                  std::string*) const override
+    {
+        return false;   // 快速档不使用字节位图接口
+    }
+
+    bool scanRectWords(Version, int64_t, int minX, int minZ, int w, int h,
+                       std::vector<uint64_t>& out, std::string*) const override
+    {
+        ++calls;
+        const int wpr = (w + 63) / 64;
+        out.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), 0);
+        for (int lz = 0; lz < h; ++lz) {
+            for (int lx = 0; lx < w; ++lx) {
+                if (!m_world.isSlime(minX + lx, minZ + lz)) continue;
+                out[static_cast<size_t>(lz) * static_cast<size_t>(wpr) +
+                    static_cast<size_t>(lx >> 6)] |= (1ULL << (static_cast<unsigned>(lx) & 63U));
+            }
+        }
+        return true;
+    }
+
+    bool windowScores(const WindowScoreParams& p, std::vector<int64_t>& out,
+                      std::string*) const override
+    {
+        ++calls;
+        const int nxCount = p.nxMax - p.nxMin + 1;
+        const int nzCount = p.nzMax - p.nzMin + 1;
+        if (nxCount <= 0 || nzCount <= 0) return false;
+        const auto fd = [](int a, int b) {
+            const int q = a / b;
+            const int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        out.assign(static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount), 0);
+        for (int iz = 0; iz < nzCount; ++iz) {
+            for (int ix = 0; ix < nxCount; ++ix) {
+                const int cx = (p.nxMin + ix) * 8;
+                const int cz = (p.nzMin + iz) * 8;
+                const int minX = cx - p.windowHalf;
+                const int maxX = cx + p.windowHalf - 1;
+                const int minZ = cz - p.windowHalf;
+                const int maxZ = cz + p.windowHalf - 1;
+                int64_t total = 0;
+                for (int ccz = fd(minZ, 16); ccz <= fd(maxZ, 16); ++ccz) {
+                    const int lz = ccz - p.regionMinCZ;
+                    if (lz < 0 || lz >= p.regionH) continue;
+                    const int z0 = (std::max)(minZ, ccz * 16);
+                    const int z1 = (std::min)(maxZ, ccz * 16 + 15);
+                    for (int ccx = fd(minX, 16); ccx <= fd(maxX, 16); ++ccx) {
+                        const int lx = ccx - p.regionMinCX;
+                        if (lx < 0 || lx >= p.regionW) continue;
+                        const uint64_t word =
+                            p.slimeWords[static_cast<size_t>(lz) * p.wpr + (lx >> 6)];
+                        if (((word >> (static_cast<unsigned>(lx) & 63U)) & 1ULL) == 0ULL) continue;
+                        const int64_t wv =
+                            p.chunkWeights[static_cast<size_t>(lz) * p.regionW +
+                                           static_cast<size_t>(lx)];
+                        if (wv <= 0) continue;
+                        const int x0 = (std::max)(minX, ccx * 16);
+                        const int x1 = (std::min)(maxX, ccx * 16 + 15);
+                        total += static_cast<int64_t>(x1 - x0 + 1) * (z1 - z0 + 1) * wv;
+                    }
+                }
+                out[static_cast<size_t>(iz) * nxCount + ix] = total;
+            }
+        }
+        return true;
+    }
+
+    mutable std::atomic<int> calls{ 0 };
+
+private:
+    const SynthWorld& m_world;
+};
+
+MultiFarmOptions synthOptions(const SynthWorld& world, int searchHalf, int scatterHalf,
+                              int portalCount, int64_t budgetMs)
 {
     MultiFarmOptions o;
     o.version = Version::Java;
@@ -405,6 +497,113 @@ int main()
             step = next;
         }
         check(step == 8, "nesting: canonical ladder reaches 8-block lattice");
+    }
+
+    // 10) v3.15.5（fast-gpu）：GPU/CPU 逐位等价（确定性）。
+    //     - 不限时中等范围收敛：两种路径必须得到同一套方案（比分/小方形/传送门逐个相同）；
+    //     - 固定预算但两边都能收敛（2s >= 实际收敛耗时）：同样必须逐位相同。
+    //     快速档 GPU 路径只改变「算得多快」，对同一批被评估位置给出完全相同的整数得分。
+    {
+        SynthMockGpu gpu(world);
+        MultiFarmOptions cpu = synthOptions(world, 512, 128, 4, 0);
+        const MultiFarmResult rc = planMultiFarm(cpu);
+        check(rc.ok && rc.complete && !rc.best.empty(), "gpu eq: cpu unlimited converged");
+        check(!rc.gpuRequested && !rc.gpuUsed && !rc.gpuScoreUsed, "gpu eq: cpu flags all false");
+
+        MultiFarmOptions g = cpu;
+        g.gpu = &gpu;
+        const int callsBefore = gpu.calls.load();
+        const MultiFarmResult rg = planMultiFarm(g);
+        check(rg.ok && rg.complete && !rg.best.empty(), "gpu eq: gpu unlimited converged");
+        check(rg.gpuRequested, "gpu eq: requested reported");
+        check(rg.gpuUsed, "gpu eq: bitmap used");
+        check(rg.gpuScoreUsed, "gpu eq: window score table used");
+        check(gpu.calls.load() > callsBefore, "gpu eq: gpu adapter actually called");
+        check(rg.gpuBitmapCells > 0 && rg.gpuScoreCandidates > 0, "gpu eq: diagnostic counters");
+        check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty(),
+              "gpu eq: no skip reason when GPU used");
+        bool sameTies = rc.best.size() == rg.best.size();
+        for (size_t i = 0; sameTies && i < rc.best.size(); ++i)
+            sameTies = samePlan(rc.best[i], rg.best[i]);
+        check(sameTies, "gpu eq: unlimited plans bit-identical (incl. tie order)");
+
+        // 固定预算但预算足够收敛：两种路径都应 complete 且方案一致。
+        MultiFarmOptions bc = synthOptions(world, 512, 128, 4, 2000);
+        const MultiFarmResult rbc = planMultiFarm(bc);
+        MultiFarmOptions bg = bc;
+        bg.gpu = &gpu;
+        const MultiFarmResult rbg = planMultiFarm(bg);
+        check(rbc.ok && rbg.ok, "gpu eq: budgeted plans ok");
+        check(rbc.complete && rbg.complete, "gpu eq: budgeted both converge within budget");
+        check(!rbc.best.empty() && !rbg.best.empty() &&
+                  samePlan(rbc.best.front(), rbg.best.front()),
+              "gpu eq: budgeted plan bit-identical");
+        check(rbg.gpuScoreUsed, "gpu eq: budgeted run used GPU table");
+    }
+
+    // 11) v3.15.5（fast-gpu）：GPU 未注入（opts.gpu=nullptr）⇒ 绝不调用 GPU、不产生 GPU 标志。
+    {
+        SynthMockGpu gpu(world);
+        MultiFarmOptions o = synthOptions(world, 2048, 128, 2, 500);   // 全局栅格模式
+        o.gpu = nullptr;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && !r.best.empty(), "gpu disabled: plan ok");
+        check(gpu.calls.load() == 0, "gpu disabled: adapter never called");
+        check(!r.gpuRequested && !r.gpuUsed && !r.gpuScoreUsed, "gpu disabled: flags all false");
+        check(r.gpuBitmapCells == 0 && r.gpuScoreCandidates == 0,
+              "gpu disabled: diagnostic counters zero");
+        check(r.gpuBitmapSkipReason.empty() && r.gpuScoreSkipReason.empty(),
+              "gpu disabled: no GPU skip reason (not requested)");
+    }
+
+    // 12) v3.15.5（fast-gpu）：全图（局部栅格模式）注入 GPU ⇒ 结果合法、预算受控、标志真实。
+    //     局部模式的 GPU 只用于「稠密批次瓦片」；粗采样位置彼此相距极远时会如实回退 CPU
+    //     并给出原因（不能伪造 gpuUsed），这里两种情况都接受，但必须自洽。
+    {
+        SynthMockGpu gpu(world);
+        MultiFarmOptions o = synthOptions(world, 30000000, 128, 4, 300);
+        o.gpu = &gpu;
+        const int callsBefore = gpu.calls.load();
+        const int64_t t0 = nowMsSteady();
+        const MultiFarmResult r = planMultiFarm(o);
+        const int64_t elapsed = nowMsSteady() - t0;
+        check(plansWellFormed(r, 4, 30000000, 128), "gpu full map: valid plan");
+        check(elapsed <= 300 * 3 / 2 + 400, "gpu full map: budget respected");
+        check(r.gpuRequested, "gpu full map: requested recorded");
+        check(!r.gpuScoreUsed, "gpu full map: no global window-score table (range too large)");
+        check(!r.gpuScoreSkipReason.empty(), "gpu full map: score skip reason recorded");
+        if (r.gpuUsed) {
+            check(r.gpuBitmapCells > 0, "gpu full map: local tile cells recorded");
+            check(gpu.calls.load() > callsBefore, "gpu full map: GPU tile path called");
+        } else {
+            check(!r.gpuBitmapSkipReason.empty(), "gpu full map: bitmap skip reason recorded");
+        }
+        check(!r.complete, "gpu full map: small budget not complete");
+    }
+
+    // 13) v3.15.5（fast-gpu）：GPU 路径一致性探针 + 纯函数上限/收益门槛。
+    {
+        SynthMockGpu gpu(world);
+        MultiFarmOptions o = synthOptions(world, 1024, 128, 2, 0);
+        o.gpu = &gpu;
+        std::string tableErr;
+        check(fastGpuScoreTableParity(o, &tableErr), "gpu parity: window score table == CPU");
+        if (!tableErr.empty()) std::fprintf(stderr, "  table parity detail: %s\n", tableErr.c_str());
+        std::string tileErr;
+        check(fastGpuTileRasterParity(o, 64, &tileErr), "gpu parity: local tile raster == CPU");
+        if (!tileErr.empty()) std::fprintf(stderr, "  tile parity detail: %s\n", tileErr.c_str());
+
+        using namespace multifarm_gpu_limits;
+        check(fastGpuScoreTableCandidateLimit(0, 1000) == kUnknownVramScoreCandidates,
+              "gpu limits: unknown vram keeps conservative table cap");
+        check(fastGpuScoreTableCandidateLimit(10ULL * 1024 * 1024 * 1024, 1000) ==
+                  kFastGpuScoreTableMaxCandidates,
+              "gpu limits: 10GB vram still bounded by 64MB host table cap");
+        check(fastGpuScoreTableEstUs(0) == 0 && fastGpuScoreTableEstUs(8LL * 1024 * 1024) > 100000,
+              "gpu limits: table build estimate positive/scales");
+        check(fastGpuTileWorthwhile(1000, 4000), "gpu limits: heavy overlap tile worthwhile");
+        check(!fastGpuTileWorthwhile(4000, 4000), "gpu limits: zero-overlap tile rejected");
+        check(!fastGpuTileWorthwhile(5000, 4000), "gpu limits: bbox larger than sum rejected");
     }
 
     if (g_fail == 0) {

@@ -34,8 +34,16 @@
 // 确定性：采样顺序、编号、归并顺序完全由参数决定，不含随机数；不限时（预算 0）时结果
 // 对同一配置完全可复现（并行/串行一致）。有限预算下唯一的不确定性来自「墙钟在哪个批次
 // 边界到期」——已处理样本永远是确定性序列的前缀（前缀确定性），文档中明确说明。
+//
+// v3.15.5（fast-gpu）：真实 GPU 加速（详见 docs/research/3.15.5/fast_gpu.md）：
+// - 全局栅格模式：GPU window_scores 一次算完整张 8 格点阵窗口得分表（候选评分查表）；
+// - 局部栅格模式：同批重叠位置聚成 GPU 稠密瓦片（位图 + 权重按瓦片去重），位置栅格从瓦片复用；
+// - 两条路径都是整数运算，与 CPU 逐位一致；GPU 只改变速度，不改变采样/归并顺序/质量口径；
+// - GPU 未启用/不可用/数据放不下/预算门控拒绝时回退 CPU，并在结果里如实记录原因。
 
 #include "core/MultiFarmFastPlanner.h"
+
+#include "core/MultiFarmGpuLimits.h"
 
 #include <algorithm>
 #include <array>
@@ -47,6 +55,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -323,6 +332,90 @@ struct RasterStorage {
         return r;
     }
     void build(const MultiFarmOptions& opts, const SmallRect& small);
+    // v3.15.5（fast-gpu）：从 GPU 局部瓦片（共享位图 + 共享权重）构建同一位置的栅格，
+    // 结果与 build() 逐位一致（promise：瓦片位图 == 回调判定、权重按区块去重但同值）。
+    void buildFromTile(const MultiFarmOptions& opts, const SmallRect& small,
+                       const struct GpuTileRaster& tile);
+};
+
+// v3.15.5（fast-gpu）：局部栅格模式的 GPU 稠密瓦片（区块坐标，行主序）。
+// 由「同批互相重叠的采样位置」合并出的并集 bbox 一次 GPU 位图扫描 + 一次权重回调去重得到；
+// 每个位置再从瓦片复制自己的 [小方形 ± 窗口] 区间并重建前缀和。
+struct GpuTileRaster {
+    int minCX = 0;
+    int minCZ = 0;
+    int w = 0;
+    int h = 0;
+    std::vector<uint8_t> slime;    // 1 = 史莱姆区块
+    std::vector<int64_t> weight;   // 1e9 定点权重；非史莱姆区块为 0
+
+    bool valid() const { return w > 0 && h > 0; }
+    void clear()
+    {
+        slime.clear();
+        weight.clear();
+        w = 0;
+        h = 0;
+        minCX = 0;
+        minCZ = 0;
+    }
+};
+
+// v3.15.5（fast-gpu）：全局栅格模式的 GPU 窗口得分表（8 格点阵候选，行主序）。
+// 整表与 CPU 逐窗口整数求和逐位一致（见 docs/research/3.15.5/fast_gpu.md）；
+// 搜索期单窗口得分从「9 次前缀和矩形查询」降为一次数组访问。
+struct FastGpuScoreTable {
+    int nxMin = 0;
+    int nxMax = 0;
+    int nzMin = 0;
+    int nzMax = 0;
+    const std::vector<int64_t>* scores = nullptr;
+
+    bool valid() const { return scores != nullptr && nxMax >= nxMin && nzMax >= nzMin; }
+    bool contains(int nx, int nz) const
+    {
+        return valid() && nx >= nxMin && nx <= nxMax && nz >= nzMin && nz <= nzMax;
+    }
+    int64_t at(int nx, int nz) const
+    {
+        const size_t nxCount = static_cast<size_t>(nxMax - nxMin + 1);
+        const size_t ix = static_cast<size_t>(nx - nxMin);
+        const size_t iz = static_cast<size_t>(nz - nzMin);
+        return (*scores)[iz * nxCount + ix];
+    }
+};
+
+// 小方形对应局部栅格覆盖的区块范围（与 RasterStorage::build 完全一致）。
+void rasterChunkBounds(const SmallRect& small, int& minCX, int& maxCX, int& minCZ, int& maxCZ)
+{
+    minCX = floorDiv(small.minX - kWindowHalf, kChunk);
+    maxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
+    minCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
+    maxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+}
+
+// v3.15.5（fast-gpu）：GPU 路径运行时统计（只用于结果诊断/profile，不参与算法决策）。
+struct FastGpuRuntime {
+    bool requested = false;      // opts.gpu != nullptr
+    bool available = false;      // opts.gpu->available()
+    bool bitmapUsed = false;     // GPU 位图（全局栅格 或 局部瓦片）实际使用
+    bool scoreUsed = false;      // GPU 全局窗口得分表实际使用
+    int64_t bitmapCells = 0;     // GPU 实际物化的区块格数（全局栅格 + 局部瓦片）
+    int64_t scoreCandidates = 0; // GPU 窗口得分表候选数（计划值）
+    int64_t gpuWaitUs = 0;       // 同步阻塞在 GPU 调用上的墙钟（诊断）
+    int64_t scoreBuildUs = 0;    // 全局窗口得分表构建耗时
+    int64_t tileBatches = 0;     // 走 GPU 局部瓦片的批次数
+    int64_t tilePositions = 0;   // 走 GPU 局部瓦片的位置数
+    bool tileDisabled = false;   // 瓦片路径失败后本轮禁用（避免重复失败开销）
+    std::string bitmapSkipReason;
+    std::string scoreSkipReason;
+    std::string tileSkipReason;
+
+    void noteBitmapUsed(int64_t cells)
+    {
+        bitmapUsed = true;
+        bitmapCells += cells;
+    }
 };
 
 // 全局只读栅格（中等范围可选；一次回调建好，所有位置共享）。
@@ -729,10 +822,9 @@ FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int6
 
 void RasterStorage::build(const MultiFarmOptions& opts, const SmallRect& small)
 {
-    minCX = floorDiv(small.minX - kWindowHalf, kChunk);
-    const int maxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
-    minCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
-    const int maxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+    int maxCX = 0;
+    int maxCZ = 0;
+    rasterChunkBounds(small, minCX, maxCX, minCZ, maxCZ);
     w = maxCX - minCX + 1;
     h = maxCZ - minCZ + 1;
     slime.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -763,7 +855,59 @@ void RasterStorage::build(const MultiFarmOptions& opts, const SmallRect& small)
     }
 }
 
-bool buildGlobalGrid(const MultiFarmOptions& opts, FastAbort& abort, GlobalGrid& grid)
+// v3.15.5（fast-gpu）：从共享瓦片构建位置栅格。语义与 build() 完全一致：
+// - 位图来自 GPU（contract：与 opts.isSlimeChunk 对 (Version::Java, opts.seed) 逐位一致）；
+// - 权重在瓦片构建时已按区块调用过一次 opts.chunkWeight（同样 1e9 定点量化），此处只复制；
+// - 前缀和公式与 build() 相同（行累加 + 上方行前缀相加），因此逐位相等。
+void RasterStorage::buildFromTile(const MultiFarmOptions& opts, const SmallRect& small,
+                                  const GpuTileRaster& tile)
+{
+    (void)opts;
+    int maxCX = 0;
+    int maxCZ = 0;
+    rasterChunkBounds(small, minCX, maxCX, minCZ, maxCZ);
+    w = maxCX - minCX + 1;
+    h = maxCZ - minCZ + 1;
+    const int tileW = tile.w;
+    const int tileH = tile.h;
+    const int offX = minCX - tile.minCX;
+    const int offZ = minCZ - tile.minCZ;
+    slime.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+    prefix.assign(static_cast<size_t>(w + 1) * static_cast<size_t>(h + 1), 0);
+    const int stride = h + 1;
+    for (int lx = 0; lx < w; ++lx) {
+        const int tlx = offX + lx;
+        const int64_t* prevRow = prefix.data() + static_cast<size_t>(lx) * static_cast<size_t>(stride);
+        int64_t* curRow = prefix.data() + static_cast<size_t>(lx + 1) * static_cast<size_t>(stride);
+        int64_t rowAcc = 0;
+        for (int lz = 0; lz < h; ++lz) {
+            const int tlz = offZ + lz;
+            // 几何上恒在瓦片内（瓦片 bbox 覆盖簇内所有位置栅格的并集）；越界按 0 防御。
+            const bool inTile = tlx >= 0 && tlz >= 0 && tlx < tileW && tlz < tileH;
+            const size_t tileAt = static_cast<size_t>(tlz) * static_cast<size_t>(tileW) +
+                                  static_cast<size_t>(tlx);
+            const uint8_t isSlime = inTile ? tile.slime[tileAt] : 0;
+            slime[static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx)] =
+                isSlime;
+            const int64_t wv = inTile ? tile.weight[tileAt] : 0;
+            rowAcc += wv;
+            curRow[lz + 1] = prevRow[lz + 1] + rowAcc;
+        }
+    }
+}
+
+// v3.15.5（fast-gpu）：全局栅格的 GPU 预取/权重物化选项。
+struct FastGlobalGridGpu {
+    bool wantBitmap = false;   // 尝试用 GPU 位图替代 isSlimeChunk 串行回调
+    bool wantWeights = false;  // 额外物化 int64 权重数组（GPU window_scores 输入）
+    bool bitmapUsed = false;
+    std::string bitmapErr;
+    std::vector<uint64_t> words;    // GPU 位图 word（wantBitmap 成功时；否则 CPU 打包）
+    std::vector<int64_t> weights;   // 仅 wantWeights
+};
+
+bool buildGlobalGrid(const MultiFarmOptions& opts, FastAbort& abort, GlobalGrid& grid,
+                     FastGlobalGridGpu* gpuOpt)
 {
     const int64_t minX = static_cast<int64_t>(opts.centerX) - opts.searchHalf - kWindowHalf;
     const int64_t maxX = static_cast<int64_t>(opts.centerX) + opts.searchHalf + kWindowHalf - 1;
@@ -784,21 +928,90 @@ bool buildGlobalGrid(const MultiFarmOptions& opts, FastAbort& abort, GlobalGrid&
     grid.minCZ = static_cast<int>(minCZ64);
     grid.w = static_cast<int>(w64);
     grid.h = static_cast<int>(h64);
-    grid.slime.assign(static_cast<size_t>(grid.w) * static_cast<size_t>(grid.h), 0);
-    grid.prefix.assign(static_cast<size_t>(grid.w + 1) * static_cast<size_t>(grid.h + 1), 0);
-    const int stride = grid.h + 1;
+    const int w = grid.w;
+    const int h = grid.h;
+    grid.slime.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+    grid.prefix.assign(static_cast<size_t>(w + 1) * static_cast<size_t>(h + 1), 0);
+
+    // ---- 1) 史莱姆位图：优先 GPU（contract：与 isSlimeChunk 对 Java+seed 逐位一致） ----
+    bool bitmapFromGpu = false;
+    std::vector<uint64_t> gpuWords;
+    if (gpuOpt && gpuOpt->wantBitmap && opts.gpu) {
+        const int wpr = (w + 63) / 64;
+        std::string err;
+        const int64_t t0 = nowUs();
+        if (opts.gpu->scanRectWords(Version::Java, opts.seed, grid.minCX, grid.minCZ, w, h, gpuWords,
+                                    &err)) {
+            if (gpuWords.size() >= static_cast<size_t>(wpr) * static_cast<size_t>(h)) {
+                bitmapFromGpu = true;
+                gpuOpt->bitmapUsed = true;
+                gpuOpt->words = std::move(gpuWords);
+            } else {
+                gpuOpt->bitmapErr = "GPU bitmap size mismatch (" + std::to_string(gpuWords.size()) +
+                                    " words, expected " +
+                                    std::to_string(static_cast<size_t>(wpr) * h) + ")";
+            }
+        } else {
+            gpuOpt->bitmapErr =
+                "GPU bitmap prefetch failed" + (err.empty() ? std::string() : ": " + err);
+        }
+        (void)t0;
+    }
+    if (bitmapFromGpu) {
+        const int wpr = (w + 63) / 64;
+        for (int lz = 0; lz < h; ++lz) {
+            for (int lx = 0; lx < w; ++lx) {
+                const uint64_t word =
+                    gpuOpt->words[static_cast<size_t>(lz) * static_cast<size_t>(wpr) +
+                                  static_cast<size_t>(lx >> 6)];
+                grid.slime[static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                           static_cast<size_t>(lx)] =
+                    ((word >> (static_cast<unsigned>(lx) & 63U)) & 1ULL) ? 1 : 0;
+            }
+        }
+    } else {
+        for (int lx = 0; lx < w; ++lx) {
+            if ((lx & 255) == 0 && abort.check()) return false;
+            const int cx = grid.minCX + lx;
+            for (int lz = 0; lz < h; ++lz) {
+                grid.slime[static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                           static_cast<size_t>(lx)] =
+                    opts.isSlimeChunk(cx, grid.minCZ + lz) ? 1 : 0;
+            }
+        }
+    }
+    // 全局窗口得分表需要 packed word；GPU 位图失败但 GPU 仍可用于评分时在 CPU 侧打包。
+    if (gpuOpt && gpuOpt->wantWeights && !bitmapFromGpu) {
+        const int wpr = (w + 63) / 64;
+        gpuOpt->words.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), 0);
+        for (int lz = 0; lz < h; ++lz) {
+            for (int lx = 0; lx < w; ++lx) {
+                if (!grid.slime[static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                                static_cast<size_t>(lx)])
+                    continue;
+                gpuOpt->words[static_cast<size_t>(lz) * static_cast<size_t>(wpr) +
+                              static_cast<size_t>(lx >> 6)] |=
+                    (1ULL << (static_cast<unsigned>(lx) & 63U));
+            }
+        }
+    }
+
+    // ---- 2) 权重前缀和（权重只在史莱姆区块上生效；GPU 表需要时同步物化权重数组） ----
+    if (gpuOpt && gpuOpt->wantWeights)
+        gpuOpt->weights.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+    const int stride = h + 1;
     int64_t cellsDone = 0;
-    for (int lx = 0; lx < grid.w; ++lx) {
+    for (int lx = 0; lx < w; ++lx) {
         if ((cellsDone & 4095) == 0 && abort.check()) return false;
         const int cx = grid.minCX + lx;
         const int64_t* prevRow = grid.prefix.data() + static_cast<size_t>(lx) * stride;
         int64_t* curRow = grid.prefix.data() + static_cast<size_t>(lx + 1) * stride;
         int64_t rowAcc = 0;
-        for (int lz = 0; lz < grid.h; ++lz) {
+        for (int lz = 0; lz < h; ++lz) {
             const int cz = grid.minCZ + lz;
-            const bool isSlime = opts.isSlimeChunk(cx, cz);
-            grid.slime[static_cast<size_t>(lz) * static_cast<size_t>(grid.w) +
-                       static_cast<size_t>(lx)] = isSlime ? 1 : 0;
+            const size_t at = static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                              static_cast<size_t>(lx);
+            const bool isSlime = grid.slime[at] != 0;
             int64_t wv = 0;
             if (isSlime) {
                 double wvRaw = opts.chunkWeight(cx, cz);
@@ -807,12 +1020,153 @@ bool buildGlobalGrid(const MultiFarmOptions& opts, FastAbort& abort, GlobalGrid&
                         std::llround(wvRaw * static_cast<double>(kWeightScale)));
                 }
             }
+            if (gpuOpt && gpuOpt->wantWeights) gpuOpt->weights[at] = wv;
             rowAcc += wv;
             curRow[lz + 1] = prevRow[lz + 1] + rowAcc;
         }
-        cellsDone += grid.h;
+        cellsDone += h;
     }
     return true;
+}
+
+// v3.15.5（fast-gpu）：局部栅格模式的稠密批次聚类。
+// 把同批 tasks[0,count) 中「互相重叠」的位置聚成空间簇：簇的并集 bbox 至少比逐位置
+// 栅格面积之和显著小（fastGpuTileWorthwhile），这样 GPU 瓦片的权重回调去重才有净收益。
+// 只依赖任务顺序与几何，输出确定性的 [first,last) 区间列表；单元素簇不输出（无共享收益）。
+void clusterDenseTileTasks(const SmallRect* tasks, int count, std::vector<std::pair<int, int>>& out)
+{
+    using namespace multifarm_gpu_limits;
+    out.clear();
+    int i = 0;
+    while (i < count) {
+        int e = i;
+        int bbMinCX = 0, bbMaxCX = 0, bbMinCZ = 0, bbMaxCZ = 0;
+        int64_t sumCells = 0;
+        bool init = false;
+        while (e < count) {
+            int mnX = 0, mxX = 0, mnZ = 0, mxZ = 0;
+            rasterChunkBounds(tasks[e], mnX, mxX, mnZ, mxZ);
+            const int64_t cells =
+                static_cast<int64_t>(mxX - mnX + 1) * static_cast<int64_t>(mxZ - mnZ + 1);
+            int nMinCX = init ? (std::min)(bbMinCX, mnX) : mnX;
+            int nMaxCX = init ? (std::max)(bbMaxCX, mxX) : mxX;
+            int nMinCZ = init ? (std::min)(bbMinCZ, mnZ) : mnZ;
+            int nMaxCZ = init ? (std::max)(bbMaxCZ, mxZ) : mxZ;
+            const int64_t bboxCells =
+                static_cast<int64_t>(nMaxCX - nMinCX + 1) * static_cast<int64_t>(nMaxCZ - nMinCZ + 1);
+            const int64_t nextSum = sumCells + cells;
+            // 第一个位置无条件纳入（单元素簇在收敛判定上没有意义）；其后要求并集 bbox
+            // 满足瓦片上限且相对逐位置面积之和有足够共享收益。
+            const bool accept =
+                (e == i) ? (bboxCells <= kFastGpuTileMaxCells)
+                         : (bboxCells <= kFastGpuTileMaxCells &&
+                            fastGpuTileWorthwhile(bboxCells, nextSum));
+            if (!accept) break;
+            bbMinCX = nMinCX;
+            bbMaxCX = nMaxCX;
+            bbMinCZ = nMinCZ;
+            bbMaxCZ = nMaxCZ;
+            sumCells = nextSum;
+            init = true;
+            ++e;
+        }
+        if (e - i >= 2) {
+            out.emplace_back(i, e);
+            i = e;
+        } else {
+            ++i;
+        }
+    }
+}
+
+enum class GpuTileBuildStatus { NotApplicable, Ok, Aborted, Failed };
+
+// v3.15.5（fast-gpu）：为 tasks[first,last) 的并集 bbox 构建 GPU 瓦片。
+// 一次 GPU 位图扫描 + 一次按区块去重的权重回调；成功后每个位置的栅格由 buildFromTile 复用。
+GpuTileBuildStatus buildGpuDenseTile(const MultiFarmOptions& opts, const SmallRect* tasks, int first,
+                                     int last, FastAbort& abort, FastGpuRuntime& gpuRt,
+                                     GpuTileRaster& tile, std::string* err)
+{
+    using namespace multifarm_gpu_limits;
+    if (!opts.gpu || last - first < 2 || gpuRt.tileDisabled) return GpuTileBuildStatus::NotApplicable;
+    int minCX = 0, maxCX = 0, minCZ = 0, maxCZ = 0;
+    bool init = false;
+    int64_t sumCells = 0;
+    for (int i = first; i < last; ++i) {
+        int mnX = 0, mxX = 0, mnZ = 0, mxZ = 0;
+        rasterChunkBounds(tasks[i], mnX, mxX, mnZ, mxZ);
+        if (!init) {
+            minCX = mnX;
+            maxCX = mxX;
+            minCZ = mnZ;
+            maxCZ = mxZ;
+            init = true;
+        } else {
+            minCX = (std::min)(minCX, mnX);
+            maxCX = (std::max)(maxCX, mxX);
+            minCZ = (std::min)(minCZ, mnZ);
+            maxCZ = (std::max)(maxCZ, mxZ);
+        }
+        sumCells += static_cast<int64_t>(mxX - mnX + 1) * static_cast<int64_t>(mxZ - mnZ + 1);
+    }
+    if (!init) return GpuTileBuildStatus::NotApplicable;
+    const int64_t bboxCells =
+        static_cast<int64_t>(maxCX - minCX + 1) * static_cast<int64_t>(maxCZ - minCZ + 1);
+    if (bboxCells > kFastGpuTileMaxCells || !fastGpuTileWorthwhile(bboxCells, sumCells))
+        return GpuTileBuildStatus::NotApplicable;
+
+    const int w = maxCX - minCX + 1;
+    const int h = maxCZ - minCZ + 1;
+    const int wpr = (w + 63) / 64;
+    std::vector<uint64_t> words;
+    std::string scanErr;
+    const int64_t t0 = nowUs();
+    const bool scanned =
+        opts.gpu->scanRectWords(Version::Java, opts.seed, minCX, minCZ, w, h, words, &scanErr);
+    gpuRt.gpuWaitUs += nowUs() - t0;
+    if (!scanned || words.size() < static_cast<size_t>(wpr) * static_cast<size_t>(h)) {
+        if (err) {
+            *err = scanned ? "GPU local tile bitmap size mismatch"
+                           : ("GPU local tile bitmap failed" +
+                              (scanErr.empty() ? std::string() : ": " + scanErr));
+        }
+        return GpuTileBuildStatus::Failed;
+    }
+    tile.minCX = minCX;
+    tile.minCZ = minCZ;
+    tile.w = w;
+    tile.h = h;
+    tile.slime.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+    tile.weight.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+    for (int lz = 0; lz < h; ++lz) {
+        for (int lx = 0; lx < w; ++lx) {
+            const uint64_t word =
+                words[static_cast<size_t>(lz) * static_cast<size_t>(wpr) +
+                      static_cast<size_t>(lx >> 6)];
+            tile.slime[static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx)] =
+                ((word >> (static_cast<unsigned>(lx) & 63U)) & 1ULL) ? 1 : 0;
+        }
+    }
+    // 权重回调按区块去重：瓦片 bbox 内每个史莱姆区块只调用一次（串行调用线程）。
+    int64_t slimeSeen = 0;
+    for (int lx = 0; lx < w; ++lx) {
+        const int cx = minCX + lx;
+        for (int lz = 0; lz < h; ++lz) {
+            const size_t at =
+                static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx);
+            if (!tile.slime[at]) continue;
+            if ((slimeSeen++ & 511) == 0 && abort.check()) return GpuTileBuildStatus::Aborted;
+            const double wvRaw = opts.chunkWeight(cx, minCZ + lz);
+            if (wvRaw > 0.0 && std::isfinite(wvRaw)) {
+                tile.weight[at] =
+                    static_cast<int64_t>(std::llround(wvRaw * static_cast<double>(kWeightScale)));
+            }
+        }
+    }
+    gpuRt.noteBitmapUsed(bboxCells);
+    ++gpuRt.tileBatches;
+    gpuRt.tilePositions += last - first;
+    return GpuTileBuildStatus::Ok;
 }
 
 // ---------------------------------------------------------------- 窗口掩码/评分
@@ -992,7 +1346,8 @@ void buildTools(const MultiFarmOptions& opts, const Raster& raster, const ScoreM
 // 单采样位置评估：抽样候选 -> top-poolN -> 局域交换最大化并集得分。
 bool evaluateFastPosition(const MultiFarmOptions& opts,
                           const std::array<std::vector<MaskTemplate>, 4>& templates,
-                          const Raster& raster, FastAbort& abort, bool profile,
+                          const Raster& raster, const FastGpuScoreTable* gpuScoreTable,
+                          FastAbort& abort, bool profile,
                           const SmallRect& small, FastWorkspace& ws, FastResult& out,
                           PickedCenter* picks, WorkerStats& stats, int candidateCap)
 {
@@ -1043,7 +1398,11 @@ bool evaluateFastPosition(const MultiFarmOptions& opts,
             c.nz = nz;
             c.cx = nx * 8;
             c.cz = nz * 8;
-            c.singleScore = raster.singleWindowScore(c.cx, c.cz);
+            // v3.15.5（fast-gpu）：全局栅格模式下命中 GPU 窗口得分表（与 CPU 前缀和逐位同值）；
+            // 无 GPU/表未覆盖时退回局部栅格前缀和，数值等价。
+            c.singleScore = (gpuScoreTable != nullptr && gpuScoreTable->contains(nx, nz))
+                                ? gpuScoreTable->at(nx, nz)
+                                : raster.singleWindowScore(c.cx, c.cz);
             const size_t size = ws.candidates.size();
             if (size < static_cast<size_t>(poolN)) {
                 ws.candidates.push_back(c);
@@ -1398,10 +1757,14 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     result.error.clear();
     result.cancelled = false;
     result.complete = false;
-    // v3.15.3：快速全图档按设计完全使用 CPU 评分（无 GPU 位图/窗口得分阶段）；
-    // 这里显式记录 gpuRequested，GUI 据此在结果文本里说明「本档 GPU 不参与」，
-    // 避免用户把「已启用 GPU 但本档无 GPU 行」误解为 GPU 失效。
-    result.gpuRequested = opts.gpu != nullptr;
+    // v3.15.5（fast-gpu）：GPU 路径诊断。快速档现在有两条真实 GPU 路径：
+    //   1) 全局栅格模式（中等范围）：GPU window_scores 一次算完整张 8 格点阵窗口得分表；
+    //   2) 局部栅格模式（全图/超大范围）：GPU 稠密瓦片位图 + 权重回调按瓦片去重。
+    // 两条路径都保持与 CPU 逐位一致（整数运算）；不满足条件时如实记录原因并回退 CPU。
+    FastGpuRuntime gpuRt;
+    gpuRt.requested = opts.gpu != nullptr;
+    gpuRt.available = opts.gpu != nullptr && opts.gpu->available();
+    result.gpuRequested = gpuRt.requested;
     result.gpuUsed = false;
     result.gpuScoreUsed = false;
 
@@ -1549,13 +1912,63 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     const int64_t candTotal = totalCandidateLattice(opts.scatterHalf);
     int64_t progressDenom = (std::max)(wp.progressDenominator, int64_t(1));
 
+    // ---------------------------------------------------------------- 1.5) GPU 路径规划
+    // 预算额度（与 planFastWork 内全局栅格构建额度同口径）：GPU 建表是一次同步调用，
+    // 用保守吞吐模型估计耗时，超过额度则本预算不启用（只影响是否用 GPU，不影响结果）。
+    const int64_t gpuBudgetUs =
+        opts.timeBudgetMs > 0 ? opts.timeBudgetMs * 1000 : kFastQualityBudgetMs * 1000;
+    const int64_t gpuBuildAllowanceUs = opts.timeBudgetMs > 0
+                                            ? (std::max)(gpuBudgetUs * 3 / 10, int64_t(60000))
+                                            : kGlobalGridMaxBuildUs;
+    // GPU 窗口得分表候选范围（8 格点阵；与候选中心定义一致）。
+    const int scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
+    const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
+    const int scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
+    const int scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
+    const int64_t scoreNxCount = (scoreNxMax >= scoreNxMin) ? scoreNxMax - scoreNxMin + 1 : 0;
+    const int64_t scoreNzCount = (scoreNzMax >= scoreNzMin) ? scoreNzMax - scoreNzMin + 1 : 0;
+    const int64_t scoreCandidateCount = scoreNxCount * scoreNzCount;
+
+    bool globalGpuBitmapWanted = false;
+    bool globalGpuTableWanted = false;
+    if (gpuRt.requested && !gpuRt.available) {
+        gpuRt.bitmapSkipReason = "GPU requested but unavailable";
+        gpuRt.scoreSkipReason = "GPU requested but unavailable";
+    } else if (gpuRt.available) {
+        if (wp.useGlobal) {
+            globalGpuBitmapWanted = true;
+            if (scoreCandidateCount <= 0) {
+                gpuRt.scoreSkipReason = "no window-score candidates";
+            } else {
+                const int64_t tableLimit =
+                    fastGpuScoreTableCandidateLimit(opts.gpu->globalMemBytes(), wp.gridCells);
+                const int64_t estUs = fastGpuScoreTableEstUs(scoreCandidateCount);
+                if (scoreCandidateCount > tableLimit) {
+                    gpuRt.scoreSkipReason =
+                        "window-score candidates " + std::to_string(scoreCandidateCount) +
+                        " exceed fast-tier GPU table limit " + std::to_string(tableLimit);
+                } else if (estUs > gpuBuildAllowanceUs) {
+                    gpuRt.scoreSkipReason =
+                        "estimated GPU score-table build " + std::to_string(estUs) +
+                        "us exceeds build allowance " + std::to_string(gpuBuildAllowanceUs) + "us";
+                } else {
+                    globalGpuTableWanted = true;
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 2) 全局栅格（可选）
     GlobalGrid grid;
     bool useGlobal = false;
+    FastGlobalGridGpu gridGpu;
+    gridGpu.wantBitmap = globalGpuBitmapWanted;
+    gridGpu.wantWeights = globalGpuTableWanted;
     if (wp.useGlobal && !cancelled(opts)) {
         const int64_t t0 = nowUs();
-        const bool built = buildGlobalGrid(opts, abortState, grid);
+        const bool built = buildGlobalGrid(opts, abortState, grid, &gridGpu);
         globalBuildUs = nowUs() - t0;
+        if (gridGpu.bitmapUsed) gpuRt.noteBitmapUsed(static_cast<int64_t>(grid.w) * grid.h);
         if (built) {
             useGlobal = true;
         } else {
@@ -1563,6 +1976,64 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             if (abortState.timeSeen.load(std::memory_order_relaxed)) outOfTime = true;
         }
     }
+    if (gpuRt.requested && gpuRt.available && !gridGpu.bitmapErr.empty() && !gridGpu.bitmapUsed)
+        gpuRt.bitmapSkipReason = gridGpu.bitmapErr;
+
+    // GPU 窗口得分表（全局栅格模式）：一次同步调用算完整张 8 格点阵窗口得分。
+    std::vector<int64_t> gpuScoreTableStorage;
+    FastGpuScoreTable gpuScoreTable;
+    if (useGlobal && globalGpuTableWanted && opts.gpu) {
+        const size_t expect = static_cast<size_t>(scoreCandidateCount);
+        const int wpr = (grid.w + 63) / 64;
+        const bool paramsOk =
+            gridGpu.words.size() >= static_cast<size_t>(wpr) * static_cast<size_t>(grid.h) &&
+            gridGpu.weights.size() == static_cast<size_t>(grid.w) * static_cast<size_t>(grid.h);
+        if (!paramsOk) {
+            gpuRt.scoreSkipReason = "GPU score-table input buffers unavailable";
+        } else {
+            WindowScoreParams wsp;
+            wsp.regionMinCX = grid.minCX;
+            wsp.regionMinCZ = grid.minCZ;
+            wsp.regionW = grid.w;
+            wsp.regionH = grid.h;
+            wsp.wpr = wpr;
+            wsp.slimeWords = gridGpu.words.data();
+            wsp.chunkWeights = gridGpu.weights.data();
+            wsp.nxMin = scoreNxMin;
+            wsp.nxMax = scoreNxMax;
+            wsp.nzMin = scoreNzMin;
+            wsp.nzMax = scoreNzMax;
+            wsp.windowHalf = kWindowHalf;
+            std::string scoreErr;
+            const int64_t t0 = nowUs();
+            const bool ok = opts.gpu->windowScores(wsp, gpuScoreTableStorage, &scoreErr);
+            gpuRt.scoreBuildUs = nowUs() - t0;
+            gpuRt.gpuWaitUs += gpuRt.scoreBuildUs;
+            if (ok && gpuScoreTableStorage.size() == expect) {
+                gpuRt.scoreUsed = true;
+                gpuRt.scoreCandidates = scoreCandidateCount;
+                gpuScoreTable.nxMin = scoreNxMin;
+                gpuScoreTable.nxMax = scoreNxMax;
+                gpuScoreTable.nzMin = scoreNzMin;
+                gpuScoreTable.nzMax = scoreNzMax;
+                gpuScoreTable.scores = &gpuScoreTableStorage;
+            } else if (ok) {
+                gpuRt.scoreSkipReason = "GPU window scores size mismatch (" +
+                                        std::to_string(gpuScoreTableStorage.size()) + " != " +
+                                        std::to_string(expect) + ")";
+                gpuScoreTableStorage.clear();
+            } else {
+                gpuRt.scoreSkipReason = "GPU window scoring failed" +
+                                        (scoreErr.empty() ? std::string() : ": " + scoreErr);
+            }
+        }
+    }
+    // 表已算完：释放 GPU 评分输入权重数组（不参与后续任何计算）。
+    std::vector<int64_t>().swap(gridGpu.weights);
+    std::vector<uint64_t>().swap(gridGpu.words);
+    const FastGpuScoreTable* gpuScoreTablePtr = gpuRt.scoreUsed ? &gpuScoreTable : nullptr;
+    // 局部栅格模式（全图/超大范围）：搜索期把同批重叠位置聚成 GPU 稠密瓦片。
+    const bool denseTileEnabled = gpuRt.requested && gpuRt.available && !useGlobal;
     static const GlobalGrid kEmptyGrid{};
     const Raster globalRaster = useGlobal ? grid.view(&opts) : kEmptyGrid.view(&opts);
 
@@ -1615,6 +2086,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     std::vector<PickedCenter> picks;
     std::vector<RasterStorage> storages;
     std::vector<PositionScore> topPositions;
+    // v3.15.5（fast-gpu）：局部模式稠密瓦片复用的临时缓冲（每簇重建，容量复用）。
+    GpuTileRaster gpuTileScratch;
+    std::vector<std::pair<int, int>> denseClusters;
 
     // 处理一批位置：串行构造局部栅格（回调只在调用线程）→ 并行纯计算 → 顺序归并。
     auto runPositions = [&](const std::vector<SmallRect>& tasks, int candidateCap,
@@ -1638,8 +2112,8 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                     slot = omp_get_thread_num();
 #endif
                     if (slot >= threads) slot = 0;
-                    evaluateFastPosition(opts, templates, globalRaster, abortState, profile,
-                                         tasks[static_cast<size_t>(base + i)],
+                    evaluateFastPosition(opts, templates, globalRaster, gpuScoreTablePtr, abortState,
+                                         profile, tasks[static_cast<size_t>(base + i)],
                                          workspaces[static_cast<size_t>(slot)],
                                          results[static_cast<size_t>(i)],
                                          picks.data() + static_cast<size_t>(i) *
@@ -1650,10 +2124,53 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             } else {
                 const int64_t tBuild0 = profile ? nowUs() : 0;
                 storages.resize(static_cast<size_t>(cnt));
-                for (int i = 0; i < cnt; ++i) {
-                    if ((i % kRasterAbortCheck) == 0 && abortState.check()) return false;
-                    storages[static_cast<size_t>(i)].build(
-                        opts, tasks[static_cast<size_t>(base + i)]);
+                // v3.15.5（fast-gpu）：先按空间重叠贪心分簇；每簇一次 GPU 位图扫描 +
+                // 一次按区块去重的权重回调，簇内位置复用瓦片构建栅格。不满足共享收益
+                // （粗采样位置彼此相距很远）或 GPU 不可用时逐位置 CPU 构建。
+                if (denseTileEnabled && !gpuRt.tileDisabled && cnt >= 2) {
+                    clusterDenseTileTasks(tasks.data() + base, cnt, denseClusters);
+                    int idx = 0;
+                    for (const auto& cluster : denseClusters) {
+                        while (idx < cluster.first) {
+                            if ((idx % kRasterAbortCheck) == 0 && abortState.check()) return false;
+                            storages[static_cast<size_t>(idx)].build(
+                                opts, tasks[static_cast<size_t>(base + idx)]);
+                            ++idx;
+                        }
+                        std::string tileErr;
+                        const GpuTileBuildStatus status =
+                            buildGpuDenseTile(opts, tasks.data() + base, cluster.first, cluster.second,
+                                              abortState, gpuRt, gpuTileScratch, &tileErr);
+                        if (status == GpuTileBuildStatus::Ok) {
+                            for (int j = cluster.first; j < cluster.second; ++j) {
+                                storages[static_cast<size_t>(j)].buildFromTile(
+                                    opts, tasks[static_cast<size_t>(base + j)], gpuTileScratch);
+                            }
+                            idx = cluster.second;
+                        } else if (status == GpuTileBuildStatus::Aborted) {
+                            return false;
+                        } else if (status == GpuTileBuildStatus::Failed) {
+                            // 一次失败后本轮禁用瓦片路径（避免重复失败开销），回退 CPU。
+                            gpuRt.tileDisabled = true;
+                            gpuRt.tileSkipReason = tileErr.empty() ? "GPU local tile failed" : tileErr;
+                            break;
+                        } else {
+                            break;   // NotApplicable：防御性回退
+                        }
+                    }
+                    while (idx < cnt) {
+                        if (abortState.stop.load(std::memory_order_relaxed)) break;
+                        if ((idx % kRasterAbortCheck) == 0 && abortState.check()) return false;
+                        storages[static_cast<size_t>(idx)].build(
+                            opts, tasks[static_cast<size_t>(base + idx)]);
+                        ++idx;
+                    }
+                } else {
+                    for (int i = 0; i < cnt; ++i) {
+                        if ((i % kRasterAbortCheck) == 0 && abortState.check()) return false;
+                        storages[static_cast<size_t>(i)].build(
+                            opts, tasks[static_cast<size_t>(base + i)]);
+                    }
                 }
                 if (profile) rasterBuildUs += nowUs() - tBuild0;
                 results.assign(static_cast<size_t>(cnt), FastResult{});
@@ -1670,7 +2187,7 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
 #endif
                     if (slot >= threads) slot = 0;
                     const Raster raster = storages[static_cast<size_t>(i)].view(&opts);
-                    evaluateFastPosition(opts, templates, raster, abortState, profile,
+                    evaluateFastPosition(opts, templates, raster, nullptr, abortState, profile,
                                          tasks[static_cast<size_t>(base + i)],
                                          workspaces[static_cast<size_t>(slot)],
                                          results[static_cast<size_t>(i)],
@@ -2014,6 +2531,33 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     }
 
     // ---------------------------------------------------------------- 收尾
+    // v3.15.5（fast-gpu）：回填 GPU 诊断（truthful：只有真的走了 GPU 才置位；否则写明原因）。
+    if (gpuRt.requested && gpuRt.available) {
+        if (!gpuRt.bitmapUsed) {
+            if (!gpuRt.tileSkipReason.empty()) {
+                gpuRt.bitmapSkipReason = gpuRt.tileSkipReason;
+            } else if (gpuRt.bitmapSkipReason.empty()) {
+                gpuRt.bitmapSkipReason =
+                    useGlobal
+                        ? "GPU bitmap not used"
+                        : "fast tier local (full-map) mode: no dense GPU tile batch (sparse "
+                          "sampling is dominated by serial biome-weight callbacks; per-position "
+                          "GPU bitmap prefetch has no net benefit)";
+            }
+        }
+        if (!gpuRt.scoreUsed && gpuRt.scoreSkipReason.empty()) {
+            gpuRt.scoreSkipReason =
+                useGlobal ? "GPU score table not used"
+                          : "fast tier local (full-map) mode: global window-score table not "
+                            "feasible (search range too large)";
+        }
+    }
+    result.gpuUsed = gpuRt.bitmapUsed;
+    result.gpuScoreUsed = gpuRt.scoreUsed;
+    result.gpuBitmapCells = gpuRt.bitmapCells;
+    result.gpuScoreCandidates = gpuRt.scoreUsed ? gpuRt.scoreCandidates : 0;
+    result.gpuBitmapSkipReason = gpuRt.bitmapSkipReason;
+    result.gpuScoreSkipReason = gpuRt.scoreSkipReason;
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && converged && anySmall;
     result.scoreStats = merger.stats();   // v3.15.2（sim-upper）：最终逐采样位置得分统计
@@ -2035,7 +2579,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      "merge=%lldms samples=%lld gens=%d refine_levels=%d polish=%d final=%d cap=%d "
                      "global=%d step0=%d threads=%d batch=%d planned=%lld est=%.3fs "
                      "pred=%lld pred_s=%.1f main_score=%lld final_score=%lld tail_regions=%d "
-                     "tail_spread=%lld\n",
+                     "tail_spread=%lld gpu_nonempty=%d gpu=%d gpu_score=%d gpu_wait_us=%lld "
+                     "gpu_table_us=%lld gpu_cands=%lld gpu_cells=%lld gpu_tile_batches=%lld "
+                     "gpu_tile_pos=%lld\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(globalBuildUs / 1000),
                      static_cast<long long>(rasterBuildUs / 1000),
@@ -2051,9 +2597,175 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      static_cast<long long>(wp.predictedSamples), wp.predictedSeconds,
                      static_cast<long long>(mainScoreScaled),
                      static_cast<long long>(result.best.front().scoreScaled), tailRegions,
-                     static_cast<long long>(tailSpread));
+                     static_cast<long long>(tailSpread), gpuRt.requested ? 1 : 0,
+                     gpuRt.bitmapUsed ? 1 : 0, gpuRt.scoreUsed ? 1 : 0,
+                     static_cast<long long>(gpuRt.gpuWaitUs),
+                     static_cast<long long>(gpuRt.scoreBuildUs),
+                     static_cast<long long>(gpuRt.scoreCandidates),
+                     static_cast<long long>(gpuRt.bitmapCells),
+                     static_cast<long long>(gpuRt.tileBatches),
+                     static_cast<long long>(gpuRt.tilePositions));
     }
     return result;
+}
+
+// ---------------------------------------------------------------- 对外：GPU 一致性探针
+
+bool fastGpuScoreTableParity(const MultiFarmOptions& opts, std::string* err)
+{
+    auto setErr = [&](const std::string& why) {
+        if (err) *err = why;
+        return false;
+    };
+    if (!opts.gpu) return setErr("gpu not provided");
+    if (!opts.gpu->available()) return setErr("gpu unavailable");
+    if (!opts.isSlimeChunk || !opts.chunkWeight) return setErr("missing callbacks");
+    if (opts.version != Version::Java) return setErr("java only");
+    if (opts.searchHalf <= 0 || opts.scatterHalf <= 0 || opts.scatterHalf > opts.searchHalf)
+        return setErr("invalid square sizes");
+    // 全局栅格可行性（与 planFastWork 的判定同口径，但这里只做一致性探针）。
+    const int64_t dim = (2LL * (opts.searchHalf - opts.scatterHalf) + 2LL * opts.scatterHalf +
+                         2LL * kWindowHalf) /
+                            kChunk +
+                        3;
+    const int64_t cells = dim * dim;
+    if (cells <= 0 || cells > kGlobalGridMaxCells ||
+        cells * static_cast<int64_t>(sizeof(uint8_t) + sizeof(int64_t)) > kGlobalGridMaxBytes)
+        return setErr("global grid not feasible for this range (test with a medium range)");
+
+    FastAbort abortState;
+    abortState.opts = &opts;
+    GlobalGrid grid;
+    FastGlobalGridGpu gridGpu;
+    gridGpu.wantBitmap = true;
+    gridGpu.wantWeights = true;
+    if (!buildGlobalGrid(opts, abortState, grid, &gridGpu))
+        return setErr("global grid build failed/cancelled");
+
+    const int scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
+    const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
+    const int scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
+    const int scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
+    if (scoreNxMax < scoreNxMin || scoreNzMax < scoreNzMin) return setErr("no score candidates");
+    const int64_t nxCount = scoreNxMax - scoreNxMin + 1;
+    const int64_t nzCount = scoreNzMax - scoreNzMin + 1;
+    const int64_t count = nxCount * nzCount;
+    const int wpr = (grid.w + 63) / 64;
+    if (gridGpu.words.size() < static_cast<size_t>(wpr) * static_cast<size_t>(grid.h) ||
+        gridGpu.weights.size() != static_cast<size_t>(grid.w) * static_cast<size_t>(grid.h))
+        return setErr("gpu score-table input buffers unavailable");
+
+    WindowScoreParams wsp;
+    wsp.regionMinCX = grid.minCX;
+    wsp.regionMinCZ = grid.minCZ;
+    wsp.regionW = grid.w;
+    wsp.regionH = grid.h;
+    wsp.wpr = wpr;
+    wsp.slimeWords = gridGpu.words.data();
+    wsp.chunkWeights = gridGpu.weights.data();
+    wsp.nxMin = scoreNxMin;
+    wsp.nxMax = scoreNxMax;
+    wsp.nzMin = scoreNzMin;
+    wsp.nzMax = scoreNzMax;
+    wsp.windowHalf = kWindowHalf;
+    std::vector<int64_t> table;
+    std::string scoreErr;
+    if (!opts.gpu->windowScores(wsp, table, &scoreErr))
+        return setErr("gpu windowScores failed: " + scoreErr);
+    if (static_cast<int64_t>(table.size()) != count)
+        return setErr("gpu windowScores size mismatch (" + std::to_string(table.size()) + " != " +
+                      std::to_string(count) + ")");
+
+    // CPU 参考：逐区块整数求和（与 window_scores 内核同语义：史莱姆区块 × 1e9 定点权重 × 面积）。
+    const int64_t* weights = gridGpu.weights.data();
+    int64_t checked = 0;
+    for (int nz = scoreNzMin; nz <= scoreNzMax; ++nz) {
+        for (int nx = scoreNxMin; nx <= scoreNxMax; ++nx) {
+            const int cx = nx * 8;
+            const int cz = nz * 8;
+            const int minX = cx - kWindowHalf;
+            const int maxX = cx + kWindowHalf - 1;
+            const int minZ = cz - kWindowHalf;
+            const int maxZ = cz + kWindowHalf - 1;
+            int64_t ref = 0;
+            for (int ccz = floorDiv(minZ, kChunk); ccz <= floorDiv(maxZ, kChunk); ++ccz) {
+                const int lz = ccz - grid.minCZ;
+                if (lz < 0 || lz >= grid.h) continue;
+                const int z0 = (std::max)(minZ, ccz * kChunk);
+                const int z1 = (std::min)(maxZ, ccz * kChunk + kChunk - 1);
+                for (int ccx = floorDiv(minX, kChunk); ccx <= floorDiv(maxX, kChunk); ++ccx) {
+                    const int lx = ccx - grid.minCX;
+                    if (lx < 0 || lx >= grid.w) continue;
+                    const int64_t wv = weights[static_cast<size_t>(lz) * grid.w + lx];
+                    if (wv <= 0) continue;
+                    const int x0 = (std::max)(minX, ccx * kChunk);
+                    const int x1 = (std::min)(maxX, ccx * kChunk + kChunk - 1);
+                    ref += static_cast<int64_t>(x1 - x0 + 1) * (z1 - z0 + 1) * wv;
+                }
+            }
+            const size_t at = static_cast<size_t>(nz - scoreNzMin) * static_cast<size_t>(nxCount) +
+                              static_cast<size_t>(nx - scoreNxMin);
+            if (table[at] != ref) {
+                return setErr("window score mismatch at n=(" + std::to_string(nx) + "," +
+                              std::to_string(nz) + "): gpu=" + std::to_string(table[at]) +
+                              " cpu=" + std::to_string(ref));
+            }
+            ++checked;
+        }
+    }
+    if (checked != count) return setErr("internal check count mismatch");
+    return true;
+}
+
+bool fastGpuTileRasterParity(const MultiFarmOptions& opts, int batchPositions, std::string* err)
+{
+    auto setErr = [&](const std::string& why) {
+        if (err) *err = why;
+        return false;
+    };
+    if (!opts.gpu) return setErr("gpu not provided");
+    if (!opts.gpu->available()) return setErr("gpu unavailable");
+    if (!opts.isSlimeChunk || !opts.chunkWeight) return setErr("missing callbacks");
+    if (batchPositions < 2) return setErr("batchPositions must be >= 2");
+    // 中心附近、8 格点阵上相距 8 的一排小方形（模拟尾段/细化的稠密批次）。
+    std::vector<SmallRect> tasks;
+    tasks.reserve(static_cast<size_t>(batchPositions));
+    for (int i = 0; i < batchPositions; ++i) {
+        const int cx = opts.centerX + (i - batchPositions / 2) * 8;
+        const int cz = opts.centerZ;
+        tasks.push_back(SmallRect{ cx - opts.scatterHalf, cz - opts.scatterHalf,
+                                   cx + opts.scatterHalf, cz + opts.scatterHalf });
+    }
+    std::vector<std::pair<int, int>> clusters;
+    clusterDenseTileTasks(tasks.data(), static_cast<int>(tasks.size()), clusters);
+    if (clusters.empty()) return setErr("dense tile clustering produced no cluster");
+    FastAbort abortState;
+    abortState.opts = &opts;
+    FastGpuRuntime gpuRt;
+    gpuRt.requested = true;
+    gpuRt.available = true;
+    GpuTileRaster tile;
+    std::string tileErr;
+    const auto status = buildGpuDenseTile(opts, tasks.data(), clusters.front().first,
+                                          clusters.front().second, abortState, gpuRt, tile, &tileErr);
+    if (status != GpuTileBuildStatus::Ok)
+        return setErr("gpu dense tile build failed: " + tileErr);
+    int compared = 0;
+    for (int i = clusters.front().first; i < clusters.front().second; ++i) {
+        RasterStorage cpu;
+        cpu.build(opts, tasks[static_cast<size_t>(i)]);
+        RasterStorage gpu;
+        gpu.buildFromTile(opts, tasks[static_cast<size_t>(i)], tile);
+        if (cpu.minCX != gpu.minCX || cpu.minCZ != gpu.minCZ || cpu.w != gpu.w || cpu.h != gpu.h)
+            return setErr("tile raster geometry mismatch at position " + std::to_string(i));
+        if (cpu.slime != gpu.slime)
+            return setErr("tile slime bitmap mismatch at position " + std::to_string(i));
+        if (cpu.prefix != gpu.prefix)
+            return setErr("tile weight prefix mismatch at position " + std::to_string(i));
+        ++compared;
+    }
+    if (compared < 2) return setErr("tile parity compared fewer than 2 positions");
+    return true;
 }
 
 } // namespace slime
