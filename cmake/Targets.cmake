@@ -450,6 +450,18 @@ endif()
 
 
 
+# v3.15.2（fast-tier 研究）：多人农场快速全图档探针（真实 SlimeEngine + BiomeMap 回调，
+# 可用预算/耗时/得分批量对比快速档与精确档；不参与发布包）。
+add_executable(slime_multi_farm_fast_probe
+    tools/bench/multi_farm_fast_probe.cpp
+)
+target_include_directories(slime_multi_farm_fast_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_fast_probe PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_fast_probe PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_fast_probe PRIVATE /utf-8 /EHsc /permissive- /O2)
+endif()
+
 # v3.15.0: multiplayer farm core tests
 add_executable(slime_multi_farm_tests
     tests/integration/multi_farm_test.cpp
@@ -467,6 +479,17 @@ target_include_directories(slime_afk_cancel_tests PRIVATE \/src)
 target_link_libraries(slime_afk_cancel_tests PRIVATE slime_core)
 if(MSVC)
     target_compile_options(slime_afk_cancel_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+
+# v3.15.2: 快速全图档预算/质量专项测试（预算驱动、取消/超时、不限时收敛、估计模型、回调契约）
+add_executable(slime_multi_farm_fast_tests
+    tests/integration/multi_farm_fast_test.cpp
+)
+target_include_directories(slime_multi_farm_fast_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_fast_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_fast_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_fast_tests PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
 
