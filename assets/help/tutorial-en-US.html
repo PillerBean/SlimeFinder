@@ -89,9 +89,9 @@ first few.</p>
 
 <h3>Why Bedrock is slower</h3>
 <ul>
-  <li><b>Java</b> uses a small LCG: about <b>500M chunks/s</b> per core.</li>
-  <li><b>Bedrock</b> uses a full Mersenne Twister (624-step init per chunk): about
-      <b>36M chunks/s</b> per core, more than ten times slower.</li>
+  <li><b>Java</b> uses a small LCG, so chunk checks are very fast (see this machine&#39;s measurement for actual throughput).</li>
+  <li><b>Bedrock</b> uses a full Mersenne Twister (624-step init per chunk), so each chunk costs far more than Java:
+      whole-map scans are slow (see this machine&#39;s measurement for actual throughput).</li>
 </ul>
 <p>So for Bedrock: enable GPU acceleration (batch scanning suits GPUs) and enable the cache (the first
 scan is stored on disk; later scans of the same area are almost instant).</p>

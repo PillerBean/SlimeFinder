@@ -185,8 +185,9 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"gpuPatternStream\": " << (m_settings.gpuPatternStream ? "true" : "false") << ",\n"
         << "    \"memLimitMB\": " << m_settings.memLimitMB << ",\n"
         << "    \"allowHomogeneousResults\": " << (m_settings.allowHomogeneousResults ? "true" : "false") << ",\n"
-        // v3.3.9.1（任务书 2.1）：启动时自动检查 GPU 状态
-        << "    \"autoCheckGpuAtStartup\": " << (m_settings.autoCheckGpuAtStartup ? "true" : "false") << ",\n"
+        // v3.15.3（用户反馈：保存的 GPU 选项重启后未检测）：删除 autoCheckGpuAtStartup 用户开关。
+        // 语义改为「GPU 启用 → 启动时自动检测」，因此不再写该键；旧配置里的同名键在读取时
+        // 被忽略（cfgBool 不命中即用默认值），下一次写盘自然迁移掉。
         << "    \"updateReminderDays\": " << m_settings.updateReminderDays << ",\n"
         // v3.5.18：高级调试参数
         << "    \"rateUnit\": " << m_settings.rateUnit << ",\n"
@@ -207,22 +208,51 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
     ++m_configWriteCount; // v3.4.11：config.json 实际写入次数（自检断言「合并写」生效）
 }
 
-// v3.3.9.1（任务书 2.1）：启动时按设置自动检测 GPU 状态（默认关闭）。
+// v3.15.3：启动时恢复 GPU 选项 —— 用户可见选项只剩「启用 GPU 加速」复选框与
+//   「设置 → 默认启用 GPU」（settings.defaultGpu）。两者任一为真 ⇒ 复选框勾选。
+//   * 不在本函数里探测 OpenCL（保持「界面先起来、再探测」的原防崩顺序）；
+//   * 不用 onGpuCheckChanged（恢复不是用户操作，不应触发写盘/提醒/基准）。
+void MainWindow::restoreGpuOptionAtStartup()
+{
+    if (!m_w || !m_w->gpuCheck) return;
+    const bool fromConfig = gpuEnabledFromConfig();
+    const bool enabled = fromConfig || m_settings.defaultGpu;
+    {
+        QSignalBlocker block(m_w->gpuCheck);
+        m_w->gpuCheck->setChecked(enabled);
+    }
+    if (enabled) {
+        Logger::info("启动恢复 GPU 选项：已启用（来源：" +
+                     std::string(fromConfig ? "config gpu.enabled" : "settings.defaultGpu") +
+                     "；启动时自动检测可用性）");
+    } else {
+        Logger::info("启动恢复 GPU 选项：未启用（勾选后自动检测）");
+    }
+}
+
+// v3.15.3（用户反馈：保存的 GPU 选项重启后未检测）：删除 autoCheckGpuAtStartup 开关后，
+//   **只要 GPU 已启用（config 恢复或本次勾选）就在启动时自动检测一次**；已禁用则明确显示
+//   「未启用」，不再出现「已恢复启用却显示未检测」的矛盾状态。
+//   仍用 0ms 单次定时器（见构造函数）把探测排到主界面画出之后，避免无/异常 OpenCL 驱动
+//   环境下启动阶段直接闪退时用户看不到界面。
 void MainWindow::maybeAutoCheckGpuAtStartup()
 {
-    if (m_settings.autoCheckGpuAtStartup) {
-        Logger::info("启动时自动检测 GPU 状态（设置已开启）…");
-        ensureGpuScanOnce();     // 失败/不可用都会写入状态与日志（内部已 try/catch + 回退 CPU）
+    if (!m_w || !m_w->gpuCheck) return;
+    const bool enabled = m_w->gpuCheck->isChecked();
+    if (enabled) {
+        // 之前检测过且失败时强制重试一次（驱动偶发失败不应让本次会话永久卡在不可用）。
+        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
+        Logger::info(retryFailedProbe ? "启动时 GPU 已启用：重新检测可用性（上次检测失败）…"
+                                      : "启动时 GPU 已启用：自动检测可用性…");
+        ensureGpuScanOnce(retryFailedProbe);   // 失败/不可用都会写状态与日志（内部防崩兜底）
         updateGpuStatusUi();
-        const QString st = m_w && m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+        const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.6c72f02735ba")).arg(st));
-        slime::IncidentLog::note("启动自动检测 GPU：" + st.toStdString());
+        slime::IncidentLog::note("启动检测 GPU（已启用）：" + st.toStdString());
     } else {
-        if (m_w && m_w->gpuStatus) {
-            m_w->gpuStatus->setText(slime::ui::t("ui.241ab1842137"));
-        }
-        Logger::info("启动时未检测 GPU（设置关闭；勾选「启用 GPU 加速」时会即时检测）");
-        slime::IncidentLog::note("启动自动检测 GPU：关闭（按设置跳过）");
+        updateGpuStatusUi();   // 「GPU：未启用」；不再用「未检测」冒充已恢复状态
+        Logger::info("启动时 GPU 未启用（不探测 OpenCL；勾选「启用 GPU 加速」时即时检测）");
+        slime::IncidentLog::note("启动检测 GPU：未启用（跳过探测）");
     }
 }
 
@@ -416,16 +446,11 @@ void MainWindow::updateGpuStatusUi()
     const bool checked = m_w->gpuCheck && m_w->gpuCheck->isChecked();
     QString text;
     if (!checked) {
-        // v3.3.9.1（任务书 2.1）：未勾选时区分「已自动检测过」与「未检测」
-        if (m_gpuProbeDone) {
-            text = m_gpuAvailable ? slime::ui::t("ui.fb3cd3586cf9")
-                                  : slime::ui::t("ui.3fc283d417f7");
-        } else {
-            text = slime::ui::t("ui.207ca70ac3f6");
-        }
+        // v3.15.3：未启用统一显示「未启用」。旧实现按「是否曾自动检测过」切换
+        // 可用/不可用文案，容易让用户误以为 GPU 仍在工作（用户反馈）。
+        text = slime::ui::t("ui.207ca70ac3f6");
     } else if (!m_gpuProbeDone) {
-        // 启动时从 config 恢复了“已启用”，但尚未主动探测：不能显示成“未检测”。
-        // 搜索开始时 ensureGpuScanOnce() 会真正探测；这里给出明确的待检测状态。
+        // 已启用但尚未探测（仅可能在探测开始前短暂出现）：给出明确的待检测状态。
         text = slime::ui::t("ui.3d68689da69a");
     } else if (m_gpuAvailable) {
         text = slime::ui::t("ui.c0ba81d5e5b8");

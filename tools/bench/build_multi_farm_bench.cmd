@@ -11,7 +11,7 @@ if not exist build\slime_core.lib (
 )
 cl /nologo /std:c++20 /O2 /EHsc /MD /utf-8 /I src ^
   tools\bench\multi_farm_brute_bench.cpp ^
-  build\slime_core.lib build\cubiomes.lib build\zstd.lib ^
-  vcomp.lib psapi.lib advapi32.lib ^
+  build\slime_core.lib build\slime_gpu.lib build\cubiomes.lib build\zstd.lib ^
+  vcomp.lib psapi.lib advapi32.lib version.lib ^
   /link /OUT:build\multi_farm_brute_bench.exe
 exit /b %ERRORLEVEL%

@@ -36,6 +36,7 @@
 #include "core/MultiFarmPlanner.h"
 
 #include "core/MultiFarmFastPlanner.h"
+#include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPrune.h"
 
 #include <algorithm>
@@ -345,6 +346,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.error.clear();
     result.cancelled = false;
     result.complete = false;
+    result.gpuRequested = opts.gpu != nullptr;
     result.gpuUsed = false;
     result.gpuScoreUsed = false;
 
@@ -401,24 +403,45 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     }
 
+    const int64_t chunkCells = cw * ch;
     SlimeBits bits;
-    // GPU：仅对中等大小区域预取 slime 位图；超大范围退回回调，避免显存/内存爆炸。
-    if (opts.gpu && cw * ch <= 16LL * 1024 * 1024) {
-        const int w = static_cast<int>(cw);
-        const int h = static_cast<int>(ch);
-        std::vector<uint64_t> words;
-        std::string err;
-        if (opts.gpu->scanRectWords(Version::Java, opts.seed, minCX, minCZ, w, h, words, &err) &&
-            words.size() >= static_cast<size_t>((w + 63) / 64) * h) {
-            bits.valid = true;
-            bits.gpu = true;
-            bits.minCX = minCX;
-            bits.minCZ = minCZ;
-            bits.w = w;
-            bits.h = h;
-            bits.wpr = (w + 63) / 64;
-            bits.words = std::move(words);
-            result.gpuUsed = true;
+    // v3.15.3：GPU 位图预取上限改为按设备显存自适应。原实现硬编码 16M 区块格，而精确档
+    // 本身允许到 32M 区块格 ⇒ 16M~32M 范围会静默退回 CPU（用户反馈「GPU 开了没用上」）。
+    // 跳过的原因写入 result.gpuBitmapSkipReason，供 GUI 结果文本 / 探针 / 日志展示。
+    if (opts.gpu) {
+        result.gpuBitmapCells = chunkCells;
+        const int64_t bitmapCellLimit = multiFarmGpuBitmapCellLimit(opts.gpu->globalMemBytes());
+        if (chunkCells > bitmapCellLimit) {
+            result.gpuBitmapSkipReason =
+                "chunk range " + std::to_string(chunkCells) + " cells exceeds GPU bitmap limit " +
+                std::to_string(bitmapCellLimit) + " (vram-aware cap)";
+        } else {
+            const int w = static_cast<int>(cw);
+            const int h = static_cast<int>(ch);
+            std::vector<uint64_t> words;
+            std::string err;
+            if (opts.gpu->scanRectWords(Version::Java, opts.seed, minCX, minCZ, w, h, words, &err) &&
+                words.size() >= static_cast<size_t>((w + 63) / 64) * h) {
+                bits.valid = true;
+                bits.gpu = true;
+                bits.minCX = minCX;
+                bits.minCZ = minCZ;
+                bits.w = w;
+                bits.h = h;
+                bits.wpr = (w + 63) / 64;
+                bits.words = std::move(words);
+                result.gpuUsed = true;
+            } else {
+                result.gpuBitmapSkipReason =
+                    "GPU bitmap prefetch failed" + (err.empty() ? std::string() : ": " + err);
+            }
+        }
+        if (result.gpuUsed) {
+            std::fprintf(stderr, "[multi-farm][gpu] bitmap prefetch used (%lld cells)\n",
+                         static_cast<long long>(chunkCells));
+        } else {
+            std::fprintf(stderr, "[multi-farm][gpu] bitmap not used: %s\n",
+                         result.gpuBitmapSkipReason.c_str());
         }
     }
 
@@ -443,31 +466,68 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
     const int scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
     const int scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
-    if (bits.valid && bits.gpu && opts.gpu) {
-        WindowScoreParams wsp;
-        wsp.regionMinCX = minCX;
-        wsp.regionMinCZ = minCZ;
-        wsp.regionW = static_cast<int>(cw);
-        wsp.regionH = static_cast<int>(ch);
-        wsp.wpr = bits.wpr;
-        wsp.slimeWords = bits.words.data();
-        wsp.chunkWeights = chunkWeightGrid.data();
-        wsp.nxMin = scoreNxMin;
-        wsp.nxMax = scoreNxMax;
-        wsp.nzMin = scoreNzMin;
-        wsp.nzMax = scoreNzMax;
-        wsp.windowHalf = kWindowHalf;
-        std::vector<int64_t> gpuScores;
-        std::string scoreErr;
-        if (scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin &&
-            opts.gpu->windowScores(wsp, gpuScores, &scoreErr)) {
-            const size_t expect = static_cast<size_t>(scoreNxMax - scoreNxMin + 1) *
-                                  static_cast<size_t>(scoreNzMax - scoreNzMin + 1);
-            if (gpuScores.size() == expect) {
-                windowScoreCache = std::move(gpuScores);
-                gpuScoreUsed = true;
-                result.gpuScoreUsed = true;
+    // v3.15.3：GPU 窗口评分上限同样改为显存自适应（原硬编码 8M 候选，大范围会静默
+    // 退回 CPU 前缀和评分）。跳过原因写入 result.gpuScoreSkipReason。
+    if (opts.gpu) {
+        const int64_t nxCount = static_cast<int64_t>(scoreNxMax) - scoreNxMin + 1;
+        const int64_t nzCount = static_cast<int64_t>(scoreNzMax) - scoreNzMin + 1;
+        const int64_t scoreCandidates =
+            (nxCount > 0 && nzCount > 0) ? nxCount * nzCount : 0;
+        result.gpuScoreCandidates = scoreCandidates;
+        if (!result.gpuUsed) {
+            result.gpuScoreSkipReason =
+                result.gpuBitmapSkipReason.empty()
+                    ? "GPU bitmap unavailable"
+                    : "GPU bitmap unavailable: " + result.gpuBitmapSkipReason;
+        } else if (scoreCandidates <= 0) {
+            result.gpuScoreSkipReason = "no window-score candidates";
+        } else {
+            const int64_t candidateLimit =
+                multiFarmGpuScoreCandidateLimit(opts.gpu->globalMemBytes(), chunkCells);
+            if (scoreCandidates > candidateLimit) {
+                result.gpuScoreSkipReason =
+                    "window-score candidates " + std::to_string(scoreCandidates) +
+                    " exceed GPU limit " + std::to_string(candidateLimit) + " (vram-aware cap)";
+            } else {
+                WindowScoreParams wsp;
+                wsp.regionMinCX = minCX;
+                wsp.regionMinCZ = minCZ;
+                wsp.regionW = static_cast<int>(cw);
+                wsp.regionH = static_cast<int>(ch);
+                wsp.wpr = bits.wpr;
+                wsp.slimeWords = bits.words.data();
+                wsp.chunkWeights = chunkWeightGrid.data();
+                wsp.nxMin = scoreNxMin;
+                wsp.nxMax = scoreNxMax;
+                wsp.nzMin = scoreNzMin;
+                wsp.nzMax = scoreNzMax;
+                wsp.windowHalf = kWindowHalf;
+                std::vector<int64_t> gpuScores;
+                std::string scoreErr;
+                if (opts.gpu->windowScores(wsp, gpuScores, &scoreErr)) {
+                    const size_t expect = static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount);
+                    if (gpuScores.size() == expect) {
+                        windowScoreCache = std::move(gpuScores);
+                        gpuScoreUsed = true;
+                        result.gpuScoreUsed = true;
+                    } else {
+                        result.gpuScoreSkipReason =
+                            "GPU window scores size mismatch (" + std::to_string(gpuScores.size()) +
+                            " != " + std::to_string(expect) + ")";
+                    }
+                } else {
+                    result.gpuScoreSkipReason = "GPU window scoring failed" +
+                                                (scoreErr.empty() ? std::string() : ": " + scoreErr);
+                }
             }
+        }
+        if (result.gpuScoreUsed) {
+            std::fprintf(stderr,
+                         "[multi-farm][gpu] window scores used (%lld candidates)\n",
+                         static_cast<long long>(scoreCandidates));
+        } else {
+            std::fprintf(stderr, "[multi-farm][gpu] window scores not used: %s\n",
+                         result.gpuScoreSkipReason.c_str());
         }
     }
 

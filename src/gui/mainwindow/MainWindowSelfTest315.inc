@@ -24,6 +24,23 @@ int MainWindow::runSelfTest315()
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
     if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(0.5);
+    // v3.15.3：先让构造阶段排队的「GPU 已启用则启动检测」定时器执行，保证下面的断言
+    // 针对真实启动状态（GPU 禁用时必须是「未启用」，不能是旧的「未检测」文案）。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    // v3.15.3（可选 GPU 自检）：SLIME_UI315_GPU=1 时启用 GPU 并自动检测，后续精确档真实搜索
+    // 会断言 gpuUsed/gpuScoreUsed。无 GPU/未开启该环境变量时优雅跳过（不接触 OpenCL）。
+    const bool selftestGpuWanted = qEnvironmentVariableIntValue("SLIME_UI315_GPU") == 1;
+    if (selftestGpuWanted && m_w->gpuCheck) {
+        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);   // 勾选即触发检测
+        ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
+        updateGpuStatusUi();
+        const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+        check(!st.contains(QStringLiteral("未检测")),
+              "GPU 自检：已启用并检测后状态不再是「未检测」");
+        check(m_gpuProbeDone, "GPU 自检：已启用时完成可用性检测");
+        std::fprintf(stderr, "[UI315] gpu-enable: requested=1 available=%d status='%s'\n",
+                     m_gpuAvailable ? 1 : 0, st.toUtf8().constData());
+    }
 
     // 1) 搜索大类与农场子模式标签
     check(m_w->strictRadio && m_w->farmRadio, "两类搜索单选存在");
@@ -245,6 +262,30 @@ int MainWindow::runSelfTest315()
     }
     check(finished, "多人：后台搜索结束");
     check(!m_multiPlans.empty(), "多人：至少一个已知最优结果");
+    // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：精确档真实搜索的 GPU 使用断言。
+    //   GPU 启用 + 可用：位图预取与窗口加权评分都必须实际走 GPU；无 GPU 时跳过（不误报失败）。
+    {
+        const bool gpuEnabledNow = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+        const int modeIdx = m_w->multiMode ? m_w->multiMode->currentData().toInt() : 0;
+        std::fprintf(stderr,
+                     "[UI315] multi-gpu: requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
+                     "score_candidates=%lld skip='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
+                     static_cast<long long>(m_lastMultiGpuBitmapCells),
+                     static_cast<long long>(m_lastMultiGpuScoreCandidates),
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (gpuEnabledNow && m_gpuAvailable && modeIdx == 0) {
+            check(m_lastMultiGpuRequested, "多人：GPU 启用且可用时精确档注入 GpuScan");
+            check(m_lastMultiGpuUsed, "多人：GPU 启用且可用时精确档使用 GPU 位图预取");
+            check(m_lastMultiGpuScoreUsed, "多人：GPU 启用且可用时精确档使用 GPU 窗口加权评分");
+            const QString gpuReport = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            check(gpuReport.contains(QStringLiteral("GPU：")), "多人：GPU 实际使用时结果文本有 GPU 行");
+        } else {
+            std::fprintf(stderr, "[UI315] multi-gpu SKIP (enabled=%d available=%d mode=%d)\n",
+                         gpuEnabledNow ? 1 : 0, m_gpuAvailable ? 1 : 0, modeIdx);
+        }
+    }
     // 5.1) 输入单位换算 + 并集边界（地图覆盖层）验证
     if (!m_multiPlans.empty()) {
         const auto& plan = m_multiPlans.front();
@@ -832,6 +873,113 @@ int MainWindow::runSelfTest315()
     check(resultCleared, "切换模式后多人结果文本已清空");
     check(overlayCleared, "切换模式后多人地图覆盖层已清空");
 
+    // ================= v3.15.3：GPU 保存选项重启语义 / 配置迁移 =================
+    // 覆盖用户反馈：保存的 GPU 选项重启后显示「未检测」/ 不再检测。用真实 config.json
+    // + 与构造阶段相同的恢复/检测入口验证；结束时恢复原配置与 GPU 状态。
+    {
+        const auto cfgPath = appDirPath() / kConfigFileName;
+        std::string savedConfig;
+        {
+            std::ifstream in(cfgPath);
+            if (in) savedConfig.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const bool keepGpuChecked = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+        const bool keepDefaultGpu = m_settings.defaultGpu;
+        const bool keepProbeDone = m_gpuProbeDone;
+        const bool keepAvailable = m_gpuAvailable;
+        const std::string keepProbeReason = m_gpuProbeReason;
+        const auto keepGpuScan = m_gpuScan;
+        const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
+
+        // (a) gpu.enabled=false + 旧 settings.autoCheckGpuAtStartup=true（向后兼容：旧键被忽略）
+        //     ⇒ 未启用，且启动不探测；状态必须显示「未启用」而不是旧的「未检测」。
+        {
+            std::ofstream out(cfgPath, std::ios::trunc);
+            out << "{ \"version\": \"" << kAppVersion << "\", \"gpu\": { \"enabled\": false }, "
+                   "\"settings\": { \"autoCheckGpuAtStartup\": true, \"defaultGpu\": false } }\n";
+        }
+        m_settings.defaultGpu = false;
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        m_gpuProbeDone = false;
+        m_gpuAvailable = false;
+        m_gpuScan.reset();
+        restoreGpuOptionAtStartup();
+        maybeAutoCheckGpuAtStartup();
+        check(!m_w->gpuCheck->isChecked(), "重启语义：config gpu.enabled=false 恢复为未启用");
+        check(m_w->gpuStatus && m_w->gpuStatus->text() == slime::ui::t("ui.207ca70ac3f6"),
+              "重启语义：GPU 未启用时状态显示「未启用」而非「未检测」");
+        check(!m_gpuProbeDone, "重启语义：GPU 未启用时启动不探测 OpenCL");
+
+        // (b) gpu.enabled=true ⇒ 恢复勾选；未探测时状态不能是「未启用/未检测」。
+        writeConfigFile(true, keepHistory);
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        m_gpuProbeDone = false;
+        m_gpuAvailable = false;
+        restoreGpuOptionAtStartup();
+        check(m_w->gpuCheck->isChecked(), "重启语义：config gpu.enabled=true 恢复为已勾选");
+        updateGpuStatusUi();
+        {
+            const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+            check(st != slime::ui::t("ui.207ca70ac3f6") && !st.contains(QStringLiteral("未检测")),
+                  "重启语义：已启用但尚未探测时状态为明确的待检测提示");
+        }
+
+        // (c) settings.defaultGpu=true + gpu.enabled=false ⇒ 复选框仍恢复为勾选（默认启用语义）。
+        m_settings.defaultGpu = true;
+        writeConfigFile(false, keepHistory);
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        restoreGpuOptionAtStartup();
+        check(m_w->gpuCheck->isChecked(), "重启语义：settings.defaultGpu=true 时 GPU 选项为勾选");
+
+        // (d) 已启用时的启动自动检测 —— 仅显式开启 GPU 自检（SLIME_UI315_GPU=1）时触碰 OpenCL。
+        if (selftestGpuWanted) {
+            m_settings.defaultGpu = false;
+            writeConfigFile(true, keepHistory);
+            {
+                QSignalBlocker block(m_w->gpuCheck);
+                m_w->gpuCheck->setChecked(true);
+            }
+            m_gpuProbeDone = false;
+            m_gpuAvailable = false;
+            m_gpuScan.reset();
+            maybeAutoCheckGpuAtStartup();
+            const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+            check(m_gpuProbeDone, "重启语义：GPU 已启用时启动自动完成检测");
+            check(!st.contains(QStringLiteral("未检测")) &&
+                      (m_gpuAvailable ? st.contains(QStringLiteral("可用"))
+                                      : st.contains(QStringLiteral("不可用"))),
+                  "重启语义：启动检测后状态明确显示可用/不可用");
+            std::fprintf(stderr, "[UI315] restart-gpu: available=%d status='%s'\n",
+                         m_gpuAvailable ? 1 : 0, st.toUtf8().constData());
+        }
+
+        // 还原原始 config 与状态（自检不得改变用户配置 / 显卡会话状态）。
+        {
+            std::ofstream out(cfgPath, std::ios::trunc);
+            if (!savedConfig.empty()) out << savedConfig;
+        }
+        m_settings.defaultGpu = keepDefaultGpu;
+        m_gpuProbeDone = keepProbeDone;
+        m_gpuAvailable = keepAvailable;
+        m_gpuProbeReason = keepProbeReason;
+        m_gpuScan = keepGpuScan;
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(keepGpuChecked);
+        }
+        updateGpuStatusUi();
+        syncSettingsPageFromState();
+    }
+
     // ================= v3.15.x（搜索页 UI 修复回归断言） =================
     // 覆盖用户反馈的五项：半径行间距、左栏按宽度换行、多人农场输入单位、
     // 结果列表紧凑/自适应列宽、浅色模式高亮行白字白底（点击后无法恢复）。
@@ -978,6 +1126,87 @@ int MainWindow::runSelfTest315()
             updateMultiFarmEstimate();
             check(m_w->multiEstimate && m_w->multiEstimate->text().contains(QStringLiteral("小时")),
                   "多人农场：耗时估计同时给出小时量级");
+            // v3.15.3（用户反馈：时间预算/无限时间改了但预计耗时标签不刷新）：
+            // 快速全图档的预计耗时依赖时间预算；改预算/切无限必须在控件信号里同步刷新标签。
+            {
+                const int keepMode = m_w->multiMode ? m_w->multiMode->currentIndex() : 0;
+                const int keepSearch = m_w->multiSearchHalf->value();
+                const int keepScatter = m_w->multiScatterHalf->value();
+                const int keepK = m_w->multiPortalCount->value();
+                const double keepHours = m_w->multiTimeHours->value();
+                const bool keepInfinite = m_w->multiInfiniteTime->isChecked();
+                m_w->multiMode->setCurrentIndex(1);        // 快速全图（预算参与估计）
+                m_w->multiSearchHalf->setValue(2048);      // 2048 区块
+                m_w->multiScatterHalf->setValue(64);       // 64 地狱格
+                m_w->multiPortalCount->setValue(2);
+                m_w->multiInfiniteTime->setChecked(false);
+                m_w->multiTimeHours->setEnabled(true);
+                m_w->multiTimeHours->setValue(0.5);        // 触发 valueChanged
+                const QString halfHourText = m_w->multiEstimate->text();
+                const auto estimateFor = [&](int64_t budgetMs) {
+                    return slime::estimateMultiFarmTime(
+                        m_w->multiSearchHalf->value() * 16, m_w->multiScatterHalf->value() * 8,
+                        m_w->multiPortalCount->value(), slime::MultiFarmSearchMode::FastFullMap,
+                        m_w->threads ? m_w->threads->value() : 0, budgetMs);
+                };
+                const slime::MultiFarmEstimate est8h =
+                    estimateFor(static_cast<int64_t>(std::llround(8.0 * 3600000.0)));
+                m_w->multiTimeHours->setValue(8.0);
+                const QString eightHourText = m_w->multiEstimate->text();
+                check(halfHourText != eightHourText,
+                      "多人：修改时间预算同步刷新预计耗时标签");
+                check(eightHourText.contains(
+                          QStringLiteral("约 %1 秒").arg(est8h.seconds, 0, 'f', 1)),
+                      "多人：修改时间预算后预计耗时按新预算重算");
+                const slime::MultiFarmEstimate estInfinite = estimateFor(0);
+                m_w->multiInfiniteTime->setChecked(true);
+                const QString infiniteText = m_w->multiEstimate->text();
+                check(infiniteText != eightHourText,
+                      "多人：切换「无限时间」同步刷新预计耗时标签");
+                check(infiniteText.contains(
+                          QStringLiteral("约 %1 秒").arg(estInfinite.seconds, 0, 'f', 1)),
+                      "多人：无限时间预计耗时按不限时完整工作量重算");
+                // 恢复原控件状态。
+                m_w->multiInfiniteTime->setChecked(keepInfinite);
+                m_w->multiTimeHours->setEnabled(!keepInfinite);
+                m_w->multiTimeHours->setValue(keepHours);
+                m_w->multiSearchHalf->setValue(keepSearch);
+                m_w->multiScatterHalf->setValue(keepScatter);
+                m_w->multiPortalCount->setValue(keepK);
+                if (m_w->multiMode) m_w->multiMode->setCurrentIndex(keepMode);
+                updateMultiFarmEstimate();
+            }
+            // v3.15.3（预算提示同步）：RAM 预算摘要 / 缓存构建预算控件随设置变化刷新。
+            // 注意：自动内存模式的摘要数字随系统可用物理内存浮动，不做「恢复后文本相等」
+            // 断言；用固定手动值验证同步方向，再恢复原设置。
+            if (m_w->memoryBudgetLabel && m_w->bBudget) {
+                const int keepMem = m_settings.memLimitMB;
+                const int keepCache = m_settings.cacheMaxMB;
+                AppSettings budgetSettings = m_settings;
+                budgetSettings.memLimitMB = 1024;   // 手动值 → 摘要文本确定
+                budgetSettings.cacheMaxMB = std::clamp(keepCache + 1024, 64, 32768);
+                applyAppSettings(budgetSettings);
+                const bool ramSynced = m_w->memoryBudgetLabel->text().contains(QStringLiteral("1024"));
+                if (!ramSynced) {
+                    std::fprintf(stderr, "[UI315] ram-sync mismatch after=1024 text='%s'\n",
+                                 m_w->memoryBudgetLabel->text().toUtf8().constData());
+                }
+                check(ramSynced, "RAM 预算摘要跟随内存上限设置同步刷新");
+                check(m_w->bBudget->value() == budgetSettings.cacheMaxMB,
+                      "缓存构建页预算控件跟随缓存容量设置同步");
+                const QString summary1024 = m_w->memoryBudgetLabel->text();
+                budgetSettings.memLimitMB = 2048;
+                applyAppSettings(budgetSettings);
+                check(m_w->memoryBudgetLabel->text() != summary1024 &&
+                          m_w->memoryBudgetLabel->text().contains(QStringLiteral("2048")),
+                      "RAM 预算摘要随内存上限继续同步刷新");
+                // 恢复原设置（自动模式数值随系统可用内存浮动，只校验设置已回落）。
+                budgetSettings.memLimitMB = keepMem;
+                budgetSettings.cacheMaxMB = keepCache;
+                applyAppSettings(budgetSettings);
+                check(m_settings.memLimitMB == keepMem && m_settings.cacheMaxMB == keepCache,
+                      "恢复内存/缓存上限设置");
+            }
         }
 
         // 3) 结果列表：紧凑行高 + 按数据自适应列宽 + 浅色模式高亮行可读
@@ -1165,6 +1394,13 @@ int MainWindow::runMultiFarmProbe()
     if (!seed || !*seed) seed = "0";
     m_uiQuiet = true;
     showPage(kPageSearch);
+    // v3.15.3：先跑一轮事件循环 —— 让构造阶段排队的「GPU 已启用则启动检测」定时器执行完，
+    // 这样探针打印/断言的是真实启动检测结果（重启后 saved gpu.enabled 是否被识别）。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    std::fprintf(stderr, "[MULTIPROBE] startup_gpu_status=%s config_gpu_enabled=%d appdir=%s\n",
+                 (m_w->gpuStatus ? m_w->gpuStatus->text() : QStringLiteral("-")).toUtf8().constData(),
+                 gpuEnabledFromConfig() ? 1 : 0,
+                 QCoreApplication::applicationDirPath().toUtf8().constData());
     if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
     onVersionChanged();
     if (m_w->seedEdit) m_w->seedEdit->setText(QString::fromUtf8(seed));
@@ -1250,6 +1486,45 @@ int MainWindow::runMultiFarmProbe()
                          report.toUtf8().constData());
         }
     }
+    // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：GPU 使用字段 + 探针断言。
+    //   * 精确档 + GPU 可用：gpuUsed/gpuScoreUsed 必须为 true（否则 UI_OK=0）；
+    //   * GPU 不可用：SKIP（不因无 GPU 机器失败）；
+    //   * 快速全图档：N/A（按设计 CPU 评分；结果文本必须明确说明）。
+    {
+        const bool gpuWanted = envInt("SLIME_MULTI_GPU", 0) != 0 ||
+                               (m_w->gpuCheck && m_w->gpuCheck->isChecked());
+        const bool exactTier = !m_lastMultiGpuTierFast;
+        std::fprintf(stderr,
+                     "[MULTIPROBE] gpu_flags requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
+                     "score_candidates=%lld skip_reason='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
+                     static_cast<long long>(m_lastMultiGpuBitmapCells),
+                     static_cast<long long>(m_lastMultiGpuScoreCandidates),
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (gpuWanted && exactTier && m_gpuAvailable) {
+            const bool gpuProbeOk =
+                m_lastMultiGpuRequested && m_lastMultiGpuUsed && m_lastMultiGpuScoreUsed;
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const bool gpuLineOk = report.contains(QStringLiteral("GPU："));
+            uiOk = uiOk && gpuProbeOk && gpuLineOk;
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=%s report_gpu_line=%d\n",
+                         (gpuProbeOk && gpuLineOk) ? "PASS" : "FAIL", gpuLineOk ? 1 : 0);
+        } else if (gpuWanted && exactTier) {
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=SKIP (GPU adapter unavailable)\n");
+        } else if (m_lastMultiGpuTierFast && gpuWanted) {
+            // 快速全图档按设计 CPU 评分：结果文本必须明确说明，不能让人误以为 GPU 失效。
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const bool disclosed = report.contains(QStringLiteral("CPU 评分"));
+            uiOk = uiOk && disclosed;
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A tier=fast cpu_scoring_disclosed=%d\n",
+                         disclosed ? 1 : 0);
+        } else {
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A (gpu=%d tier=%s)\n", gpuWanted ? 1 : 0,
+                         m_lastMultiGpuTierFast ? "fast" : "exact");
+        }
+    }
+
     if (m_map) {
         const auto overlay = m_map->multiFarmOverlay();
         const auto& ub = m_map->multiFarmUnionBoundary();

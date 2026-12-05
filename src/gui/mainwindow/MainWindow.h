@@ -301,6 +301,12 @@ private:
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
     void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
     void onGpuCheckChanged(Qt::CheckState state);
+    // v3.15.3：启动时从 config 恢复 GPU 选项（gpu.enabled + 设置里的 defaultGpu），
+    // 不在这里触发 OpenCL 探测 —— 探测统一由启动定时器/用户勾选调用 ensureGpuScanOnce()。
+    void restoreGpuOptionAtStartup();
+    // v3.15.3：启动时 GPU 检测 —— 只要 GPU 已启用（恢复或勾选）就自动检测一次；
+    // 已禁用则明确显示「未启用」。不再依赖已删除的 autoCheckGpuAtStartup 开关。
+    void maybeAutoCheckGpuAtStartup();
     void updateGpuStatusUi();                   // 状态文本（未启用/检测中/可用/不可用）
     // v3.3.6（任务书 Bug 2）：彻底移除临界值；GPU 相关只剩「设备信息 + 实测吞吐 + 提醒文案」
     QString gpuReminderText() const;  // 「GPU 加速不一定比纯 CPU 强…」提醒（tooltip 与状态对话框共用）
@@ -382,8 +388,6 @@ private:
     void updateBuildProgressUi(bool scanning);                // 四项进度 + 「缓存扫描/新区域扫描」
     int64_t buildTotalChunks() const;                         // 本次构建范围的总区块数（去重口径）
     void updateBuildHintUi();                                 // 勾选状态 → 提示文字 + 控件可用性
-    // v3.3.9.1（任务书 2.1）：启动时按设置自动检测 GPU 状态
-    void maybeAutoCheckGpuAtStartup();
 
     int m_lastEffectiveThreads = 0; // v3.3.9（任务书 2.2）：最近一次生效线程数（CPU 上限接线自检用）
     bool m_buildActive = false;
@@ -493,6 +497,14 @@ private:
     std::atomic<bool> m_multiFarmCancel{ false };
     std::thread m_multiThread;
     std::vector<MultiFarmPlan> m_multiPlans;
+    // v3.15.3：最近一次多人农场计算的 GPU 使用诊断（GUI 自检/探针/日志用；镜像 result 字段）。
+    bool m_lastMultiGpuRequested = false;
+    bool m_lastMultiGpuUsed = false;
+    bool m_lastMultiGpuScoreUsed = false;
+    bool m_lastMultiGpuTierFast = false;
+    int64_t m_lastMultiGpuBitmapCells = 0;
+    int64_t m_lastMultiGpuScoreCandidates = 0;
+    QString m_lastMultiGpuSkipReason;   // 位图/评分的首个跳过原因（拼接后展示/记录）
     // v3.15.2（UI 需求 3）：「过程 · 进度」流水的节流时间戳（最近一次追加行的任务已用时 ms）。
     // 只在 GUI 线程读写；worker 只通过 QMetaObject 队列回到 GUI 线程后再写面板。
     int64_t m_multiStreamLastMs = 0;

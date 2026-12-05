@@ -144,8 +144,15 @@ struct MultiFarmResult {
     std::vector<MultiFarmPlan> best; // 1..20 exact ties
     bool cancelled = false;
     bool complete = false;
-    bool gpuUsed = false;
-    bool gpuScoreUsed = false;
+    // v3.15.3：GPU 使用诊断 —— GUI 结果文本 / 无界面探针 / 日志据此说明「是否用、为何没用」。
+    // 只做展示，不参与规划决策；gpuRequested = 调用方传入了 opts.gpu（GPU 已启用且检测可用）。
+    bool gpuRequested = false;
+    bool gpuUsed = false;        // GPU 位图预取成功（slime words）
+    bool gpuScoreUsed = false;   // GPU 窗口加权评分成功
+    int64_t gpuBitmapCells = 0;      // 本轮计划预取的区块格数（cw*ch）
+    int64_t gpuScoreCandidates = 0;  // 本轮计划计算的窗口得分候选数
+    std::string gpuBitmapSkipReason; // 空 = 已用位图或未请求 GPU；否则为跳过原因（英文，供日志/诊断）
+    std::string gpuScoreSkipReason;  // 空 = 已用 GPU 评分或未请求 GPU；否则为跳过原因
     int64_t elapsedMs = 0;
     // v3.15.2（brute）：被可证明上界剪枝的位置数（只做统计/研究，不参与任何判定）。
     int64_t prunedPositions = 0;

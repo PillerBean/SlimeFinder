@@ -1398,6 +1398,10 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     result.error.clear();
     result.cancelled = false;
     result.complete = false;
+    // v3.15.3：快速全图档按设计完全使用 CPU 评分（无 GPU 位图/窗口得分阶段）；
+    // 这里显式记录 gpuRequested，GUI 据此在结果文本里说明「本档 GPU 不参与」，
+    // 避免用户把「已启用 GPU 但本档无 GPU 行」误解为 GPU 失效。
+    result.gpuRequested = opts.gpu != nullptr;
     result.gpuUsed = false;
     result.gpuScoreUsed = false;
 
