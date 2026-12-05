@@ -142,8 +142,14 @@ public:
             }
             if (hits.empty()) continue;
             const size_t keep = (std::min)(hits.size(), static_cast<size_t>((std::max)(1, p.topPerBand)));
+            // 与 CPU cachePrescanSeeds（count 降序、cx 升序、cz 升序）保持相同的确定性次序。
+            // 仅比较 count 会在 topPerBand 边界出现平局时随机取舍，导致同一输入多次运行种子集不稳定。
             std::partial_sort(hits.begin(), hits.begin() + static_cast<long>(keep), hits.end(),
-                              [](const auto& a, const auto& b) { return a.count > b.count; });
+                              [](const auto& a, const auto& b) {
+                                  if (a.count != b.count) return a.count > b.count;
+                                  if (a.x != b.x) return a.x < b.x;
+                                  return a.z < b.z;
+                              });
             for (size_t i = 0; i < keep; ++i) {
                 cands.push_back(Cand{ static_cast<int>(hits[i].count),
                                       static_cast<int>(hits[i].x + g / 2),

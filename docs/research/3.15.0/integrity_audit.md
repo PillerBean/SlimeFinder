@@ -120,12 +120,10 @@ scripts/qa/run_all_tests.ps1 -SkipGui
 
 ## 已知遗留（非本次清理回归）
 
-1. **K3/环形预筛 GPU 与缓存位图对拍在 8192² 生产参数下存在平局取舍差异**
-   - 已记录于 `docs/planning/k3_cache_prescan.md` §6.2；
-   - 原因：每带 `topPerBand` 边界出现大量 `count=43` 平局，GPU `partial_sort` 平局顺序不确定；
-   - 实测 GPU 多次运行 seed 数 224/226/227 波动，缓存版稳定 227；
-   - 本次核查运行得到 234/227、36 条差异，与文档描述一致；
-   - `CachePrescan`/GPU 预筛代码本次未改动，判定为既有已知限制，不影响严格图案引擎与本次移除验收。
+1. ~~K3/环形预筛 GPU 与缓存位图对拍在 8192² 生产参数下存在平局取舍差异~~ **已修复（2026-12-05）**
+   - 原因：每带 `topPerBand` 边界出现大量 `count=43` 平局，GPU `partial_sort` 只比较 count，平局顺序不确定；
+   - 修复：`GpuScanAdapter` 带内排序改为「count 降序、cx 升序、cz 升序」，与 CPU 确定性次序一致；
+   - 复核：`k3_prescan_parity_probe` 修复后 2048²/8192² 全用例逐种子一致（8192² 生产参数 227/227），exit=0。
 2. **命名遗留**
    - 环形预筛的 `gridSize/minDensity`、`DensityPrescanParams`、`GpuScan::prescanDensitySeeds`；
    - GUI 内部 `densityRadio` 现表示“农场搜索”，`m_w->minDensity` 现表示“覆盖率下限”；
