@@ -120,3 +120,9 @@
 - 结果文本 Y 改为读取 plan.toolY/spawnPlaneY，不再硬编码；README 三语版本补 v3.15.2 开发中，audit_corruption CLEAN。
 - 最终检查：GUI [UI315] ALL PASS；K3 全部一致；reference 91/91；kernel ALL PASS；stream 103 checks PASS；UI text 1493×3 OK；audit CLEAN；clean build 全目标通过。全量回归脚本已复跑（见日志）。
 - 本轮只提交代码，未打包/未发布。
+
+## 2026-12-05 最终快搜小时级观测
+
+- 修复 canonical 采样后，FastFullMap 全图（half=30M/scatter=128/K=4, seed=0, 12 线程）核心探针：
+  - 2s score 23850.286424；5s 25602.732522；20s 27649.320825；60s 28635.08；300s 28635.076916。
+  - 预算严格按墙钟执行（300s elapsed 300001ms）；5 分钟与 1 分钟同分，说明该配置的 4 窗口并集目标已饱和，进一步提升需改变目标/候选模型或未饱和种子。该结论已写入 fast_quality.md。
