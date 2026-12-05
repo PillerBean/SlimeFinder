@@ -384,6 +384,12 @@ void MainWindow::buildUi()
             s->setMinimumWidth(90);
             return s;
         };
+        // v3.15.x（UI 优化）：数值输入统一带单位（与缓存构建页「输入框 + 单位标签」的写法一致）。
+        auto makeUnit = [&](const char* key) {
+            auto* unit = new QLabel(slime::ui::t(key), m_w->multiFarmPanel);
+            unit->setObjectName(QStringLiteral("multiFarmUnit"));
+            return unit;
+        };
         const int kBound = 30000000;
         auto* centerRow = new QHBoxLayout();
         centerRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.center"), m_w->multiFarmPanel));
@@ -392,6 +398,7 @@ void MainWindow::buildUi()
         centerRow->addWidget(m_w->multiCenterX);
         centerRow->addWidget(new QLabel(QStringLiteral("Z"), m_w->multiFarmPanel));
         centerRow->addWidget(m_w->multiCenterZ);
+        centerRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
         centerRow->addStretch();
         multiLay->addLayout(centerRow);
 
@@ -399,6 +406,7 @@ void MainWindow::buildUi()
         halfRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.searchHalf"), m_w->multiFarmPanel));
         m_w->multiSearchHalf = makeMultiSpin(1, 30000000, 2048, m_w->multiFarmPanel);
         halfRow->addWidget(m_w->multiSearchHalf);
+        halfRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
         halfRow->addStretch();
         multiLay->addLayout(halfRow);
 
@@ -406,6 +414,7 @@ void MainWindow::buildUi()
         scatterRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.scatterHalf"), m_w->multiFarmPanel));
         m_w->multiScatterHalf = makeMultiSpin(1, 30000000, 512, m_w->multiFarmPanel);
         scatterRow->addWidget(m_w->multiScatterHalf);
+        scatterRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
         scatterRow->addStretch();
         multiLay->addLayout(scatterRow);
 
@@ -413,6 +422,7 @@ void MainWindow::buildUi()
         countRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.count"), m_w->multiFarmPanel));
         m_w->multiPortalCount = makeMultiSpin(1, 4096, 4, m_w->multiFarmPanel);
         countRow->addWidget(m_w->multiPortalCount);
+        countRow->addWidget(makeUnit("ui.multiFarm.unit.count"));
         countRow->addStretch();
         multiLay->addLayout(countRow);
 
@@ -420,6 +430,7 @@ void MainWindow::buildUi()
         timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
         m_w->multiTimeMinutes = makeMultiSpin(1, 1000000, 10, m_w->multiFarmPanel);
         timeRow->addWidget(m_w->multiTimeMinutes);
+        timeRow->addWidget(makeUnit("ui.multiFarm.unit.minutes"));
         m_w->multiInfiniteTime = new QCheckBox(slime::ui::t("ui.multiFarm.infinite"), m_w->multiFarmPanel);
         timeRow->addWidget(m_w->multiInfiniteTime);
         timeRow->addStretch();
@@ -499,7 +510,6 @@ void MainWindow::buildUi()
         s->setMaximumWidth(120);
         return s;
     };
-    auto* rangeGrid = new QGridLayout();
     m_w->minX = makeSpin(-kJavaBoundChunk, gRange);
     m_w->maxX = makeSpin(kJavaBoundChunk, gRange);
     m_w->minZ = makeSpin(-kJavaBoundChunk, gRange);
@@ -510,12 +520,26 @@ void MainWindow::buildUi()
     m_w->rangeRadius = makeSpin(1000, gRange);
     m_w->rangeRadius->setRange(1, 15000000);
     m_w->rangeRadius->setToolTip(slime::ui::t("ui.8d4c2b8f9d14"));
-    rangeGrid->addWidget(new QLabel(slime::ui::t("ui.f290ac0a5d9d"), gRange), 0, 0);
-    rangeGrid->addWidget(m_w->rangeRadius, 0, 1);
+    // v3.15.x（UI 修复）：半径行此前放在 4 列 QGridLayout 里，列宽被拉伸后标签与输入框之间
+    //   出现一大段空白（用户实测「半径输入框离标签很远」）。改成与相邻行一致的 QHBoxLayout。
+    {
+        auto* radiusRow = new QHBoxLayout();
+        radiusRow->setSpacing(6);
+        auto* radiusLabel = new QLabel(slime::ui::t("ui.f290ac0a5d9d"), gRange);
+        radiusLabel->setObjectName(QStringLiteral("rangeRadiusLabel"));
+        radiusRow->addWidget(radiusLabel);
+        radiusRow->addWidget(m_w->rangeRadius);
+        radiusRow->addStretch(1);
+        rangeLay->addLayout(radiusRow);
+    }
+    // v3.15.x（UI 修复）：范围提示文本会随半径变长（大半径可达 400+ px），此前未开启换行，
+    //   会把左栏内容撑宽 ⇒ 出现横向滚动条、长文案被截断。现按面板宽度自动换行。
     m_w->rangeHint = new QLabel(slime::ui::t("ui.7b040a370be7"), gRange);
-    m_w->rangeHint->setObjectName(QStringLiteral("topSummary"));
-    rangeGrid->addWidget(m_w->rangeHint, 1, 0, 1, 4);
-    rangeLay->addLayout(rangeGrid);
+    m_w->rangeHint->setObjectName(QStringLiteral("rangeHint"));
+    m_w->rangeHint->setWordWrap(true);
+    m_w->rangeHint->setMinimumWidth(0);
+    m_w->rangeHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    rangeLay->addWidget(m_w->rangeHint);
 
     auto* presetRow = new QGridLayout();
     // v3.3.4：按钮只写范围名（具体数值在 tooltip 与点击后的输入框里显示），
@@ -1036,27 +1060,40 @@ void MainWindow::buildUi()
                                         slime::ui::t("ui.b3480678b68e"), slime::ui::t("ui.f90554a29e42"),
                                         slime::ui::t("ui.3592ccaf66db"),
                                         slime::ui::t("ui.tp_command_header") });
-        // 留足数字宽度（坐标/距离/密度/面积都可能有 7~10 位），窄窗口仍可横向滚动。
+        // v3.15.x（结果列表紧凑化）：列宽/行高不再写死。初始值只是占位，
+        //   fillResultTable() 会按实际数据与字号重新计算列宽，
+        //   行高由字号驱动（单行 + 少量留白），避免默认 30px 行与固定列宽造成截断/过大间隙。
         tb->setColumnWidth(0, 44);
-        tb->setColumnWidth(1, 170);
-        tb->setColumnWidth(2, 92);
-        tb->setColumnWidth(3, 92);
-        tb->setColumnWidth(4, 132);
-        tb->setColumnWidth(5, 112);
+        tb->setColumnWidth(1, 150);
+        tb->setColumnWidth(2, 70);
+        tb->setColumnWidth(3, 80);
+        tb->setColumnWidth(4, 96);
+        tb->setColumnWidth(5, 64);
         tb->setColumnHidden(4, true);   // 仅环形模式显示「有效格 · 总权重」
         tb->verticalHeader()->setVisible(false);
+        tb->verticalHeader()->setDefaultSectionSize(24);
+        tb->verticalHeader()->setMinimumSectionSize(20);
         tb->setAlternatingRowColors(true);
         tb->setSelectionBehavior(QAbstractItemView::SelectRows);
         tb->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        tb->setWordWrap(false);
+        tb->setTextElideMode(Qt::ElideRight);
         tb->horizontalHeader()->setSectionsClickable(true);
         tb->horizontalHeader()->setSortIndicatorShown(true);
         tb->setSortingEnabled(true);
-        tb->horizontalHeader()->setStretchLastSection(true);
-        tb->horizontalHeader()->setMinimumSectionSize(40);
-        static OneDecimalDelegate oneDecimal;
-        tb->setItemDelegateForColumn(2, &oneDecimal);
-        tb->setItemDelegateForColumn(3, &oneDecimal);
-        tb->setItemDelegateForColumn(4, &oneDecimal);
+        // 紧凑表：最后一列不再吃掉剩余宽度（否则「传送」列出现大片空白），
+        // 列宽按数据计算；窄窗口由横向滚动条兜底。
+        tb->horizontalHeader()->setStretchLastSection(false);
+        tb->horizontalHeader()->setMinimumSectionSize(36);
+        {
+            // 高亮行绘制（浅色模式白字白底问题的根因修复）+ 数值列 1 位小数显示
+            static ResultItemDelegate resultPlain(false);
+            static ResultItemDelegate resultOneDecimal(true);
+            tb->setItemDelegate(&resultPlain);
+            tb->setItemDelegateForColumn(2, &resultOneDecimal);
+            tb->setItemDelegateForColumn(3, &resultOneDecimal);
+            tb->setItemDelegateForColumn(4, &resultOneDecimal);
+        }
         resLay->addWidget(tb, 1);
         resLay->addWidget(m_w->resultView, 0);
         m_w->resultView->hide();

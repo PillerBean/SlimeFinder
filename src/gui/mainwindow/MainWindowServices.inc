@@ -376,6 +376,8 @@ void MainWindow::reserveWrappedHeight(QLabel* label)
     if (avail < 120) avail = 520;
     const QFontMetrics fm(label->font());
     const QRect br = fm.boundingRect(QRect(0, 0, avail, 100000), Qt::TextWordWrap, label->text());
+    // 先复位再按当前宽度重算：窗口变宽后行数减少，否则会残留过高的空白。
+    label->setMinimumHeight(0);
     label->setMinimumHeight(br.height() + 4);
 }
 
@@ -388,6 +390,8 @@ void MainWindow::resizeEvent(QResizeEvent* ev)
     QMainWindow::resizeEvent(ev);
     if (!m_w) return;
     reserveWrappedHeight(m_w->modeWarn);
+    // v3.15.x（UI 修复）：搜索范围提示会随半径/面板宽度换行，窗口变化后重新预留高度。
+    reserveWrappedHeight(m_w->rangeHint);
 }
 
 void MainWindow::onModeChanged(){
@@ -492,11 +496,14 @@ void MainWindow::setSearchRadius(int r)
     m_w->maxZ->setValue(hi);
     if (m_w->rangeRadius && m_w->rangeRadius->value() != radius) m_w->rangeRadius->setValue(radius);
     if (m_w->bRadius && m_w->bRadius->value() != radius) m_w->bRadius->setValue(radius);
-    if (m_w->rangeHint)
+    if (m_w->rangeHint) {
         m_w->rangeHint->setText(slime::ui::t("ui.d25cd4d6bfc3")
                                     .arg(2 * radius + 1)
                                     .arg(lo)
                                     .arg(hi));
+        // v3.15.x（UI 修复）：提示文本随半径变长，按当前面板宽度预留换行高度，避免末行被裁剪。
+        reserveWrappedHeight(m_w->rangeHint);
+    }
     m_rangeSyncGuard = false;
     pushSearchRangeToBuild();
     updateBuildHintUi();
@@ -513,8 +520,10 @@ void MainWindow::syncRadiusFromRange()
     m_rangeSyncGuard = true;
     if (m_w->rangeRadius && m_w->rangeRadius->value() != radius) m_w->rangeRadius->setValue(radius);
     if (m_w->bRadius && m_w->bRadius->value() != radius) m_w->bRadius->setValue(radius);
-    if (m_w->rangeHint)
+    if (m_w->rangeHint) {
         m_w->rangeHint->setText(slime::ui::t("ui.871551b08684").arg(spanX).arg(spanZ).arg(radius));
+        reserveWrappedHeight(m_w->rangeHint);
+    }
     m_rangeSyncGuard = false;
 }
 

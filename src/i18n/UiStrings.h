@@ -13,8 +13,10 @@ namespace ui {
 enum class Language { Chinese = 0, English = 1, Traditional = 2 };
 
 enum class Key {
-    ModePattern = 0,
-    ShapeSquare,
+    // v3.15.x（UI 修复）：ModePattern 已随密度引擎删除，但枚举值仍占 0 号位，
+    //   导致 kKeyTextKeys[] 与 Key 错位一格（环形扫描 combo 第 3 项显示整段提示文案，
+    //   把搜索页左栏撑到 800+ px、触发横向滚动条）。移除后与文案表一一对应。
+    ShapeSquare = 0,
     ShapeRing,
     ShapeSquareTip,
     ShapeRingTip,

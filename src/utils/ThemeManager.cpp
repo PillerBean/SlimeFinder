@@ -417,7 +417,7 @@ QToolTip { background-color: #f6f6f6; color: #111111; border: 1px solid #555555;
 #progressRow { border-bottom: 1px solid #e4e4e4; }
 #progressRow QLabel { background: transparent; color: #555555; }
 #progressPercent { color: #111111; font-weight: bold; }
-#progressStage, #progressStageTail, #colCaption, #resultCaption, #modeHeader, #infoStats, #topSummary { color: #8a8a8a; background: transparent; }
+#progressStage, #progressStageTail, #colCaption, #resultCaption, #modeHeader, #infoStats, #topSummary, #rangeHint { color: #8a8a8a; background: transparent; }
 #cacheStatus, #gpuStatus, #threadsHint, #buildHint { background: transparent; }
 #resultSum, #stripRow { background-color: #f2f2f2; border: 1px solid #c9c9c9; color: #555555; padding: 2px 6px; }
 #tabBar, #dockHeader { border-bottom: 1px solid #c9c9c9; }
@@ -616,7 +616,7 @@ QToolTip { background-color: #1b1b1b; color: #f0f0f0; border: 1px solid #b4b4b4;
 #progressRow { border-bottom: 1px solid #2e2e2e; }
 #progressRow QLabel { background: transparent; color: #b4b4b4; }
 #progressPercent { color: #f0f0f0; font-weight: bold; }
-#progressStage, #progressStageTail, #colCaption, #resultCaption, #modeHeader, #infoStats, #topSummary { color: #8a8a8a; background: transparent; }
+#progressStage, #progressStageTail, #colCaption, #resultCaption, #modeHeader, #infoStats, #topSummary, #rangeHint { color: #8a8a8a; background: transparent; }
 #cacheStatus, #gpuStatus, #threadsHint, #buildHint { background: transparent; }
 #resultSum, #stripRow { background-color: #161616; border: 1px solid #4a4a4a; color: #b4b4b4; padding: 2px 6px; }
 #tabBar, #dockHeader { border-bottom: 1px solid #4a4a4a; }
