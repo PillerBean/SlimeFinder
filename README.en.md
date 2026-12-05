@@ -28,7 +28,7 @@ Results match the verified reference implementation bit-for-bit.
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.13.18**; latest test: **v3.15.4** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
+- Current stable: **v3.13.18**; latest test: **v3.15.4** (Pre-release); **v3.15.5 is in development (unreleased)**. Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
 
 ## Features
 
