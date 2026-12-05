@@ -1468,9 +1468,13 @@ void MainWindow::updateStartEnabled()
         } else {
             const int k = m_w->multiPortalCount ? m_w->multiPortalCount->value() : 0;
             // 点阵位置数按核心内部单位（主世界方块 / 8 格步长）计算。
-            const int scatterHalfBlocks = m_w->multiScatterHalf->value() * 8;
-            const int lattice = (2 * scatterHalfBlocks) / 8 + 1;
-            if (k <= 0 || k > lattice * lattice) {
+            // v3.15.2（审计修复）：收集范围很大时 lattice² 会超过 32 位（例如 25000 地狱格
+            // = 200000 方块 → lattice=50001，平方 2.5e9），原 int 乘法溢出（有符号 UB，实测
+            // 变成负数）会把合法输入误判为「K 过多」并禁用开始按钮。改用 64 位比较。
+            const int64_t scatterHalfBlocks =
+                static_cast<int64_t>(m_w->multiScatterHalf->value()) * 8;
+            const int64_t lattice = (2 * scatterHalfBlocks) / 8 + 1;
+            if (k <= 0 || static_cast<int64_t>(k) > lattice * lattice) {
                 why = slime::ui::t("ui.multiFarm.tooManyPoints");
             } else if (m_w->multiInfiniteTime && !m_w->multiInfiniteTime->isChecked() &&
                        (!m_w->multiTimeHours || m_w->multiTimeHours->value() <= 0.0)) {

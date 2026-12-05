@@ -126,6 +126,23 @@ int MainWindow::runSelfTest315()
         m_w->multiScatterHalf->setValue(8);
         updateStartEnabled();
     }
+    // v3.15.2（审计修复回归）：收集范围很大时 lattice² 超过 32 位；原 int 溢出（有符号 UB）
+    // 会把合法输入误判成「K 过多」而禁用开始按钮。改用 64 位后该输入应通过 K 校验。
+    // 注：该配置的搜索本身不可行（快速档会显式报 scatter too large；精确档内存不足），
+    // 这里只断言输入校验不再被整数溢出污染。
+    if (m_w->multiSearchHalf && m_w->multiScatterHalf && m_w->multiPortalCount &&
+        m_w->multiTimeHours) {
+        m_w->multiSearchHalf->setValue(20000);     // 20000 主世界区块 = 320000 方块
+        m_w->multiScatterHalf->setValue(25000);    // 25000 地狱格 = 200000 方块（≤ 搜索范围）
+        m_w->multiPortalCount->setValue(4);
+        updateStartEnabled();
+        check(m_w->start && m_w->start->isEnabled(),
+              "多人：大收集范围不被点阵校验误判（lattice² 32 位溢出回归）");
+        m_w->multiSearchHalf->setValue(16);
+        m_w->multiScatterHalf->setValue(8);
+        m_w->multiPortalCount->setValue(2);
+        updateStartEnabled();
+    }
 
     // 4.5) 单人农场（原环形搜索）仍可用
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
@@ -425,6 +442,130 @@ int MainWindow::runSelfTest315()
             check(u.componentCount == 1, "并集几何：环形窗口属于同一连通分量");
             check(u.boundary.size() == 8, "并集几何：内部空洞单独成环（外 4 + 内 4 条边）");
             check(fillAreaOf(u) == 8LL * 256 * 256, "并集几何：环形并集面积不含中心空洞");
+        }
+        // v3.15.2（审计）：边/角接触、重复窗口，以及随机矩形集合 vs 独立逐格 oracle。
+        {
+            // 角接触：两个方形只在一个点相接 → 共线合并后轮廓应为 6 条轴对齐线段。
+            const std::vector<QRect> touch{ QRect(0, 0, 256, 256), QRect(256, 256, 256, 256) };
+            const UB ut = MapPreviewWidget::computeUnionBoundary(touch);
+            check(ut.componentCount == 1, "并集几何：角接触的两窗口属于同一连通分量");
+            check(fillAreaOf(ut) == 2LL * 256 * 256, "并集几何：角接触并集面积正确");
+            check(ut.boundary.size() == 6, "并集几何：角接触轮廓共线合并为 6 条边");
+            // 重复窗口（同一矩形传两次）不得改变边界或把半透明填充叠加两次。
+            const std::vector<QRect> dup{ QRect(0, 0, 256, 256), QRect(128, 64, 256, 256),
+                                          QRect(0, 0, 256, 256) };
+            const std::vector<QRect> one{ QRect(0, 0, 256, 256), QRect(128, 64, 256, 256) };
+            const UB uu = MapPreviewWidget::computeUnionBoundary(dup);
+            const UB u1 = MapPreviewWidget::computeUnionBoundary(one);
+            check(uu.boundary.size() == u1.boundary.size() && fillAreaOf(uu) == fillAreaOf(u1),
+                  "并集几何：重复窗口不改变并集边界/填充面积");
+        }
+        {
+            // 随机矩形集合（32 格点阵，覆盖 L 形/重叠/断开/贴边/重复等组合）vs 独立逐格 oracle：
+            //   (1) fill 矩形两两不重叠且面积 = 并集逐格面积；
+            //   (2) 每条边界线段两侧覆盖恰好一侧（无内部多余线）；
+            //   (3) 所有覆盖变化处都必须有边界线段（不丢边、不是外接矩形）。
+            const auto coveredBlock = [](const std::vector<QRect>& rs, int bx, int bz) {
+                for (const QRect& r : rs) {
+                    if (bx >= r.left() && bx < r.left() + r.width() && bz >= r.top() &&
+                        bz < r.top() + r.height())
+                        return true;
+                }
+                return false;
+            };
+            uint32_t rng = 0x9e3779b9u;
+            const auto nextRandom = [&rng]() {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                return rng;
+            };
+            bool fuzzOk = true;
+            int fuzzCases = 0;
+            int fuzzSegments = 0;
+            for (int iter = 0; iter < 60; ++iter) {
+                const int gw = 3 + static_cast<int>(nextRandom() % 6U);   // 3..8 个 32 格
+                const int gh = 3 + static_cast<int>(nextRandom() % 6U);
+                const int n = 1 + static_cast<int>(nextRandom() % 6U);
+                std::vector<QRect> rs;
+                rs.reserve(static_cast<size_t>(n));
+                for (int i = 0; i < n; ++i) {
+                    const int x0 = static_cast<int>(nextRandom() % static_cast<uint32_t>(gw));
+                    const int z0 = static_cast<int>(nextRandom() % static_cast<uint32_t>(gh));
+                    const int w =
+                        1 + static_cast<int>(nextRandom() % static_cast<uint32_t>(gw - x0));
+                    const int h =
+                        1 + static_cast<int>(nextRandom() % static_cast<uint32_t>(gh - z0));
+                    rs.emplace_back(x0 * 32, z0 * 32, w * 32, h * 32);
+                }
+                const UB u = MapPreviewWidget::computeUnionBoundary(rs);
+                ++fuzzCases;
+                fuzzSegments += static_cast<int>(u.boundary.size());
+                bool fillOk = true;
+                for (size_t i = 0; i < u.fill.size(); ++i) {
+                    const QRect& a = u.fill[i];
+                    if (a.width() <= 0 || a.height() <= 0) fillOk = false;
+                    for (size_t j = i + 1; j < u.fill.size(); ++j)
+                        if (a.intersects(u.fill[j])) fillOk = false;
+                }
+                long long oracleArea = 0;
+                for (int z = 0; z < gh; ++z)
+                    for (int x = 0; x < gw; ++x)
+                        if (coveredBlock(rs, x * 32 + 16, z * 32 + 16)) oracleArea += 32LL * 32;
+                if (!fillOk || fillAreaOf(u) != oracleArea) fuzzOk = false;
+                bool separates = true;
+                for (const auto& s : u.boundary) {
+                    if (s.x0 == s.x1) {
+                        for (int bz = s.z0; bz < s.z1 && separates; ++bz)
+                            if (coveredBlock(rs, s.x0 - 1, bz) == coveredBlock(rs, s.x0, bz))
+                                separates = false;
+                    } else if (s.z0 == s.z1) {
+                        for (int bx = s.x0; bx < s.x1 && separates; ++bx)
+                            if (coveredBlock(rs, bx, s.z0 - 1) == coveredBlock(rs, bx, s.z0))
+                                separates = false;
+                    } else {
+                        separates = false;   // 必须是轴对齐线段
+                    }
+                }
+                if (!separates) fuzzOk = false;
+                bool complete = true;
+                for (int z = 0; z < gh && complete; ++z) {
+                    for (int x = 1; x <= gw && complete; ++x) {
+                        if (coveredBlock(rs, x * 32 - 1, z * 32 + 16) ==
+                            coveredBlock(rs, x * 32, z * 32 + 16))
+                            continue;
+                        bool has = false;
+                        for (const auto& s : u.boundary) {
+                            if (s.x0 == s.x1 && s.x0 == x * 32 && s.z0 <= z * 32 + 16 &&
+                                z * 32 + 16 < s.z1) {
+                                has = true;
+                                break;
+                            }
+                        }
+                        if (!has) complete = false;
+                    }
+                }
+                for (int x = 0; x < gw && complete; ++x) {
+                    for (int z = 1; z <= gh && complete; ++z) {
+                        if (coveredBlock(rs, x * 32 + 16, z * 32 - 1) ==
+                            coveredBlock(rs, x * 32 + 16, z * 32))
+                            continue;
+                        bool has = false;
+                        for (const auto& s : u.boundary) {
+                            if (s.z0 == s.z1 && s.z0 == z * 32 && s.x0 <= x * 32 + 16 &&
+                                x * 32 + 16 < s.x1) {
+                                has = true;
+                                break;
+                            }
+                        }
+                        if (!has) complete = false;
+                    }
+                }
+                if (!complete) fuzzOk = false;
+            }
+            check(fuzzOk, "并集几何：60 组随机矩形 vs 独立逐格 oracle（面积/边界充分必要/无内部线）");
+            std::fprintf(stderr, "[UI315] union-fuzz: cases=%d segments=%d ok=%d\n", fuzzCases,
+                         fuzzSegments, fuzzOk ? 1 : 0);
         }
         // 空输入：无边界、无填充。
         {
