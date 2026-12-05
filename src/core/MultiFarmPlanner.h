@@ -121,6 +121,8 @@ struct MultiFarmResult {
     bool gpuUsed = false;
     bool gpuScoreUsed = false;
     int64_t elapsedMs = 0;
+    // v3.15.2（brute）：被可证明上界剪枝的位置数（只做统计/研究，不参与任何判定）。
+    int64_t prunedPositions = 0;
 };
 
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts);
