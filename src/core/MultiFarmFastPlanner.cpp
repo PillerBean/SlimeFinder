@@ -2,6 +2,13 @@
 //
 // v3.15.2（fast-quality）：预算驱动 + 逐级加密。
 //
+// v3.15.2（fast-hours 修复）：主搜索改为**规范（canonical）前缀顺序**：所有预算都从同一
+// 最粗 2 倍阶梯代（8·2^k）开始，逐代 step -> step/2 严格减半，再叠加确定性的高分区域细化；
+// 预算只决定跑到第几代/完成哪一级细化/尾段花多少时间，不再参与首代步长选择。
+// 因此任意两个预算的已处理主搜索位置序列是前缀关系，「更多预算的采样集合是超集」
+// （有限预算下尾段位置仍随预算变化，见文档 §7），从结构上消除旧实现由预算反推任意
+// 8 倍数步长导致的 2s/5s/20s 质量非单调。
+//
 // 与精确档（MultiFarmPlanner.cpp）的区别：
 // - 不预计算全范围史莱姆位图 / 区块权重网格（全图范围下不可行），而是「位置驱动」：
 //   每个采样位置只构造 [小方形 ± 窗口] 的局部栅格；中等范围在内存允许时退化为
@@ -71,9 +78,15 @@ constexpr double kSlimeCallbackUs = 0.05;    // isSlimeChunk 单次成本（std:
 constexpr double kWeightCallbackUs = 3.2;    // chunkWeight 单次成本（实测 ~3µs，cubiomes 1.18+）
 constexpr double kSlimeRate = 0.10;          // Java 史莱姆区块比例（权重只对史莱姆区块采样）
 constexpr double kRasterFixedUs = 50.0;      // 单个局部栅格的固定开销（分配/前缀和/缓存）
-constexpr int kFirstGenTargetMax = 32768;    // 首代粗采样位置数上限（保证 anytime 全局概览）
-constexpr int kFirstGenTargetMin = 9;
-constexpr int kFirstGenPercent = 35;         // 首代取「可负担位置数」的比例
+// v3.15.2（fast-hours）：预算内「实际执行」预测的局部模式墙钟校准。
+// 规划模型（perPositionWallUs）≈ 0.5ms/位置；参考机（Ryzen 5 5600，12 线程，真实
+// SlimeEngine+BiomeMap 回调）实测全图局部模式墙钟 ≈0.6~0.9ms/位置（串行栅格构建 ≈0.5ms
+// 占大头，并行纯计算只占很小一部分），故预算受限场景按 1.5x 校准预测实际可处理位置数。
+// 该系数只用于估计/进度分母，不改变实际采样规划与结果。
+constexpr double kLocalWallCalibration = 1.5;
+// v3.15.2（fast-hours 修复）：粗采样代位置数低于该值时不进入细化（规范顺序下最粗几代
+// 只有 1/9/49/… 个位置，细化无统计意义且会挤占「加密到下一代」的预算）。
+constexpr int64_t kRefineMinGenPositions = 1024;
 constexpr int kFastTopRegions = 12;          // 每代进入细化的高分粗区域数
 constexpr int kFastTopAfterRefine = 8;       // 每级细化后保留的区域数
 constexpr int kFastRefineRadius = 2;         // 每个区域 (2R+1)^2 个细化位置
@@ -468,29 +481,27 @@ int nextStepDown(int step)
     return (rounded < 8) ? 8 : rounded;
 }
 
-// 选择「网格点数 <= target」的最小 8 倍数步长（至少 8）。
-int stepForTarget(int freeHalf, int64_t target)
+// v3.15.2（fast-hours 修复）：所有预算统一的「最粗代」步长（8·2^k，位置数为 1 或最小）。
+// 预算不再参与首代步长的选择：任意预算都从该最粗点阵开始，逐代 step -> step/2 严格减半，
+// 因此「已处理的主搜索位置序列」在任意两个预算之间都是前缀关系（预算只决定跑到第几代、
+// 完成到哪一级细化、以及在尾段花多少时间）。从结构上保证「更多预算的采样集合是超集」，
+// 消除旧实现由预算反推任意步长导致的非单调。
+int coarsestStep(int freeHalf)
 {
+    constexpr int64_t kStepIntMax = 0x7fffffffLL;
     int64_t step = 8;
-    if (freeHalf <= 0) return 8;
-    const int64_t root = static_cast<int64_t>(
-        std::floor(std::sqrt(static_cast<double>((std::max)(target, int64_t(1))))));
-    int64_t rmax = (root - 1) / 2;
-    if (rmax < 1) rmax = 1;
-    const int64_t units = (static_cast<int64_t>(freeHalf) + 7) / 8;
-    int64_t j = (units + rmax - 1) / rmax;
-    if (j < 1) j = 1;
-    step = j * 8;
-    if (step > 0x7fffffffLL) step = 0x7fffffffLL;
-    while (countAtStep(freeHalf, static_cast<int>(step)) > target && step < 0x7fffffffLL)
-        step += 8;
+    while (step <= static_cast<int64_t>(freeHalf) && step <= kStepIntMax / 2) step *= 2;
+    if (step > kStepIntMax) step = kStepIntMax;
     return static_cast<int>(step);
 }
 
 // 某代粗采样后「细化」预计位置数（与执行逻辑一致：1/4 步长、半径 2、每级保留 8 区域）。
-int64_t refineSampleEstimate(int genStep)
+// v3.15.2（fast-hours 修复）：位置数不足 kRefineMinGenPositions 的代不做细化 ——
+// 规范顺序下最粗几代只有 1/9/49/… 个位置，对它们做 5x5 细化既无统计意义，
+// 又会把预算从「加密到下一代」挪走；细化只在覆盖足够广的代之后进行。
+int64_t refineSampleEstimate(int genStep, int64_t genPositions)
 {
-    if (genStep <= 8) return 0;
+    if (genStep <= 8 || genPositions < kRefineMinGenPositions) return 0;
     int refineStep = (std::max)(8, (genStep / 4) / 8 * 8);
     int64_t total = 0;
     int regions = kFastTopRegions;
@@ -522,6 +533,12 @@ struct FastWorkPlan {
     int64_t progressDenominator = 0;  // 进度条分母
     double perPositionWallUs = 0.0;
     double estimatedSeconds = 0.0;
+    // v3.15.2（fast-hours）：预算内「实际执行」预测（仅 timeBudgetMs > 0 时给出）。
+    // 计划工作量（按代完整规划）≠ 预算受限时的实际执行：主搜索会跑满预算（末代只做一部分），
+    // 未收敛时剩余预算还会用于尾段局部铺开。估计/进度分母使用这里的预测值。
+    int64_t predictedSamples = 0;     // 预算内预计实际处理位置数
+    double predictedSeconds = 0.0;    // 预算内预计实际墙钟秒数
+    bool predictedComplete = false;   // 预计预算内是否完成位置维度收敛
 };
 
 FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int64_t timeBudgetMs,
@@ -593,13 +610,10 @@ FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int6
 
     const int64_t affordable = affordablePositions(cap);
     wp.perPositionWallUs = perPosWall(cap);
-    int64_t targetFirst = static_cast<int64_t>(
-        static_cast<double>(affordable) * static_cast<double>(kFirstGenPercent) / 100.0);
-    if (targetFirst < kFirstGenTargetMin) targetFirst = kFirstGenTargetMin;
-    const int64_t firstCap =
-        (std::min)(wp.fullLattice, static_cast<int64_t>(kFirstGenTargetMax));
-    if (targetFirst > firstCap) targetFirst = firstCap;
-    wp.step0 = stepForTarget(freeHalf, targetFirst);
+    // v3.15.2（fast-hours 修复）：首代步长与预算无关（统一从最粗代开始，逐代 strict /2），
+    // 预算只控制规范顺序跑到第几代/哪一级细化/尾段 —— 保证任意两个预算的已处理主搜索
+    // 位置序列是前缀关系，从而「更多预算不更差」。
+    wp.step0 = coarsestStep(freeHalf);
     if (wp.fullLattice <= 1) wp.step0 = 8;
 
     // 模拟逐代加密，得到计划工作量 / 预计耗时（预算内从粗到细真实执行）。
@@ -615,7 +629,7 @@ FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int6
         const int64_t cnt = countAtStep(freeHalf, step);
         int64_t newPos = cnt - prevCount;
         if (newPos < 0) newPos = 0;
-        const int64_t refinePos = refineSampleEstimate(step);
+        const int64_t refinePos = refineSampleEstimate(step, cnt);
         const double genCost = static_cast<double>(newPos + refinePos) * wp.perPositionWallUs;
         if (timeBudgetMs > 0 && planned > 0 &&
             costUs + genCost > static_cast<double>(budgetUs) * kBudgetSafety) {
@@ -630,12 +644,69 @@ FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int6
         step = next;
     }
     if (planned <= 0) {
-        planned = (std::max)(int64_t(1), (std::min)(wp.fullLattice, targetFirst));
+        planned = 1;
         costUs = static_cast<double>(wp.gridCells) *
                      (kSlimeCallbackUs + kSlimeRate * kWeightCallbackUs) +
                  static_cast<double>(planned) * wp.perPositionWallUs +
                  static_cast<double>(fixedUs);
     }
+
+    // v3.15.2（fast-hours）：预算内「实际执行」预测。
+    // 计划模拟只统计「完整跑完的代」，但实际执行在预算到期前不会停：
+    // - 主搜索使用预算的 (1 - reserve)（末代可能只处理一部分，按剩余墙钟折算位置数）；
+    // - 未收敛时剩余预算用于尾段局部铺开（单位置成本与主段相同）。
+    // 这修正了旧估计「预算 60s 报 17s / 报 3.4 万位置，实际跑满 60s / 处理 7.5 万」的模型错误。
+    if (timeBudgetMs > 0) {
+        const int64_t reserveMs =
+            (std::max)(int64_t(20), (std::min)(int64_t(1800000), timeBudgetMs * 12 / 100));
+        const int64_t mainBudgetUs = (std::max)(int64_t(1), timeBudgetMs - reserveMs) * 1000;
+        const double execWallUs =
+            (std::max)(1.0, wp.perPositionWallUs * (wp.useGlobal ? 1.0 : kLocalWallCalibration));
+        double execCostUs = static_cast<double>(fixedUs) + globalBuildUs;
+        int64_t execSamples = 0;
+        bool execComplete = false;
+        int64_t execPrevCount = 0;
+        int execStep = wp.step0;
+        for (int gen = 0; gen < 64; ++gen) {
+            const int64_t cnt = countAtStep(freeHalf, execStep);
+            const int64_t newPos = (std::max)(int64_t(0), cnt - execPrevCount);
+            const int64_t stagePos = newPos + refineSampleEstimate(execStep, cnt);
+            const double stageUs = static_cast<double>(stagePos) * execWallUs;
+            if (execCostUs + stageUs > static_cast<double>(mainBudgetUs)) {
+                const double remainUs = static_cast<double>(mainBudgetUs) - execCostUs;
+                if (remainUs > 0.0) execSamples += static_cast<int64_t>(remainUs / execWallUs);
+                execCostUs = static_cast<double>(mainBudgetUs);
+                break;
+            }
+            execSamples += stagePos;
+            execCostUs += stageUs;
+            execPrevCount = cnt;
+            if (execStep == 8) {
+                execComplete = true;
+                break;
+            }
+            const int execNext = nextStepDown(execStep);
+            if (execNext == execStep) {
+                execComplete = true;
+                break;
+            }
+            execStep = execNext;
+        }
+        double execSeconds = 0.0;
+        if (execComplete) {
+            execSeconds = execCostUs / 1e6;
+        } else {
+            const double tailUs = static_cast<double>(timeBudgetMs) * 1000.0 - execCostUs;
+            if (tailUs > 0.0) execSamples += static_cast<int64_t>(tailUs / execWallUs);
+            execSeconds = static_cast<double>(timeBudgetMs) / 1000.0;
+        }
+        if (execSamples > 0) {
+            wp.predictedSamples = execSamples;
+            wp.predictedSeconds = execSeconds;
+            wp.predictedComplete = execComplete;
+        }
+    }
+
     wp.plannedSamples = planned;
     const double wallSeconds = costUs / 1e6;
     wp.estimatedSeconds =
@@ -643,7 +714,10 @@ FastWorkPlan planFastWork(int searchHalf, int scatterHalf, int portalCount, int6
             ? (std::min)(static_cast<double>(timeBudgetMs) / 1000.0, wallSeconds)
             : wallSeconds;
     if (timeBudgetMs > 0) {
-        wp.progressDenominator = (std::max)(planned, affordable * 9 / 10);
+        // 进度分母优先用「预算内实际执行」预测（末代部分 + 尾段），否则小预算下进度会严重不动。
+        const int64_t denominatorBase =
+            wp.predictedSamples > 0 ? wp.predictedSamples : planned;
+        wp.progressDenominator = (std::max)(denominatorBase, affordable * 9 / 10);
     } else {
         wp.progressDenominator = planned;
     }
@@ -1281,11 +1355,29 @@ MultiFarmEstimate estimateMultiFarmFastTime(int searchHalf, int scatterHalf, int
     const FastWorkPlan wp = planFastWork(searchHalf, scatterHalf, portalCount, budget, planThreads);
     if (!wp.ok) return e;
     e.ok = true;
-    e.smallSquareCount = wp.plannedSamples;
-    e.seconds = wp.estimatedSeconds;
-    e.lowSeconds = wp.estimatedSeconds * 0.5;
-    e.highSeconds = wp.estimatedSeconds * 2.5;
+    if (timeBudgetMs > 0 && wp.predictedSamples > 0) {
+        // v3.15.2（fast-hours）：预算受限时按「实际执行」预测（主搜索跑满预算、未收敛则加尾段），
+        // 而不是按「计划完整工作量」；后者会明显低估预算受限时的实际耗时/样本数。
+        e.smallSquareCount = wp.predictedSamples;
+        e.seconds = wp.predictedSeconds;
+        e.lowSeconds = wp.predictedSeconds * 0.6;
+        e.highSeconds = wp.predictedSeconds * 1.8;
+    } else {
+        e.smallSquareCount = wp.plannedSamples;
+        e.seconds = wp.estimatedSeconds;
+        e.lowSeconds = wp.estimatedSeconds * 0.5;
+        e.highSeconds = wp.estimatedSeconds * 2.5;
+    }
     return e;
+}
+
+// v3.15.2（fast-hours 审计修复）测试/诊断：快速档统一的首代粗采样步长。
+int fastTierFirstStep(int searchHalf, int scatterHalf, int portalCount, int64_t timeBudgetMs)
+{
+    const int64_t budget = timeBudgetMs > 0 ? timeBudgetMs : kFastQualityBudgetMs;
+    const FastWorkPlan wp =
+        planFastWork(searchHalf, scatterHalf, portalCount, budget, kEstimateThreads);
+    return wp.ok ? wp.step0 : 0;
 }
 
 // ---------------------------------------------------------------- 对外：规划入口
@@ -1724,9 +1816,10 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
         for (int gen = 0; gen < 64; ++gen) {
             if (abortState.check()) break;
             // 该代预计工作量计入进度分母，保证进度单调且不越过 1。
+            const int64_t genCount = countAtStep(freeHalf, step);
             progressDenom = (std::max)(
                 progressDenom,
-                processed + countAtStep(freeHalf, step) + refineSampleEstimate(step));
+                processed + genCount + refineSampleEstimate(step, genCount));
             std::vector<Region> genTop;
             if (!runCoarseGeneration(step, prevSteps, &genTop)) break;
             prevSteps.push_back(step);
@@ -1735,7 +1828,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                 converged = true;  // 8 格点阵已全枚举：位置维度收敛
                 break;
             }
-            if (!runRefine(genTop, step)) break;
+            // v3.15.2（fast-hours 修复）：最粗几代位置数不足 kRefineMinGenPositions 时
+            // 不做细化（与 refineSampleEstimate 的计划口径一致），把预算留给下一代加密。
+            if (genCount >= kRefineMinGenPositions && !runRefine(genTop, step)) break;
             const int next = nextStepDown(step);
             if (next == step) break;
             step = next;
@@ -1781,6 +1876,14 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     if (abortState.timeSeen.load(std::memory_order_relaxed)) outOfTime = true;
     if (cancelled(opts)) cancelledByUser = true;
 
+    // v3.15.2（fast-hours）：预算受限时的阶段诊断（仅 profile 输出，不影响算法）。
+    // mainScore 记录主搜索结束时的最优分（尾段增益 = 最终分 - mainScore），
+    // tailRegions/tailSpread 记录尾段铺开用了几个高分区域、区域间最大 Chebyshev 距离，
+    // 用于判断「尾段是否过度聚集在局部」。
+    int64_t mainScoreScaled = result.best.empty() ? 0 : result.best.front().scoreScaled;
+    int tailRegions = 0;
+    int64_t tailSpread = 0;
+
     // ---------------------------------------------------------------- 5) 尾段：最优区域局部铺开
     // 预算受限、点阵尚未全枚举时（超大范围常见），主搜索使用预算的 ~85% 做「粗采样阶梯 + 细化」；
     // 剩余预算围绕当前得分最高的若干区域，在 8 格点阵上由内向外逐环铺开
@@ -1814,6 +1917,14 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             if (!ok) continue;
             regions.push_back(FinalRegion{ cx, cz });
             if (static_cast<int>(regions.size()) >= kFinalMaxRegions) break;
+        }
+        tailRegions = static_cast<int>(regions.size());
+        for (size_t a = 0; a < regions.size(); ++a) {
+            for (size_t b = a + 1; b < regions.size(); ++b) {
+                const int64_t d = (std::max)(std::abs(regions[a].cx - regions[b].cx),
+                                             std::abs(regions[a].cz - regions[b].cz));
+                if (d > tailSpread) tailSpread = d;
+            }
         }
         std::vector<SmallRect> tasks;
         tasks.reserve(static_cast<size_t>(batchTarget) * 4);
@@ -1906,7 +2017,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      "[multi-fast-profile] total=%lldms global_build=%lldms build=%lldms "
                      "batch_wall=%lldms eval_wall=%lldms cand=%lldms masks=%lldms score=%lldms "
                      "merge=%lldms samples=%lld gens=%d refine_levels=%d polish=%d final=%d cap=%d "
-                     "global=%d step0=%d threads=%d batch=%d planned=%lld est=%.3fs\n",
+                     "global=%d step0=%d threads=%d batch=%d planned=%lld est=%.3fs "
+                     "pred=%lld pred_s=%.1f main_score=%lld final_score=%lld tail_regions=%d "
+                     "tail_spread=%lld\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(globalBuildUs / 1000),
                      static_cast<long long>(rasterBuildUs / 1000),
@@ -1918,7 +2031,11 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      static_cast<long long>(mergeUs / 1000),
                      static_cast<long long>(processed), gensRun, refineLevels, polishRounds,
                      finalRounds, wp.candidateCap, useGlobal ? 1 : 0, wp.step0, threads,
-                     batchTarget, static_cast<long long>(wp.plannedSamples), wp.estimatedSeconds);
+                     batchTarget, static_cast<long long>(wp.plannedSamples), wp.estimatedSeconds,
+                     static_cast<long long>(wp.predictedSamples), wp.predictedSeconds,
+                     static_cast<long long>(mainScoreScaled),
+                     static_cast<long long>(result.best.front().scoreScaled), tailRegions,
+                     static_cast<long long>(tailSpread));
     }
     return result;
 }

@@ -112,12 +112,12 @@ int main()
                     quality.seconds, quality.lowSeconds, quality.highSeconds);
         const char* budgetText = std::getenv("SLIME_MF_BUDGET_MS");
         if (budgetText && *budgetText) {
-            const char* comma = std::strchr(budgetText, ',');
-            const std::string first =
-                comma ? std::string(budgetText, static_cast<size_t>(comma - budgetText))
-                      : std::string(budgetText);
-            const int64_t budget = std::atoll(first.c_str());
-            if (budget > 0) {
+            // v3.15.2（fast-hours 研究）：逐一输出预算列表里每个预算的估计；
+            // SLIME_MF_ESTIMATE_ONLY=1 时只打印估计（不跑搜索），便于成本模型对拍。
+            const std::vector<int64_t> estimateBudgets = parseBudgets(budgetText);
+            const bool estimateOnly = std::getenv("SLIME_MF_ESTIMATE_ONLY") != nullptr;
+            for (int64_t budget : estimateBudgets) {
+                if (budget <= 0) continue;
                 const slime::MultiFarmEstimate budgetEst =
                     slime::estimateMultiFarmFastTime(searchHalf, scatterHalf, portalCount, budget);
                 std::printf("[MF] estimate mode=fast-budget budget_ms=%lld ok=%d samples=%lld "
@@ -125,6 +125,10 @@ int main()
                             static_cast<long long>(budget), budgetEst.ok ? 1 : 0,
                             static_cast<long long>(budgetEst.smallSquareCount),
                             budgetEst.seconds, budgetEst.lowSeconds, budgetEst.highSeconds);
+            }
+            if (estimateOnly) {
+                std::fflush(stdout);
+                return 0;
             }
         }
         std::fflush(stdout);

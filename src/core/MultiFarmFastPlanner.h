@@ -22,9 +22,10 @@ namespace slime {
 MultiFarmEstimate estimateMultiFarmFastTime(int searchHalf, int scatterHalf, int portalCount);
 
 // v3.15.2：预算感知的快速全图档估计。
-//   timeBudgetMs > 0：按该预算规划的工作量估计（墙钟秒数，按参考线程数估算）；
-//   timeBudgetMs = 0：等价于 3 参数版（数小时参考质量档）。
-// 返回的 smallSquareCount 为计划采样位置数（粗采样 + 细化 + 候选加密重评估）。
+//   timeBudgetMs > 0：按该预算规划，返回「预算内实际执行」的预测：
+//     - seconds ≈ 该预算的实际墙钟（未收敛时主搜索 + 尾段会跑满预算；能提前收敛时返回收敛耗时）；
+//     - smallSquareCount = 预算内预计实际处理的位置数（含末代未完成部分与尾段铺开）；
+//   timeBudgetMs = 0：等价于 3 参数版（数小时参考质量档，语义为「计划工作量」而非实际墙钟）。
 MultiFarmEstimate estimateMultiFarmFastTime(int searchHalf, int scatterHalf, int portalCount,
                                             int64_t timeBudgetMs);
 
@@ -35,5 +36,10 @@ MultiFarmEstimate estimateMultiFarmFastTime(int searchHalf, int scatterHalf, int
 // - timeBudgetMs > 0：预算耗尽即返回当前已知最优（complete=false, cancelled=false），
 //   预算内完成全部计划加密即 complete=true。
 MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts);
+
+// v3.15.2（fast-hours 审计修复）测试/诊断专用：快速档统一的首代粗采样步长。
+// 返回 8·2^k（预算不参与选择；所有预算从同一最粗代开始逐代严格减半，保证采样序列
+// 在任意两个预算之间前缀嵌套）；配置非法时返回 0。
+int fastTierFirstStep(int searchHalf, int scatterHalf, int portalCount, int64_t timeBudgetMs);
 
 } // namespace slime

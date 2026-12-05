@@ -332,6 +332,68 @@ int main()
         check(legacy.ok && legacy.smallSquareCount == 9409, "estimate: exhaustive interface unchanged");
     }
 
+    // 8) v3.15.2（fast-hours）：预算感知估计必须按「预算内实际执行」预测（非计划完整工作量）：
+    //    - 全图（超大范围，点阵不可收敛）预算受限时主搜索+尾段会跑满预算 -> seconds ≈ 预算；
+    //    - 预测样本数随预算近似线性增长，且与实测吞吐（参考机 60s ≈7.5 万位置）同量级；
+    //    - 可收敛范围（中等范围）预算内提前收敛 -> seconds 明显小于预算。
+    {
+        const int bigHalf = 30000000;
+        const MultiFarmEstimate e60 = estimateMultiFarmFastTime(bigHalf, 128, 4, 60LL * 1000);
+        const MultiFarmEstimate e300 = estimateMultiFarmFastTime(bigHalf, 128, 4, 300LL * 1000);
+        const MultiFarmEstimate e900 = estimateMultiFarmFastTime(bigHalf, 128, 4, 900LL * 1000);
+        check(e60.ok && e300.ok && e900.ok, "hours estimate: full map budgets ok");
+        check(std::fabs(e60.seconds - 60.0) <= 1.0,
+              "hours estimate: 60s budget predicts ~60s wall (not planned work)");
+        check(std::fabs(e300.seconds - 300.0) <= 1.0,
+              "hours estimate: 300s budget predicts ~300s wall");
+        check(std::fabs(e900.seconds - 900.0) <= 1.0,
+              "hours estimate: 900s budget predicts ~900s wall");
+        check(e300.smallSquareCount > e60.smallSquareCount * 2,
+              "hours estimate: samples grow with budget (60s -> 300s)");
+        check(e900.smallSquareCount > e300.smallSquareCount * 2,
+              "hours estimate: samples grow with budget (300s -> 900s)");
+        // 参考机实测：全图 60s 处理约 7.5 万个采样位置（真实 SlimeEngine+BiomeMap 回调）。
+        check(e60.smallSquareCount > 40000 && e60.smallSquareCount < 160000,
+              "hours estimate: 60s samples match measured throughput order");
+        check(e60.lowSeconds > 0.0 && e60.highSeconds > e60.seconds,
+              "hours estimate: interval valid");
+        // 中等范围：预算足够时预测提前收敛完成，不空耗预算。
+        const MultiFarmEstimate medium = estimateMultiFarmFastTime(1024, 128, 2, 300LL * 1000);
+        check(medium.ok && medium.seconds > 0.0 && medium.seconds < 10.0,
+              "hours estimate: converging range predicts early completion");
+    }
+
+    // 9) v3.15.2（fast-hours 审计修复）：质量随预算非单调的根因修复回归。
+    //    旧实现由预算反推首代步长（任意 8 倍数），不同预算的点阵互不包含，导致 5s 可能
+    //    低于 2s。修复后：首代步长与预算无关（统一从最粗 2 倍阶梯 8·2^k 开始），预算只
+    //    决定规范顺序跑到第几代/哪一级细化/尾段 -> 任意两个预算的处理序列前缀嵌套。
+    {
+        const int bigHalf = 30000000;
+        const int64_t budgets[4] = { 2000, 5000, 20000, 60000 };
+        int firstStep = 0;
+        for (int i = 0; i < 4; ++i) {
+            const int step = fastTierFirstStep(bigHalf, 128, 4, budgets[i]);
+            check(step >= 8 && step % 8 == 0, "nesting: first step multiple of 8");
+            const int rung = step / 8;
+            check(rung > 0 && (rung & (rung - 1)) == 0,
+                  "nesting: first step from fixed 8*2^k ladder");
+            check(step > bigHalf - 128, "nesting: first step is the coarsest (1 position)");
+            if (i == 0)
+                firstStep = step;
+            else
+                check(step == firstStep, "nesting: first step independent of budget");
+        }
+        // 逐代严格减半（8·2^k -> 8·2^(k-1)）：点阵逐代嵌套，采样集合随预算单调包含。
+        int step = firstStep;
+        while (step > 8) {
+            const int next = step / 2;
+            check(step % next == 0 && next >= 8, "nesting: generation step strictly divides");
+            if (next < 8 || next >= step) break;
+            step = next;
+        }
+        check(step == 8, "nesting: canonical ladder reaches 8-block lattice");
+    }
+
     if (g_fail == 0) {
         std::printf("multi_farm_fast_tests: OK\n");
         return 0;
