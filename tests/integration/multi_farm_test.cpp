@@ -34,6 +34,83 @@ static MultiFarmOptions baseOptions()
     return o;
 }
 
+// v3.15.x（perf-multi-farm）：不限时的小/中规模配置，用于并行 vs 串行严格对照。
+static MultiFarmOptions unlimitedOptions(int portalCount, int searchHalf, int scatterHalf, int threads)
+{
+    MultiFarmOptions o = baseOptions();
+    o.portalCount = portalCount;
+    o.searchHalf = searchHalf;
+    o.scatterHalf = scatterHalf;
+    o.timeBudgetMs = 0;
+    o.threads = threads;
+    return o;
+}
+
+static bool samePlan(const MultiFarmPlan& a, const MultiFarmPlan& b)
+{
+    if (a.scoreScaled != b.scoreScaled) return false;
+    if (a.smallMinX != b.smallMinX || a.smallMinZ != b.smallMinZ ||
+        a.smallMaxX != b.smallMaxX || a.smallMaxZ != b.smallMaxZ)
+        return false;
+    if (a.portals.size() != b.portals.size() || a.windows.size() != b.windows.size()) return false;
+    for (size_t i = 0; i < a.portals.size(); ++i) {
+        if (a.portals[i].netherX != b.portals[i].netherX ||
+            a.portals[i].netherZ != b.portals[i].netherZ ||
+            a.portals[i].overX != b.portals[i].overX ||
+            a.portals[i].overZ != b.portals[i].overZ)
+            return false;
+    }
+    for (size_t i = 0; i < a.windows.size(); ++i) {
+        if (a.windows[i].minX != b.windows[i].minX || a.windows[i].maxX != b.windows[i].maxX ||
+            a.windows[i].minZ != b.windows[i].minZ || a.windows[i].maxZ != b.windows[i].maxZ)
+            return false;
+    }
+    if (a.tools.size() != b.tools.size()) return false;
+    for (size_t i = 0; i < a.tools.size(); ++i) {
+        if (a.tools[i].x != b.tools[i].x || a.tools[i].y != b.tools[i].y ||
+            a.tools[i].z != b.tools[i].z)
+            return false;
+    }
+    return true;
+}
+
+static bool samePlanSet(const MultiFarmResult& a, const MultiFarmResult& b)
+{
+    if (a.best.size() != b.best.size()) return false;
+    for (size_t i = 0; i < a.best.size(); ++i)
+        if (!samePlan(a.best[i], b.best[i])) return false;
+    return true;
+}
+
+static void setEnvVarLocal(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    if (value && *value)
+        setenv(name, value, 1);
+    else
+        unsetenv(name);
+#endif
+}
+
+static bool plansWellFormed(const MultiFarmResult& r, int portalCount, int searchHalf)
+{
+    if (!r.ok || r.best.empty()) return false;
+    const MultiFarmPlan& p = r.best.front();
+    if (static_cast<int>(p.portals.size()) != portalCount) return false;
+    if (p.windows.size() != p.portals.size()) return false;
+    for (const auto& port : p.portals) {
+        if (port.netherX * 8 != port.overX || port.netherZ * 8 != port.overZ) return false;
+        if (port.overX < -searchHalf || port.overX > searchHalf) return false;
+        if (port.overZ < -searchHalf || port.overZ > searchHalf) return false;
+    }
+    for (const auto& b : r.best) {
+        if (b.scoreScaled != p.scoreScaled) return false;
+    }
+    return true;
+}
+
 class MockGpu : public GpuScan {
 public:
     bool available() const noexcept override { return true; }
@@ -234,6 +311,77 @@ int main()
               "estimate interval valid");
         check(e2.seconds > e1.seconds, "estimate grows with search size");
         check(e1.seconds < 10.0 && e2.seconds < 120.0, "estimate magnitude sensible");
+    }
+
+    // 9) v3.15.x（perf-multi-farm）：K=1 小范围，并行(4线程/自动)与串行结果必须逐位一致。
+    {
+        const MultiFarmResult rs = planMultiFarm(unlimitedOptions(1, 128, 32, 1));
+        const MultiFarmResult r4 = planMultiFarm(unlimitedOptions(1, 128, 32, 4));
+        const MultiFarmResult ra = planMultiFarm(unlimitedOptions(1, 128, 32, 0));
+        check(rs.ok && rs.complete && !rs.best.empty(), "parallel parity K1 serial ok");
+        check(r4.ok && r4.complete && ra.ok && ra.complete, "parallel parity K1 parallel complete");
+        check(samePlanSet(rs, r4), "parallel K1 equals serial");
+        check(samePlanSet(rs, ra), "auto threads K1 equals serial");
+        check(plansWellFormed(r4, 1, 128), "parallel K1 plan well formed");
+    }
+
+    // 10) K=4 中等范围：并行与串行最优分/同分方案集合完全一致（同分顺序也要一致）。
+    {
+        const MultiFarmResult rs = planMultiFarm(unlimitedOptions(4, 160, 40, 1));
+        const MultiFarmResult r4 = planMultiFarm(unlimitedOptions(4, 160, 40, 4));
+        const MultiFarmResult ra = planMultiFarm(unlimitedOptions(4, 160, 40, 0));
+        check(rs.ok && rs.complete && !rs.best.empty(), "parallel parity K4 serial ok");
+        check(r4.ok && r4.complete && ra.ok && ra.complete, "parallel parity K4 parallel complete");
+        check(samePlanSet(rs, r4), "parallel K4 equals serial");
+        check(samePlanSet(rs, ra), "auto threads K4 equals serial");
+        check(plansWellFormed(r4, 4, 160), "parallel K4 plan well formed");
+        check(!r4.best.empty() && !rs.best.empty() &&
+                  r4.best.front().scoreScaled == rs.best.front().scoreScaled,
+              "parallel K4 best score equals serial");
+    }
+
+    // 11) GPU 路径（MockGpu）同样要求并行/串行结果一致。
+    {
+        MockGpu gpu;
+        MultiFarmOptions serial = unlimitedOptions(2, 128, 32, 1);
+        serial.gpu = &gpu;
+        MultiFarmOptions par = unlimitedOptions(2, 128, 32, 4);
+        par.gpu = &gpu;
+        const MultiFarmResult rs = planMultiFarm(serial);
+        const MultiFarmResult rp = planMultiFarm(par);
+        check(rs.ok && rs.gpuScoreUsed && rp.ok && rp.gpuScoreUsed, "parallel GPU path used");
+        check(rp.complete && samePlanSet(rs, rp), "parallel GPU equals serial GPU");
+    }
+
+    // 12) 时间预算：并行可能提前/推迟完成，但必须返回合法非空结果且 cancelled 标志正确。
+    {
+        MultiFarmOptions s = baseOptions();
+        s.portalCount = 2;
+        s.searchHalf = 256;
+        s.scatterHalf = 64;
+        s.threads = 1;
+        s.timeBudgetMs = 60;
+        MultiFarmOptions p = s;
+        p.threads = 4;
+        const MultiFarmResult rs = planMultiFarm(s);
+        const MultiFarmResult rp = planMultiFarm(p);
+        check(rs.ok && !rs.best.empty() && rp.ok && !rp.best.empty(),
+              "parallel budget both non-empty");
+        check(!rs.cancelled && !rp.cancelled, "parallel budget not marked cancelled");
+        check(plansWellFormed(rs, 2, 256) && plansWellFormed(rp, 2, 256),
+              "parallel budget plans valid");
+        check(rp.elapsedMs >= 50, "parallel budget roughly respected");
+    }
+
+    // 13) SLIME_MULTI_SERIAL=1 必须强制串行，且与 threads=1 结果一致。
+    {
+        const MultiFarmResult expected = planMultiFarm(unlimitedOptions(1, 128, 32, 1));
+        setEnvVarLocal("SLIME_MULTI_SERIAL", "1");
+        MultiFarmOptions forced = unlimitedOptions(1, 128, 32, 8);
+        const MultiFarmResult got = planMultiFarm(forced);
+        setEnvVarLocal("SLIME_MULTI_SERIAL", "");
+        check(got.ok && got.complete, "SLIME_MULTI_SERIAL plan ok");
+        check(samePlanSet(expected, got), "SLIME_MULTI_SERIAL equals threads=1");
     }
 
     if (g_fail == 0) {

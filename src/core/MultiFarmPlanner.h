@@ -73,6 +73,7 @@ struct MultiFarmOptions {
     int searchHalf = 1024;    // 大方形 1/2 边长（block）
     int scatterHalf = 512;    // 小方形 1/2 边长（block），程序自动放置
     int portalCount = 1;      // K
+    int threads = 0;          // v3.15.x：位置评估线程数；0=自动（逻辑核心数），1=串行
     int64_t timeBudgetMs = 60000; // 0 = infinite
     int toolY = 64;           // 挂机点输出 Y（无硬限制；由调用方决定）
     const GpuScan* gpu = nullptr;

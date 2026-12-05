@@ -125,6 +125,9 @@ void MainWindow::runMultiFarmSearch()
     const int64_t budgetMs = (m_w->multiInfiniteTime && m_w->multiInfiniteTime->isChecked())
                                  ? 0LL
                                  : static_cast<int64_t>(m_w->multiTimeMinutes->value()) * 60'000LL;
+    // v3.15.x（perf-multi-farm）：位置评估线程数沿用「执行设置」里的线程数控件（0=自动）。
+    const int workerThreads =
+        (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
     const int mapVersionId = m_mapJavaVersionId;
     const int lowestY = multiFarmLowestY(mapVersionId);
     const int toolY = lowestY;
@@ -157,7 +160,7 @@ void MainWindow::runMultiFarmSearch()
         m_multiThread.join();
     }
     m_multiThread = std::thread([this, seed, centerX, centerZ, searchHalf, scatterHalf, portalCount,
-                                 budgetMs, lowestY, toolY, mapVersionId, gpu]() {
+                                 budgetMs, workerThreads, lowestY, toolY, mapVersionId, gpu]() {
         slime::MultiFarmOptions opt;
         opt.version = slime::Version::Java;
         opt.seed = seed;
@@ -166,6 +169,7 @@ void MainWindow::runMultiFarmSearch()
         opt.searchHalf = searchHalf;
         opt.scatterHalf = scatterHalf;
         opt.portalCount = portalCount;
+        opt.threads = workerThreads;
         opt.timeBudgetMs = budgetMs;
         opt.toolY = toolY;
         opt.gpu = gpu;
