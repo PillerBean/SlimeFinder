@@ -1314,8 +1314,11 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     if (opts.portalCount <= 0) return fail("invalid portal count");
     const int freeHalf = opts.searchHalf - opts.scatterHalf;
     {
-        const int lattice = (2 * opts.scatterHalf) / 8 + 1;
-        if (opts.portalCount > lattice * lattice) return fail("too many portal points");
+        // v3.15.2（审计修复）：lattice² 在大 scatterHalf 下超过 32 位（有符号溢出 UB），
+        // 会让合法输入被误判为「too many portal points」；点阵总数按 64 位计算。
+        const int64_t lattice = (2 * static_cast<int64_t>(opts.scatterHalf)) / 8 + 1;
+        if (static_cast<int64_t>(opts.portalCount) > lattice * lattice)
+            return fail("too many portal points");
     }
     {
         // 防御：极端 scatter 会让单个局部栅格大到不可控（旧实现同样会 OOM），快速档明确报错。

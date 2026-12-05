@@ -242,8 +242,9 @@ void MainWindow::runMultiFarmSearch()
         addFeedback(1, slime::ui::t("ui.multiFarm.badHalves"));
         return;
     }
-    const int lattice = (2 * scatterHalf) / 8 + 1;
-    if (portalCount <= 0 || portalCount > lattice * lattice) {
+    // v3.15.2（审计修复）：lattice² 在大收集范围下超过 32 位会溢出（UB），用 64 位比较。
+    const int64_t lattice = (2 * static_cast<int64_t>(scatterHalf)) / 8 + 1;
+    if (portalCount <= 0 || static_cast<int64_t>(portalCount) > lattice * lattice) {
         addFeedback(1, slime::ui::t("ui.multiFarm.tooManyPoints"));
         return;
     }
