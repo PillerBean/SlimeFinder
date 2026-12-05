@@ -515,9 +515,9 @@ __kernel void density_stream(long worldSeed, int minX, int minZ, int w, int h, i
     }
 }
 
-// ======================= H1：认证式两级预筛（v3.14.0 研究变体） =======================
+// ======================= H1：认证式两级预筛（v3.14.0 研究变体；v3.15.5 K2 填充优化） =======================
 //
-// 仅在宿主设置环境变量 SLIME_RING_H1=1 时选用本内核；默认关闭，基线 density_stream 完全不变。
+// 仅在宿主设置环境变量 SLIME_RING_H1=0 时回退基线；默认启用，基线 density_stream 完全不变。
 // 目标：保持 tile 256x256 与 g=15 的 15x15 窗口语义，把锚点按 4x4 分块，用 18x18 超集上界 U
 //       认证式跳过整块，从而把窗口阶段每锚点的 popcount 从约 1 次降到约 0.3 次。
 //
@@ -536,6 +536,8 @@ __kernel void density_stream(long worldSeed, int minX, int minZ, int w, int h, i
 //      （容量 512；溢出则退回全量精算，保证正确性）。
 //   B) 精算（256 线程按「通过块×16 锚点」展开任务）：每任务 1 个 15x15 窗口（15 次 popcount），
 //      命中语义（组内暂存 256 条 + 溢出全局原子 + maxHits 上限）与基线逐字一致。
+//   C) 位图填充（Java 路径）：v3.15.5 K2 起改为「按 x 列预计算 tail 表 + 两行一组的寄存器批量」，
+//      消除逐区块的有符号 tail 重建（详见内核内注释）；Bedrock 路径仍用逐区块判定。
 //
 // 与基线的差异仅限「执行顺序/工作量」；同一 seed、同一 thr、同一范围下发射的 (cx,cz,count) 多重集相同。
 #define DENS_H1_TILE_W 256
@@ -634,6 +636,18 @@ static inline void dens_h1_emit(int mode, int cx, int cz, int cnt, int g, int bu
 }
 
 // 认证式两级预筛内核：参数列表与 density_stream 完全一致（宿主只切换 kernel + tile 步长）。
+//
+// v3.15.5 K2（质量零变化）：位图填充阶段的逐区块 LCG 判定改用「按列预计算 tail 表」
+//   + 「两行一组、每列 8 个区块」的寄存器批量结构，消除每个区块的 tail 有符号重建
+//   （原 java_hit_incr 每区块约 10 条重建/状态指令）。数学恒等：
+//     s(x,z) = rowBase(z) + sext(t1(x)) + sext(t2(x))（mod 2^48）
+//     T(x)   = sext(t1(x)) + sext(t2(x))（mod 2^64，只需低 48 位参与 LCG）
+//     ⇒ s = rowBase + T(x)（64 位加法，逐位相同）
+//   tail 表 T[c] 仅与 tile 的 x 列有关（与 z 行无关），每 tile 由 256 个线程算一次。
+//   表放在与阶段 A 环缓存同一块 LDS（生命周期不重叠），总 LDS 不变（≈15.5 KB，
+//   4 workgroup/CU 占用不变）。
+//   填充遍历顺序改为「j=3→0、i=7→0、两组行同步」，用 acc=(acc<<1)|hit 累积，
+//   省掉每区块一次变址移位；输出位图逐位相同。
 __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h, int ozBase,
                                 int gridSize, int thr, int axMin, int axMax, int azMin, int azMax,
                                 int bedrock, uint maxHits,
@@ -648,7 +662,13 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
     __local uint lcount;
     __local uint lbase;
     // H1 专用本地数据（约 6.3 KB；总 LDS 约 15.5 KB，≤ 16 KB 以保持 4 workgroup/CU 占用）
-    __local uchar h1Ring[DENS_H1_WU][DENS_H1_THREADS];   // 每行 18-bit 横向窗口计数（列索引 = lid）
+    // 4320 B 双用途区：
+    //   ① 位图填充阶段：tail 表 T[c]（ulong[256] = 2048 B；Java 路径）
+    //   ② 阶段 A：18 行 × 240 列的横向窗口计数环（uchar[240][18] = 4320 B）
+    // 两段生命周期不重叠：tail 表在填充结束后的 barrier 之后即不再读取。
+    __local ulong h1Scratch[540];
+    __local ulong* h1Tail = h1Scratch;
+    __local uchar* h1RingB = (__local uchar*)h1Scratch;
     __local uchar h1PassQ[DENS_H1_LIST_CAP];
     __local uchar h1PassBX[DENS_H1_LIST_CAP];
     __local uint h1PassCount;
@@ -664,33 +684,95 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
     const int ox = tx * strideX;
     const int oz = ozBase + tz * strideZ;   // 分带派发：ozBase = 本带起始行
 
+    // ①-a tail 表：T(c) = sext32((x^2)*4987142) + sext32(x*5947611)，x = minX+ox+c
+    //     （与 java_tail_init/java_hit_incr 的逐区块 tail 逐位相同；仅 Java 路径使用）
+    //     v3.15.5 K2b：表项在 32 列块之间插入 1 个 ulong 空洞（c + c/32），使同一 warp 内
+    //     8 个列块（lid&7）的 64 位 LDS 读分布在 8 组不同 bank 上（无 padding 时全部落在
+    //     同一组 bank ⇒ 8 路冲突）。语义不变，仅 LDS 地址不同。
+    if (lid < 256) {
+        const int xx = minX + ox + lid;
+        const uint xu = (uint)xx;
+        const uint tt1 = (xu * xu) * 4987142u;
+        const uint tt2 = xu * 5947611u;
+        const uint lo = tt1 + tt2;
+        const uint carry = (lo < tt1) ? 1u : 0u;
+        const uint hi = carry - (tt1 >> 31) - (tt2 >> 31);
+        h1Tail[lid + (lid >> 5)] = (ulong)lo + (((ulong)hi & 0xFFFFu) << 32);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
     // ① 每个线程算 32 个连续区块（一个 32 位字）写入共享位图（与基线 density_stream 相同）
-    for (int wordIdx = lid; wordIdx < DENS_SHARED; wordIdx += (int)get_local_size(0)) {
-        const int lz = wordIdx / DENS_WORDS;
-        const int wx = (wordIdx % DENS_WORDS) * 32;
-        const int cz = oz + lz;
-        const int cx0 = minX + ox + wx;
-        uint v = 0;
-        if (cz < h && ox + wx < w) {
-            if (bedrock) {
+    if (bedrock) {
+        for (int wordIdx = lid; wordIdx < DENS_SHARED; wordIdx += (int)get_local_size(0)) {
+            const int lz = wordIdx / DENS_WORDS;
+            const int wx = (wordIdx % DENS_WORDS) * 32;
+            const int cz = oz + lz;
+            uint v = 0;
+            if (cz < h && ox + wx < w) {
                 for (int b = 0; b < 32; ++b) {
                     const int cx = ox + wx + b;
                     if (cx >= w) break;
                     v |= (uint)bedrock_is_slime_fast(minX + cx, minZ + cz) << b;
                 }
-            } else {
-                const ulong rb = java_row_base(worldSeed, minZ + cz);
-                const uint baseLo = (uint)rb, baseHi = (uint)(rb >> 32);
-                uint t1 = 0, dd = 0, t2 = 0;
-                java_tail_init(minX + ox + wx, &t1, &dd, &t2);
-                v = java_hits_word32(baseLo, baseHi, &t1, &dd, &t2);
-                if (ox + wx + 32 > w) {
-                    const int valid = w - (ox + wx);
-                    v &= (valid >= 32) ? 0xFFFFFFFFu : ((1u << valid) - 1u);
+            }
+            bits[wordIdx] = v;
+        }
+    } else {
+        // Java 路径：线程 lid 负责 wordCol = lid&7（32 个连续 x 列）与 8 行
+        //   lz = (lid>>3) + 32*k（k=0..7）。按「两行一组 × 每列 8 个区块」展开：
+        //   每组行共用一份 tail 寄存器块 T[8]，逐区块只做「64 位加 + LCG 两步 + %10」。
+        const int wxCol = (lid & 7) * 32;
+        const int lz0 = lid >> 3;
+        const int wordCol = (wxCol >> 5);
+        const int colOff = w - (ox + wxCol);
+        const bool colOk = (colOff > 0);
+        for (int p = 0; p < 4; ++p) {
+            const int lzA = lz0 + 64 * p;
+            const int lzB = lzA + 32;
+            const int czA = oz + lzA;
+            const int czB = oz + lzB;
+            const ulong rA = java_row_base(worldSeed, minZ + czA);
+            const ulong rB = java_row_base(worldSeed, minZ + czB);
+            uint accA = 0u, accB = 0u;
+            // 反向遍历（j 3→0、i 7→0）使 acc=(acc<<1)|hit 直接得到正确位序。
+            for (int j = 3; j >= 0; --j) {
+                ulong T[8];
+                for (int i = 0; i < 8; ++i) T[i] = h1Tail[wxCol + 8 * j + i + wordCol];
+                for (int i = 7; i >= 0; --i) {
+                    const ulong sA = rA + T[i];
+                    const ulong sB = rB + T[i];
+                    const uint lcgLoA = (uint)sA ^ (987234911u ^ 0xDEECE66Du);
+                    const uint lcgLoB = (uint)sB ^ (987234911u ^ 0xDEECE66Du);
+                    const uint lcgHiA = ((uint)(sA >> 32u)) ^ 5u;
+                    const uint lcgHiB = ((uint)(sB >> 32u)) ^ 5u;
+                    const ulong prodA = (ulong)lcgLoA * (ulong)0xDEECE66Du;
+                    const ulong prodB = (ulong)lcgLoB * (ulong)0xDEECE66Du;
+                    const uint crossA = ((lcgLoA << 2u) + lcgLoA + lcgHiA * 0xE66Du) & 0xFFFFu;
+                    const uint crossB = ((lcgLoB << 2u) + lcgLoB + lcgHiB * 0xE66Du) & 0xFFFFu;
+                    const ulong aA = prodA + 0xBUL;
+                    const ulong aB = prodB + 0xBUL;
+                    const uint bitsA =
+                        ((uint)aA >> 17u) + ((((uint)(aA >> 32u) + crossA) & 0xFFFFu) << 15u);
+                    const uint bitsB =
+                        ((uint)aB >> 17u) + ((((uint)(aB >> 32u) + crossB) & 0xFFFFu) << 15u);
+                    accA = (accA << 1u) | (uint)mod10_is_zero(bitsA);
+                    accB = (accB << 1u) | (uint)mod10_is_zero(bitsB);
                 }
             }
+            // 与基线逐字一致的越界语义：整字越界 → 0；行越界 → 0；右缘不足 32 列 → 掩码。
+            if (!colOk) {
+                accA = 0u;
+                accB = 0u;
+            } else if (colOff < 32) {
+                const uint m = (1u << colOff) - 1u;
+                accA &= m;
+                accB &= m;
+            }
+            if (czA >= h) accA = 0u;
+            if (czB >= h) accB = 0u;
+            bits[lzA * DENS_WORDS + wordCol] = accA;
+            bits[lzB * DENS_WORDS + wordCol] = accB;
         }
-        bits[wordIdx] = v;
     }
     if (lid == 0) {
         lcount = 0u;
@@ -715,7 +797,7 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
         for (int i = 0; i < DENS_H1_WU; ++i, ++r) {
             const int hc = (int)popcount(dens_h1_row_bits(bits, r, word, shift) & DENS_H1_UMASK);
             u += hc;
-            h1Ring[slot][lid] = (uchar)hc;
+            h1RingB[lid * DENS_H1_WU + slot] = (uchar)hc;
             if (++slot == DENS_H1_WU) slot = 0;
         }
         for (int k = 0; k < DENS_H1_BPG; ++k) {
@@ -734,8 +816,8 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
                 for (int i = 0; i < 4; ++i) {
                     const int rn = rAdd + i;
                     const int hc = (int)popcount(dens_h1_row_bits(bits, rn, word, shift) & DENS_H1_UMASK);
-                    const int old = (int)h1Ring[slot][lid];
-                    h1Ring[slot][lid] = (uchar)hc;
+                    const int old = (int)h1RingB[lid * DENS_H1_WU + slot];
+                    h1RingB[lid * DENS_H1_WU + slot] = (uchar)hc;
                     if (++slot == DENS_H1_WU) slot = 0;
                     u += hc - old;
                 }
