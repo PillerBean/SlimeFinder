@@ -539,26 +539,31 @@ void MainWindow::activateResultRow(int row)
 }
 
 // v3.14.1：最近跳转的结果行常绿显示，便于辨认「刚才/当前眼前」的结果。
+// v3.15.x（UI 修复）：高亮行不再写 item 的 Background/Foreground 角色 ——
+//   全局 QSS 的 `QTableWidget::item` 规则会吞掉 BackgroundRole，浅色模式下白字落白底
+//   （用户实测「点击结果后文字变白且无法恢复」）。改为用标记角色 + 结果列表委托绘制绿底白字，
+//   普通行保持主题默认颜色；取消高亮 / 换一批结果时颜色立即恢复正常。
 void MainWindow::applyResultRowHighlight()
 {
     if (!m_w || !m_w->resultTable) return;
     auto* table = m_w->resultTable;
-    const QColor bg(0x2E, 0x7D, 0x32);
-    const QColor fg(0xFF, 0xFF, 0xFF);
     for (int r = 0; r < table->rowCount(); ++r) {
         const auto* idx = table->item(r, 0);
         const int original = idx ? idx->data(Qt::UserRole).toInt() : -1;
         const bool active = original >= 0 && original == m_activeResultOriginal;
         for (int c = 0; c < table->columnCount(); ++c) {
             if (auto* item = table->item(r, c)) {
-                item->setBackground(active ? QBrush(bg) : QBrush());
-                item->setForeground(active ? QBrush(fg) : QBrush());
+                // 清掉旧实现可能残留的高亮角色（否则主题 QSS 下会留下白字）。
+                item->setData(Qt::BackgroundRole, QVariant());
+                item->setData(Qt::ForegroundRole, QVariant());
+                item->setData(kResultActiveRowRole, active);
             }
             if (QWidget* w = table->cellWidget(r, c)) {
                 w->setStyleSheet(active ? QStringLiteral("background:#2E7D32;color:#FFFFFF;") : QString());
             }
         }
     }
+    table->viewport()->update();
 }
 
 void MainWindow::fillResultTable()
@@ -571,6 +576,9 @@ void MainWindow::fillResultTable()
     const auto& results = m_lastOutcome.results;
     const int shown = static_cast<int>((std::min)(results.size(), static_cast<size_t>(kResultDisplayCap)));
     t->setRowCount(shown);
+    // v3.15.x（UI 修复）：换一批结果后，旧的「最近跳转行」序号可能越界 —— 复位，
+    //   否则新结果里会有一行莫名其妙被高亮（颜色看起来「恢复不了」的另一个来源）。
+    if (m_activeResultOriginal >= shown) m_activeResultOriginal = -1;
     const bool ring = !m_lastAfk.empty();
     t->setColumnHidden(4, !ring);   // 环形模式才显示「有效格 · 总权重」
     // v3.15.0：正方形密度列已随密度引擎删除；仅环形模式第 3 列显示「覆盖率」。
@@ -585,21 +593,15 @@ void MainWindow::fillResultTable()
         hdr->setText(slime::ui::t("ui.result_area_header"));
         hdr->setToolTip(slime::ui::t("ui.result_area_tip"));
     }
-    // v3.10.3（用户要求）：极窄结果列的自适应 —— 压缩列宽、按视口宽度隐藏次要列、
+    // v3.10.3（用户要求）：极窄结果列的自适应 —— 按视口宽度隐藏次要列、
     //   列宽仍可由用户拖动；视口比内容更窄时出现横向滚动条。
+    // v3.15.x（UI 优化）：列宽不再写死，灌完数据后按实际文本宽度重算（见函数末尾）。
     {
         const int vw = t->viewport() ? t->viewport()->width() : 0;
-        t->setColumnWidth(0, 44);
-        t->setColumnWidth(1, ring ? 170 : 136);
-        t->setColumnWidth(2, 92);
-        t->setColumnWidth(3, 92);
-        t->setColumnWidth(4, 132);
-        t->setColumnWidth(5, 112);
         t->setColumnHidden(2, vw > 0 && vw < 260);   // 极窄窗口先折叠距离
-        // 数字列至少容纳约 10 个字符；实际宽度由用户拖动/窗口决定，横向滚动兜底。
         t->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        t->horizontalHeader()->setMinimumSectionSize(40);
-        t->horizontalHeader()->setStretchLastSection(true);
+        t->horizontalHeader()->setMinimumSectionSize(36);
+        t->horizontalHeader()->setStretchLastSection(false);
     }
     for (int i = 0; i < shown; ++i) {
         const auto& r = results[static_cast<size_t>(i)];
@@ -687,6 +689,53 @@ void MainWindow::fillResultTable()
             setStatus(slime::ui::tr(slime::ui::t("ui.tp_copied")).arg(cmd));
         });
         t->setCellWidget(i, 5, copyTp);
+    }
+    // v3.15.x（UI 优化）：按实际数据重算列宽 —— 紧凑且不截断；右侧多余宽度优先给
+    //   「建议挂机坐标」这一关键列（避免固定列宽在宽窗口下留出大片空白）。
+    {
+        const int vw = t->viewport() ? t->viewport()->width() : 0;
+        const QFontMetrics fm(t->font());
+        const QFontMetrics hfm(t->horizontalHeader()->font());
+        int widths[6] = { 0, 0, 0, 0, 0, 0 };
+        for (int c = 0; c < t->columnCount(); ++c) {
+            if (t->isColumnHidden(c)) continue;
+            int w = 40;
+            if (const QTableWidgetItem* hdr = t->horizontalHeaderItem(c))
+                w = hfm.horizontalAdvance(hdr->text()) + 22;   // 表头 + 排序指示箭头留白
+            if (c == 5) {
+                for (int r = 0; r < (std::min)(t->rowCount(), 1); ++r) {
+                    if (QWidget* cw = t->cellWidget(r, c))
+                        w = (std::max)(w, cw->sizeHint().width() + 8);
+                }
+            } else {
+                for (int r = 0; r < t->rowCount(); ++r) {
+                    const QTableWidgetItem* it = t->item(r, c);
+                    if (!it) continue;
+                    // 数值列按委托的 1 位小数显示宽度计算，避免「9.2」被「9.2195…」撑宽。
+                    const QString text = (c == 2 || c == 3 || c == 4)
+                                             ? QString::number(it->data(Qt::DisplayRole).toDouble(), 'f', 1)
+                                             : it->data(Qt::DisplayRole).toString();
+                    w = (std::max)(w, fm.horizontalAdvance(text) + 16);
+                }
+            }
+            widths[c] = w;
+        }
+        static const int kMinW[6] = { 36, 96, 48, 56, 64, 56 };
+        static const int kMaxW[6] = { 64, 260, 110, 110, 140, 120 };
+        int total = 0;
+        for (int c = 0; c < t->columnCount(); ++c) {
+            if (t->isColumnHidden(c)) continue;
+            widths[c] = std::clamp(widths[c], kMinW[c], kMaxW[c]);
+            total += widths[c];
+        }
+        if (vw > total && !t->isColumnHidden(1)) {
+            // 最多吸收 160px，剩余空间留在表尾，保持数据列紧凑。
+            widths[1] += (std::min)(vw - total, 160);
+        }
+        for (int c = 0; c < t->columnCount(); ++c) {
+            if (t->isColumnHidden(c)) continue;
+            t->setColumnWidth(c, widths[c]);
+        }
     }
     if (m_resultCountLabel) {
         m_resultCountLabel->setText(shown > 0 ? slime::ui::t("ui.1389cca29639")

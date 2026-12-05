@@ -46,6 +46,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <limits>
@@ -169,16 +170,57 @@ static double benchCpuScanSeconds(slime::Version version, int threads, int w, in
 
 
 namespace {
-// v3.5.5：结果列表里「距离 / 密度」只显示 1 位小数（排序仍按真实数值）
-class OneDecimalDelegate : public QStyledItemDelegate {
+// v3.15.x（UI 修复）：结果列表「最近跳转」行的高亮角色。
+//   不能再用 QTableWidgetItem::setBackground/setForeground：全局 QSS 里存在
+//   `QTableWidget::item` 规则时，QStyleSheetStyle 会覆盖模型 BackgroundRole（浅色模式下
+//   白字落在白底 ⇒ 整行文字不可见），ForegroundRole 却仍然生效 —— 用户实测「点击结果后
+//   文字变白且无法恢复」。改为由 delegate 自己绘制高亮行（绿底白字，深浅色主题一致），
+//   普通行继续交给默认委托/主题 QSS。
+constexpr int kResultActiveRowRole = Qt::UserRole + 9;
+
+// 结果列表单元格委托：active 行整行绘制；可选「1 位小数」显示（距离/覆盖率/折算面积）。
+class ResultItemDelegate : public QStyledItemDelegate {
 public:
-    explicit OneDecimalDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
-    QString displayText(const QVariant& value, const QLocale&) const override
+    explicit ResultItemDelegate(bool oneDecimal, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), m_oneDecimal(oneDecimal) {}
+
+    QString displayText(const QVariant& value, const QLocale& locale) const override
     {
+        if (!m_oneDecimal) return QStyledItemDelegate::displayText(value, locale);
         bool ok = false;
         const double v = value.toDouble(&ok);
         return ok ? QString::number(v, 'f', 1) : value.toString();
     }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        const QVariant activeMark = index.siblingAtColumn(0).data(kResultActiveRowRole);
+        if (!activeMark.toBool()) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        // 高亮行：显式绘制背景 + 文字，避免主题 QSS 覆盖背景角色（浅色模式白字白底）。
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+        const QColor bg(0x2E, 0x7D, 0x32);
+        const QColor fg(0xFF, 0xFF, 0xFF);
+        painter->save();
+        painter->fillRect(opt.rect, bg);
+        const QString text = displayText(index.data(Qt::DisplayRole), opt.locale);
+        QRect textRect = opt.rect.adjusted(4, 0, -4, 0);
+        if (!text.isEmpty()) {
+            painter->setFont(opt.font);
+            painter->setPen(fg);
+            const QFontMetrics fm(opt.font);
+            const QString shown = fm.elidedText(text, Qt::ElideRight, textRect.width());
+            painter->drawText(textRect, opt.displayAlignment | Qt::AlignVCenter, shown);
+        }
+        painter->restore();
+    }
+
+private:
+    bool m_oneDecimal = false;
 };
 
 // v3.5.5：方块坐标 → 区块坐标（向下取整）

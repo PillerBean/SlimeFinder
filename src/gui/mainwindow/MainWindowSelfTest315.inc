@@ -155,6 +155,239 @@ int MainWindow::runSelfTest315()
     check(resultCleared, "切换模式后多人结果文本已清空");
     check(overlayCleared, "切换模式后多人地图覆盖层已清空");
 
+    // ================= v3.15.x（搜索页 UI 修复回归断言） =================
+    // 覆盖用户反馈的五项：半径行间距、左栏按宽度换行、多人农场输入单位、
+    // 结果列表紧凑/自适应列宽、浅色模式高亮行白字白底（点击后无法恢复）。
+    {
+        const QString keepTheme = m_settings.theme;
+        // 证据模式：SLIME_UI315_SHOT_DIR=<目录> 时把关键状态截图保存（便于人工复核修复效果）。
+        const QString shotDir = qEnvironmentVariable("SLIME_UI315_SHOT_DIR");
+        const auto maybeShot = [this, &shotDir](const QString& tag, QWidget* w) {
+            if (shotDir.isEmpty()) return;
+            QDir().mkpath(shotDir);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 60);
+            const auto pm = (w ? w : this)->grab();
+            const QString path = shotDir + QLatin1Char('/') + tag + QStringLiteral(".png");
+            if (pm.save(path)) std::fprintf(stderr, "[UI315] evidence=%s\n", path.toUtf8().constData());
+        };
+        m_settings.theme = QStringLiteral("light");
+        applyThemeFromSettings();
+        showPage(kPageSearch);
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("12345"));
+        if (m_w->rangeRadius) m_w->rangeRadius->setValue(1875000);
+        resize(1280, 860);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+
+        // 1) 半径行间距 + 左栏按宽度换行 / 无横向滚动
+        QLabel* radiusLabel = findChild<QLabel*>(QStringLiteral("rangeRadiusLabel"));
+        check(radiusLabel != nullptr, "布局：半径标签存在");
+        if (radiusLabel && m_w->rangeRadius) {
+            const int gap = m_w->rangeRadius->mapTo(this, QPoint(0, 0)).x() -
+                            radiusLabel->mapTo(this, QPoint(radiusLabel->width(), 0)).x();
+            check(gap >= 2 && gap <= 20, "布局：半径标签与输入框间距正常（2~20px）");
+            check(radiusLabel->width() <= radiusLabel->sizeHint().width() + 4, "布局：半径标签未被拉伸");
+        }
+        QScrollBar* hscroll = m_w->mainScroll ? m_w->mainScroll->horizontalScrollBar() : nullptr;
+        check(hscroll != nullptr, "布局：搜索页滚动区存在");
+        const auto checkLeftPanelFits = [&](const char* name) {
+            if (!m_w->mainScroll) return;
+            QWidget* host = m_w->mainScroll->widget();
+            const int vpw = m_w->mainScroll->viewport()->width();
+            check(hscroll && hscroll->maximum() == 0, name);
+            check(host && host->width() <= vpw + 2, "布局：左栏内容宽度不超过可视宽度");
+            bool noClip = true;
+            if (host) {
+                for (QLabel* l : host->findChildren<QLabel*>()) {
+                    if (!l || !l->isVisible() || l->text().isEmpty()) continue;
+                    const QFontMetrics lfm(l->font());
+                    if (!l->wordWrap() && lfm.horizontalAdvance(l->text()) > l->width() + 2) noClip = false;
+                }
+            }
+            check(noClip, "布局：搜索页长标签不截断");
+        };
+        checkLeftPanelFits("布局：搜索页左栏无横向滚动条（1280 宽）");
+        check(m_w->rangeHint && m_w->rangeHint->wordWrap(), "布局：范围提示开启自动换行");
+        const auto rangeHintNotClipped = [&]() {
+            if (!m_w->rangeHint) return;
+            const QFontMetrics fm(m_w->rangeHint->font());
+            const int need = fm.boundingRect(QRect(0, 0, (std::max)(1, m_w->rangeHint->width()), 100000),
+                                              Qt::TextWordWrap, m_w->rangeHint->text())
+                                 .height();
+            check(m_w->rangeHint->height() + 1 >= need, "布局：范围提示换行后高度足够（不裁剪）");
+        };
+        rangeHintNotClipped();
+        maybeShot(QStringLiteral("ui315_01_search_wide_light"),
+                  (m_w->mainScroll ? static_cast<QWidget*>(m_w->mainScroll) : static_cast<QWidget*>(this)));
+        resize(1000, 650);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+        checkLeftPanelFits("布局：搜索页左栏无横向滚动条（1000 宽）");
+        rangeHintNotClipped();
+        maybeShot(QStringLiteral("ui315_02_search_narrow_light"),
+                  (m_w->mainScroll ? static_cast<QWidget*>(m_w->mainScroll) : static_cast<QWidget*>(this)));
+        resize(1280, 860);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
+        // 历史回归：Key 枚举错位曾把整段说明塞进「环形扫描」下拉项（宽度 787px，撑宽左栏）。
+        if (m_w->ringScanCombo)
+            check(m_w->ringScanCombo->minimumSizeHint().width() < 300, "布局：环形扫描下拉宽度正常");
+
+        // 2) 多人农场数值输入带单位
+        if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
+        if (m_w->multiFarmPanel) {
+            int unitBlocks = 0;
+            int unitCount = 0;
+            int unitMinutes = 0;
+            const auto labels = m_w->multiFarmPanel->findChildren<QLabel*>();
+            for (QLabel* l : labels) {
+                if (!l) continue;
+                if (l->text() == slime::ui::t("ui.multiFarm.unit.blocks")) ++unitBlocks;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.count")) ++unitCount;
+                else if (l->text() == slime::ui::t("ui.multiFarm.unit.minutes")) ++unitMinutes;
+            }
+            check(unitBlocks >= 3, "多人农场：坐标/边长输入带「方块」单位");
+            check(unitCount >= 1, "多人农场：撒点数 K 带单位");
+            check(unitMinutes >= 1, "多人农场：时间预算带「分钟」单位");
+            maybeShot(QStringLiteral("ui315_03_multi_farm_units"), m_w->multiFarmPanel);
+            if (m_w->multiPortalCount) {
+                const int keep = m_w->multiPortalCount->value();
+                m_w->multiPortalCount->setValue(3);
+                check(m_w->multiPortalCount->value() == 3, "多人农场：K 值读写解析不变");
+                m_w->multiPortalCount->setValue(keep);
+            }
+        }
+
+        // 3) 结果列表：紧凑行高 + 按数据自适应列宽 + 浅色模式高亮行可读
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+        m_lastAfk.clear();
+        m_lastOutcome = SearchOutcome{};
+        m_lastInfo = RunInfo{};
+        for (int i = 0; i < 6; ++i) {
+            slime::AfkCandidate c;
+            c.x = -136 + i * 32;
+            c.z = 47 + i * 16;
+            c.coveredBlocks = 7303 - i * 11;
+            c.coveredWeight = 7232.0 - i * 9.5;
+            c.coveragePercent = 18.4 - i * 0.3;
+            c.coveredChunks = 37 - i;
+            c.hasHeight = true;
+            c.bestHeight = 13 + i;
+            c.afkBaseY = -63;
+            c.effectiveArea = 14663.7 - i * 20.0;
+            c.heightBlocks = 7303 - i * 11;
+            m_lastAfk.push_back(c);
+            MatchResult r;
+            r.minX = -9 + i;
+            r.maxX = -3 + i;
+            r.minZ = 2 + i;
+            r.maxZ = 8 + i;
+            m_lastOutcome.results.push_back(r);
+        }
+        m_lastOutcome.ok = true;
+        m_lastOutcome.totalFound = 6;
+        m_lastOutcome.stats.scannedChunks = 20000000;
+        m_lastOutcome.stats.totalMs = 2422.0;
+        m_lastOutcome.stats.threadsUsed = 10;
+        m_activeResultOriginal = -1;
+        fillResultTable();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
+        QTableWidget* tb = m_w->resultTable;
+        check(tb && tb->rowCount() == 6, "结果列表：合成结果行数正确");
+        if (tb && tb->rowCount() > 0) {
+            check(tb->rowHeight(0) <= 28, "结果列表：行高紧凑（≤28px）");
+            check(!tb->horizontalHeader()->stretchLastSection(), "结果列表：末列不再拉伸吃满宽度");
+            bool fitsAll = true;
+            const QFontMetrics hfm(tb->horizontalHeader()->font());
+            const QFontMetrics vfm(tb->font());
+            for (int c = 0; c < tb->columnCount(); ++c) {
+                if (tb->isColumnHidden(c)) continue;
+                if (const QTableWidgetItem* hdr = tb->horizontalHeaderItem(c)) {
+                    if (hfm.horizontalAdvance(hdr->text()) + 6 > tb->columnWidth(c)) fitsAll = false;
+                }
+                for (int r = 0; r < tb->rowCount(); ++r) {
+                    const QTableWidgetItem* it = tb->item(r, c);
+                    if (!it) continue;
+                    const QString text =
+                        (c == 2 || c == 3 || c == 4)
+                            ? QString::number(it->data(Qt::DisplayRole).toDouble(), 'f', 1)
+                            : it->data(Qt::DisplayRole).toString();
+                    if (vfm.horizontalAdvance(text) + 6 > tb->columnWidth(c)) fitsAll = false;
+                }
+            }
+            check(fitsAll, "结果列表：列宽容纳表头与单元格文本（不截断）");
+            // 高亮行像素检测：绿底（#2E7D32）+ 白字在浅色模式下必须同时可见。
+            const auto rowPixels = [tb](int row, int* green, int* ink, int* bright) {
+                *green = 0;
+                *ink = 0;
+                *bright = 0;
+                const QTableWidgetItem* it = tb->item(row, 0);
+                if (!it) return;
+                tb->viewport()->repaint();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+                const QImage img = tb->viewport()->grab().toImage();
+                const QRect ir = tb->visualItemRect(it);
+                for (int y = ir.top() + 2; y < ir.bottom() - 1; ++y) {
+                    for (int x = ir.left() + 2; x < ir.right() - 1; ++x) {
+                        if (!img.rect().contains(x, y)) continue;
+                        const QColor col = img.pixelColor(x, y);
+                        const int lum = (col.red() * 299 + col.green() * 587 + col.blue() * 114) / 1000;
+                        if (lum < 128) ++*ink;
+                        if (lum > 200) ++*bright;
+                        if (col.green() > 100 && col.red() < 80 && col.blue() < 80) ++*green;
+                    }
+                }
+            };
+            int green = 0;
+            int ink = 0;
+            int bright = 0;
+            rowPixels(1, &green, &ink, &bright);
+            check(green < 20, "结果列表：未高亮行无绿底");
+            check(ink > 3, "结果列表：浅色模式普通行文字可见");
+            m_activeResultOriginal = 1;
+            applyResultRowHighlight();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+            rowPixels(1, &green, &ink, &bright);
+            check(green > 200, "结果列表：点击结果后高亮行绿底可见");
+            check(bright > 3, "结果列表：高亮行白字可见（浅色模式不再白字白底）");
+            maybeShot(QStringLiteral("ui315_04_result_highlight_light"), tb);
+            m_activeResultOriginal = -1;
+            applyResultRowHighlight();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+            rowPixels(1, &green, &ink, &bright);
+            check(green < 20 && ink > 3, "结果列表：取消高亮后恢复浅色正常文字");
+            maybeShot(QStringLiteral("ui315_05_result_highlight_cancelled"), tb);
+            m_settings.theme = QStringLiteral("dark");
+            applyThemeFromSettings();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+            m_activeResultOriginal = 1;
+            applyResultRowHighlight();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+            rowPixels(1, &green, &ink, &bright);
+            check(green > 200 && bright > 3, "结果列表：深色模式高亮绿底白字可见");
+            m_settings.theme = QStringLiteral("light");
+            applyThemeFromSettings();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+            m_activeResultOriginal = -1;
+            applyResultRowHighlight();
+        }
+        // 收尾：清除合成结果、恢复主题与单人农场视图。
+        clearResultsForNewSearch();
+        m_lastAfk.clear();
+        m_lastOutcome = SearchOutcome{};
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        m_settings.theme = keepTheme;
+        applyThemeFromSettings();
+        resize(1280, 860);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
+    }
+
     const char* shot = std::getenv("SLIME_SELFTEST_SHOT");
     if (shot && *shot) {
         if (grab().save(QString::fromLocal8Bit(shot)))

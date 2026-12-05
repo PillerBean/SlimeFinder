@@ -1849,6 +1849,11 @@ void MainWindow::clearResults()
     m_lastResultText.clear();
     m_hasLastOutcome = false;
     m_resultTextTotal = 0;
+    // v3.15.x（UI 修复）：清空结果时同步清掉结果列表与「最近跳转」高亮 ——
+    //   否则文本已清空但表格仍留着带白色字体的高亮行，看起来像「颜色恢复不了」。
+    m_activeResultOriginal = -1;
+    if (m_w && m_w->resultTable) m_w->resultTable->setRowCount(0);
+    if (m_resultCountLabel) m_resultCountLabel->setText(slime::ui::t("ui.a535edb5149b"));
     if (m_w && m_w->infoStats) m_w->infoStats->setText(slime::ui::t("ui.6e6523a7593c"));
     setStatus(slime::ui::tr(slime::ui::t("ui.ee1775e4f8d0")));
 }
