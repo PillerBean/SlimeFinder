@@ -26,16 +26,9 @@ Results match the verified reference implementation bit-for-bit.
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
 - Platform: Windows 10 1809+ / 11 x64;
-- **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required);
-- Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation.
-  Download the Setup from Releases manually, verify SHA256, then install;
-- Portable zip builds are discontinued; old zips remain available in historical Releases;
-- Always use the Releases page as the source of truth; current stable: **v3.13.18**. **v3.14.0 has been withdrawn**; keep using v3.13.18. **v3.14.1 test release is available (Pre-release, not stable)**; **v3.15.0 test release is available (Pre-release, not stable)**; **v3.15.2 test release is available (Pre-release, not stable)**; **v3.15.3 test release is available (Pre-release, not stable)**; **v3.15.4 is in development (unreleased)**.
-  **v3.12.3's stable status was withdrawn** (concurrent build-cache/save defect) — users who installed 3.12.3
-  should upgrade and rebuild their cache.
-
-> 📦 **Find any historical version by version number:** **[Open the version index (sorted by version)](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)**
-> The GitHub Releases page is sorted by publish time (back-filled releases break the order); the version index is sorted from newest to oldest by version number.
+- **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
+- Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
+- Current stable: **v3.13.18**; latest test: **v3.15.4** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
 
 ## Features
 
