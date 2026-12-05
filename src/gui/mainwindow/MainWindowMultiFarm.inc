@@ -825,7 +825,6 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     } else {
         lines << slime::ui::t("ui.multiFarm.result.gpuUnavailableCpu");
     }
-    }
     if (result.gpuRequested) {
         Logger::info(std::string("多人农场 GPU 诊断：tier=") + (fastTier ? "fast" : "exhaustive") +
                      " used=" + (result.gpuUsed ? "1" : "0") +
