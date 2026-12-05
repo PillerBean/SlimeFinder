@@ -1,4 +1,13 @@
 // v3.12.0：配置/GPU 探测/主题/菜单与工具栏等基础逻辑。
+//
+// v3.15.2（UI 需求 2：单位迁移盘点）：config.json 的读写键 = version / search(seed,targetCount) /
+// cache / gpu / log / terminal / settings / gpuBench / window。多人农场的搜索中心、搜索范围、
+// 收集范围、K、时间预算**从未写入 config.json**（旧实现见 git 3.15.x 的 writeConfigFile，无
+// multiFarm 相关键；本文件的写入清单也没有这些键）。因此 3.15.2 把输入单位改成
+// 「主世界区块 / 地狱格 / 小时」后，不存在旧「方块 / 分钟」持久值被静默误读的问题：
+// 每次启动多人农场控件都以新单位的安全默认值创建（0 区块中心、128 区块范围、64 地狱格收集、
+// 4 个地狱门、0.5 小时）。若未来版本要持久化这些输入，必须先加单位 schema 键
+// （例如 settings.multiFarmInputUnits: 2），再按 schema 迁移，不得直接复用旧值。
 
 int MainWindow::versionBound() const noexcept
 {

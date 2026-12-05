@@ -4,6 +4,7 @@
 #include "utils/ThemeManager.h"
 
 #include <QElapsedTimer>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
@@ -154,7 +155,216 @@ int MapPreviewWidget::effectiveBiomeScale() const
 void MapPreviewWidget::setMultiFarmOverlay(const MultiFarmOverlay& o)
 {
     m_multiFarm = o;
+    // v3.15.2（UI 需求 1）：K 个窗口只在覆盖层里存原始矩形；并集边界在赋值时算一次缓存，
+    // 绘制时直接画缓存（每帧/每次拖拽都不重复做几何提取）。
+    m_multiFarmUnion = computeUnionBoundary(o.windows);
     update();
+}
+
+// v3.15.2（UI 需求 1）：K 个 256×256 窗口并集的覆盖边界。
+// 算法（精确、非外包框）：
+//   1) 把所有窗口矩形的 x/z 端点做坐标压缩，得到互不交叉的 x 板 / z 带；
+//   2) x 方向扫描：每块板维护各 z 带的覆盖计数 → 归并出该板内并集的 z 区间（runs）；
+//   3) 竖边界：x = X 处，左侧板 runs 与右侧板 runs 的「对称差」就是边界（两侧覆盖不同）；
+//   4) 横边界：每块板每个 run 的上下沿（板内该 z 带上方/下方无覆盖 ⇒ 是并集边界）；
+//   5) 共线相邻线段合并，得到最少的轴对齐边界线段；fill 取每板每个 run（互不重叠）。
+// 由于所有坐标都取自矩形端点，每个压缩单元要么整体在并集内、要么整体在外，
+// 因此该提取对整数方块坐标是逐点精确的（含 L 形凹角、空洞内环、多个连通分量）。
+MapPreviewWidget::UnionBoundary MapPreviewWidget::computeUnionBoundary(
+    const std::vector<QRect>& windows)
+{
+    UnionBoundary out;
+    struct R {
+        int x0 = 0, z0 = 0, x1 = 0, z1 = 0;   // 半开区间
+    };
+    std::vector<R> rects;
+    rects.reserve(windows.size());
+    for (const QRect& w : windows) {
+        // 防御：非法/空窗口忽略（正常输入都是 256×256 的合法矩形）。
+        if (w.width() <= 0 || w.height() <= 0) continue;
+        rects.push_back(R{ w.left(), w.top(), w.left() + w.width(), w.top() + w.height() });
+    }
+    if (rects.empty()) return out;
+
+    // ---- 连通分量：相交或边/角接触即同属一个分量（并集连续）----
+    {
+        std::vector<int> parent(rects.size());
+        for (size_t i = 0; i < parent.size(); ++i) parent[i] = static_cast<int>(i);
+        const auto findRoot = [&parent](int a) {
+            while (parent[static_cast<size_t>(a)] != a) {
+                const int p = parent[static_cast<size_t>(a)];
+                parent[static_cast<size_t>(a)] = parent[static_cast<size_t>(p)];
+                a = parent[static_cast<size_t>(a)];
+            }
+            return a;
+        };
+        for (size_t i = 0; i < rects.size(); ++i) {
+            for (size_t j = i + 1; j < rects.size(); ++j) {
+                const R& a = rects[i];
+                const R& b = rects[j];
+                const bool touchX = a.x0 <= b.x1 && b.x0 <= a.x1;   // 含边接触
+                const bool touchZ = a.z0 <= b.z1 && b.z0 <= a.z1;
+                if (!touchX || !touchZ) continue;
+                const int ra = findRoot(static_cast<int>(i));
+                const int rb = findRoot(static_cast<int>(j));
+                if (ra != rb) parent[static_cast<size_t>(ra)] = rb;
+            }
+        }
+        std::vector<char> counted(rects.size(), 0);
+        for (size_t i = 0; i < rects.size(); ++i) {
+            const int r = findRoot(static_cast<int>(i));
+            if (!counted[static_cast<size_t>(r)]) {
+                counted[static_cast<size_t>(r)] = 1;
+                ++out.componentCount;
+            }
+        }
+    }
+
+    // ---- 坐标压缩 ----
+    std::vector<int> xs, zs;
+    xs.reserve(rects.size() * 2);
+    zs.reserve(rects.size() * 2);
+    for (const R& r : rects) {
+        xs.push_back(r.x0);
+        xs.push_back(r.x1);
+        zs.push_back(r.z0);
+        zs.push_back(r.z1);
+    }
+    std::sort(xs.begin(), xs.end());
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    std::sort(zs.begin(), zs.end());
+    zs.erase(std::unique(zs.begin(), zs.end()), zs.end());
+    const int nxs = static_cast<int>(xs.size());
+    const int nzs = static_cast<int>(zs.size());
+    if (nxs < 2 || nzs < 2) return out;
+    const auto indexOf = [](const std::vector<int>& v, int value) {
+        return static_cast<int>(std::lower_bound(v.begin(), v.end(), value) - v.begin());
+    };
+
+    // x 板事件：矩形在 [x0,x1) 内生效；每块板只需增减 z 带的覆盖计数。
+    struct ZEvent {
+        int z0i = 0;
+        int z1i = 0;   // 覆盖压缩后的 z 带 [z0i, z1i)
+    };
+    std::vector<std::vector<ZEvent>> starts(static_cast<size_t>(nxs));
+    std::vector<std::vector<ZEvent>> ends(static_cast<size_t>(nxs));
+    std::vector<int> cover(static_cast<size_t>((std::max)(0, nzs - 1)), 0);
+    for (const R& r : rects) {
+        const int xi0 = indexOf(xs, r.x0);
+        const int xi1 = indexOf(xs, r.x1);
+        const int zi0 = indexOf(zs, r.z0);
+        const int zi1 = indexOf(zs, r.z1);
+        starts[static_cast<size_t>(xi0)].push_back(ZEvent{ zi0, zi1 });
+        ends[static_cast<size_t>(xi1)].push_back(ZEvent{ zi0, zi1 });
+    }
+
+    using Run = std::pair<int, int>;   // [z0, z1) 方块坐标
+    std::vector<Run> prevRuns;         // 左邻板（x 板 i-1）
+    std::vector<Run> curRuns;          // 当前板（x 板 i）
+    std::vector<BlockSegment> vertSegs;
+    std::vector<BlockSegment> horizSegs;
+    const std::vector<Run> noRuns;
+
+    // 两组已排序、互不重叠的 z 区间：输出只在一边覆盖的区间（并集边界的竖线段）。
+    const auto emitVerticalDiff = [&](int x, const std::vector<Run>& left,
+                                      const std::vector<Run>& right) {
+        std::vector<int> cuts;
+        cuts.reserve((left.size() + right.size()) * 2);
+        for (const Run& r : left) {
+            cuts.push_back(r.first);
+            cuts.push_back(r.second);
+        }
+        for (const Run& r : right) {
+            cuts.push_back(r.first);
+            cuts.push_back(r.second);
+        }
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        const auto inside = [](const std::vector<Run>& runs, int z) {
+            for (const Run& r : runs)
+                if (r.first <= z && z < r.second) return true;
+            return false;
+        };
+        for (size_t k = 0; k + 1 < cuts.size(); ++k) {
+            const int z0 = cuts[k];
+            const int z1 = cuts[k + 1];
+            if (z1 <= z0) continue;
+            // 取区间起点做覆盖判定：压缩单元整段同覆盖，起点即可代表整段。
+            if (inside(left, z0) != inside(right, z0))
+                vertSegs.push_back(BlockSegment{ x, z0, x, z1 });
+        }
+    };
+
+    for (int i = 0; i < nxs; ++i) {
+        if (i < nxs - 1) {
+            // 板 i = [xs[i], xs[i+1])：先移除在 xs[i] 结束的矩形，再加入从 xs[i] 开始的矩形。
+            for (const ZEvent& e : ends[static_cast<size_t>(i)])
+                for (int t = e.z0i; t < e.z1i; ++t) --cover[static_cast<size_t>(t)];
+            for (const ZEvent& e : starts[static_cast<size_t>(i)])
+                for (int t = e.z0i; t < e.z1i; ++t) ++cover[static_cast<size_t>(t)];
+            curRuns.clear();
+            for (int t = 0; t < nzs - 1; ++t) {
+                if (cover[static_cast<size_t>(t)] <= 0) continue;
+                if (!curRuns.empty() && curRuns.back().second == zs[static_cast<size_t>(t)])
+                    curRuns.back().second = zs[static_cast<size_t>(t) + 1];   // 相邻 z 带合并成一段
+                else
+                    curRuns.emplace_back(zs[static_cast<size_t>(t)], zs[static_cast<size_t>(t) + 1]);
+            }
+            for (const Run& run : curRuns) {
+                out.fill.emplace_back(xs[static_cast<size_t>(i)], run.first,
+                                      xs[static_cast<size_t>(i) + 1] - xs[static_cast<size_t>(i)],
+                                      run.second - run.first);
+                // 板内 run 的上下沿：板内该 z 带外侧没有覆盖 ⇒ 属于并集边界。
+                horizSegs.push_back(BlockSegment{ xs[static_cast<size_t>(i)], run.first,
+                                                  xs[static_cast<size_t>(i) + 1], run.first });
+                horizSegs.push_back(BlockSegment{ xs[static_cast<size_t>(i)], run.second,
+                                                  xs[static_cast<size_t>(i) + 1], run.second });
+            }
+        }
+        // 竖边界：x = xs[i]（左侧=板 i-1，右侧=板 i；两端外侧为空）。
+        const std::vector<Run>& left = (i > 0) ? prevRuns : noRuns;
+        const std::vector<Run>& right = (i < nxs - 1) ? curRuns : noRuns;
+        emitVerticalDiff(xs[static_cast<size_t>(i)], left, right);
+        if (i < nxs - 1) prevRuns.swap(curRuns);
+    }
+
+    // ---- 共线相邻线段合并（例如同一水平边被多个压缩板切成多段）----
+    const auto mergeVertical = [](std::vector<BlockSegment>& segs) {
+        std::sort(segs.begin(), segs.end(), [](const BlockSegment& a, const BlockSegment& b) {
+            if (a.x0 != b.x0) return a.x0 < b.x0;
+            return a.z0 < b.z0;
+        });
+        size_t w = 0;
+        for (size_t i = 0; i < segs.size(); ++i) {
+            if (w > 0 && segs[w - 1].x0 == segs[i].x0 && segs[i].z0 <= segs[w - 1].z1) {
+                segs[w - 1].z1 = (std::max)(segs[w - 1].z1, segs[i].z1);
+            } else {
+                segs[w++] = segs[i];
+            }
+        }
+        segs.resize(w);
+    };
+    const auto mergeHorizontal = [](std::vector<BlockSegment>& segs) {
+        std::sort(segs.begin(), segs.end(), [](const BlockSegment& a, const BlockSegment& b) {
+            if (a.z0 != b.z0) return a.z0 < b.z0;
+            return a.x0 < b.x0;
+        });
+        size_t w = 0;
+        for (size_t i = 0; i < segs.size(); ++i) {
+            if (w > 0 && segs[w - 1].z0 == segs[i].z0 && segs[i].x0 <= segs[w - 1].x1) {
+                segs[w - 1].x1 = (std::max)(segs[w - 1].x1, segs[i].x1);
+            } else {
+                segs[w++] = segs[i];
+            }
+        }
+        segs.resize(w);
+    };
+    mergeVertical(vertSegs);
+    mergeHorizontal(horizSegs);
+    out.boundary.reserve(vertSegs.size() + horizSegs.size());
+    out.boundary.insert(out.boundary.end(), vertSegs.begin(), vertSegs.end());
+    out.boundary.insert(out.boundary.end(), horizSegs.begin(), horizSegs.end());
+    return out;
 }
 
 void MapPreviewWidget::setView(double centerXBlock, double centerZBlock, double pxPerBlock)
@@ -695,8 +905,30 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
             drawBlockRect(m_multiFarm.bigRect, QColor(50, 120, 230), QColor(50, 120, 230, 22), Qt::DashLine, 2.2);
         if (m_multiFarm.smallRect.isValid())
             drawBlockRect(m_multiFarm.smallRect, QColor(255, 196, 34), QColor(255, 196, 34, 30), Qt::DashLine, 2.6);
-        for (const QRect& w : m_multiFarm.windows)
-            drawBlockRect(w, QColor(40, 190, 96), QColor(40, 190, 96, 22), Qt::SolidLine, 1.6);
+        // v3.15.2（UI 需求 1）：K 个 256×256 窗口不再逐个画绿框 —— 只画并集的覆盖边界，
+        // 重叠/相邻窗口内部不会出现重复轮廓；并集不连续时每个连通分量各自成环。
+        // fill 是互不重叠的并集内部矩形，半透明绿色只叠一次，不会在重叠处变深。
+        if (!m_multiFarmUnion.fill.empty()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(40, 190, 96, 26));
+            for (const QRect& r : m_multiFarmUnion.fill) {
+                const QPointF tl = blockToPx(QPointF(r.left(), r.top()));
+                const QPointF br = blockToPx(QPointF(r.left() + r.width(), r.top() + r.height()));
+                p.drawRect(QRectF(tl, br));
+            }
+            p.setBrush(Qt::NoBrush);
+        }
+        if (!m_multiFarmUnion.boundary.empty()) {
+            QPen edge(QColor(24, 168, 82, 235), 2.4);
+            edge.setCapStyle(Qt::FlatCap);
+            p.setPen(edge);
+            p.setBrush(Qt::NoBrush);
+            std::vector<QLineF> lines;
+            lines.reserve(m_multiFarmUnion.boundary.size());
+            for (const BlockSegment& s : m_multiFarmUnion.boundary)
+                lines.emplace_back(blockToPx(QPointF(s.x0, s.z0)), blockToPx(QPointF(s.x1, s.z1)));
+            p.drawLines(lines.data(), static_cast<int>(lines.size()));
+        }
         p.setPen(QPen(QColor(20, 20, 20, 160), 1.0));
         p.setBrush(QColor(220, 60, 50));
         for (const QPoint& c : m_multiFarm.portalCenters)

@@ -100,6 +100,7 @@
 #include <QVBoxLayout>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <functional> // v3.4.8：自检里的参数探针 lambda
 #include <cstdio>
@@ -795,14 +796,15 @@ struct MainWindow::Widgets {
     QLabel* simDistanceNote = nullptr;        // 生效范围提示
     QWidget* simDistanceRow = nullptr;        // 整行（仅基岩版可见）
     // v3.16.x 多人农场（极限模式）
+    // v3.15.2：输入单位改为「主世界区块 / 地狱格 / 小时」，内部逻辑仍用主世界方块与毫秒。
     QWidget* multiFarmPanel = nullptr;
-    QSpinBox* multiCenterX = nullptr;
-    QSpinBox* multiCenterZ = nullptr;
-    QSpinBox* multiSearchHalf = nullptr;      // 大方形 1/2 边长（格）
-    QSpinBox* multiScatterHalf = nullptr;     // 小方形 1/2 边长（格）
-    QSpinBox* multiPortalCount = nullptr;     // 撒点数 K
+    QSpinBox* multiCenterX = nullptr;        // 搜索中心 X（主世界区块，内部 ×16 → 方块）
+    QSpinBox* multiCenterZ = nullptr;        // 搜索中心 Z（主世界区块）
+    QSpinBox* multiSearchHalf = nullptr;     // 搜索范围：大方形 1/2 边长（主世界区块，×16 → 方块）
+    QSpinBox* multiScatterHalf = nullptr;    // 收集范围：小方形 1/2 边长（地狱格，×8 → 主世界方块）
+    QSpinBox* multiPortalCount = nullptr;    // 收集所用地狱门数 K
     QComboBox* multiMode = nullptr;           // v3.15.x：算法档位（全量精确 / 快速全图）
-    QSpinBox* multiTimeMinutes = nullptr;     // 时间预算（分钟）
+    QDoubleSpinBox* multiTimeHours = nullptr; // v3.15.2：时间预算（小时，支持小数）
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
     QLabel* multiEstimate = nullptr;   // v3.15.0：多人农场全图预计耗时

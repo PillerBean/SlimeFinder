@@ -70,6 +70,32 @@ public:
     };
     void setMultiFarmOverlay(const MultiFarmOverlay& o);
     MultiFarmOverlay multiFarmOverlay() const { return m_multiFarm; }
+
+    // v3.15.2（UI 需求 1）：K 个 256×256 窗口「并集」的覆盖边界。
+    //
+    // 旧实现逐个窗口画绿框：窗口相邻/重叠时，内部重叠轮廓会露出来（看起来像很多方块）。
+    // 这里做几何正确的并集边界提取：
+    //   * 输入矩形先做坐标压缩，再用 x 方向平面扫描维护 z 覆盖区间；
+    //   * 只在「一侧被并集覆盖、另一侧没有」的位置输出边界线段（对称差），
+    //     因此重叠区域内部不会产生线条；
+    //   * 并集不连通时，每个连通分量的边界各自成环（componentCount > 1）；
+    //   * 并集内部空洞同样属于并集边界，会画出内环；
+    //   * 顺带输出互不重叠的 fill 矩形，供单次半透明填充（避免重叠窗口处颜色叠加）。
+    // 坐标系：半开区间的整数方块坐标（x∈[x0,x1)，z∈[z0,z1)）；纯几何、不依赖绘图/群系数据，
+    // GUI 自检可直接用合成矩形断言（L 形/断开/带洞等），无需真实地图。
+    struct BlockSegment {
+        int x0 = 0;
+        int z0 = 0;
+        int x1 = 0;
+        int z1 = 0;   // 轴对齐：x0==x1（竖线）或 z0==z1（横线）
+    };
+    struct UnionBoundary {
+        std::vector<BlockSegment> boundary;   // 并集边界线段（已去重、共线合并）
+        std::vector<QRect> fill;              // 并集内部矩形（互不重叠）
+        int componentCount = 0;               // 并集连通分量数
+    };
+    static UnionBoundary computeUnionBoundary(const std::vector<QRect>& windows);
+    const UnionBoundary& multiFarmUnionBoundary() const noexcept { return m_multiFarmUnion; }
     // v3.5.21：标记当前群系是否来自「基岩版按 Java 同种子推导」（1.18+ 两版群系一致）
     void setBiomeParityNote(bool bedrockParity) { m_biomeParity = bedrockParity; }
     bool biomeParityNote() const noexcept { return m_biomeParity; }
@@ -146,6 +172,7 @@ private:
     QString m_placeholder;   // v3.5.28：居中占位提示
     bool m_biomeParity = false;   // v3.5.21：基岩版群系（按 Java 同种子推导）
     MultiFarmOverlay m_multiFarm;
+    UnionBoundary m_multiFarmUnion;   // v3.15.2：K 个窗口的并集边界（setMultiFarmOverlay 时重算）
     int m_hoverBiome = -1;
 
     // v3.6.13：内存分块缓存（128x128 格/块，按最近使用淘汰）
