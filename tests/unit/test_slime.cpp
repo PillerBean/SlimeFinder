@@ -2736,15 +2736,15 @@ static void testAfkPlannerChunkCoarseStride()
         const auto pred = [seed](int cx, int cz) {
             return SlimeEngine::isSlimeChunk(slime::Version::Java, seed, cx, cz);
         };
-        const AfkPlanOptions oWords = makeOpts(1);
-        const AfkPlanOptions oBytes = makeOpts(2);
-        const auto cWords = AfkPlanner::plan(oWords, pred);
-        const auto cBytes = AfkPlanner::plan(oBytes, pred);
+        const AfkPlanOptions wordsOpt = makeOpts(1);
+        const AfkPlanOptions bytesOpt = makeOpts(2);
+        const auto cWords = AfkPlanner::plan(wordsOpt, pred);
+        const auto cBytes = AfkPlanner::plan(bytesOpt, pred);
         bool ok = sameCands(cWords, cBytes);
         int nPred = 0;
         if (c.predicateToo) {
-            const AfkPlanOptions oPred = makeOpts(0);
-            const auto cPred = AfkPlanner::plan(oPred, pred);
+            const AfkPlanOptions predOpt = makeOpts(0);
+            const auto cPred = AfkPlanner::plan(predOpt, pred);
             ok = ok && sameCands(cWords, cPred);
             nPred = static_cast<int>(cPred.size());
         }
