@@ -374,7 +374,6 @@ void runFastGpuMicrobench(const slime::GpuScan& gpu, int64_t seed, slime::BiomeM
         o.searchHalf = 1024;
         o.scatterHalf = 128;
         o.portalCount = 2;
-        o.toolY = lowestY;
         o.gpu = &gpu;
         o.isSlimeChunk = slimeCb;
         o.chunkWeight = weightCb;
