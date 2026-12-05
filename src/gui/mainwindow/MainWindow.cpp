@@ -786,7 +786,6 @@ struct MainWindow::Widgets {
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
     QCheckBox* gpuStreamCheck = nullptr;    // v3.10.9：图案 GPU 流式
     QSpinBox* gpuLimitSpin = nullptr;       // v3.10.9：GPU 占用率上限
-    QCheckBox* gpuAutoCheck = nullptr;      // v3.10.9：启动时自动检测
 
     QRadioButton* algRingRadio = nullptr; // v3.5.5：环形覆盖（与其它算法并列）
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
@@ -953,15 +952,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
             out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  }\n}\n";
         }
     }
-    // v3.2.1：读取 config.json 的 gpu.enabled 并同步到复选框（不触发写回）
-    if (m_w->gpuCheck) {
-        m_loadingConfig = true;
-        m_w->gpuCheck->setChecked(gpuEnabledFromConfig());
-        m_loadingConfig = false;
-    }
+    // v3.15.3：GPU 选项（config gpu.enabled / 设置 defaultGpu）统一在 loadAppSettings()
+    // 之后由 restoreGpuOptionAtStartup() 恢复；启动阶段仍然不在这里触碰 OpenCL ——
+    // 真正探测由 0ms 启动定时器或用户勾选调用 ensureGpuScanOnce()（保留原防崩顺序）。
     // v3.15.0：旧算法配置块（mode/layer/sample）已删除，不再读取。
-    // 说明：主进程启动阶段【完全不接触 OpenCL】（无/异常驱动环境下 LoadLibrary 级原生
-    // 崩溃无法被 C++ 异常捕获）；GPU 可用性仅在用户勾选启用时检测一次（ensureGpuScanOnce）。
     // v3.5.20：F11 在全屏方式之间切换（无边框全屏 / 窗口最大化）
     {
         auto* fsAct = new QAction(this);
@@ -984,6 +978,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
+    // v3.15.3：恢复 GPU 选项（config gpu.enabled + 设置 defaultGpu）。这里只同步复选框
+    // 状态，不触发 OpenCL；启动定时器随后按「已启用就检测」自动探测一次。
+    restoreGpuOptionAtStartup();
+    updateGpuStatusUi();
     // v3.14.1（机械硬盘）：cache.maxSizeMB 过去只约束内存位图，磁盘 pack 可无限增长。
     //   启动时按同一预算淘汰最旧的 local pack；下载包不自动删。
     if (m_cacheStore && qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) {
@@ -1060,7 +1058,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     if (m_settings.defaultThreads > 0) m_w->threads->setValue(m_settings.defaultThreads);
     if (m_settings.defaultTargetCount > 0) m_w->targetCount->setValue(m_settings.defaultTargetCount);
     if (m_settings.defaultStopAtTarget) m_w->stopAtTarget->setChecked(true);
-    if (m_settings.defaultGpu) m_w->gpuCheck->setChecked(true); // 触发一次与勾选一致的探测
     if (!m_settings.defaultPreset.isEmpty() && m_settings.defaultPreset != QLatin1String("none")) {
         const QString p = m_settings.defaultPreset;
         if (p == QLatin1String("near")) applyPreset(20000);     // v3.10.12.8：±5000 → ±20000（GPU 提速后上调）
@@ -1186,9 +1183,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         connect(m_updateBadge, &QLabel::linkActivated, this, [this](const QString&) { openReleasePage(); });
     }
     initUpdateReminder();
-    // v3.3.9.1（任务书 2.1）：按设置决定是否在**启动时**自动检测 GPU 状态。
-    // 用 0ms 单次定时器 ⇒ 先把主界面画出来再探测（无驱动环境下若驱动层原生崩溃，用户至少看到界面
-    // 已经起来了、也便于从日志定位）；默认关闭（历史原因：无/异常 OpenCL 驱动下初始化可能原生崩溃）。
+    // v3.15.3：只要 GPU 已启用（config 恢复或设置默认开启）就自动检测一次；已禁用则明确显示
+    // 「未启用」。仍用 0ms 单次定时器 ⇒ 先把主界面画出来再探测（无驱动环境下若驱动层原生
+    // 崩溃，用户至少看到界面已经起来了、也便于从日志定位）。
     QTimer::singleShot(0, this, [this]() { maybeAutoCheckGpuAtStartup(); });
     // 4) 反馈栏初始信息（任务书 2.2：信息级）
     addFeedback(2, slime::ui::tr(slime::ui::t("ui.3a86af74f548"))

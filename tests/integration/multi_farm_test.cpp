@@ -1,4 +1,5 @@
 // v3.15.0：多人农场核心冒烟/回归测试（不依赖 GUI）。
+#include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPlanner.h"
 
 #include <atomic>
@@ -114,7 +115,11 @@ static bool plansWellFormed(const MultiFarmResult& r, int portalCount, int searc
 
 class MockGpu : public GpuScan {
 public:
+    MockGpu() = default;
+    // v3.15.3：可指定模拟显存；0 = 未知（沿用旧保守上限，供既有测试保持原行为）。
+    explicit MockGpu(uint64_t vramBytes) : m_vram(vramBytes) {}
     bool available() const noexcept override { return true; }
+    uint64_t globalMemBytes() const noexcept override { return m_vram; }
     bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&, std::string*) const override
     {
         return false;
@@ -169,6 +174,9 @@ public:
         }
         return true;
     }
+
+private:
+    uint64_t m_vram = 0;
 };
 
 int main()
@@ -310,6 +318,12 @@ int main()
         check(r.ok && !r.best.empty(), "mock GPU plan");
         check(r.gpuUsed, "mock GPU bitmap used");
         check(r.gpuScoreUsed, "mock GPU window scores used");
+        // v3.15.3：GPU 诊断字段（GUI/探针依据这些字段说明「是否用/为何没用」）。
+        check(r.gpuRequested, "mock GPU requested flag");
+        check(r.gpuBitmapCells > 0, "mock GPU bitmap cells recorded");
+        check(r.gpuScoreCandidates > 0, "mock GPU score candidates recorded");
+        check(r.gpuBitmapSkipReason.empty() && r.gpuScoreSkipReason.empty(),
+              "mock GPU no skip reason when used");
         check(r.best.front().scoreScaled == baseline.best.front().scoreScaled,
               "mock GPU score equals CPU score");
         check(bestNotifies > 0, "onBest fired");
@@ -318,6 +332,49 @@ int main()
         // v3.15.2（sim-upper）：progress 暴露逐评估位置得分统计。
         check(maxSampleCount > 0, "progress exposes sample count");
         check(r.scoreStats.sampleCount >= maxSampleCount, "final stats >= last progress stats");
+    }
+
+    // 7b) v3.15.3：GPU 显存自适应上限 —— 纯函数边界 + 低显存设备优雅回退。
+    {
+        using namespace multifarm_gpu_limits;
+        // 未知显存：沿用旧保守上限（16M 区块格 / 8M 候选）。
+        check(multiFarmGpuBitmapCellLimit(0) == kUnknownVramBitmapCells,
+              "gpu limit: unknown vram keeps legacy bitmap cap");
+        check(multiFarmGpuScoreCandidateLimit(0, 1024) == kUnknownVramScoreCandidates,
+              "gpu limit: unknown vram keeps legacy score cap");
+        // 10GB 真实显卡：允许到精确档硬上限 32M 区块格（修复旧 16M 静默回退）。
+        const uint64_t vram10gb = 10ULL * 1024 * 1024 * 1024;
+        check(multiFarmGpuBitmapCellLimit(vram10gb) == kExactTierMaxCells,
+              "gpu limit: 10GB vram covers exact-tier max cells");
+        const int64_t midCells = 20LL * 1024 * 1024;   // 旧实现 16M 上限会静默跳过
+        check(multiFarmGpuScoreCandidateLimit(vram10gb, midCells) > 8LL * 1024 * 1024,
+              "gpu limit: 10GB vram raises score candidate cap above legacy 8M");
+        // 极小显存：上限 < 0 不可能，低显存返回 0/小值，由规划器优雅回退 CPU。
+        check(multiFarmGpuBitmapCellLimit(64ULL * 1024 * 1024) < midCells,
+              "gpu limit: tiny vram lowers bitmap cap");
+        check(multiFarmGpuScoreCandidateLimit(64ULL * 1024 * 1024, midCells) == 0,
+              "gpu limit: stage already exceeds tiny vram => score cap 0");
+    }
+
+    // 7c) v3.15.3：显存不足时 GPU 预处理被明确跳过（不是静默），结果仍与 CPU 逐位一致。
+    {
+        MultiFarmOptions cpuOpts = baseOptions();
+        cpuOpts.timeBudgetMs = 150;
+        const MultiFarmResult cpuResult = planMultiFarm(cpuOpts);
+
+        MockGpu tinyGpu(64ULL * 1024);   // 64KB 显存：位图/权重都放不下（真实中不会出现，模拟低显存判定）
+        MultiFarmOptions gpuOpts = baseOptions();
+        gpuOpts.timeBudgetMs = 150;
+        gpuOpts.gpu = &tinyGpu;
+        const MultiFarmResult gpuResult = planMultiFarm(gpuOpts);
+        check(gpuResult.ok && !gpuResult.best.empty(), "low-vram GPU fallback plan ok");
+        check(gpuResult.gpuRequested, "low-vram GPU requested recorded");
+        check(!gpuResult.gpuUsed && !gpuResult.gpuScoreUsed,
+              "low-vram GPU preprocessing skipped");
+        check(!gpuResult.gpuBitmapSkipReason.empty(),
+              "low-vram GPU skip reason recorded (not silent)");
+        check(gpuResult.best.front().scoreScaled == cpuResult.best.front().scoreScaled,
+              "low-vram GPU fallback score equals CPU");
     }
 
     // 8) 全图耗时估计：小方形计数与耗时单调性/量级检查。
@@ -445,6 +502,20 @@ int main()
         check(fastAllY39, "fast mode every tool Y=39");
         check(fp.effectiveScoreScaled > 0 && fp.effectiveScoreScaled <= fp.scoreScaled,
               "fast mode effective coverage bounded");
+        // v3.15.3：快速全图档按设计 CPU 评分 —— 即使传入 GPU 也如实报告 requested/未使用。
+        check(!r.gpuRequested && !r.gpuUsed && !r.gpuScoreUsed, "fast mode CPU-only flags");
+        {
+            MockGpu fastGpu;
+            MultiFarmOptions fastGpuOpts = fast;
+            fastGpuOpts.portalCount = 1;
+            fastGpuOpts.searchHalf = 128;
+            fastGpuOpts.scatterHalf = 32;
+            fastGpuOpts.gpu = &fastGpu;
+            const MultiFarmResult rg = planMultiFarm(fastGpuOpts);
+            check(rg.ok && !rg.best.empty(), "fast tier with GPU adapter plan ok");
+            check(rg.gpuRequested && !rg.gpuUsed && !rg.gpuScoreUsed,
+                  "fast tier records GPU requested but stays CPU-only");
+        }
         check(fp.effectiveScoreScaled + fp.suppressedScoreScaled + fp.unactivatedScoreScaled ==
                   fp.scoreScaled,
               "fast mode coverage invariant");

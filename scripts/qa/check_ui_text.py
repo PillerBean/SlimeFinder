@@ -55,6 +55,24 @@ def main():
         if not os.path.exists(hp) or os.path.getsize(hp) < 100:
             errors.append("missing help asset: " + help_name)
 
+    # v3.15.3（用户反馈：性能倍数/耗时是拍脑袋硬编码）：用户可见文案不得再出现固定的
+    # 提速倍数或时长数字；提速必须写成「取决于硬件/范围，以本机实测为准」，或使用程序
+    # 实测算出的 m_gpuBench* 吞吐率字段（这些字段带 %1 占位符，不会被下列规则误伤）。
+    banned_claims = [
+        (re.compile(r"2\s*[~\-–]\s*18\s*(?:倍|×|x)", re.I), "hard-coded AMD 2-18x speedup"),
+        (re.compile(r"(?:约|about)\s*2\.8\s*s", re.I), "hard-coded 2.8 s pattern timing"),
+        (re.compile(r"3000\s*(?:倍|times)", re.I), "hard-coded bedrock 3000x slower"),
+        (re.compile(r"数倍到数十倍|several times to dozens", re.I), "hard-coded GPU speedup range"),
+        (re.compile(r"(?:慢|slower)[^。\n]{0,12}(?:十几倍|十幾倍|3000)", re.I),
+         "hard-coded slowdown multiplier"),
+    ]
+    for name, data in packs:
+        for k, v in data.items():
+            text = str(v)
+            for pattern, why in banned_claims:
+                if pattern.search(text):
+                    errors.append("hard-coded perf claim (%s) %s: %s" % (why, name, k))
+
     # Source-level heuristic is intentionally limited: the extraction pass has
     # already moved QStringLiteral/fromUtf8 CJK UI text into the catalog. We keep
     # the catalog checks above as the hard gate for CI; diagnostics/selftest

@@ -569,6 +569,9 @@ void MainWindow::buildUi()
 
         QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
             if (m_w && m_w->multiTimeHours) m_w->multiTimeHours->setEnabled(!on);
+            // v3.15.3（用户反馈：时间预算/无限时间改了但预计耗时标签不变）：
+            // 预计耗时依赖时间预算（快速全图档按预算选择工作规划），必须同步刷新。
+            updateMultiFarmEstimate();
             invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：参数变化使旧模拟过期
         });
         // v3.15.2：搜索范围（区块）≥ 收集范围（地狱格 → 方块 = ×8，搜索范围方块 = ×16）
@@ -607,6 +610,9 @@ void MainWindow::buildUi()
                          });
         QObject::connect(m_w->multiTimeHours, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
                          [this](double) {
+                             // v3.15.3（用户反馈：改时间预算后预计耗时标签不刷新）：
+                             // 预算参与快速全图档估计（工作规划/ETA），必须同步刷新标签。
+                             updateMultiFarmEstimate();
                              updateStartEnabled();
                              invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：预算变化使旧模拟过期
                          });
@@ -1010,13 +1016,8 @@ void MainWindow::buildUi()
         rowL->addWidget(m_w->gpuLimitSpin);
         rowL->addStretch();
         advLay->addLayout(rowL);
-        auto* rowA = new QHBoxLayout();
-        m_w->gpuAutoCheck = new QCheckBox(slime::ui::t("ui.039b97bba306"), m_w->gpuAdvPanel);
-        m_w->gpuAutoCheck->setChecked(m_settings.autoCheckGpuAtStartup);
-        m_w->gpuAutoCheck->setToolTip(slime::ui::t("ui.107542ecf736"));
-        rowA->addWidget(m_w->gpuAutoCheck);
-        rowA->addStretch();
-        advLay->addLayout(rowA);
+        // v3.15.3（用户要求）：删除「启动时自动检测 GPU」复选框。GPU 启用（恢复或勾选）后
+        // 启动时总是自动检测，不再提供会与保存状态冲突的独立开关。
         runLay->addWidget(m_w->gpuAdvPanel);
 
         connect(m_w->gpuAdvBtn, &QToolButton::clicked, this, [this]() {
@@ -1031,10 +1032,6 @@ void MainWindow::buildUi()
         });
         connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
             m_settings.gpuLimitPercent = std::clamp(v, 10, 100);
-            scheduleConfigWrite();
-        });
-        connect(m_w->gpuAutoCheck, &QCheckBox::toggled, this, [this](bool on) {
-            m_settings.autoCheckGpuAtStartup = on;
             scheduleConfigWrite();
         });
     }
