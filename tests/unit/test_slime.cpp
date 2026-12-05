@@ -63,6 +63,7 @@ static std::string usage()
         "  测试: slime_tests --unit [组号]\n"
         "  扫描/基准: slime_tests --bench\n"
         "  环形基准: slime_tests --bench-ring [参数]\n"
+        "    （可选环境变量：SLIME_RING_TOPN / SLIME_RING_UNWEIGHTED / SLIME_RING_SEEDS / SLIME_RING_DUMP）\n"
         "  耗时模型诊断: slime_tests --bench-timing [samples.tsv]\n"
         "  参考扫描: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> [--threads N]\n"
         "  参考图案: slime_tests <version> <seed> <minX> <maxX> <minZ> <maxZ> 1 <patfile> <lock> [--threads N]\n"
@@ -2380,6 +2381,122 @@ static void testAfkPlannerLargeArea()
     CHECK(slime::AfkPlanner::coarseChunkStride(600) >= 1, "粗扫步长计算有效");
 }
 
+// v3.15.4（CPU 规划性能研究）：粗扫卷积「只遍历对齐核偏移」优化的一致性回归。
+//   用 scanStride 显式强制 2/3/4/5 的小范围粗扫（forceCoarse，保证进入 planChunkCoarse 的
+//   卷积路径），期望值是优化前基线二进制逐字段导出的结果（推导与全量差分见
+//   docs/research/3.15.4/cpu_single_farm_perf.md）。同时用 measureExact 交叉校验：
+//   每个候选的内核精修覆盖格数必须等于逐格统计值。
+static void testAfkPlannerChunkCoarseStride()
+{
+    std::printf("\n[44] 环形粗扫卷积对齐偏移（scanStride 2/3/4/5）\n");
+    struct Expected {
+        int x, z;
+        long long blocks;
+        int chunks;
+    };
+    struct Case {
+        const char* name;
+        int span;
+        int stride;
+        int radius;
+        bool weighted;
+        std::vector<Expected> expected;
+    };
+    const std::vector<Case> cases = {
+        { "40x40 stride2 无权重", 40, 2, 128, false,
+          { { -136, 47, 7303, 28 }, { -231, -33, 7182, 28 }, { -187, 79, 7098, 28 }, { 31, -296, 7025, 28 },
+            { -90, -32, 6948, 27 }, { -192, 43, 6864, 27 }, { -113, -56, 6785, 28 }, { -113, 96, 6745, 27 } } },
+        { "40x40 stride3 无权重", 40, 3, 128, false,
+          { { -136, 47, 7303, 28 }, { -231, -33, 7182, 28 }, { -187, 79, 7098, 28 }, { 31, -296, 7025, 28 },
+            { -91, -34, 6964, 28 }, { -197, 43, 6875, 27 }, { -215, -65, 6716, 26 }, { 269, 112, 6687, 27 } } },
+        { "64x64 stride4 无权重", 64, 4, 128, false,
+          { { 209, 407, 7705, 31 }, { 479, 204, 7652, 31 }, { 471, 159, 7421, 29 }, { -136, 48, 7283, 29 },
+            { 151, 402, 7236, 28 }, { 463, 250, 7160, 28 }, { -187, 79, 7098, 28 }, { -97, -44, 6916, 27 } } },
+        { "100x100 stride5 无权重", 100, 5, 128, false,
+          { { -643, 544, 8332, 33 }, { 550, 161, 7958, 31 }, { 486, 191, 7708, 30 }, { 176, 392, 7479, 28 },
+            { 566, 307, 7451, 29 }, { 551, 245, 7348, 29 }, { -784, -650, 7335, 28 }, { 548, 419, 7318, 30 } } },
+        { "100x100 stride2 加权", 100, 2, 128, true,
+          { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { 539, 150, 7957, 32 },
+            { -224, 783, 7807, 32 }, { 527, 204, 7827, 32 }, { 492, 204, 7776, 31 }, { -689, 527, 7793, 31 } } },
+    };
+    const slime::Version v = slime::Version::Java;
+    const int64_t seed = 12345;
+    for (const Case& c : cases) {
+        const auto pred = [v, seed](int cx, int cz) { return SlimeEngine::isSlimeChunk(v, seed, cx, cz); };
+        const int pad = (c.radius + 15) / 16 + 2;
+        const int minX = -(c.span / 2), maxX = minX + c.span - 1;
+        const int minZ = minX, maxZ = minX + c.span - 1;
+        AfkPlanOptions o;
+        o.area = Rect{ minX, maxX, minZ, maxZ };
+        o.radius = c.radius;
+        o.innerRadius = 24;
+        o.topN = 8;
+        o.minSeparation = 24;
+        o.coarseStep = 4;
+        o.maxWindowBlocks = 2048;
+        o.minCoverage = 0.05;
+        o.forceCoarse = true;
+        o.scanStride = c.stride;
+        o.rowSlime = [seed](int cz, int cx0, int n, uint8_t* out) {
+            SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out);
+        };
+        // 加权档复现 --bench-ring 的 1:gridScale 群系权重网格（与基准二进制同一口径）。
+        std::vector<float> wgrid;
+        int c64x0 = 0, c64z0 = 0, gw = 0, gh = 0, gridScale = 0;
+        BiomeMap biome;
+        if (c.weighted && biome.init(defaultJavaVersionId(), seed)) {
+            gridScale = AfkPlanner::rankingGridScale(c.span);
+            const int gs = gridScale;
+            const int b0x = (minX - pad) * 16, b0z = (minZ - pad) * 16;
+            const int b1x = (maxX + pad) * 16, b1z = (maxZ + pad) * 16;
+            c64x0 = b0x >= 0 ? b0x / gs : -((-b0x + gs - 1) / gs);
+            c64z0 = b0z >= 0 ? b0z / gs : -((-b0z + gs - 1) / gs);
+            const int c64x1 = b1x >= 0 ? b1x / gs : -((-b1x + gs - 1) / gs);
+            const int c64z1 = b1z >= 0 ? b1z / gs : -((-b1z + gs - 1) / gs);
+            gw = c64x1 - c64x0 + 1;
+            gh = c64z1 - c64z0 + 1;
+            std::vector<int> ids;
+            if (gw > 0 && gh > 0 && biome.genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+                wgrid.resize(ids.size());
+                for (size_t i = 0; i < ids.size(); ++i) wgrid[i] = static_cast<float>(spawnWeight(ids[i], Platform::Java));
+            } else {
+                gw = 0;
+            }
+        } else if (c.weighted) {
+            gw = 0;
+        }
+        if (c.weighted) {
+            const int gs = gridScale;
+            o.weightAt = [c64x0, c64z0, gw, gh, wgrid, gs](int bx, int bz) -> double {
+                const int cx = bx >= 0 ? bx / gs : -((-bx + gs - 1) / gs);
+                const int cz = bz >= 0 ? bz / gs : -((-bz + gs - 1) / gs);
+                const int ix = cx - c64x0, iz = cz - c64z0;
+                if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
+                return static_cast<double>(wgrid[static_cast<size_t>(iz) * gw + ix]);
+            };
+        }
+        const auto got = AfkPlanner::plan(o, pred);
+        std::printf("      %s：返回 %zu 个（期望 %zu 个）\n", c.name, got.size(), c.expected.size());
+        CHECK(got.size() == c.expected.size(), "粗扫：返回数量与基线一致");
+        const size_t n = (std::min)(got.size(), c.expected.size());
+        int fieldBad = 0, coverBad = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const AfkCandidate& g = got[i];
+            const Expected& e = c.expected[i];
+            if (g.x != e.x || g.z != e.z || g.coveredBlocks != e.blocks || g.coveredChunks != e.chunks) {
+                ++fieldBad;
+                std::printf("        #%zu 实际 (%d,%d) 格 %lld / %d 区块 ≠ 期望 (%d,%d) 格 %lld / %d 区块\n", i,
+                            g.x, g.z, static_cast<long long>(g.coveredBlocks), g.coveredChunks, e.x, e.z, e.blocks,
+                            e.chunks);
+            }
+            const auto em = AfkPlanner::measureExact(g.x, g.z, o, pred);
+            if (em.coveredBlocks != g.coveredBlocks) ++coverBad;
+        }
+        CHECK(fieldBad == 0, "粗扫：候选位置/覆盖/区块数/排序与基线逐字段一致");
+        CHECK(coverBad == 0, "粗扫：内核精修覆盖格数 == 逐格统计（独立实现交叉校验）");
+    }
+}
+
 // v3.5.13：严格统计的四条实现互相校验
 //   朴素双循环（逐方块判断所在区块）是唯一可信基准；evaluate / measureExact / plan 都必须与它完全一致。
 static void testStrictStats()
@@ -3408,6 +3525,7 @@ static int runUnitTests()
     if (wantGroup(41)) testTimingModel();
     if (wantGroup(42)) testTimingModelSelection();
     if (wantGroup(43)) testTimingBuiltinCombos();
+    if (wantGroup(44)) testAfkPlannerChunkCoarseStride();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;
@@ -3424,7 +3542,16 @@ static double speedWan(double chunksPerSec) { return chunksPerSec / 10000.0; }
 static int runRingBench(int argc, char** argv)
 {
     int span = argc > 2 ? std::atoi(argv[2]) : 400;
-    const int R = 128, inner = 24;
+    int R = 128, inner = 24;
+    // v3.15.4（CPU 规划性能研究）：允许基准覆盖其它环带几何（Bedrock 外沿随模拟距离变化）。
+    if (const char* e = std::getenv("SLIME_RING_R")) {
+        const int v = std::atoi(e);
+        if (v > 0) R = v;
+    }
+    if (const char* e = std::getenv("SLIME_RING_INNER")) {
+        const int v = std::atoi(e);
+        if (v >= 0) inner = v;
+    }
     const int64_t seed = 12345;
     const Version v = Version::Java;
     auto now = [] { return std::chrono::steady_clock::now(); };
@@ -3506,10 +3633,43 @@ static int runRingBench(int argc, char** argv)
     o.weightAt = w64;
     o.rowSlime = [seed](int cz, int cx0, int n, uint8_t* out) { SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out); };
     o.forceCoarse = std::getenv("SLIME_RING_FORCE_COARSE") != nullptr;
+    // v3.15.4（CPU 规划性能研究）：额外的基准维度（只影响基准进程，不改变生产默认值）。
+    //   SLIME_RING_TOPN=N    候选目标数（默认 8；精确性比对时可放大以覆盖更多精修结果）
+    //   SLIME_RING_UNWEIGHTED=1  关掉群系权重（纯方块数口径，走同一条粗扫卷积的不同权重分支）
+    //   SLIME_RING_SEEDS=N   候选密集档：用区域内均匀抽样的 N 个史莱姆区块当预筛种子，
+    //                        规划器直接精修这些种子（= GPU 预筛/缓存命中后的同一条 seedCandidates 路径）
+    if (const char* tn = std::getenv("SLIME_RING_TOPN")) {
+        const int v = std::atoi(tn);
+        if (v > 0) o.topN = v;
+    }
+    const bool unweighted = std::getenv("SLIME_RING_UNWEIGHTED") != nullptr;
+    if (unweighted) o.weightAt = nullptr;
+    if (const char* se = std::getenv("SLIME_RING_SEEDS")) {
+        const int want = std::atoi(se);
+        if (want > 0) {
+            std::vector<std::pair<int, int>> slimeChunks;
+            for (int cz = minZ; cz <= maxZ; ++cz)
+                for (int cx = minX; cx <= maxX; ++cx)
+                    if (pred(cx, cz)) slimeChunks.emplace_back(cx, cz);
+            const int take = (std::min)(want, static_cast<int>(slimeChunks.size()));
+            if (take > 0) {
+                const size_t step = (std::max)(size_t(1), slimeChunks.size() / static_cast<size_t>(take));
+                o.seedCandidates.reserve(static_cast<size_t>(take));
+                for (int i = 0; i < take; ++i) {
+                    const size_t idx = (std::min)(slimeChunks.size() - 1, static_cast<size_t>(i) * step);
+                    o.seedCandidates.emplace_back(slimeChunks[idx].first, slimeChunks[idx].second);
+                }
+                std::printf("  [种子] 候选密集档：%zu 个预筛种子（区域内 %zu 个史莱姆区块均匀抽样）\n",
+                            o.seedCandidates.size(), slimeChunks.size());
+            }
+        }
+    }
     const auto t2 = now();
     auto cands = AfkPlanner::plan(o, pred);
     const double tPlan = ms(t2, now());
     std::printf("  [3] AfkPlanner::plan：%.1f ms，候选 %zu\n", tPlan, cands.size());
+    // 精确性比对：在严格统计覆写覆盖字段之前，留下规划器原始输出。
+    const std::vector<AfkCandidate> planCands = cands;
 
     // 3) 每个候选：群系权重网格（按需采样）+ 严格 1 格统计 —— 与 GUI 完全同一入口
     //    v3.5.14：候选 × 行带 摊成任务并行（core 里的 measureStrictForCandidates），这里直接复用。
@@ -3519,7 +3679,7 @@ static int runRingBench(int argc, char** argv)
     double tWall = 0.0;
     {
         const auto t3 = now();
-        statInfo = AfkPlanner::measureStrictForCandidates(cands, o, pred, vbId, seed, true);
+        statInfo = AfkPlanner::measureStrictForCandidates(cands, o, pred, vbId, seed, !unweighted);
         tWall = ms(t3, now());
         for (size_t i = 0; i < cands.size(); ++i) {
             metrics[i].coveredBlocks = cands[i].coveredBlocks;
@@ -3534,8 +3694,8 @@ static int runRingBench(int argc, char** argv)
     std::printf("  [4] 候选权重网格（%zu 个，按需采样 %zu/%zu 格）：%.1f ms\n", cands.size(), statInfo.samples,
                 statInfo.cells, tWall);
     // v3.5.13：粗扫精修的「子偏移核」格数 vs 逐格统计（两条独立实现，必须逐位相同）
+    int kernBad = 0;
     {
-        int kernBad = 0;
         for (size_t i = 0; i < cands.size(); ++i)
             if (cands[i].coveredBlocks != metrics[i].coveredBlocks) ++kernBad;
         std::printf("  [校验] 内核精修 vs 逐格统计：%s\n", kernBad == 0 ? "完全一致" : "存在偏差");
@@ -3579,6 +3739,44 @@ static int runRingBench(int argc, char** argv)
         tOld = ms(tv, now());
         std::printf("  [自检] 按需采样 vs 整片采样：%zu 个候选，%s（旧实现 %.1f ms）\n", cands.size(),
                     bad == 0 ? "完全一致" : "存在偏差", tOld);
+    }
+    // v3.15.4（CPU 规划性能研究）：精确结果导出 —— 优化前后 A/B 逐字段比对用。
+    //   导出规划器原始输出（严格统计覆写前）与严格统计后的覆盖值，含排序下标；
+    //   浮点一律 %.17g，保证二进制层面可比（整数/双精度逐位一致才算通过）。
+    if (const char* dp = std::getenv("SLIME_RING_DUMP")) {
+        std::ofstream f(dp, std::ios::binary);
+        if (!f) {
+            std::printf("  [导出] 无法写入 %s\n", dp);
+            return 1;
+        }
+        f << "head span=" << span << " R=" << R << " inner=" << inner << " seed=" << seed
+          << " weighted=" << (unweighted ? 0 : 1) << " seeds=" << o.seedCandidates.size()
+          << " topn=" << o.topN << " plan_n=" << planCands.size() << " kern_bad=" << kernBad
+          << " samples=" << statInfo.samples << " cells=" << statInfo.cells << "\n";
+        char buf[1024];
+        for (size_t i = 0; i < planCands.size(); ++i) {
+            const AfkCandidate& c = planCands[i];
+            std::snprintf(buf, sizeof(buf),
+                          "plan %zu x=%d z=%d cb=%lld cc=%d pct=%.17g cd=%.17g corner=%d cx=%d cz=%d "
+                          "cw=%.17g aw=%.17g gx=%.17g gz=%.17g h=%d bh=%d blo=%d bhi=%d ea=%.17g "
+                          "hb=%lld baseY=%d\n",
+                          i, c.x, c.z, static_cast<long long>(c.coveredBlocks), c.coveredChunks,
+                          c.coveragePercent, c.centerDist, c.onChunkCorner ? 1 : 0, c.chunkX, c.chunkZ,
+                          c.coveredWeight, c.avgWeight, c.centroidX, c.centroidZ, c.hasHeight ? 1 : 0,
+                          c.bestHeight, c.heightBandLo, c.heightBandHi, c.effectiveArea,
+                          static_cast<long long>(c.heightBlocks), c.afkBaseY);
+            f << buf;
+        }
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const AfkCandidate& c = cands[i];
+            std::snprintf(buf, sizeof(buf),
+                          "strict %zu x=%d z=%d cb=%lld cw=%.17g cc=%d pct=%.17g aw=%.17g\n", i, c.x, c.z,
+                          static_cast<long long>(c.coveredBlocks), c.coveredWeight, c.coveredChunks,
+                          c.coveragePercent, c.avgWeight);
+            f << buf;
+        }
+        f.flush();
+        std::printf("  [导出] %s（%zu 个规划候选 + %zu 个严格统计）\n", dp, planCands.size(), cands.size());
     }
     std::printf("  合计：%.1f ms（init %.1f + 网格 %.1f + plan %.1f + 候选权重 %.1f）\n", tInit + t64 + tPlan + tWall,
                 tInit, t64, tPlan, tWall);

@@ -66,6 +66,14 @@ inline int floorDiv16(int v) noexcept
     return v >= 0 ? (v >> 4) : -((-v + 15) >> 4);
 }
 
+// 数学意义上的非负余数（C++ 的 % 对负数向零取整，不能直接用来判同余）。
+//   a 可负、b > 0，返回值 ∈ [0, b)。
+inline int floorMod(int a, int b) noexcept
+{
+    const int m = a % b;
+    return m < 0 ? m + b : m;
+}
+
 // 区块矩形 → 方块矩形（含边界）
 inline void chunkRectToBlocks(const Rect& r, int& bx0, int& bz0, int& bx1, int& bz1) noexcept
 {
@@ -1279,6 +1287,13 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                     }
                 }
             } else {
+                // v3.15.4（CPU 规划性能研究）：只遍历「落在粗扫网格上」的核偏移。
+                //   旧实现对每个史莱姆区块把 (2k+1)² 个 (di,dj) 全扫一遍，再对每个偏移做
+                //   %stride 与边界检查；实际只有约 (2k+1)/stride 个偏移会命中。这里用同余
+                //   直接定位对齐偏移，内层不再有取模/边界分支。
+                //   数学上累加的项与旧实现完全一致（仅整数加法次序不同；int32 累加可交换
+                //   结合且无溢出 ⇒ 逐位一致），证明与差分测试见
+                //   docs/research/3.15.4/cpu_single_farm_perf.md。
                 unsigned chunkGuard = 0;
                 for (const auto& sk : buckets[static_cast<size_t>(b)]) {
                     // OpenMP 循环内不能 return：按每 16 个区块检查一次，置本地标志后 break。
@@ -1289,20 +1304,21 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                     const int32_t wm =
                         weighted ? wq[static_cast<size_t>(scz - oz0) * ow + (scx - ax0 + k)] : kWeightScale;
                     if (wm == 0) continue;
-                    for (int dj = -k; dj <= k; ++dj) {
-                        const int cz = scz - dj;
-                        if (cz < bz0 || cz > bz1) continue;
-                        const int offZ = cz - bz0;
-                        if (offZ % stride) continue;
-                        const int jz = offZ / stride;
+                    // z：dz = scz - dj，要求落在本带、且 (dz - bz0) ≡ 0 (mod stride)。
+                    const int djLo = (std::max)(-k, scz - bz1);
+                    const int djHi = (std::min)(k, scz - bz0);
+                    const int dj0 = djLo + floorMod(floorMod(scz - bz0, stride) - djLo, stride);
+                    // x：dx = scx - di，要求落在本列带、且 (dx - ax0) ≡ 0 (mod stride)。
+                    const int diLo = (std::max)(-k, scx - cxMax);
+                    const int diHi = (std::min)(k, scx - cxBase);
+                    const int di0 = diLo + floorMod(floorMod(scx - ax0, stride) - diLo, stride);
+                    for (int dj = dj0; dj <= djHi; dj += stride) {
+                        const int jz = (scz - dj - bz0) / stride;
+                        int32_t* __restrict dstRow = sc.data() + static_cast<size_t>(jz) * bnX;
                         const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
-                        for (int di = -k; di <= k; ++di) {
-                            const int cx = scx - di;
-                            if (cx < cxBase || cx > cxMax) continue;
-                            const int offX = cx - ax0;
-                            if (offX % stride) continue;
-                            const int jx = offX / stride - jx0;
-                            sc[static_cast<size_t>(jz) * bnX + jx] += krow[di + k] * wm;
+                        for (int di = di0; di <= diHi; di += stride) {
+                            const int jx = (scx - di - ax0) / stride - jx0;
+                            dstRow[jx] += krow[di + k] * wm;
                         }
                     }
                 }

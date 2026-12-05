@@ -13,7 +13,7 @@
 Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 6**，支持 GPU 加速与超大范围搜索。
 判定结果与已验证的参考实现逐位一致。
 
-[下载](#下载) · **[📦 版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常见问题](#常见问题) · [更新历史（GitHub）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index) · [问题反馈](https://github.com/PillerBean/SlimeFinder/issues)
+[下载](#下载) · **[📦 版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常见问题](#常见问题) · [问题反馈](https://github.com/PillerBean/SlimeFinder/issues)
 
 ![SlimeFinder 界面](docs/images/screenshot.png)
 
@@ -25,13 +25,9 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 | **测试版 / 历史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（带 `Pre-release` 标记的是测试版；历史版本为二进制归档） |
 
 - 平台：Windows 10 1809+ / 11 x64；
-- **只提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；
-- 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或自动安装；请手动前往 Releases 下载 Setup，核对 SHA256 后安装；
-- 便携 zip 已停发；旧版本 zip 仍可从历史 Release 获取；
-- 具体版本以 Releases 页面为准；当前正式版：**v3.13.18**。**v3.14.0 已撤回正式版资格**，请继续使用 v3.13.18；**v3.14.1 测试版已发布（Pre-release，非正式版）**；**v3.15.0 测试版已发布（Pre-release，非正式版）**；**v3.15.2 测试版已发布（Pre-release，非正式版）**；**v3.15.3 测试版已发布（Pre-release，非正式版）**。**v3.12.3 已撤回正式版资格**（构建缓存并发/保存缺陷），已下载 3.12.3 的用户请升级并重新构建缓存。
-
-> 📦 **按版本查找全部历史版本**：**[打开版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)**
-> GitHub Releases 页面按发布时间排序（补传历史后会乱序），版本索引按版本号从新到旧排列。
+- **仅提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；便携 zip 已停发，旧 zip 见历史 Release；
+- 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或安装；请手动下载 Setup 并核对 SHA256；
+- 当前正式版：**v3.13.18**；最新测试版：**v3.15.4**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
 
 ## 功能
 
@@ -99,7 +95,6 @@ build\slime_tests.exe --unit
 - [版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)
 - [用户手册](docs/user_manual.md)
 - [构建与打包](docs/build_instructions.md)
-- [更新历史（GitHub）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)
 - [GitHub 发布指南](docs/GITHUB_PUBLISH_GUIDE.md)
 - [社区性能对照](docs/community_benchmark_reference.md)
 

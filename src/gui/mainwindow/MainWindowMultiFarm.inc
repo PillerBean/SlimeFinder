@@ -80,9 +80,10 @@ QString multiFarmEffectiveCoverageLine(const Plan& plan)
                       plan.unactivatedScoreScaled;
                       plan.coverageExact;
                   }) {
-        return QStringLiteral("有效覆盖（扣除所有工具人 24 格禁刷球）：%1（覆盖统计精确：%2）")
+        return slime::ui::t("ui.multiFarm.result.effective")
             .arg(plan.effectiveScore, 0, 'f', 6)
-            .arg(plan.coverageExact ? QStringLiteral("是") : QStringLiteral("否"));
+            .arg(plan.coverageExact ? slime::ui::t("ui.multiFarm.result.yes")
+                                    : slime::ui::t("ui.multiFarm.result.no"));
     } else {
         (void)plan;
         return QString();
@@ -93,30 +94,40 @@ QString multiFarmInterimText(const MultiFarmPlan& plan, int centerX, int centerZ
                              int64_t elapsedMs)
 {
     QStringList lines;
-    lines << QStringLiteral("多人农场结果（搜索中，实时更新）");
-    lines << QStringLiteral("已用时：%1 秒").arg(static_cast<double>(elapsedMs) / 1000.0, 0, 'f', 1);
-    lines << QStringLiteral("得分（1×1 加权面积）：%1").arg(plan.score, 0, 'f', 6);
+    lines << slime::ui::t("ui.multiFarm.result.interimTitle");
+    lines << slime::ui::t("ui.multiFarm.result.elapsed")
+                 .arg(static_cast<double>(elapsedMs) / 1000.0, 0, 'f', 1);
+    lines << slime::ui::t("ui.multiFarm.result.score").arg(plan.score, 0, 'f', 6);
     {
         const QString effective = multiFarmEffectiveCoverageLine(plan);
         if (!effective.isEmpty()) lines << effective;
     }
-    lines << QStringLiteral("搜索中心（主世界方块）：(%1, %2)，大方形搜索范围半边 %3 方块")
-                 .arg(centerX).arg(centerZ).arg(searchHalf);
-    lines << QStringLiteral("小方形收集范围（主世界方块）：X[%1..%2] Z[%3..%4]")
-                 .arg(plan.smallMinX).arg(plan.smallMaxX).arg(plan.smallMinZ).arg(plan.smallMaxZ);
-    lines << QStringLiteral("收集所用地狱门数 K：%1").arg(plan.portals.size());
-    lines << QStringLiteral("收集传送门（地狱格 X/Z）→ 主世界窗口中心（方块）：");
+    lines << slime::ui::t("ui.multiFarm.result.searchCenter")
+                 .arg(centerX)
+                 .arg(centerZ)
+                 .arg(searchHalf);
+    lines << slime::ui::t("ui.multiFarm.result.smallRect")
+                 .arg(plan.smallMinX)
+                 .arg(plan.smallMaxX)
+                 .arg(plan.smallMinZ)
+                 .arg(plan.smallMaxZ);
+    lines << slime::ui::t("ui.multiFarm.result.portalCount").arg(plan.portals.size());
+    lines << slime::ui::t("ui.multiFarm.result.portalsHeader");
     for (size_t i = 0; i < plan.portals.size(); ++i) {
         const auto& p = plan.portals[i];
-        lines << QStringLiteral("  #%1  地狱 (%2, %3) 格  →  主世界 (%4, %5) 方块")
-                     .arg(i + 1).arg(p.netherX).arg(p.netherZ).arg(p.overX).arg(p.overZ);
+        lines << slime::ui::t("ui.multiFarm.result.portalLine")
+                     .arg(i + 1)
+                     .arg(p.netherX)
+                     .arg(p.netherZ)
+                     .arg(p.overX)
+                     .arg(p.overZ);
     }
-    lines << QStringLiteral("挂机点（主世界 X/Y/Z，方块）：%1 个").arg(plan.tools.size());
+    lines << slime::ui::t("ui.multiFarm.result.toolsHeader").arg(plan.tools.size());
     for (size_t i = 0; i < plan.tools.size() && i < 20; ++i) {
         const auto& t = plan.tools[i];
-        lines << QStringLiteral("  #%1  (%2, %3, %4)").arg(i + 1).arg(t.x).arg(t.y).arg(t.z);
+        lines << slime::ui::t("ui.multiFarm.result.toolLine").arg(i + 1).arg(t.x).arg(t.y).arg(t.z);
     }
-    lines << QStringLiteral("说明：搜索仍在进行，最后完成时会用最终最优结果覆盖本列表。");
+    lines << slime::ui::t("ui.multiFarm.result.interimNote");
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -398,7 +409,8 @@ void MainWindow::updateMultiFarmEstimate()
 void MainWindow::runMultiFarmSearch()
 {
     if (m_multiFarmSearching || m_running) {
-        setStatus(QStringLiteral("多人农场已在运行"));
+        // v3.15.4（i18n）：多人农场结果/状态文案全部走语言包。
+        setStatus(slime::ui::t("ui.multiFarm.alreadyRunning"));
         return;
     }
     if (!m_w || !m_w->javaRadio || !m_w->javaRadio->isChecked()) {
@@ -461,24 +473,24 @@ void MainWindow::runMultiFarmSearch()
 
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：只要复选框勾选就确保探测一次；
     //   上次检测失败时强制重试（不再让偶发失败把本次会话永久固定在「不可用」）。
-    const bool gpuOptionEnabled = m_w->gpuCheck && m_w->gpuCheck->isChecked();
-    if (gpuOptionEnabled && (!m_gpuProbeDone || !m_gpuAvailable)) {
-        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
-        if (!m_uiQuiet) {
-            setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
-            QApplication::setOverrideCursor(Qt::WaitCursor);
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-        }
-        ensureGpuScanOnce(retryFailedProbe);
-        if (!m_uiQuiet) QApplication::restoreOverrideCursor();
+    // v3.15.4（GPU 开关审计）：判定统一走 gpuAccelerationEnabled()/gpuScanForNewRun()；
+    //   「先勾选探测成功、再取消勾选」后不得再注入 GPU。快速全图档按设计只用 CPU，
+    //   因此该档位不传 GpuScan（gpuRequested=false，结果文本如实说明 CPU 评分）。
+    const bool gpuOptionEnabled = gpuAccelerationEnabled();
+    const bool multiNeedProbe = gpuOptionEnabled && !fastMode && (!m_gpuProbeDone || !m_gpuAvailable);
+    if (multiNeedProbe && !m_uiQuiet) {
+        setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     }
-    slime::GpuScan* gpu = (gpuOptionEnabled && m_gpuAvailable) ? m_gpuScan.get() : nullptr;
+    slime::GpuScan* gpu = fastMode ? nullptr : gpuScanForNewRun();
+    if (multiNeedProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
     Logger::info(std::string("多人农场 GPU 注入：") +
                  (gpu ? "已传入 GpuScan（精确档预取位图/窗口评分）"
-                      : (gpuOptionEnabled ? "GPU 已启用但不可用，本次纯 CPU"
-                                          : "GPU 未启用，本次纯 CPU")));
-    if (fastMode && gpuOptionEnabled)
-        Logger::info("多人农场：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档）");
+                      : (!gpuOptionEnabled ? "GPU 未启用，本次纯 CPU"
+                                           : (fastMode ? "快速全图档按设计纯 CPU"
+                                                       : "GPU 已启用但不可用，本次纯 CPU"))));
+    applyGpuRuntimeTuningEnv();   // v3.15.4：次级 GPU 选项在多人农场任务开始时同样生效
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
@@ -501,7 +513,8 @@ void MainWindow::runMultiFarmSearch()
     if (m_w->resultTable) m_w->resultTable->hide();
     if (m_w->resultView) {
         m_w->resultView->show();
-        m_w->resultView->setPlainText(QStringLiteral("多人农场搜索中…\n取消或时间预算到期时会返回当前已知最优结果。"));
+        // v3.15.4（i18n）：搜索占位正文也走语言包（此前硬编码中文）。
+        m_w->resultView->setPlainText(slime::ui::t("ui.multiFarm.result.searching"));
     }
     // v3.15.2（UI 需求 3）：开始节点立刻在「过程 · 进度」留一行，便于确认反馈已接通。
     appendMultiFarmStreamLine(slime::ui::t("ui.multiFarm.streamStart")
@@ -527,9 +540,13 @@ void MainWindow::runMultiFarmSearch()
         m_multiFarmCancel.store(true);
         m_multiThread.join();
     }
+    // v3.15.4（i18n）：worker 线程不直接读取语言包；错误文案先在这里（GUI 线程）取好再捕获，
+    // 避免将来切换语言与后台线程并发读写文案表。
+    const QString biomeInitErrorText = slime::ui::t("ui.multiFarm.error.biomeInit");
+    const QString coreErrorText = slime::ui::t("ui.multiFarm.error.coreException");
     m_multiThread = std::thread([this, seed, centerX, centerZ, searchHalf, scatterHalf, portalCount,
                                  budgetMs, workerThreads, searchMode, spawnY, toolY, mapVersionId,
-                                 gpu]() {
+                                 gpu, biomeInitErrorText, coreErrorText]() {
         slime::MultiFarmOptions opt;
         opt.version = slime::Version::Java;
         opt.seed = seed;
@@ -548,7 +565,7 @@ void MainWindow::runMultiFarmSearch()
         if (!biome->init(mapVersionId, seed)) {
             slime::MultiFarmResult bad;
             bad.ok = false;
-            bad.error = "群系地图初始化失败";
+            bad.error = biomeInitErrorText.toStdString();
             QMetaObject::invokeMethod(this, [this, bad]() { onMultiFarmFinished(bad); },
                                       Qt::QueuedConnection);
             return;
@@ -636,7 +653,7 @@ void MainWindow::runMultiFarmSearch()
             result.error = e.what();
         } catch (...) {
             result.ok = false;
-            result.error = "多人农场核心异常";
+            result.error = coreErrorText.toStdString();
         }
         QMetaObject::invokeMethod(this, [this, result]() { onMultiFarmFinished(result); },
                                   Qt::QueuedConnection);
@@ -664,7 +681,7 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         appendMultiFarmStreamLine(slime::ui::t("ui.multiFarm.streamFailed").arg(msg),
                                   result.elapsedMs, true);
         addFeedback(1, slime::ui::t("ui.multiFarm.failed").arg(msg));
-        setStatus(QStringLiteral("多人农场失败"));
+        setStatus(slime::ui::t("ui.multiFarm.failedStatus"));
         updateStartEnabled();
         return;
     }
@@ -683,10 +700,10 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     const int centerZ = multiFarmCenterZBlocks(centerChunkZ);
     const int searchHalfBlocks = multiFarmSearchHalfBlocks(searchHalfChunks);
     const int scatterHalfBlocks = multiFarmScatterHalfBlocks(scatterHalfNether);
-    // v3.15.2：结果仍输出地狱传送门 X/Z 与映射后的主世界窗口中心，但标注清楚单位。
+    // v3.15.4（i18n）：结果正文全部来自语言包（此前硬编码中文，英文/繁体界面会混排）。
     QStringList lines;
-    lines << QStringLiteral("多人农场结果");
-    lines << QStringLiteral("得分（1×1 加权面积）：%1").arg(plan.score, 0, 'f', 6);
+    lines << slime::ui::t("ui.multiFarm.result.title");
+    lines << slime::ui::t("ui.multiFarm.result.score").arg(plan.score, 0, 'f', 6);
     // v3.15.2（sim-upper）：模拟上界三行（q 为本次搜索快照；未生成时显示 —）。
     {
         const QString qText = QString::number(m_multiSim.q * 100.0, 'f', 2);
@@ -713,49 +730,54 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         const QString effective = multiFarmEffectiveCoverageLine(plan);
         if (!effective.isEmpty()) lines << effective;
     }
-    lines << QStringLiteral("同分最优方案：%1 个（最多显示 20 个）").arg(m_multiPlans.size());
-    lines << QStringLiteral("搜索中心（主世界方块）：(%1, %2)，大方形搜索范围半边 %3 方块")
+    lines << slime::ui::t("ui.multiFarm.result.ties").arg(m_multiPlans.size());
+    lines << slime::ui::t("ui.multiFarm.result.searchCenter")
                  .arg(centerX)
                  .arg(centerZ)
                  .arg(searchHalfBlocks);
     const int shownToolY = plan.toolY > 0 ? plan.toolY : kMultiFarmSpawnY;
     const int shownSpawnY = plan.spawnPlaneY > 0 ? plan.spawnPlaneY : shownToolY;
-    lines << QStringLiteral("工具人刷怪/挂机层：Y=%1（Java 史莱姆刷怪层 y<40；允许空中平台）")
-                 .arg(shownToolY);
+    lines << slime::ui::t("ui.multiFarm.result.toolY").arg(shownToolY);
     if (shownSpawnY != shownToolY)
-        lines << QStringLiteral("有效覆盖评估刷怪平台层：Y=%1").arg(shownSpawnY);
-    lines << QStringLiteral("收集范围（小方形半边）：%1 地狱格（= %2 主世界方块）")
+        lines << slime::ui::t("ui.multiFarm.result.spawnY").arg(shownSpawnY);
+    lines << slime::ui::t("ui.multiFarm.result.scatterRange")
                  .arg(scatterHalfNether)
                  .arg(scatterHalfBlocks);
     for (size_t planIdx = 0; planIdx < m_multiPlans.size(); ++planIdx) {
         const auto& mp = m_multiPlans[planIdx];
         if (m_multiPlans.size() > 1) {
             lines << QString();
-            lines << QStringLiteral("===== 同分方案 #%1 / %2 =====").arg(planIdx + 1).arg(m_multiPlans.size());
+            lines << slime::ui::t("ui.multiFarm.result.planHeader")
+                         .arg(planIdx + 1)
+                         .arg(m_multiPlans.size());
         }
-        lines << QStringLiteral("小方形收集范围（主世界方块）：X[%1..%2] Z[%3..%4]")
+        lines << slime::ui::t("ui.multiFarm.result.smallRect")
                      .arg(mp.smallMinX)
                      .arg(mp.smallMaxX)
                      .arg(mp.smallMinZ)
                      .arg(mp.smallMaxZ);
-        lines << QStringLiteral("收集所用地狱门数 K：%1").arg(mp.portals.size());
-        lines << QStringLiteral("收集传送门（地狱格 X/Z）→ 主世界窗口中心（方块）：");
+        lines << slime::ui::t("ui.multiFarm.result.portalCount").arg(mp.portals.size());
+        lines << slime::ui::t("ui.multiFarm.result.portalsHeader");
         for (size_t i = 0; i < mp.portals.size(); ++i) {
             const auto& p = mp.portals[i];
-            lines << QStringLiteral("  #%1  地狱 (%2, %3) 格  →  主世界 (%4, %5) 方块")
+            lines << slime::ui::t("ui.multiFarm.result.portalLine")
                          .arg(i + 1)
                          .arg(p.netherX)
                          .arg(p.netherZ)
                          .arg(p.overX)
                          .arg(p.overZ);
         }
-        lines << QStringLiteral("挂机点（主世界 X/Y/Z，方块）：%1 个").arg(mp.tools.size());
+        lines << slime::ui::t("ui.multiFarm.result.toolsHeader").arg(mp.tools.size());
         for (size_t i = 0; i < mp.tools.size(); ++i) {
             const auto& t = mp.tools[i];
-            lines << QStringLiteral("  #%1  (%2, %3, %4)").arg(i + 1).arg(t.x).arg(t.y).arg(t.z);
+            lines << slime::ui::t("ui.multiFarm.result.toolLine")
+                         .arg(i + 1)
+                         .arg(t.x)
+                         .arg(t.y)
+                         .arg(t.z);
         }
     }
-    lines << QStringLiteral("说明：窗口按 256×256、Nether 整数点×8 映射；工具人覆盖为近似最优。");
+    lines << slime::ui::t("ui.multiFarm.result.note");
     // v3.15.x：结果文本标注算法档位；快速全图档明确质量不保证。
     const slime::MultiFarmSearchMode finishedMode =
         m_w->multiMode
@@ -777,27 +799,31 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuScoreSkipReason);
     }
     if (fastTier) {
-        lines << QStringLiteral("档位：快速全图（粗步长海螺 + 高分区域细化采样）—— "
-                                "可在超大/全图范围完成，但结果质量不保证。");
-        // v3.15.3（用户反馈：开了 GPU 但快速档结果没有 GPU 行，容易误以为 GPU 失效）：
-        // 快速档按设计完全使用 CPU 评分，这里明确说明，不伪造 GPU 使用。
-        if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
-            lines << QStringLiteral("GPU：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档，"
-                                    "本档不参与加速）。");
-        }
+        lines << slime::ui::t("ui.multiFarm.result.fastTier");
+    }
+    // v3.15.4（GPU 开关审计）：结果文本必须如实反映「主开关」状态，不能静默省略 GPU 行。
+    //   * 未启用 ⇒ 明确写「未启用，本次使用 CPU」；
+    //   * 已启用但快速全图档 ⇒ 明确写按设计 CPU 评分（不伪造 GPU 使用）；
+    //   * 已启用但不可用/未完成检测 ⇒ 明确写使用 CPU。
+    const bool multiGpuEnabledNow = gpuAccelerationEnabled();
+    if (!multiGpuEnabledNow) {
+        lines << slime::ui::t("ui.multiFarm.result.gpuDisabledCpu");
+    } else if (fastTier) {
+        lines << slime::ui::t("ui.multiFarm.result.gpuFastCpu");
     } else if (result.gpuUsed) {
-        lines << (result.gpuScoreUsed
-                      ? QStringLiteral("GPU：已用于史莱姆位图预取与窗口加权评分。")
-                      : QStringLiteral("GPU：已用于史莱姆位图预取；窗口加权评分使用 CPU 前缀和"
-                                       "（与 GPU 逐位一致）。"));
+        lines << (result.gpuScoreUsed ? slime::ui::t("ui.multiFarm.result.gpuBitmapScore")
+                                      : slime::ui::t("ui.multiFarm.result.gpuBitmapOnly"));
         if (!result.gpuScoreUsed && !result.gpuScoreSkipReason.empty())
-            lines << QStringLiteral("    窗口评分未走 GPU 原因：%1")
+            lines << slime::ui::t("ui.multiFarm.result.gpuScoreSkip")
                          .arg(QString::fromStdString(result.gpuScoreSkipReason));
     } else if (result.gpuRequested) {
         // GPU 已传入但预取失败/超限：明确告知改用 CPU，并给出核心侧原因（不再静默）。
-        lines << QStringLiteral("GPU：已启用，但本次范围未使用 GPU 预处理（改用 CPU，结果正确）。");
+        lines << slime::ui::t("ui.multiFarm.result.gpuRequestedCpu");
         if (!result.gpuBitmapSkipReason.empty())
-            lines << QStringLiteral("    原因：%1").arg(QString::fromStdString(result.gpuBitmapSkipReason));
+            lines << slime::ui::t("ui.multiFarm.result.gpuReason")
+                         .arg(QString::fromStdString(result.gpuBitmapSkipReason));
+    } else {
+        lines << slime::ui::t("ui.multiFarm.result.gpuUnavailableCpu");
     }
     if (result.gpuRequested) {
         Logger::info(std::string("多人农场 GPU 诊断：tier=") + (fastTier ? "fast" : "exhaustive") +
@@ -808,15 +834,15 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                      " reason=" +
                      (m_lastMultiGpuSkipReason.isEmpty() ? std::string("none")
                                                          : m_lastMultiGpuSkipReason.toStdString()));
-    } else if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
-        Logger::info("多人农场 GPU 诊断：GPU 已启用但本次未注入 GpuScan（不可用/未完成检测）");
+    } else if (multiGpuEnabledNow) {
+        Logger::info("多人农场 GPU 诊断：GPU 已启用但本次未注入 GpuScan（快速档/不可用/未完成检测）");
     }
     if (result.cancelled)
-        lines << QStringLiteral("状态：已取消，以上为取消时的已知最优结果。");
+        lines << slime::ui::t("ui.multiFarm.result.status.cancelled");
     else if (!result.complete)
-        lines << QStringLiteral("状态：时间预算到期，以上为当前已知最优结果。");
+        lines << slime::ui::t("ui.multiFarm.result.status.budget");
     else
-        lines << QStringLiteral("状态：搜索完成。");
+        lines << slime::ui::t("ui.multiFarm.result.status.complete");
 
     if (m_w->resultView) {
         m_w->resultView->show();

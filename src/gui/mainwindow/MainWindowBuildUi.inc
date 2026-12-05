@@ -1,5 +1,25 @@
 // v3.12.0：从 MainWindow.cpp 拆出的主界面/页面构建实现。
 
+namespace {
+// v3.15.4（用户反馈：多人农场时间预算的第二位小数无法用箭头/滚轮调整）：
+//   QDoubleSpinBox 的箭头、滚轮与 stepBy() 都按 singleStep 步进；如果 singleStep 比 decimals
+//   的显示精度粗（例如 decimals=2 却 step=0.5），箭头永远落在 0.5 的倍数上，第二位小数
+//   形同虚设（1.01 → 1.51；键入 1.25 后按 ↑ 也只会到 1.75）。
+//   这里统一把步长设为「1 个最小显示单位」，并固定 C 小数格式；keyboardTracking=false 的
+//   「键入过程中不触发 valueChanged、回车/失焦才提交」语义保持不变。
+void initDecimalSpin(QDoubleSpinBox* spin, double minValue, double maxValue, int decimals,
+                     double value, double step)
+{
+    spin->setRange(minValue, maxValue);
+    spin->setDecimals(decimals);
+    spin->setSingleStep(step);
+    spin->setLocale(QLocale::c());   // 小数点恒为 '.'：结果文本/日志同口径，逗号小数地区不会把 1.25 读成 125
+    spin->setValue(value);
+    spin->setKeyboardTracking(false);
+}
+
+} // namespace
+
 void MainWindow::buildUi()
 {
     // ---- 顶部：菜单栏 / 工具栏（QMainWindow 原生）----
@@ -457,12 +477,11 @@ void MainWindow::buildUi()
 
         auto* timeRow = new QHBoxLayout();
         timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
+        // v3.15.4（用户反馈：时间预算第二位小数无法调整）：decimals=2，步长改为 0.01 小时
+        //   （即 36 秒），箭头/滚轮可逐 0.01 调整；范围下限从 0.1 放宽到 0.01 小时，
+        //   以便输入 0.05 这类几分钟级预算（核心只要求 budgetMs > 0）。
         m_w->multiTimeHours = new QDoubleSpinBox(m_w->multiFarmPanel);
-        m_w->multiTimeHours->setRange(0.1, 1000000.0);
-        m_w->multiTimeHours->setDecimals(2);
-        m_w->multiTimeHours->setSingleStep(0.5);
-        m_w->multiTimeHours->setValue(0.5);
-        m_w->multiTimeHours->setKeyboardTracking(false);
+        initDecimalSpin(m_w->multiTimeHours, 0.01, 1000000.0, 2, 0.5, 0.01);
         m_w->multiTimeHours->setMinimumWidth(68);
         m_w->multiTimeHours->setMaximumWidth(120);
         timeRow->addWidget(m_w->multiTimeHours, 1);
@@ -492,12 +511,9 @@ void MainWindow::buildUi()
             qLabel->setWordWrap(true);
             qRow->addWidget(qLabel, 1);
             m_w->multiSimQ = new QDoubleSpinBox(m_w->multiSimGroup);
-            m_w->multiSimQ->setRange(0.10, 25.00);   // 0.1% ~ 25%
-            m_w->multiSimQ->setDecimals(2);
-            m_w->multiSimQ->setSingleStep(0.25);
-            m_w->multiSimQ->setValue(5.00);          // 默认 5.00%
+            // v3.15.4（同类问题）：2 位小数 + 步长 0.01，箭头可逐 0.01% 调整（此前 0.25 只能到 .25 的倍数）。
+            initDecimalSpin(m_w->multiSimQ, 0.10, 25.00, 2, 5.00, 0.01);
             m_w->multiSimQ->setSuffix(QStringLiteral("%"));
-            m_w->multiSimQ->setKeyboardTracking(false);
             m_w->multiSimQ->setMinimumWidth(78);
             m_w->multiSimQ->setMaximumWidth(96);
             m_w->multiSimQ->setToolTip(slime::ui::t("ui.multiFarm.sim.qTip"));
@@ -785,10 +801,8 @@ void MainWindow::buildUi()
         coverageCfgRow->setSpacing(6);
         coverageCfgRow->addWidget(new QLabel(slime::ui::t("ui.97aed4fd11b2"), m_w->coverageThresholdRow));
         m_w->minCoverage = new QDoubleSpinBox(m_w->coverageThresholdRow);
-        m_w->minCoverage->setRange(0.0, 1.0);
-        m_w->minCoverage->setDecimals(3);
-        m_w->minCoverage->setSingleStep(0.05);
-        m_w->minCoverage->setValue(0.3);
+        // v3.15.4（同类问题）：3 位小数 + 步长 0.001，箭头可逐 0.001 调整（此前 0.05 只能到 0.05 的倍数）。
+        initDecimalSpin(m_w->minCoverage, 0.0, 1.0, 3, 0.3, 0.001);
         m_w->minCoverage->setToolTip(slime::ui::t("ui.9f053e5570b1"));
         coverageCfgRow->addWidget(m_w->minCoverage);
         coverageCfgRow->addStretch();
@@ -1029,10 +1043,19 @@ void MainWindow::buildUi()
         connect(m_w->gpuStreamCheck, &QCheckBox::toggled, this, [this](bool on) {
             m_settings.gpuPatternStream = on;
             scheduleConfigWrite();
+            // v3.15.4（GPU 次级开关审计）：搜索页高级面板与设置页是同一份设置 ——
+            //   旧实现只改 m_settings，设置页仍保留旧值，之后任何设置页改动都会把旧值
+            //   整包写回（表现为「勾了图案流式又被自动恢复成关」）。这里立即双向收敛，
+            //   并把新值写进引擎环境变量（主开关关闭时仍强制为 0）。
+            syncSettingsPageFromState();
+            applyGpuRuntimeTuningEnv();
         });
         connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
             m_settings.gpuLimitPercent = std::clamp(v, 10, 100);
             scheduleConfigWrite();
+            // v3.15.4：同上（占用率上限此前只在整图估算时写入环境变量，普通搜索根本不生效）。
+            syncSettingsPageFromState();
+            applyGpuRuntimeTuningEnv();
         });
     }
     executionLay->addWidget(gPerf);   // v3.16.x：性能设置 → ④ 执行设置
@@ -1763,6 +1786,9 @@ void MainWindow::resetAllSettings()
     m_settingsPage->setValues(def);
     m_settings = m_settingsPage->currentValues();
     applyAppSettings(m_settings);
+    // v3.15.4（设置开关审计）：出厂默认 GPU = 关闭。旧实现只把 settings.defaultGpu 复位，
+    //   若用户此前手动勾选过 GPU（与 defaultGpu 无关），「恢复所有设置」后 GPU 仍保持启用。
+    if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
     writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(),
                     m_terminal ? m_terminal->history() : QStringList());
     const slime::ThemeMode mode = slime::ThemeManager::modeFromString(m_settings.theme);

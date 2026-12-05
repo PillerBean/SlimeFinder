@@ -258,6 +258,10 @@ void MainWindow::setInputsEnabled(bool on)
     // 本函数会把上面所有控件无条件重新启用，而构建模式的禁用是**叠加**在版本/模式之上的；
     // 少了这一步，搜索一开始/一结束，构建模式下的标灰就被整体抹掉。此处按当前模式重新叠加。
     updateBuildHintUi();
+    // v3.15.4（GPU 开关审计）：GPU 次级选项（图案流式/占用率）在结束运行时不能无条件启用 ——
+    //   主开关关闭时必须保持禁用（否则用户以为关闭后这些选项仍在生效）。
+    if (m_w->gpuStreamCheck) m_w->gpuStreamCheck->setEnabled(on && gpuAccelerationEnabled());
+    if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setEnabled(on && gpuAccelerationEnabled());
     m_w->start->setEnabled(on);
 }
 
@@ -570,15 +574,10 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     opt.memBudgetBytes =
         (m_settings.memLimitMB > 0) ? static_cast<int64_t>(m_settings.memLimitMB) * 1024 * 1024 : 0;
     opt.cpuLimitPercent = std::clamp(m_settings.cpuLimitPercent, 10, 100);
-    // v3.7.1：GPU 占用率上限 → 环境变量（引擎在瓦片之间按占空比休眠）
-    {
-        // v3.8.11：图案流式开关 → 环境变量（引擎侧读取）
-        _putenv_s("SLIME_GPU_PATTERN", m_settings.gpuPatternStream ? "1" : "0");
-        const int gpct = std::clamp(m_settings.gpuLimitPercent, 10, 100);
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%d", gpct);
-        _putenv_s("SLIME_GPU_MAX_PCT", buf);
-    }
+    // v3.7.1 / v3.8.11：GPU 占用率上限 / 图案流式开关 → 引擎环境变量。
+    // v3.15.4（GPU 开关审计）：统一由 applyGpuRuntimeTuningEnv() 写入；主开关关闭时强制
+    //   pattern=0/limit=100（本函数也会被估算/整图确认等非搜索路径调用）。
+    applyGpuRuntimeTuningEnv();
     if (m_patternSet && !m_pattern.empty()) opt.pattern = m_pattern;
     return opt;
 }
@@ -727,6 +726,26 @@ void MainWindow::editPattern()
 }
 
 // ---------------- 缓存 ----------------
+// v3.15.4（设置开关审计）：启动时是否自动加载缓存索引 —— 由 settings.autoLoadCache 决定。
+//   旧实现完全忽略该开关（构造阶段永远 m_cacheStore->load()），用户取消勾选也不生效；
+//   这里在构造阶段直接读 config（此时 loadAppSettings() 尚未执行）。运行期由
+//   applyAppSettings() 处理「重新打开 ⇒ 立即加载」。
+void MainWindow::loadCacheStoreAtStartup()
+{
+    if (!m_cacheStore) return;
+    const auto cfgPath = appDirPath() / kConfigFileName;
+    const bool autoLoad = cfgBool(cfgPath, "settings.autoLoadCache", true);
+    if (!autoLoad) {
+        Logger::info("设置「启动时自动加载缓存」已关闭：本次启动不读取缓存索引"
+                     "（导入/下载缓存后仍会刷新索引）");
+        return;
+    }
+    std::string cErr;
+    if (!m_cacheStore->load(&cErr)) {
+        Logger::warning("加载 v3 缓存索引失败: " + cErr + "（" + m_cacheDir.string() + "）");
+    }
+}
+
 // v3.3.3（任务书 2.2）：状态标签在「缓存创建/增量合并/启动自动加载/导入/清除/勾选变化」后
 // 一律立即刷新；文案按要求统一为「缓存已加载，共 N 个区块」，并额外给出覆盖区域与体积。
 // 另外区分「磁盘上已有缓存文件但尚未载入内存」的情形，便于用户理解为何要重启/导入。
@@ -799,7 +818,7 @@ void MainWindow::refreshCacheUi()
             connect(del, &QPushButton::clicked, this, [this, file]() {
                 if (m_running || m_buildActive) {
                     QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                                         QStringLiteral("搜索或缓存构建运行中，不能删除缓存包。"));
+                                         slime::ui::t("ui.cache.busy.delete"));
                     return;
                 }
                 std::string err;
@@ -885,7 +904,7 @@ void MainWindow::importCacheFromPath(const QString& path, bool showProgressDialo
     if (m_running || m_buildActive) {
         if (showResultDialogs) {
             QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                                 QStringLiteral("搜索或缓存构建运行中，不能导入缓存。"));
+                                 slime::ui::t("ui.cache.busy.import"));
         }
         return;
     }
@@ -991,7 +1010,7 @@ void MainWindow::clearCache()
 {
     if (m_running || m_buildActive) {
         QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                             QStringLiteral("搜索或缓存构建运行中，不能清空缓存。"));
+                             slime::ui::t("ui.cache.busy.clear"));
         return;
     }
     if (QMessageBox::question(this, slime::ui::t("ui.b56d9ac6c5a0"),
@@ -1002,7 +1021,9 @@ void MainWindow::clearCache()
     m_cache->clear();
     if (!m_cacheStore || !m_cacheStore->clearAll(&err)) {
         QMessageBox::warning(this, slime::ui::t("ui.b56d9ac6c5a0"),
-                             QString::fromStdString(err.empty() ? "清空 v3 缓存失败" : err));
+                             QString::fromStdString(err.empty()
+                                                        ? slime::ui::t("ui.cache.clearFailed").toStdString()
+                                                        : err));
         return;
     }
     std::error_code ec;
