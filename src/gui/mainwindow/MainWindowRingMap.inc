@@ -1491,6 +1491,12 @@ void MainWindow::updateStartEnabled()
     if (multiFarm) {
         if (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
             why = slime::ui::t("ui.multiFarm.onlyJava");
+        } else if (!slime::isJavaVersion118OrLater(m_mapJavaVersionId)) {
+            // v3.15.5（AFK 最小玩家数覆盖）：仅 Java 1.18+（世界最低层 -64）；
+            // 更早版本在入口禁用开始按钮并说明原因（不启动线程、不消耗预算）。
+            why = slime::ui::t("ui.multiFarm.onlyJava118")
+                      .arg(QString::fromUtf8(
+                          slime::BiomeMap::labelForVersionId(m_mapJavaVersionId)));
         } else if (seedText.isEmpty() || !seedOk) {
             why = slime::ui::t("ui.multiFarm.seedRequired");
         } else if (!m_w->multiSearchHalf || !m_w->multiScatterHalf ||

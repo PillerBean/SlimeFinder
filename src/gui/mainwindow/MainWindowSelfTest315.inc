@@ -279,6 +279,66 @@ int MainWindow::runSelfTest315()
         updateStartEnabled();
     }
 
+    // v3.15.5（AFK 最小玩家数覆盖）：Java 1.18+ 版本门槛 —— 搜索入口直接拒绝（不启动线程、
+    // 不消耗时间预算），开始按钮禁用且 tooltip 说明原因；切回 1.18+ 后恢复可用。
+    if (m_w->mapVersionCombo) {
+        int old118Idx = -1;
+        int new118Idx = -1;
+        const auto& versions = slime::javaVersionOptions();
+        for (size_t i = 0; i < versions.size(); ++i) {
+            const QString label = QString::fromUtf8(versions[i].label);
+            if (label == QLatin1String("1.17.1")) old118Idx = static_cast<int>(i);
+            else if (label == QLatin1String("1.18.2")) new118Idx = static_cast<int>(i);
+        }
+        check(old118Idx >= 0 && new118Idx >= 0, "版本门槛：版本表包含 1.17.1 / 1.18.2");
+        if (old118Idx >= 0) {
+            const int keepIdx = m_w->mapVersionCombo->currentIndex();
+            m_w->mapVersionCombo->setCurrentIndex(old118Idx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            check(m_mapJavaVersionId == versions[static_cast<size_t>(old118Idx)].id,
+                  "版本门槛：选择 1.17.1 后地图版本 id 同步");
+            updateStartEnabled();
+            check(m_w->start && !m_w->start->isEnabled(), "版本门槛：Java<1.18 时开始按钮禁用");
+            check(m_w->start && m_w->start->toolTip().contains(QStringLiteral("1.18+")),
+                  "版本门槛：开始按钮 tooltip 说明需要 Java 1.18+");
+            const int streamLinesBeforeGate = m_progressStream ? m_progressStream->lineCount() : 0;
+            const int progressBeforeGate = m_w->progress ? m_w->progress->value() : 0;
+            runMultiFarmSearch();   // 入口应直接拒绝：不启动线程、不消耗预算
+            check(!m_multiFarmSearching, "版本门槛：Java<1.18 时搜索入口直接拒绝");
+            check(!m_multiThread.joinable(), "版本门槛：拒绝路径不启动后台线程");
+            check(!m_progressStream || m_progressStream->lineCount() == streamLinesBeforeGate,
+                  "版本门槛：拒绝路径不写过程流水（未开始消耗预算）");
+            check(!m_w->progress || m_w->progress->value() == progressBeforeGate,
+                  "版本门槛：拒绝路径不推进进度条");
+            check(m_w->progressInfo && m_w->progressInfo->text() !=
+                                           slime::ui::t("ui.multiFarm.preparing"),
+                  "版本门槛：拒绝路径不进入「准备搜索」状态");
+            m_w->mapVersionCombo->setCurrentIndex(keepIdx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            updateStartEnabled();
+            check(m_w->start && m_w->start->isEnabled(), "版本门槛：恢复 1.18+ 后开始按钮可用");
+            // 核心兜底：绕过 GUI 直接把低版本 id 传给核心，也必须拒绝（不启动工作）。
+            {
+                slime::MultiFarmOptions bad;
+                bad.version = slime::Version::Java;
+                bad.javaVersionId = versions[static_cast<size_t>(old118Idx)].id;
+                bad.seed = 12345;
+                bad.centerX = 0;
+                bad.centerZ = 0;
+                bad.searchHalf = 256;
+                bad.scatterHalf = 64;
+                bad.portalCount = 2;
+                bad.timeBudgetMs = 0;
+                bad.isSlimeChunk = [](int, int) { return true; };
+                bad.chunkWeight = [](int, int) { return 1.0; };
+                const slime::MultiFarmResult gate = slime::planMultiFarm(bad);
+                check(!gate.ok, "版本门槛：核心兜底拒绝 Java<1.18（不消耗预算）");
+                check(gate.error.find("1.18+") != std::string::npos,
+                      "版本门槛：核心错误信息说明需要 Java 1.18+");
+            }
+        }
+    }
+
     // 4.5) 单人农场（原环形搜索）仍可用
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();
@@ -364,13 +424,22 @@ int MainWindow::runSelfTest315()
         check(report.contains(QStringLiteral("地狱格")) && report.contains(QStringLiteral("方块")),
               "多人：结果文本标注地狱格/方块单位");
         check(report.contains(QStringLiteral("K：2")), "多人：结果文本包含收集所用地狱门数 K");
-        // v3.15.2（AFK 口径）：Java 刷怪层 y<40，挂机点默认 Y=39（允许空中平台）。
-        check(report.contains(QStringLiteral("Y=39")), "多人：结果文本标注工具人刷怪层 Y=39");
+        // v3.15.5（AFK 最小玩家数覆盖，Java 1.18+ 锁定几何）：
+        // 农场平台层（目标格所在层）Y=-63（世界最低层 -64 + 1）；全部假人固定 Y=-38（Δ=25>24）。
+        check(report.contains(QStringLiteral("Y=-63")), "多人：结果文本标注刷怪平台层 Y=-63");
+        check(report.contains(QStringLiteral("Y=-38")), "多人：结果文本标注假人固定高度 Y=-38");
+        check(report.contains(QStringLiteral("完整覆盖")) || report.contains(QStringLiteral("覆盖：")),
+              "多人：结果文本标注完整覆盖/覆盖统计");
         {
-            bool toolsAtSpawnY = true;
+            bool toolsAtFixedY = true;
             for (const auto& t : plan.tools)
-                if (t.y != 39) toolsAtSpawnY = false;
-            check(toolsAtSpawnY, "多人：挂机点 Y 输出为 39（Java y<40）");
+                if (t.y != -38) toolsAtFixedY = false;
+            check(toolsAtFixedY, "多人：假人 Y 固定为 -38（平台上方 25 格）");
+            check(plan.coverage.platformY == -63 && plan.coverage.toolY == -38,
+                  "多人：核心返回平台层 Y=-63 / 假人 Y=-38");
+            check(plan.coverage.complete, "多人：锁定几何下完整覆盖达成");
+            check(plan.coverage.uncoveredBlocks == 0 && plan.coverage.suppressedBlocks == 0,
+                  "多人：未覆盖目标格=0 且 24 禁刷违规=0");
         }
         if (m_map) {
             const auto overlay = m_map->multiFarmOverlay();

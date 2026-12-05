@@ -1,5 +1,9 @@
 # 3.15.2 多人农场挂机点刷怪模型（AFK / 工具人）
 
+> **已被 3.15.5 取代**：3.15.5 起多人农场只支持 Java 1.18+，平台层锁定 Y0=-63、假人固定
+> Y=-38，并以「最少玩家数 + 完整覆盖」为目标重写后处理。本文保留为 3.15.2 历史记录，
+> 新模型见 [`docs/research/3.15.5/afk_min_player_coverage.md`](../3.15.5/afk_min_player_coverage.md)。
+
 > 代码：`src/core/MultiFarmTools.h/.cpp`（新模块）；接线：`src/core/MultiFarmPlanner.*`、
 > `src/core/MultiFarmFastPlanner.cpp`；测试：`tests/integration/multi_farm_tools_test.cpp`、
 > `tests/integration/multi_farm_test.cpp`；验证日期 2026-12-05。

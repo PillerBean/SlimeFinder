@@ -25,6 +25,10 @@ struct JavaVersionOption {
 const std::vector<JavaVersionOption>& javaVersionOptions();
 int defaultJavaVersionId();
 
+// v3.15.5：Java 1.18+ 判定（世界最低层 -64；多人农场 AFK 最小玩家覆盖的版本前提）。
+// 版本 id 未知 / 旧版（1.17 及更早）/ Beta 一律返回 false。
+bool isJavaVersion118OrLater(int versionId);
+
 class BiomeMap {
 public:
     BiomeMap() = default;

@@ -198,7 +198,6 @@ MultiFarmOptions makeOptions(const Case& c)
     o.mode = MultiFarmSearchMode::Exhaustive;
     o.threads = c.threads;
     o.timeBudgetMs = 0; // 不限时：complete=true，结果与调度无关
-    o.toolY = -63;
     if (c.realSlime) {
         const int64_t seed = 424242;
         o.seed = seed;

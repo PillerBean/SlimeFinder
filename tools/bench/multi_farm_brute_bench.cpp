@@ -105,7 +105,6 @@ int main(int argc, char** argv)
     opt.mode = MultiFarmSearchMode::Exhaustive;
     opt.threads = threads;
     opt.timeBudgetMs = timeoutMs;
-    opt.toolY = -63;
     opt.gpu = gpuAdapter.get();
     (void)stats;
     (void)resolveArgs;
