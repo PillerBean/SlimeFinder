@@ -37,6 +37,8 @@
 
 #include "core/MultiFarmFastPlanner.h"
 
+#include "core/BiomeMap.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -943,10 +945,10 @@ MultiFarmPlan makePlan(const SmallRect& small, const std::vector<Candidate>& cs,
     return p;
 }
 
-// 近似最少挂机点（与精确档同一贪心算法；只在被接受的方案上调用）。
-// v3.15.2：挂机点后处理（core/MultiFarmTools；与精确档同一份模型/优化器）。
-// 多个挂机点同时存在：24 格球形禁刷区全局并集扣除、128 格球形激活范围逐玩家计算，
-// Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）。只在被接受的方案上调用（调用线程）。
+// 近似最少挂机点（与精确档同一优化器；只在被接受的方案上调用）。
+// v3.15.5：与精确档共用 core/MultiFarmTools 的 Java 1.18+ 锁定几何（平台 Y=-63、
+// 假人固定 Y=-38、半径 sqrt(128²-25²) 圆盘集合覆盖）：硬约束 = 完整覆盖，主目标 = 最少
+// 假人数。只在被接受的方案上调用（调用线程）。
 void buildTools(const MultiFarmOptions& opts, const Raster& raster, const ScoreMap& sm,
                 MultiFarmPlan& plan)
 {
@@ -968,22 +970,11 @@ void buildTools(const MultiFarmOptions& opts, const Raster& raster, const ScoreM
         t.blocks = kv.second.w;
         targets.push_back(t);
     }
-    MultiFarmToolOptions toolOpts;
-    toolOpts.autoToolY = opts.autoToolY;
-    toolOpts.toolY = opts.toolY;
-    toolOpts.autoSpawnPlaneY = opts.autoSpawnPlaneY;
-    toolOpts.spawnPlaneY = opts.spawnPlaneY;
+    MultiFarmToolOptions toolOpts;   // 锁定几何（默认 MultiFarmToolGeometry）
     toolOpts.cancel = opts.cancel;
     MultiFarmToolBuildResult built = buildMultiFarmTools(targets, toolOpts);
     plan.tools = std::move(built.tools);
-    plan.effectiveScoreScaled = built.coverage.effectiveScoreScaled;
-    plan.effectiveScore =
-        static_cast<double>(built.coverage.effectiveScoreScaled) / static_cast<double>(kWeightScale);
-    plan.suppressedScoreScaled = built.coverage.suppressedScoreScaled;
-    plan.unactivatedScoreScaled = built.coverage.unactivatedScoreScaled;
-    plan.toolY = built.coverage.toolY;
-    plan.spawnPlaneY = built.coverage.spawnPlaneY;
-    plan.coverageExact = built.coverage.exact;
+    plan.coverage = built.coverage;
 }
 
 
@@ -1413,6 +1404,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     };
 
     if (opts.version != Version::Java) return fail("multi farm is Java-only");
+    // v3.15.5：AFK 最小玩家数覆盖锁定 Java 1.18+ 几何；更早版本直接拒绝（不消耗预算）。
+    if (opts.javaVersionId >= 0 && !isJavaVersion118OrLater(opts.javaVersionId))
+        return fail("multi farm requires Java 1.18+ (selected map version is too old)");
     if (!opts.isSlimeChunk || !opts.chunkWeight) return fail("missing callbacks");
     if (opts.searchHalf <= 0 || opts.scatterHalf <= 0 || opts.scatterHalf > opts.searchHalf)
         return fail("invalid square sizes");

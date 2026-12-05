@@ -135,6 +135,18 @@ int defaultJavaVersionId()
     return kVersions[0].id; // 26.3
 }
 
+bool isJavaVersion118OrLater(int versionId)
+{
+    // 与 HeightRefiner::afkBaseYForVersion 同一标签口径：1.18+ 世界最低层 -64，
+    // 更早版本为 0。Beta 标签（"Beta 1.8"）无法解析主/次版本 → 视为不支持。
+    const VersionRow* row = rowForId(versionId);
+    if (!row) return false;
+    int major = 0;
+    int minor = 0;
+    if (std::sscanf(row->label, "%d.%d", &major, &minor) != 2) return false;
+    return major > 1 || (major == 1 && minor >= 18);
+}
+
 BiomeMap::~BiomeMap()
 {
     reset();

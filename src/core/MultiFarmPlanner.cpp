@@ -35,6 +35,7 @@
 
 #include "core/MultiFarmPlanner.h"
 
+#include "core/BiomeMap.h"
 #include "core/MultiFarmFastPlanner.h"
 #include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPrune.h"
@@ -358,6 +359,11 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     };
 
     if (opts.version != Version::Java) return fail("multi farm is Java-only");
+    // v3.15.5（AFK 最小玩家数覆盖）：锁定 Java 1.18+ 几何（平台 Y=-63、假人 Y=-38、圆盘
+    // 半径 sqrt(128²-25²)）。更早版本世界最低层不是 -64，锁定几何不成立 ⇒ 直接拒绝，
+    // 不启动工作线程、不消耗时间预算。GUI 入口另行提示（此处仅兜底）。
+    if (opts.javaVersionId >= 0 && !isJavaVersion118OrLater(opts.javaVersionId))
+        return fail("multi farm requires Java 1.18+ (selected map version is too old)");
     if (!opts.isSlimeChunk || !opts.chunkWeight) return fail("missing callbacks");
     if (opts.searchHalf <= 0 || opts.scatterHalf <= 0 || opts.scatterHalf > opts.searchHalf)
         return fail("invalid square sizes");
@@ -796,12 +802,11 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return r;
     };
 
-    // v3.15.2：挂机点后处理（core/MultiFarmTools）。
-    // - 每个挂机点（假人）独立的 24 格球形禁刷区，全部挂机点的禁刷区取并集后从有效覆盖扣除；
-    // - 128 格球形激活范围按玩家独立计算；Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）；
-    // - 目标为窗口并集中所有「史莱姆区块 ∩ 权重>0」的 1×1 格（区块级 16×16 掩码）。
-    // MultiFarmPlan::scoreScaled 保持窗口并集原始口径；挂机点优化后的有效覆盖写入
-    // effectiveScoreScaled/suppressedScoreScaled/unactivatedScoreScaled。
+    // v3.15.5：挂机点（假人）后处理（core/MultiFarmTools，Java 1.18+ 锁定几何）。
+    // - 农场平台层 Y0=-63（世界最低层 -64 +1）；全部假人固定 Y=-38（平台上方 Δ=25）；
+    // - 目标 = 窗口并集中所有「史莱姆区块 ∩ 权重>0」的 1×1 格（区块级 16×16 掩码）；
+    // - 硬约束 = 完整覆盖（未覆盖目标格 = 0 且 24 禁刷违规 = 0），主目标 = 最少假人数；
+    // - MultiFarmPlan::scoreScaled 保持窗口并集原始口径；假人覆盖结果写入 plan.coverage。
     const bool profile = std::getenv("SLIME_MULTI_PROFILE") != nullptr;
     int acceptedPlans = 0;
     int64_t toolBuildUs = 0;
@@ -825,22 +830,11 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             t.blocks = kv.second.w;
             targets.push_back(t);
         }
-        MultiFarmToolOptions toolOpts;
-        toolOpts.autoToolY = opts.autoToolY;
-        toolOpts.toolY = opts.toolY;
-        toolOpts.autoSpawnPlaneY = opts.autoSpawnPlaneY;
-        toolOpts.spawnPlaneY = opts.spawnPlaneY;
+        MultiFarmToolOptions toolOpts;   // 锁定几何（默认 MultiFarmToolGeometry）
         toolOpts.cancel = opts.cancel;
         MultiFarmToolBuildResult built = buildMultiFarmTools(targets, toolOpts);
         plan.tools = std::move(built.tools);
-        plan.effectiveScoreScaled = built.coverage.effectiveScoreScaled;
-        plan.effectiveScore =
-            static_cast<double>(built.coverage.effectiveScoreScaled) / static_cast<double>(kWeightScale);
-        plan.suppressedScoreScaled = built.coverage.suppressedScoreScaled;
-        plan.unactivatedScoreScaled = built.coverage.unactivatedScoreScaled;
-        plan.toolY = built.coverage.toolY;
-        plan.spawnPlaneY = built.coverage.spawnPlaneY;
-        plan.coverageExact = built.coverage.exact;
+        plan.coverage = built.coverage;
         ++acceptedPlans;
         if (profile) toolBuildUs += nowUs() - tBuild;
     };

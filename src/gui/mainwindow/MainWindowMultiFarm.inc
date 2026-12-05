@@ -34,14 +34,18 @@ constexpr int kMultiBlocksPerOverworldChunk = 16;
 constexpr int kMultiOverworldBlocksPerNetherBlock = 8;
 constexpr int64_t kMultiMsPerHour = 3600LL * 1000LL;
 
-// v3.15.2（AFK 口径同步）：Java 史莱姆区块刷怪层 y<40，默认挂机/刷怪平台层取 Y=39
-// （1.18+ 与旧版 Java 均适用；允许空中平台）。多人农场的工具人输出 Y 与群系权重采样
-// 统一用这一层，不再写死 -63。核心后续若改为自动选择 Y，GUI 仍以 core 返回的 tools 为准。
-constexpr int kMultiFarmSpawnY = 39;
+// v3.15.5（AFK 最小玩家数覆盖，Java 1.18+ 锁定几何）：
+//   * 窗口得分（raw）口径不变：群系权重仍在旧刷怪层 Y=39 采样（与 3.15.2 逐位一致，
+//     搜索/同分/剪枝语义不受本轮影响）；核心只对已接受方案做假人覆盖后处理。
+//   * AFK 覆盖几何由核心锁定：平台层 Y0 = 世界最低层 -64 + 1 = -63（目标格所在层），
+//     全部假人固定 Y = -38（平台上方 25 格；Δ=25 > 24 格禁刷球半径 ⇒ 平台层无禁刷内孔，
+//     128 球与平台层的交是半径 sqrt(128²-25²)≈125.536 的实心圆盘）。
+//   * 版本前提：仅 Java 1.18+；更早版本在搜索入口直接拒绝（不启动线程、不消耗预算）。
+constexpr int kMultiFarmWeightY = 39;
 
-int multiFarmSpawnY()
+int multiFarmWeightY()
 {
-    return kMultiFarmSpawnY;
+    return kMultiFarmWeightY;
 }
 
 int multiFarmCenterXBlocks(int centerChunks)
@@ -67,27 +71,29 @@ QString multiFarmBudgetText(bool infinite, double hours)
     return slime::ui::t("ui.multiFarm.hoursValue").arg(hours, 0, 'f', 2);
 }
 
-// v3.15.2（AFK 口径，可选依赖）：核心合并「工具人 24 格禁刷球全局并集扣除」后会新增
-// effectiveScore / suppressedScoreScaled / unactivatedScoreScaled / coverageExact 字段。
-// 这里用 C++20 requires 表达式做可选依赖：当前核心字段不存在 → 输出空串（不显示）；
-// 核心合并后重新编译即自动显示，GUI 不会因字段缺失而编译失败。
-template <typename Plan>
-QString multiFarmEffectiveCoverageLine(const Plan& plan)
+// v3.15.5（AFK 最小玩家数覆盖）：核心后处理结果的用户可见摘要。
+// 口径（Java 1.18+ 锁定几何，平台 Y=-63 / 假人 Y=-38）：
+//   * 硬约束 = 完整覆盖：全部目标格「被 ≥1 个激活圆盘覆盖」且「不在任何 24 禁刷圆盘内」；
+//   * 主目标 = 近似最少假人数；次目标 = 圆盘内非目标格/重叠（局部改进，不保证全局最优）；
+//   * exact=false 表示目标规模超限时放置/统计按抽样近似。
+QStringList multiFarmCoverageLines(const MultiFarmPlan& plan)
 {
-    if constexpr (requires {
-                      plan.effectiveScore;
-                      plan.suppressedScoreScaled;
-                      plan.unactivatedScoreScaled;
-                      plan.coverageExact;
-                  }) {
-        return slime::ui::t("ui.multiFarm.result.effective")
-            .arg(plan.effectiveScore, 0, 'f', 6)
-            .arg(plan.coverageExact ? slime::ui::t("ui.multiFarm.result.yes")
-                                    : slime::ui::t("ui.multiFarm.result.no"));
-    } else {
-        (void)plan;
-        return QString();
-    }
+    QStringList lines;
+    const MultiFarmToolCoverage& cov = plan.coverage;
+    lines << slime::ui::t("ui.multiFarm.result.coverage")
+                 .arg(cov.complete ? slime::ui::t("ui.multiFarm.result.yes")
+                                   : slime::ui::t("ui.multiFarm.result.no"))
+                 .arg(static_cast<qlonglong>(cov.effectiveBlocks))
+                 .arg(static_cast<qlonglong>(cov.rawBlocks))
+                 .arg(static_cast<qlonglong>(cov.uncoveredBlocks))
+                 .arg(static_cast<qlonglong>(cov.suppressedBlocks));
+    lines << slime::ui::t("ui.multiFarm.result.coverageTools")
+                 .arg(cov.toolCount)
+                 .arg(cov.diskRadius, 0, 'f', 3)
+                 .arg(cov.exact ? slime::ui::t("ui.multiFarm.result.yes")
+                                : slime::ui::t("ui.multiFarm.result.no"));
+    if (!cov.complete) lines << slime::ui::t("ui.multiFarm.result.coverageIncomplete");
+    return lines;
 }
 
 QString multiFarmInterimText(const MultiFarmPlan& plan, int centerX, int centerZ, int searchHalf,
@@ -98,10 +104,8 @@ QString multiFarmInterimText(const MultiFarmPlan& plan, int centerX, int centerZ
     lines << slime::ui::t("ui.multiFarm.result.elapsed")
                  .arg(static_cast<double>(elapsedMs) / 1000.0, 0, 'f', 1);
     lines << slime::ui::t("ui.multiFarm.result.score").arg(plan.score, 0, 'f', 6);
-    {
-        const QString effective = multiFarmEffectiveCoverageLine(plan);
-        if (!effective.isEmpty()) lines << effective;
-    }
+    // v3.15.5（AFK 最小玩家数覆盖）：完整覆盖/未覆盖/禁刷违规/假人数摘要。
+    lines << multiFarmCoverageLines(plan);
     lines << slime::ui::t("ui.multiFarm.result.searchCenter")
                  .arg(centerX)
                  .arg(centerZ)
@@ -417,6 +421,15 @@ void MainWindow::runMultiFarmSearch()
         addFeedback(1, slime::ui::t("ui.multiFarm.onlyJava"));
         return;
     }
+    // v3.15.5（AFK 最小玩家数覆盖）：锁定 Java 1.18+ 几何（世界最低层 -64 → 平台 Y=-63、
+    // 假人 Y=-38）。更低版本在搜索入口直接拒绝：不启动后台线程、不消耗时间预算。
+    if (!slime::isJavaVersion118OrLater(m_mapJavaVersionId)) {
+        addFeedback(1, slime::ui::t("ui.multiFarm.onlyJava118")
+                            .arg(QString::fromUtf8(
+                                slime::BiomeMap::labelForVersionId(m_mapJavaVersionId))));
+        updateStartEnabled();
+        return;
+    }
     if (!m_w->multiCenterX || !m_w->multiCenterZ || !m_w->multiSearchHalf ||
         !m_w->multiScatterHalf || !m_w->multiPortalCount || !m_w->multiTimeHours) {
         return;
@@ -466,10 +479,9 @@ void MainWindow::runMultiFarmSearch()
     const int workerThreads =
         (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
     const int mapVersionId = m_mapJavaVersionId;
-    // v3.15.2（AFK 口径）：工具人/刷怪平台层 = Y 39（Java 史莱姆刷怪层 y<40），
-    // 群系权重采样也用同一层，保证权重与实际刷怪层一致。
-    const int spawnY = multiFarmSpawnY();
-    const int toolY = spawnY;
+    // v3.15.5（AFK 最小玩家数覆盖）：窗口得分 raw 口径不变 —— 群系权重仍在旧刷怪层 Y=39
+    // 采样；假人覆盖由核心按锁定几何（平台 -63 / 假人 -38）后处理，不影响窗口得分。
+    const int weightY = multiFarmWeightY();
 
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：只要复选框勾选就确保探测一次；
     //   上次检测失败时强制重试（不再让偶发失败把本次会话永久固定在「不可用」）。
@@ -545,7 +557,7 @@ void MainWindow::runMultiFarmSearch()
     const QString biomeInitErrorText = slime::ui::t("ui.multiFarm.error.biomeInit");
     const QString coreErrorText = slime::ui::t("ui.multiFarm.error.coreException");
     m_multiThread = std::thread([this, seed, centerX, centerZ, searchHalf, scatterHalf, portalCount,
-                                 budgetMs, workerThreads, searchMode, spawnY, toolY, mapVersionId,
+                                 budgetMs, workerThreads, searchMode, weightY, mapVersionId,
                                  gpu, biomeInitErrorText, coreErrorText]() {
         slime::MultiFarmOptions opt;
         opt.version = slime::Version::Java;
@@ -558,7 +570,8 @@ void MainWindow::runMultiFarmSearch()
         opt.mode = searchMode;
         opt.threads = workerThreads;
         opt.timeBudgetMs = budgetMs;
-        opt.toolY = toolY;
+        // v3.15.5：版本兜底（GUI 入口已拦截；核心再校验一次 <1.18 直接失败，不消耗预算）。
+        opt.javaVersionId = mapVersionId;
         opt.gpu = gpu;
         opt.cancel = &m_multiFarmCancel;
         auto biome = std::make_shared<slime::BiomeMap>();
@@ -573,11 +586,11 @@ void MainWindow::runMultiFarmSearch()
         opt.isSlimeChunk = [seed](int cx, int cz) {
             return slime::SlimeEngine::isSlimeChunkJava(seed, cx, cz);
         };
-        // v3.15.2（AFK 口径）：权重采样层与工具人刷怪层一致 = Y 39。
-        opt.chunkWeight = [biome, spawnY](int cx, int cz) -> double {
+        // v3.15.5：窗口得分 raw 口径不变 —— 群系权重仍在旧刷怪层 Y=39 采样。
+        opt.chunkWeight = [biome, weightY](int cx, int cz) -> double {
             const int bx = cx * 16 + 8;
             const int bz = cz * 16 + 8;
-            const int biomeId = biome->biomeAtY(bx, spawnY, bz, 1);
+            const int biomeId = biome->biomeAtY(bx, weightY, bz, 1);
             if (biomeId < 0) return 0.0;
             return slime::spawnWeight(biomeId, slime::Platform::Java);
         };
@@ -672,7 +685,13 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     m_w->progress->setValue(result.ok ? 1000 : 0);
 
     if (!result.ok) {
-        const QString msg = QString::fromStdString(result.error);
+        QString msg = QString::fromStdString(result.error);
+        // v3.15.5：核心兜底拒绝（Java <1.18）在 GUI 侧给出本地化提示，而不是裸英文诊断。
+        if (result.error.find("requires Java 1.18+") != std::string::npos) {
+            msg = slime::ui::t("ui.multiFarm.onlyJava118")
+                      .arg(QString::fromUtf8(
+                          slime::BiomeMap::labelForVersionId(m_mapJavaVersionId)));
+        }
         if (m_w->progressInfo) m_w->progressInfo->setText(slime::ui::t("ui.multiFarm.failed").arg(msg));
         if (m_w->resultView) {
             m_w->resultView->show();
@@ -726,20 +745,19 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         lines << slime::ui::t("ui.multiFarm.sim.model");
     }
     {
-        // v3.15.2（AFK 口径，可选依赖）：核心合并后自动显示「有效覆盖（扣除 24 格禁刷球）」。
-        const QString effective = multiFarmEffectiveCoverageLine(plan);
-        if (!effective.isEmpty()) lines << effective;
+        // v3.15.5（AFK 最小玩家数覆盖）：完整覆盖 / 未覆盖目标格 / 禁刷违规 / 假人数。
+        lines << multiFarmCoverageLines(plan);
     }
     lines << slime::ui::t("ui.multiFarm.result.ties").arg(m_multiPlans.size());
     lines << slime::ui::t("ui.multiFarm.result.searchCenter")
                  .arg(centerX)
                  .arg(centerZ)
                  .arg(searchHalfBlocks);
-    const int shownToolY = plan.toolY > 0 ? plan.toolY : kMultiFarmSpawnY;
-    const int shownSpawnY = plan.spawnPlaneY > 0 ? plan.spawnPlaneY : shownToolY;
-    lines << slime::ui::t("ui.multiFarm.result.toolY").arg(shownToolY);
-    if (shownSpawnY != shownToolY)
-        lines << slime::ui::t("ui.multiFarm.result.spawnY").arg(shownSpawnY);
+    // v3.15.5（AFK 最小玩家数覆盖，Java 1.18+ 锁定几何）：
+    //   刷怪平台层（目标格所在层）Y0 = 世界最低层 -64 + 1 = -63；
+    //   全部假人固定 Y = -38（平台上方 25 格，Δ=25 > 24 禁刷半径 ⇒ 平台层无禁刷区）。
+    lines << slime::ui::t("ui.multiFarm.result.spawnY").arg(plan.coverage.platformY);
+    lines << slime::ui::t("ui.multiFarm.result.toolY").arg(plan.coverage.toolY);
     lines << slime::ui::t("ui.multiFarm.result.scatterRange")
                  .arg(scatterHalfNether)
                  .arg(scatterHalfBlocks);

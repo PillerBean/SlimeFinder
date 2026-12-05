@@ -85,7 +85,6 @@ MultiFarmOptions synthOptions(const SynthWorld& world, int searchHalf, int scatt
     o.portalCount = portalCount;
     o.mode = MultiFarmSearchMode::FastFullMap;
     o.timeBudgetMs = budgetMs;
-    o.toolY = -63;
     o.isSlimeChunk = [&world](int cx, int cz) { return world.isSlime(cx, cz); };
     o.chunkWeight = [&world](int cx, int cz) { return world.weight(cx, cz); };
     return o;

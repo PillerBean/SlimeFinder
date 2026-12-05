@@ -5,11 +5,11 @@
 // 输出 K 个 Nether 单方块传送门、对应 Overworld 窗口、加权有效面积和近似最少挂机点。
 // 该模块不依赖 Qt/GUI，便于单元测试与后续 GPU 扩展。
 //
-// v3.15.2：挂机点（工具人）建模迁移到 core/MultiFarmTools：多个挂机点同时存在且不移动，
-// 每个挂机点独立的 24 格球形禁刷区全局并集扣除，128 格球形激活范围按玩家独立计算；
-// 挂机点 Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39，允许空中平台）。
-// MultiFarmPlan::scoreScaled 仍是「窗口并集 ∩ 史莱姆 ∩ 权重>0」的原始口径（便于与旧版本对拍），
-// 挂机点后处理后的有效覆盖记录在 effectiveScoreScaled 等新字段。
+// v3.15.5（AFK 最小玩家数覆盖）：仅 Java 1.18+（世界最低层 -64）。窗口得分口径不变
+// （仍是窗口并集 ∩ 史莱姆区块 ∩ 权重>0 的 2D 加权面积，搜索/同分/剪枝语义不变）；
+// 方案后处理改为「平台层 Y0=-63、全部假人固定 Y=-38」的 2D 等半径圆盘最小玩家数覆盖：
+// 硬约束 = 全部目标格被覆盖且无 24 禁刷违规，主目标 = 最少假人数，次目标 = 圆盘内非目标
+// 格/重叠；统计与完整覆盖标记记录在 MultiFarmPlan::coverage。
 
 #include <atomic>
 #include <cstdint>
@@ -40,21 +40,18 @@ struct MultiFarmPlan {
     std::vector<MultiFarmPortal> portals;
     std::vector<MultiFarmWindow> windows;
     std::vector<MultiFarmTool> tools;
-    int64_t scoreScaled = 0;   // 1×1 面积 × 权重，权重按 1e9 定点（窗口并集原始口径）
+    int64_t scoreScaled = 0;   // 1×1 面积 × 权重，权重按 1e9 定点（窗口并集原始口径，未变）
     double score = 0.0;
     int smallMinX = 0;
     int smallMinZ = 0;
     int smallMaxX = 0;
     int smallMaxZ = 0;
 
-    // v3.15.2：挂机点后处理后的有效覆盖（24 格禁刷球按全局并集扣除）。
-    int64_t effectiveScoreScaled = 0;   // 被 ≥1 个挂机点 128 球激活且不在任何 24 球内
-    double effectiveScore = 0.0;
-    int64_t suppressedScoreScaled = 0;  // 已激活但被 24 球禁刷（真实损失）
-    int64_t unactivatedScoreScaled = 0; // 窗口内但没有任何挂机点 128 球激活
-    int toolY = 39;                     // 自动/配置的挂机点 Y
-    int spawnPlaneY = 39;               // 有效覆盖评估的刷怪平台层 Y
-    bool coverageExact = true;          // false = 目标规模过大，挂机点放置为抽样近似
+    // v3.15.5：假人覆盖后处理结果（Java 1.18+ 锁定几何：平台 Y=-63，假人 Y=-38）。
+    // 关键字段：complete（完整覆盖硬约束是否达成）、uncoveredBlocks（未覆盖目标格）、
+    // suppressedBlocks（24 禁刷违规，固定几何应为 0）、exact（放置阶段是否近似）、
+    // toolY / platformY / diskRadius / toolCount、圆盘面积与重叠等次目标指标。
+    MultiFarmToolCoverage coverage;
 };
 
 // v3.15.0：多人农场全图耗时估计（不含 GPU 首次初始化）。
@@ -121,14 +118,11 @@ struct MultiFarmOptions {
     MultiFarmSearchMode mode = MultiFarmSearchMode::Exhaustive;  // v3.15.x：算法档位
     int threads = 0;          // v3.15.x：位置评估线程数；0=自动（逻辑核心数），1=串行
     int64_t timeBudgetMs = 60000; // 0 = infinite
-    // v3.15.2：挂机点 Y。autoToolY=true（默认）时按 Java 史莱姆刷怪带自动选择安全高度
-    // （刷怪带上沿 39，允许空中平台）；false 时使用 toolY（保留手动配置能力）。
-    bool autoToolY = true;
-    int toolY = 39;
-    // v3.15.2：刷怪平台层 Y（有效覆盖评估平面）。默认跟随自动挂机 Y（同层农场）；
-    // 分层农场可设置 autoSpawnPlaneY=false 并单独给 spawnPlaneY（按 3D 球体重算）。
-    bool autoSpawnPlaneY = true;
-    int spawnPlaneY = 39;
+    // v3.15.5：地图 Java 版本 id（BiomeMap::javaVersionOptions() 的 id）。GUI 必须传入当前
+    // 「地图版本」选择；核心再做一次兜底校验：低于 1.18（世界最低层 -64）直接拒绝，不启动
+    // 任何工作/不消耗预算。**-1 = 未指定**（旧测试/探针向后兼容，按锁定 1.18+ 几何处理；
+    // GUI 入口不会走这个分支）。
+    int javaVersionId = -1;
     const GpuScan* gpu = nullptr;
     std::function<bool(int chunkX, int chunkZ)> isSlimeChunk;
     std::function<double(int chunkX, int chunkZ)> chunkWeight;

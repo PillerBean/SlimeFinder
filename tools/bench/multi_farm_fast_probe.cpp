@@ -169,7 +169,6 @@ int main()
                                 : slime::MultiFarmSearchMode::Exhaustive;
             opt.threads = threads;
             opt.timeBudgetMs = budget;
-            opt.toolY = lowestY;
             opt.gpu = nullptr;
             opt.isSlimeChunk = [seed](int cx, int cz) {
                 return slime::SlimeEngine::isSlimeChunkJava(seed, cx, cz);

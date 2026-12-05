@@ -2072,6 +2072,25 @@ static void testBiomeMap()
     CHECK(ok, "Java 最新版群系生成器可初始化");
     CHECK(std::string(slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId())) == "26.3",
           "默认 Java 群系版本 = 26.3（2026 新命名）");
+    // v3.15.5：Java 1.18+ 判定（多人农场 AFK 最小玩家数覆盖的版本门槛）。
+    {
+        auto idByLabel = [](const char* label) {
+            for (const auto& v : slime::javaVersionOptions())
+                if (std::string(v.label) == label) return v.id;
+            return -1;
+        };
+        CHECK(slime::isJavaVersion118OrLater(slime::defaultJavaVersionId()),
+              "版本门槛：默认正式版满足 Java 1.18+");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.18.2")), "版本门槛：1.18.2 通过");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.19.2")), "版本门槛：1.19.2 通过");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.21.1")), "版本门槛：1.21.1 通过");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.17.1")), "版本门槛：1.17.1 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.16.5")), "版本门槛：1.16.5 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.12.2")), "版本门槛：1.12.2 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("Beta 1.8")), "版本门槛：Beta 1.8 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(-1), "版本门槛：未知 id 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(9999), "版本门槛：越界 id 拒绝");
+    }
     {
         const auto& opts = slime::javaVersionOptions();
         bool has262 = false, has261 = false, has2111 = false, has1214 = false;
