@@ -121,6 +121,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.cancelled = false;
     result.complete = false;
     result.gpuUsed = false;
+    result.gpuScoreUsed = false;
 
     auto fail = [&](const char* why) {
         result.ok = false;
@@ -201,6 +202,64 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return s;
     };
 
+    // v3.15.1：先把权重网格准备好，并一次性用 GPU 计算全搜索范围的 256×256 窗口得分。
+    // 候选中心都在 8 格点阵上，后续单窗口得分变成 O(1) 查表，GPU 承担主要计算量。
+    std::vector<int64_t> chunkWeightGrid(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
+    for (int lz = 0; lz < ch; ++lz) {
+        for (int lx = 0; lx < cw; ++lx) {
+            chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) + static_cast<size_t>(lx)] =
+                chunkWeightScaled(minCX + lx, minCZ + lz);
+        }
+    }
+    bool gpuScoreUsed = false;
+    std::vector<int64_t> windowScoreCache;
+    int scoreNxMin = 0, scoreNxMax = 0, scoreNzMin = 0, scoreNzMax = 0;
+    if (bits.valid && bits.gpu && opts.gpu) {
+        scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
+        scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
+        scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
+        scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
+        WindowScoreParams wsp;
+        wsp.regionMinCX = minCX;
+        wsp.regionMinCZ = minCZ;
+        wsp.regionW = static_cast<int>(cw);
+        wsp.regionH = static_cast<int>(ch);
+        wsp.wpr = bits.wpr;
+        wsp.slimeWords = bits.words.data();
+        wsp.chunkWeights = chunkWeightGrid.data();
+        wsp.nxMin = scoreNxMin;
+        wsp.nxMax = scoreNxMax;
+        wsp.nzMin = scoreNzMin;
+        wsp.nzMax = scoreNzMax;
+        wsp.windowHalf = kWindowHalf;
+        std::vector<int64_t> gpuScores;
+        std::string scoreErr;
+        if (scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin &&
+            opts.gpu->windowScores(wsp, gpuScores, &scoreErr)) {
+            const size_t expect = static_cast<size_t>(scoreNxMax - scoreNxMin + 1) *
+                                  static_cast<size_t>(scoreNzMax - scoreNzMin + 1);
+            if (gpuScores.size() == expect) {
+                windowScoreCache = std::move(gpuScores);
+                gpuScoreUsed = true;
+                result.gpuScoreUsed = true;
+            }
+        }
+    }
+    auto cachedWindowScore = [&](int cx, int cz, bool* found) -> int64_t {
+        *found = false;
+        if (!gpuScoreUsed || (cx % 8) != 0 || (cz % 8) != 0) return 0;
+        const int nx = cx / 8;
+        const int nz = cz / 8;
+        if (nx < scoreNxMin || nx > scoreNxMax || nz < scoreNzMin || nz > scoreNzMax) return 0;
+        const size_t ix = static_cast<size_t>(nx - scoreNxMin);
+        const size_t iz = static_cast<size_t>(nz - scoreNzMin);
+        const size_t nzCount = static_cast<size_t>(scoreNzMax - scoreNzMin + 1);
+        const size_t nxCount = static_cast<size_t>(scoreNxMax - scoreNxMin + 1);
+        if (ix >= nxCount || iz >= nzCount) return 0;
+        *found = true;
+        return windowScoreCache[iz * nxCount + ix];
+    };
+
     auto insideSmall = [](const SmallRect& r, int cx, int cz) {
         return cx >= r.minX && cx <= r.maxX && cz >= r.minZ && cz <= r.maxZ;
     };
@@ -227,6 +286,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     };
 
     auto singleWindowScore = [&](int cx, int cz) -> int64_t {
+        bool found = false;
+        const int64_t cached = cachedWindowScore(cx, cz, &found);
+        if (found) return cached;
         const int minX = cx - kWindowHalf;
         const int maxX = cx + kWindowHalf - 1;
         const int minZ = cz - kWindowHalf;
@@ -284,6 +346,33 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             int blocks = 0;
             for (uint64_t v : kv.second.w) blocks += std::popcount(v);
             sm.score += static_cast<int64_t>(blocks) * w;
+        }
+    };
+
+    // v3.15.1：候选窗口的区块掩码只与中心有关；局部交换时复用，避免每次 trial 重算。
+    auto buildMaskForCandidate = [&](const Candidate& c, std::vector<std::pair<int64_t, ChunkMask>>& out) {
+        out.clear();
+        const int minX = c.cx - kWindowHalf;
+        const int maxX = c.cx + kWindowHalf - 1;
+        const int minZ = c.cz - kWindowHalf;
+        const int maxZ = c.cz + kWindowHalf - 1;
+        for (int ccz = floorDiv(minZ, kChunk); ccz <= floorDiv(maxZ, kChunk); ++ccz) {
+            for (int ccx = floorDiv(minX, kChunk); ccx <= floorDiv(maxX, kChunk); ++ccx) {
+                const int x0 = (std::max)(minX, ccx * kChunk);
+                const int x1 = (std::min)(maxX, ccx * kChunk + kChunk - 1);
+                const int z0 = (std::max)(minZ, ccz * kChunk);
+                const int z1 = (std::min)(maxZ, ccz * kChunk + kChunk - 1);
+                if (x1 < x0 || z1 < z0) continue;
+                ChunkMask mask;
+                for (int z = z0; z <= z1; ++z) {
+                    const int lz = z - ccz * kChunk;
+                    const int lx0 = x0 - ccx * kChunk;
+                    const int lx1 = x1 - ccx * kChunk;
+                    const uint64_t row = ((~0ULL) >> (63 - (lx1 - lx0))) << lx0;
+                    mask.w[lz >> 2] |= row << ((lz & 3) * 16);
+                }
+                out.emplace_back(chunkKey(ccx, ccz), mask);
+            }
         }
     };
 
@@ -419,14 +508,27 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return p;
     };
 
+    int64_t lastBestMs = startMs;
+    int64_t lastBestNotifyMs = 0;
+    auto notifyBest = [&](const MultiFarmPlan& p) {
+        const int64_t now = nowMs();
+        lastBestMs = now;
+        // GUI 刷新限速约 10Hz；实际“最近一次最优更新”时间仍按每次最优精确记录。
+        if (opts.onBest && (lastBestNotifyMs == 0 || now - lastBestNotifyMs >= 100)) {
+            lastBestNotifyMs = now;
+            opts.onBest(p, now - startMs);
+        }
+    };
     auto offer = [&](const MultiFarmPlan& p) {
         if (result.best.empty()) {
             result.best.push_back(p);
+            notifyBest(p);
             return;
         }
         if (p.scoreScaled > result.best.front().scoreScaled) {
             result.best.clear();
             result.best.push_back(p);
+            notifyBest(p);
             return;
         }
         if (p.scoreScaled == result.best.front().scoreScaled) {
@@ -437,7 +539,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     };
 
     auto progress = [&](double value) {
-        if (opts.progress) opts.progress(value, result.best.empty() ? 0 : result.best.front().scoreScaled);
+        if (!opts.progress) return;
+        MultiFarmProgress mp;
+        mp.fraction = value;
+        mp.bestScore = result.best.empty() ? 0 : result.best.front().scoreScaled;
+        const int64_t now = nowMs();
+        mp.elapsedMs = now - startMs;
+        mp.sinceBestMs = now - lastBestMs;
+        opts.progress(mp);
     };
 
     // 以搜索中心为起点，生成小方形中心的海螺（方形螺旋）轨迹。步长 8：只有 8 格点阵有实际意义。
@@ -461,6 +570,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     const int maxRing = freeHalf;
     const int step = 8;
+    int64_t lastProgressMs = startMs;
     int processed = 0;
     int totalSmallSquares = 0;
     for (int r = 0; r <= maxRing; r += step)
@@ -531,17 +641,37 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             std::vector<int> sel(pick);
             std::vector<char> inSel(cs.size(), 0);
             for (int i = 0; i < pick; ++i) { sel[i] = i; inSel[i] = 1; }
-            auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
-                std::vector<Candidate> trial;
-                trial.reserve(idx.size());
-                for (int i : idx) trial.push_back(cs[static_cast<size_t>(i)]);
-                ScoreMap sm;
-                buildScoreMap(trial, sm);
-                return sm.score;
-            };
-            int64_t bestLocal = scoreOnly(sel);
             const int poolN = (std::min)(static_cast<int>(cs.size()),
                                         (std::max)(pick + 8, pick * 4));
+            std::vector<std::vector<std::pair<int64_t, ChunkMask>>> maskCache(
+                static_cast<size_t>(poolN));
+            for (int i = 0; i < poolN; ++i) buildMaskForCandidate(cs[static_cast<size_t>(i)], maskCache[i]);
+            auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
+                std::unordered_map<int64_t, ChunkMask> merged;
+                merged.reserve(static_cast<size_t>(idx.size()) * 320);
+                for (int i : idx) {
+                    for (const auto& item : maskCache[static_cast<size_t>(i)]) {
+                        ChunkMask& dst = merged[item.first];
+                        dst.w[0] |= item.second.w[0];
+                        dst.w[1] |= item.second.w[1];
+                        dst.w[2] |= item.second.w[2];
+                        dst.w[3] |= item.second.w[3];
+                    }
+                }
+                int64_t score = 0;
+                for (const auto& kv : merged) {
+                    const int cx = static_cast<int>(kv.first >> 32);
+                    const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
+                    if (!chunkSlime(cx, cz)) continue;
+                    const int64_t w = chunkWeightScaled(cx, cz);
+                    if (w <= 0) continue;
+                    int blocks = 0;
+                    for (uint64_t v : kv.second.w) blocks += std::popcount(v);
+                    score += static_cast<int64_t>(blocks) * w;
+                }
+                return score;
+            };
+            int64_t bestLocal = scoreOnly(sel);
             // 局域交换：修正“单窗口分数前 K 名可能高度重叠”导致的并集损失。
             for (int pass = 0; pass < 3 && !cancelled(opts); ++pass) {
                 bool improved = false;
@@ -570,10 +700,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             MultiFarmPlan plan = makePlan(small, picked);
             offer(plan);
             ++processed;
-            if (opts.progress && (processed % 4) == 0)
+            const int64_t nowProgress = nowMs();
+            if (opts.progress && ((processed % 4) == 0 || nowProgress - lastProgressMs >= 100)) {
+                lastProgressMs = nowProgress;
                 progress(totalSmallSquares > 0 ? (std::min)(0.99, static_cast<double>(processed) /
                                                                      static_cast<double>(totalSmallSquares))
                                               : 0.0);
+            }
         }
         if (cancelledByUser || outOfTime) break;
     }

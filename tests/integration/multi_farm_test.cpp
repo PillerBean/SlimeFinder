@@ -34,6 +34,65 @@ static MultiFarmOptions baseOptions()
     return o;
 }
 
+class MockGpu : public GpuScan {
+public:
+    bool available() const noexcept override { return true; }
+    bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&, std::string*) const override
+    {
+        return false;
+    }
+    bool scanRectWords(Version, int64_t, int, int, int w, int h,
+                       std::vector<uint64_t>& out, std::string*) const override
+    {
+        const int wpr = (w + 63) / 64;
+        out.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), ~0ULL);
+        return true;
+    }
+    bool windowScores(const WindowScoreParams& p, std::vector<int64_t>& out,
+                      std::string*) const override
+    {
+        const int nxCount = p.nxMax - p.nxMin + 1;
+        const int nzCount = p.nzMax - p.nzMin + 1;
+        if (nxCount <= 0 || nzCount <= 0) return false;
+        out.assign(static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount), 0);
+        for (int iz = 0; iz < nzCount; ++iz) {
+            for (int ix = 0; ix < nxCount; ++ix) {
+                const int cx = (p.nxMin + ix) * 8;
+                const int cz = (p.nzMin + iz) * 8;
+                const int minX = cx - p.windowHalf;
+                const int maxX = cx + p.windowHalf - 1;
+                const int minZ = cz - p.windowHalf;
+                const int maxZ = cz + p.windowHalf - 1;
+                int64_t total = 0;
+                const auto fd = [](int a, int b) {
+                    const int q = a / b;
+                    const int r = a % b;
+                    return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+                };
+                for (int ccz = fd(minZ, 16); ccz <= fd(maxZ, 16); ++ccz) {
+                    for (int ccx = fd(minX, 16); ccx <= fd(maxX, 16); ++ccx) {
+                        const int lx = ccx - p.regionMinCX;
+                        const int lz = ccz - p.regionMinCZ;
+                        if (lx < 0 || lz < 0 || lx >= p.regionW || lz >= p.regionH) continue;
+                        const uint64_t word = p.slimeWords[static_cast<size_t>(lz) * p.wpr + (lx >> 6)];
+                        if (((word >> (lx & 63)) & 1ULL) == 0ULL) continue;
+                        const int x0 = (std::max)(minX, ccx * 16);
+                        const int x1 = (std::min)(maxX, ccx * 16 + 15);
+                        const int z0 = (std::max)(minZ, ccz * 16);
+                        const int z1 = (std::min)(maxZ, ccz * 16 + 15);
+                        if (x1 < x0 || z1 < z0) continue;
+                        total += static_cast<int64_t>(x1 - x0 + 1) * (z1 - z0 + 1) *
+                                 p.chunkWeights[static_cast<size_t>(lz) * p.regionW +
+                                                static_cast<size_t>(lx)];
+                    }
+                }
+                out[static_cast<size_t>(iz) * nxCount + ix] = total;
+            }
+        }
+        return true;
+    }
+};
+
 int main()
 {
     // 1) K=1、全史莱姆、权重 1：单个 256×256 窗口得分必须精确等于 65536。
@@ -128,6 +187,40 @@ int main()
         o.version = Version::Bedrock;
         MultiFarmResult r = planMultiFarm(o);
         check(!r.ok, "bedrock rejected");
+    }
+
+    // 7) GPU 位图 + 窗口得分路径与纯 CPU 结果一致；流式回调可观测。
+    {
+        MultiFarmOptions cpu = baseOptions();
+        cpu.timeBudgetMs = 150;
+        MultiFarmResult baseline = planMultiFarm(cpu);
+        check(baseline.ok && !baseline.best.empty(), "cpu baseline plan");
+
+        MockGpu gpu;
+        MultiFarmOptions opt = baseOptions();
+        opt.timeBudgetMs = 150;
+        opt.gpu = &gpu;
+        int bestNotifies = 0;
+        int progressNotifies = 0;
+        int64_t maxElapsed = 0;
+        int64_t maxSinceBest = 0;
+        opt.onBest = [&](const MultiFarmPlan&, int64_t elapsedMs) {
+            ++bestNotifies;
+            maxElapsed = (std::max)(maxElapsed, elapsedMs);
+        };
+        opt.progress = [&](const MultiFarmProgress& p) {
+            ++progressNotifies;
+            maxSinceBest = (std::max)(maxSinceBest, p.sinceBestMs);
+        };
+        MultiFarmResult r = planMultiFarm(opt);
+        check(r.ok && !r.best.empty(), "mock GPU plan");
+        check(r.gpuUsed, "mock GPU bitmap used");
+        check(r.gpuScoreUsed, "mock GPU window scores used");
+        check(r.best.front().scoreScaled == baseline.best.front().scoreScaled,
+              "mock GPU score equals CPU score");
+        check(bestNotifies > 0, "onBest fired");
+        check(progressNotifies > 0, "progress fired");
+        check(maxSinceBest >= 0 && maxElapsed >= 0, "progress timing fields valid");
     }
 
     if (g_fail == 0) {

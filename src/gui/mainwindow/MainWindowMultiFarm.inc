@@ -21,6 +21,48 @@ int multiFarmLowestY(int mapVersionId)
     // 与环形搜索的固定刷怪层保持一致：1.18+ 为 -63，旧版本为 1。
     return mapVersionId >= 5 ? -63 : 1;
 }
+QString multiFarmInterimText(const MultiFarmPlan& plan, int centerX, int centerZ, int searchHalf,
+                              int64_t elapsedMs)
+{
+    QStringList lines;
+    lines << QStringLiteral("多人农场结果（搜索中，实时更新）");
+    lines << QStringLiteral("已用时：%1 秒").arg(static_cast<double>(elapsedMs) / 1000.0, 0, 'f', 1);
+    lines << QStringLiteral("得分（1×1 加权面积）：%1").arg(plan.score, 0, 'f', 6);
+    lines << QStringLiteral("大方形：中心 (%1,%2)，半边 %3 区块")
+                 .arg(centerX).arg(centerZ).arg(searchHalf);
+    lines << QStringLiteral("小方形：X[%1..%2] Z[%3..%4]")
+                 .arg(plan.smallMinX).arg(plan.smallMaxX).arg(plan.smallMinZ).arg(plan.smallMaxZ);
+    lines << QStringLiteral("收集传送门（地狱 X/Z）：");
+    for (size_t i = 0; i < plan.portals.size(); ++i) {
+        const auto& p = plan.portals[i];
+        lines << QStringLiteral("  #%1  地狱 (%2, %3)  →  主世界中心 (%4, %5)")
+                     .arg(i + 1).arg(p.netherX).arg(p.netherZ).arg(p.overX).arg(p.overZ);
+    }
+    lines << QStringLiteral("挂机点（主世界 X/Y/Z）：%1 个").arg(plan.tools.size());
+    for (size_t i = 0; i < plan.tools.size() && i < 20; ++i) {
+        const auto& t = plan.tools[i];
+        lines << QStringLiteral("  #%1  (%2, %3, %4)").arg(i + 1).arg(t.x).arg(t.y).arg(t.z);
+    }
+    lines << QStringLiteral("说明：搜索仍在进行，最后完成时会用最终最优结果覆盖本列表。");
+    return lines.join(QLatin1Char('\n'));
+}
+
+void applyMultiFarmOverlay(MapPreviewWidget* map, const MultiFarmPlan& plan, int centerX, int centerZ,
+                           int searchHalf)
+{
+    if (!map) return;
+    MapPreviewWidget::MultiFarmOverlay overlay;
+    overlay.active = true;
+    overlay.bigRect = QRect(centerX - searchHalf, centerZ - searchHalf, 2 * searchHalf, 2 * searchHalf);
+    overlay.smallRect = QRect(plan.smallMinX, plan.smallMinZ,
+                              plan.smallMaxX - plan.smallMinX, plan.smallMaxZ - plan.smallMinZ);
+    for (const auto& w : plan.windows)
+        overlay.windows.emplace_back(w.minX, w.minZ, w.maxX - w.minX + 1, w.maxZ - w.minZ + 1);
+    for (const auto& p : plan.portals) overlay.portalCenters.emplace_back(p.overX, p.overZ);
+    for (const auto& t : plan.tools) overlay.tools.emplace_back(t.x, t.z);
+    map->setMultiFarmOverlay(overlay);
+}
+
 } // namespace
 
 void MainWindow::runMultiFarmSearch()
@@ -124,13 +166,35 @@ void MainWindow::runMultiFarmSearch()
             if (biomeId < 0) return 0.0;
             return slime::spawnWeight(biomeId, slime::Platform::Java);
         };
-        opt.progress = [this](double p, int64_t bestScore) {
-            const int v = static_cast<int>(std::clamp(p, 0.0, 1.0) * 1000.0);
-            QMetaObject::invokeMethod(this, [this, v, bestScore]() {
+        opt.progress = [this](const slime::MultiFarmProgress& mp) {
+            const int v = static_cast<int>(std::clamp(mp.fraction, 0.0, 1.0) * 1000.0);
+            QMetaObject::invokeMethod(this, [this, v, mp]() {
                 if (!m_multiFarmSearching) return;
                 if (m_w->progress) m_w->progress->setValue(v);
-                if (m_w->progressInfo)
-                    m_w->progressInfo->setText(QStringLiteral("多人农场：已知最优 %1").arg(bestScore));
+                if (m_w->progressInfo) {
+                    m_w->progressInfo->setText(
+                        QStringLiteral("多人农场：已用时 %1 秒，距离上一次结果更新已有 %2 秒")
+                            .arg(static_cast<double>(mp.elapsedMs) / 1000.0, 0, 'f', 1)
+                            .arg(static_cast<double>(mp.sinceBestMs) / 1000.0, 0, 'f', 1));
+                }
+            }, Qt::QueuedConnection);
+        };
+        opt.onBest = [this, centerX, centerZ, searchHalf](const slime::MultiFarmPlan& plan,
+                                                         int64_t elapsedMs) {
+            QMetaObject::invokeMethod(this, [this, plan, elapsedMs, centerX, centerZ, searchHalf]() {
+                if (!m_multiFarmSearching) return;
+                m_multiPlans.clear();
+                m_multiPlans.push_back(plan);
+                if (m_w->resultView) {
+                    m_w->resultView->setPlainText(
+                        multiFarmInterimText(plan, centerX, centerZ, searchHalf, elapsedMs));
+                }
+                if (m_resultCountLabel) {
+                    m_resultCountLabel->setText(QStringLiteral("多人农场 · 搜索中 · 当前最优 %1")
+                                                    .arg(plan.score, 0, 'f', 3));
+                }
+                applyMultiFarmOverlay(m_map, plan, centerX, centerZ, searchHalf);
+                if (m_map) m_map->refreshNow();
             }, Qt::QueuedConnection);
         };
         slime::MultiFarmResult result;
@@ -216,7 +280,9 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         lines << QStringLiteral("状态：时间预算到期，以上为当前已知最优结果。");
     else
         lines << QStringLiteral("状态：搜索完成。");
-    if (result.gpuUsed) lines << QStringLiteral("GPU：已用于史莱姆位图预取。");
+    if (result.gpuUsed)
+        lines << (result.gpuScoreUsed ? QStringLiteral("GPU：已用于史莱姆位图预取与窗口加权评分。")
+                                      : QStringLiteral("GPU：已用于史莱姆位图预取。"));
 
     if (m_w->resultView) {
         m_w->resultView->show();

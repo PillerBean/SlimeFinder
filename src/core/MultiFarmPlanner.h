@@ -47,6 +47,13 @@ struct MultiFarmPlan {
     int smallMaxZ = 0;
 };
 
+struct MultiFarmProgress {
+    double fraction = 0.0;
+    int64_t bestScore = 0;
+    int64_t elapsedMs = 0;
+    int64_t sinceBestMs = 0;
+};
+
 struct MultiFarmOptions {
     Version version = Version::Java;
     int64_t seed = 0;
@@ -61,7 +68,9 @@ struct MultiFarmOptions {
     std::function<bool(int chunkX, int chunkZ)> isSlimeChunk;
     std::function<double(int chunkX, int chunkZ)> chunkWeight;
     std::atomic<bool>* cancel = nullptr;
-    std::function<void(double progress, int64_t bestScore)> progress;
+    std::function<void(const MultiFarmProgress&)> progress;
+    // 新的全局最优方案（已按同分规则聚合）。GUI 用于实时刷新结果列表。
+    std::function<void(const MultiFarmPlan&, int64_t elapsedMs)> onBest;
 };
 
 struct MultiFarmResult {
@@ -71,6 +80,7 @@ struct MultiFarmResult {
     bool cancelled = false;
     bool complete = false;
     bool gpuUsed = false;
+    bool gpuScoreUsed = false;
     int64_t elapsedMs = 0;
 };
 

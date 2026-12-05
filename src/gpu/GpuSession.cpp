@@ -165,6 +165,7 @@ struct GpuSession::Impl {
     cl_kernel kDensityStream = nullptr; // v3.8.1
     cl_kernel kDensityStreamH1 = nullptr; // v3.14.0-H1（SLIME_RING_H1=1；可选增强）
     cl_kernel kPatternStream = nullptr; // v3.8.4
+    cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
     size_t outCap = 0;
@@ -182,6 +183,7 @@ GpuSession::~GpuSession()
     if (m_impl->kDensityStream) m_impl->api.pfnReleaseKernel(m_impl->kDensityStream);
     if (m_impl->kDensityStreamH1) m_impl->api.pfnReleaseKernel(m_impl->kDensityStreamH1);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
+    if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
     if (m_impl->program) m_impl->api.pfnReleaseProgram(m_impl->program);
@@ -435,6 +437,8 @@ bool GpuSession::buildProgram(std::string* err)
     if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
+    m_impl->kWindowScores = m_impl->api.pfnCreateKernel(m_impl->program, "window_scores", &rc);
+    if (rc != CL_SUCCESS) m_impl->kWindowScores = nullptr;
 
     m_impl->kBedrock = m_impl->api.pfnCreateKernel(m_impl->program, "scan_bedrock_slime", &rc);
     if (!m_impl->kBedrock || rc != CL_SUCCESS) {
@@ -1458,6 +1462,95 @@ bool GpuSession::annulusCoverage(const int* pref2d, int w, int h, int originX, i
     if (!ok) {
         m_lastError = std::string("环形覆盖计算失败: ") + clErrorText(rc);
         if (err) *err = m_lastError;
+        return false;
+    }
+    return true;
+}
+
+bool GpuSession::windowScores(const uint64_t* slimeWords, int wpr, const int64_t* chunkWeights,
+                               int regionMinCX, int regionMinCZ, int regionW, int regionH,
+                               int nxMin, int nxMax, int nzMin, int nzMax, int windowHalf,
+                               std::vector<int64_t>& out, std::string* err)
+{
+    out.clear();
+    if (!m_ready || !m_impl || !m_impl->kWindowScores) {
+        if (err) *err = "GPU 窗口得分内核不可用";
+        return false;
+    }
+    if (!slimeWords || !chunkWeights || wpr <= 0 || regionW <= 0 || regionH <= 0 ||
+        nxMax < nxMin || nzMax < nzMin || windowHalf <= 0) {
+        if (err) *err = "GPU 窗口得分参数非法";
+        return false;
+    }
+    const int nxCount = nxMax - nxMin + 1;
+    const int nzCount = nzMax - nzMin + 1;
+    const size_t count = static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount);
+    if (count == 0 || count > 8000000u) {
+        if (err) *err = "GPU 窗口得分候选过多";
+        return false;
+    }
+    const size_t wordBytes = static_cast<size_t>(wpr) * static_cast<size_t>(regionH) * sizeof(uint64_t);
+    const size_t weightBytes = static_cast<size_t>(regionW) * static_cast<size_t>(regionH) * sizeof(int64_t);
+    const size_t outBytes = count * sizeof(int64_t);
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    cl_mem dWords = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                wordBytes, const_cast<uint64_t*>(slimeWords), &rc);
+    if (!dWords || rc != CL_SUCCESS) {
+        if (dWords) m_impl->api.pfnReleaseMemObject(dWords);
+        if (err) *err = std::string("GPU 窗口得分创建位图缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+    cl_mem dWeights = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                  weightBytes, const_cast<int64_t*>(chunkWeights), &rc);
+    cl_mem dOut = nullptr;
+    if (!dWeights || rc != CL_SUCCESS) {
+        m_impl->api.pfnReleaseMemObject(dWords);
+        if (dWeights) m_impl->api.pfnReleaseMemObject(dWeights);
+        if (err) *err = std::string("GPU 窗口得分创建权重缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+    dOut = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outBytes, nullptr, &rc);
+    if (!dOut || rc != CL_SUCCESS) {
+        m_impl->api.pfnReleaseMemObject(dWords);
+        m_impl->api.pfnReleaseMemObject(dWeights);
+        if (dOut) m_impl->api.pfnReleaseMemObject(dOut);
+        if (err) *err = std::string("GPU 窗口得分创建输出缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+
+    cl_kernel k = m_impl->kWindowScores;
+    bool ok = m_impl->api.pfnSetKernelArg(k, 0, sizeof(cl_mem), &dWords) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 1, sizeof(cl_mem), &dWeights) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 2, sizeof(int), &wpr) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 3, sizeof(int), &regionMinCX) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 4, sizeof(int), &regionMinCZ) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 5, sizeof(int), &regionW) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 6, sizeof(int), &regionH) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 7, sizeof(int), &nxMin) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 8, sizeof(int), &nzMin) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 9, sizeof(int), &nxCount) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 10, sizeof(int), &nzCount) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 11, sizeof(int), &windowHalf) == CL_SUCCESS &&
+              m_impl->api.pfnSetKernelArg(k, 12, sizeof(cl_mem), &dOut) == CL_SUCCESS;
+    if (ok) {
+        const size_t local = 64;
+        const size_t global = ((count + local - 1) / local) * local;
+        ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, &local, 0,
+                                                 nullptr, nullptr) == CL_SUCCESS;
+    }
+    if (ok) {
+        out.resize(count);
+        ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOut, CL_TRUE, 0, outBytes, out.data(), 0,
+                                              nullptr, nullptr) == CL_SUCCESS;
+    }
+    m_impl->api.pfnReleaseMemObject(dWords);
+    m_impl->api.pfnReleaseMemObject(dWeights);
+    m_impl->api.pfnReleaseMemObject(dOut);
+    if (!ok) {
+        out.clear();
+        if (err) *err = "GPU 窗口得分执行失败";
         return false;
     }
     return true;

@@ -193,11 +193,20 @@ int MainWindow::runMultiFarmProbe()
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(envInt("SLIME_MULTI_K", 2));
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
     if (m_w->multiTimeMinutes) m_w->multiTimeMinutes->setValue(envInt("SLIME_MULTI_MINUTES", 1));
+    if (m_w->gpuCheck && envInt("SLIME_MULTI_GPU", 0) != 0) {
+        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+        if (!m_gpuAvailable) ensureGpuScanOnce(true);
+    }
+    std::fprintf(stderr, "[MULTIPROBE] gpu_check=%d gpu_available=%d gpu_obj=%d env_gpu=%d\n",
+                 (m_w->gpuCheck && m_w->gpuCheck->isChecked()) ? 1 : 0, m_gpuAvailable ? 1 : 0,
+                 m_gpuScan ? 1 : 0, envInt("SLIME_MULTI_GPU", 0));
     const int timeoutMs = envInt("SLIME_MULTI_TIMEOUT_MS", 120000);
     std::fprintf(stderr, "[MULTIPROBE] start seed=%s center=(%d,%d) half=%d scatter=%d K=%d minutes=%d\n",
                  seed, envInt("SLIME_MULTI_CENTER_X", 0), envInt("SLIME_MULTI_CENTER_Z", 0),
                  envInt("SLIME_MULTI_SEARCH_HALF", 256), envInt("SLIME_MULTI_SCATTER_HALF", 64),
                  envInt("SLIME_MULTI_K", 2), envInt("SLIME_MULTI_MINUTES", 1));
+    QElapsedTimer searchTimer;
+    searchTimer.start();
     runMultiFarmSearch();
     bool finished = false;
     for (int waited = 0; waited < timeoutMs; waited += 50) {
@@ -205,8 +214,8 @@ int MainWindow::runMultiFarmProbe()
         if (!m_multiFarmSearching) { finished = true; break; }
         QThread::msleep(50);
     }
-    std::fprintf(stderr, "[MULTIPROBE] done finished=%d plans=%zu\n", finished ? 1 : 0,
-                 m_multiPlans.size());
+    std::fprintf(stderr, "[MULTIPROBE] done finished=%d plans=%zu search_ms=%lld\n", finished ? 1 : 0,
+                 m_multiPlans.size(), static_cast<long long>(searchTimer.elapsed()));
     bool uiOk = finished && !m_multiPlans.empty();
     if (uiOk) {
         const auto& p = m_multiPlans.front();

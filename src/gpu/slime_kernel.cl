@@ -1078,3 +1078,64 @@ __kernel void scan_bedrock_slime(int minX, int minZ, int w, int h,
     // v3.6.21 实验：改用 398 步代数等价捷径（原为 624 init + 624 twist + 624 项私有数组）
     out[idx] = (uchar)bedrock_is_slime_fast(cx, cz);
 }
+
+// ===================== v3.15.1: 多人农场窗口加权得分 =====================
+// 输入：区块史莱姆位图 + 每区块 1e9 定点权重（由 CPU 预计算并上传）。
+// 输出：每个 8 格点阵候选中心（cx=nx*8, cz=nz*8）的 256x256 窗口加权面积。
+static inline int ws_floor_div16(int v)
+{
+    return (v >= 0) ? (v / 16) : -(((-v) + 15) / 16);
+}
+
+static inline int ws_max(int a, int b) { return a > b ? a : b; }
+static inline int ws_min(int a, int b) { return a < b ? a : b; }
+
+__kernel void window_scores(__global const ulong* slimeWords,
+                            __global const long* weights,
+                            const int wpr,
+                            const int regionMinCX,
+                            const int regionMinCZ,
+                            const int regionW,
+                            const int regionH,
+                            const int nxMin,
+                            const int nzMin,
+                            const int nxCount,
+                            const int nzCount,
+                            const int halfWindow,
+                            __global long* out)
+{
+    const int id = (int)get_global_id(0);
+    if (id >= nxCount * nzCount) return;
+    const int ix = id % nxCount;
+    const int iz = id / nxCount;
+    const int cx = (nxMin + ix) * 8;
+    const int cz = (nzMin + iz) * 8;
+    const int minX = cx - halfWindow;
+    const int maxX = cx + halfWindow - 1;
+    const int minZ = cz - halfWindow;
+    const int maxZ = cz + halfWindow - 1;
+    const int ccx0 = ws_floor_div16(minX);
+    const int ccx1 = ws_floor_div16(maxX);
+    const int ccz0 = ws_floor_div16(minZ);
+    const int ccz1 = ws_floor_div16(maxZ);
+    long total = 0;
+    for (int ccz = ccz0; ccz <= ccz1; ++ccz) {
+        const int z0 = ws_max(minZ, ccz * 16);
+        const int z1 = ws_min(maxZ, ccz * 16 + 15);
+        const int lz = ccz - regionMinCZ;
+        if (lz < 0 || lz >= regionH || z1 < z0) continue;
+        for (int ccx = ccx0; ccx <= ccx1; ++ccx) {
+            const int lx = ccx - regionMinCX;
+            if (lx < 0 || lx >= regionW) continue;
+            const ulong word = slimeWords[(ulong)lz * (ulong)wpr + ((ulong)lx >> 6)];
+            if (((word >> ((ulong)lx & 63UL)) & 1UL) == 0UL) continue;
+            const long weight = weights[(ulong)lz * (ulong)regionW + (ulong)lx];
+            if (weight <= 0) continue;
+            const int x0 = ws_max(minX, ccx * 16);
+            const int x1 = ws_min(maxX, ccx * 16 + 15);
+            if (x1 < x0) continue;
+            total += (long)(x1 - x0 + 1) * (long)(z1 - z0 + 1) * weight;
+        }
+    }
+    out[id] = total;
+}

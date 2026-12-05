@@ -92,6 +92,13 @@ public:
                             bool earlyStop = false, int64_t earlyStopTarget = 0,
                             uint32_t keepTop = 0, bool* outTruncated = nullptr);   // v3.10.12.1：只回传最近的 keepTop 个（0=全部）
 
+    // v3.15.1：批量计算 8 格点阵上 256x256 加权窗口得分（多人农场）。
+    // slimeWords/chunkWeights 行主序；chunkWeights 为 1e9 定点权重。
+    bool windowScores(const uint64_t* slimeWords, int wpr, const int64_t* chunkWeights,
+                      int regionMinCX, int regionMinCZ, int regionW, int regionH,
+                      int nxMin, int nxMax, int nzMin, int nzMax, int windowHalf,
+                      std::vector<int64_t>& out, std::string* err);
+
     // v3.7.6：环形覆盖（占用图逐行前缀和 → 每个候选中心的环带格数）
     bool annulusCoverage(const int* pref2d, int w, int h, int originX, int originZ, int step, int nx,
                          int nz, int firstX, int firstZ, int innerRadius, int outerRadius,

@@ -48,6 +48,24 @@ struct PrescanSeed {
     int count = 0;    // 窗口内史莱姆区块数
 };
 
+// v3.15.1：多人农场窗口加权得分批量计算请求。
+// slimeWords 为区块行主序位图；chunkWeights 为同样行主序的 1e9 定点权重。
+// 候选中心落在 8 格点阵（cx=nx*8, cz=nz*8），窗口 [cx-half, cx+half-1]。
+struct WindowScoreParams {
+    int regionMinCX = 0;
+    int regionMinCZ = 0;
+    int regionW = 0;
+    int regionH = 0;
+    int wpr = 0;
+    const uint64_t* slimeWords = nullptr;
+    const int64_t* chunkWeights = nullptr;
+    int nxMin = 0;
+    int nxMax = 0;
+    int nzMin = 0;
+    int nzMax = 0;
+    int windowHalf = 128;
+};
+
 class GpuScan {
 public:
     virtual ~GpuScan() = default;
@@ -73,6 +91,15 @@ public:
                                std::vector<uint64_t>& out, std::string* err) const
     {
         (void)version; (void)worldSeed; (void)minX; (void)minZ; (void)w; (void)h; (void)out; (void)err;
+        return false;
+    }
+
+    // v3.15.1：批量计算 8 格点阵上 256×256 加权窗口得分（多人农场 GPU 主路径）。
+    // 默认不支持 → 调用方回退 CPU 逐窗口扫描。
+    virtual bool windowScores(const struct WindowScoreParams& p, std::vector<int64_t>& out,
+                              std::string* err) const
+    {
+        (void)p; (void)out; (void)err;
         return false;
     }
 

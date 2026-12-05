@@ -76,6 +76,19 @@ public:
     }
 
     // v3.10.12.11：全图正方形窗口预筛（按窗口覆盖率取种子，供环形精修）
+    // v3.15.1：多人农场窗口加权得分批量计算。
+    bool windowScores(const slime::WindowScoreParams& p, std::vector<int64_t>& out,
+                      std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->windowScores(p.slimeWords, p.wpr, p.chunkWeights,
+                                       p.regionMinCX, p.regionMinCZ, p.regionW, p.regionH,
+                                       p.nxMin, p.nxMax, p.nzMin, p.nzMax, p.windowHalf, out, err);
+    }
+
     bool prescanSeeds(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
                              std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {
