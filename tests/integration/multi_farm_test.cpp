@@ -510,7 +510,8 @@ int main()
         check(fp.coverage.uncoveredBlocks + fp.coverage.effectiveBlocks ==
                   fp.coverage.rawBlocks,
               "fast mode coverage split sums");
-        // v3.15.3：快速全图档按设计 CPU 评分 —— 即使传入 GPU 也如实报告 requested/未使用。
+        // v3.15.5 fast-gpu: fast full-map now has a real GPU path; with no GPU injected
+        // flags must stay false; with MockGpu the bounded range must use GPU and match CPU scores.
         check(!r.gpuRequested && !r.gpuUsed && !r.gpuScoreUsed, "fast mode CPU-only flags");
         {
             MockGpu fastGpu;
@@ -518,11 +519,20 @@ int main()
             fastGpuOpts.portalCount = 1;
             fastGpuOpts.searchHalf = 128;
             fastGpuOpts.scatterHalf = 32;
+            const MultiFarmResult rc = planMultiFarm(fastGpuOpts);   // 同配置纯 CPU 基线
             fastGpuOpts.gpu = &fastGpu;
             const MultiFarmResult rg = planMultiFarm(fastGpuOpts);
             check(rg.ok && !rg.best.empty(), "fast tier with GPU adapter plan ok");
-            check(rg.gpuRequested && !rg.gpuUsed && !rg.gpuScoreUsed,
-                  "fast tier records GPU requested but stays CPU-only");
+            check(rg.gpuRequested, "fast tier records GPU requested");
+            check(rg.gpuUsed && rg.gpuScoreUsed,
+                  "fast tier uses GPU bitmap + window score table when injected");
+            check(rg.gpuBitmapCells > 0 && rg.gpuScoreCandidates > 0,
+                  "fast tier GPU diagnostics recorded");
+            check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty(),
+                  "fast tier GPU no skip reason when used");
+            check(rc.ok && !rc.best.empty() &&
+                      rg.best.front().scoreScaled == rc.best.front().scoreScaled,
+                  "fast tier GPU score equals CPU score");
         }
         check(fp.coverage.effectiveScoreScaled + fp.coverage.uncoveredScoreScaled ==
                   fp.scoreScaled,

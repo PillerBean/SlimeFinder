@@ -1320,6 +1320,36 @@ int MainWindow::runSelfTest315()
         std::fprintf(stderr, "[UI315] gpu-on multi: requested=%d used=%d calls=%d\n",
                      m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
                      fake->calls.load() - callsBeforeMultiOn);
+        // v3.15.5（fast-gpu）：快速全图档也必须注入 GPU，并由核心按数据规模决定是否实际使用；
+        // 假适配器所有能力返回 false ⇒ 必须如实回退 CPU 并给出原因（不能伪造 gpuUsed）。
+        if (m_w->multiMode) m_w->multiMode->setCurrentIndex(1);   // 快速全图档
+        m_multiPlans.clear();
+        const int callsBeforeFastOn = fake->calls.load();
+        runMultiFarmSearch();
+        bool fastOnDone = false;
+        for (int waited = 0; waited < 90000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) { fastOnDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(fastOnDone, "GPU开启：快速全图档搜索完成");
+        check(m_lastMultiGpuRequested && m_lastMultiGpuTierFast,
+              "GPU开启：快速全图档注入 GpuScan（gpuRequested=1, tier=fast）");
+        check(fake->calls.load() > callsBeforeFastOn, "GPU开启：快速全图档确实尝试调用 GPU");
+        check(!m_lastMultiGpuUsed && !m_lastMultiGpuScoreUsed,
+              "GPU开启：假适配器失败时快速全图档不伪造 gpuUsed/gpuScoreUsed");
+        check(!m_lastMultiGpuSkipReason.isEmpty(), "GPU开启：快速全图档 GPU 回退原因非空（不静默）");
+        {
+            const QString fastReport = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            check(fastReport.contains(QStringLiteral("GPU：")),
+                  "GPU开启：快速全图档结果文本含 GPU 行");
+        }
+        std::fprintf(stderr,
+                     "[UI315] gpu-on fast: requested=%d used=%d score=%d calls=%d reason='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, fake->calls.load() - callsBeforeFastOn,
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (m_w->multiMode) m_w->multiMode->setCurrentIndex(0);   // 还原精确档
         if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
         updateSearchShapeEnabled();
         const int callsBeforeWindowOn = fake->calls.load();
@@ -2024,8 +2054,9 @@ int MainWindow::runMultiFarmProbe()
     }
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：GPU 使用字段 + 探针断言。
     //   * 精确档 + GPU 可用：gpuUsed/gpuScoreUsed 必须为 true（否则 UI_OK=0）；
+    //   * 快速档 + GPU 可用：gpuRequested 必须为 true，且「实际使用」或「明确回退原因」至少一个；
     //   * GPU 不可用：SKIP（不因无 GPU 机器失败）；
-    //   * 快速全图档：N/A（按设计 CPU 评分；结果文本必须明确说明）。
+    //   * GPU 未启用：不得请求/使用 GPU，且结果文本明确说明本次走 CPU。
     {
         // v3.15.4：用**主开关真实状态**判定期望（SLIME_MULTI_GPU=2 会先探测再取消勾选，
         //   此时必须按「已关闭」断言：不请求 GPU + 结果文本写 CPU）。
@@ -2050,12 +2081,28 @@ int MainWindow::runMultiFarmProbe()
         } else if (gpuWanted && exactTier) {
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=SKIP (GPU adapter unavailable)\n");
         } else if (m_lastMultiGpuTierFast && gpuWanted) {
-            // 快速全图档按设计 CPU 评分：结果文本必须明确说明，不能让人误以为 GPU 失效。
+            // v3.15.5（fast-gpu）：快速全图档也有真实 GPU 路径（中等范围窗口得分表 / 全图局部瓦片）。
+            //   GPU 可用：必须请求 GPU，且「实际使用」或「明确回退原因」二者必居其一（不静默、不伪造）；
+            //   结果文本必须含 GPU 行。
             const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
-            const bool disclosed = report.contains(QStringLiteral("CPU 评分"));
-            uiOk = uiOk && disclosed;
-            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A tier=fast cpu_scoring_disclosed=%d\n",
-                         disclosed ? 1 : 0);
+            const bool disclosed = report.contains(QStringLiteral("GPU："));
+            if (m_gpuAvailable) {
+                const bool truthful = m_lastMultiGpuRequested &&
+                                      (m_lastMultiGpuUsed || m_lastMultiGpuScoreUsed ||
+                                       !m_lastMultiGpuSkipReason.isEmpty());
+                uiOk = uiOk && disclosed && truthful;
+                std::fprintf(stderr,
+                             "[MULTIPROBE] gpu_assert=%s tier=fast requested=%d used=%d score=%d "
+                             "fallback_reason=%d\n",
+                             (disclosed && truthful) ? "PASS" : "FAIL",
+                             m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                             m_lastMultiGpuScoreUsed ? 1 : 0,
+                             m_lastMultiGpuSkipReason.isEmpty() ? 0 : 1);
+            } else {
+                uiOk = uiOk && disclosed;
+                std::fprintf(stderr,
+                             "[MULTIPROBE] gpu_assert=SKIP tier=fast (GPU adapter unavailable)\n");
+            }
         } else if (!multiGpuEnabledAtStart) {
             // v3.15.4（GPU 开关审计）：主开关关闭时，多人农场必须完全不请求/不使用 GPU，
             //   且结果文本明确说明本次走 CPU（不能静默）。

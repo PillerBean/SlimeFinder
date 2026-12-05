@@ -33,7 +33,51 @@ constexpr int64_t kUnknownVramScoreCandidates = 8LL * 1024 * 1024;
 // 窗口得分输出上限（32M 候选 × 8 B = 256 MB 主机/设备缓冲）。
 constexpr int64_t kScoreCandidateHardCap = 32LL * 1024 * 1024;
 
+// ---------------------------------------------------------------- v3.15.5（fast-gpu）
+//
+// 快速全图档的 GPU 路径上限（与精确档共用 staging 公式，但额外受主机内存/预算约束）：
+//
+// 背景（可行性 spike，docs/research/3.15.5/fast_gpu.md）：
+// - 快速档「全局栅格模式」（中等范围，全局栅格可行）里，单窗口候选评分的 CPU 前缀和
+//   是纯并行计算；GPU 用 window_scores 内核一次算出整张 8 格点阵窗口得分表后，
+//   该阶段变成 O(1) 查表 —— 实测 8192 方块范围 420 万候选仅 ~26 ms（167M 候选/秒）。
+//   表本身 8 B/候选，必须限制主机内存；且建表是一次同步 GPU 调用，预算很小时会超预算，
+//   因此用「保守吞吐估计 ≤ 构建预算额度」门控（只影响是否启用 GPU，不影响结果）。
+// - 快速档「局部栅格模式」（全图/超大范围）：GPU 只能替换串行回调里的史莱姆位图部分；
+//   单位置稠密栅格（约 32×32 区块）一次 GPU 扫描固定开销 ~130~180 µs，而 CPU 位图
+//   回调只要几 µs —— 逐位置预取没有收益。真正可行的是「稠密批次局部瓦片」：把同批
+//   互相重叠的采样位置合并成一个 GPU 位图瓦片，权重回调按瓦片去重（从每位置 ~106 次
+//   降到瓦片 ~几百次），靠共享权重回本。瓦片过大/不重叠时自动回退 CPU。
+constexpr int64_t kFastGpuScoreTableMaxCandidates = 8LL * 1024 * 1024; // 64 MB 主机表
+// 保守建表时间模型：20M 候选/秒（实测 117M~168M/s，取 6~8x 余量）+ 回读 5 GB/s。
+constexpr int64_t kFastGpuScoreBuildCandPerSecond = 20LL * 1000 * 1000;
+constexpr int64_t kFastGpuReadbackBytesPerSecond = 5LL * 1000 * 1000 * 1000;
+
+// 单个 GPU 局部瓦片的区块格上限（约 17 B/格峰值：位图 1B + 权重 8B + 前缀在位置侧）。
+constexpr int64_t kFastGpuTileMaxCells = 2LL * 1024 * 1024;
+
 } // namespace multifarm_gpu_limits
+
+// 瓦片共享收益门槛：并集 bbox 至少比「逐位置栅格面积之和」小 25% 才值得走 GPU 瓦片
+// （否则权重回调反而比逐个位置更多）。等价的整数比较：bbox*4 <= sum*3。
+inline bool fastGpuTileWorthwhile(int64_t bboxCells, int64_t sumCells)
+{
+    return bboxCells > 0 && sumCells > 0 && bboxCells * 4 <= sumCells * 3;
+}
+
+// 保守建表耗时估计（微秒），用于预算门控；只影响「是否启用 GPU」，不影响结果。
+inline int64_t fastGpuScoreTableEstUs(int64_t candidates)
+{
+    using namespace multifarm_gpu_limits;
+    if (candidates <= 0) return 0;
+    const int64_t computeUs =
+        (candidates * 1000 * 1000 + kFastGpuScoreBuildCandPerSecond - 1) / kFastGpuScoreBuildCandPerSecond;
+    const int64_t readbackUs =
+        (candidates * static_cast<int64_t>(sizeof(int64_t)) * 1000 * 1000 +
+         kFastGpuReadbackBytesPerSecond - 1) /
+        kFastGpuReadbackBytesPerSecond;
+    return computeUs + readbackUs;
+}
 
 // GPU 位图（slime words + chunk weights）可预取的区块格上限。
 inline int64_t multiFarmGpuBitmapCellLimit(uint64_t vramBytes)
@@ -57,6 +101,14 @@ inline int64_t multiFarmGpuScoreCandidateLimit(uint64_t vramBytes, int64_t chunk
     const uint64_t byVram = (budget - stage) / sizeof(int64_t);
     if (byVram >= static_cast<uint64_t>(kScoreCandidateHardCap)) return kScoreCandidateHardCap;
     return static_cast<int64_t>(byVram);
+}
+
+// 快速档 GPU 窗口得分表的候选数上限：取设备显存自适应上限与主机 64MB 表上限的较小者。
+inline int64_t fastGpuScoreTableCandidateLimit(uint64_t vramBytes, int64_t gridCells)
+{
+    using namespace multifarm_gpu_limits;
+    const int64_t byVram = multiFarmGpuScoreCandidateLimit(vramBytes, gridCells);
+    return (byVram < kFastGpuScoreTableMaxCandidates) ? byVram : kFastGpuScoreTableMaxCandidates;
 }
 
 } // namespace slime

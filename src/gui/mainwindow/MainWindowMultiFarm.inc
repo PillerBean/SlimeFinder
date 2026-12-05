@@ -486,22 +486,24 @@ void MainWindow::runMultiFarmSearch()
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：只要复选框勾选就确保探测一次；
     //   上次检测失败时强制重试（不再让偶发失败把本次会话永久固定在「不可用」）。
     // v3.15.4（GPU 开关审计）：判定统一走 gpuAccelerationEnabled()/gpuScanForNewRun()；
-    //   「先勾选探测成功、再取消勾选」后不得再注入 GPU。快速全图档按设计只用 CPU，
-    //   因此该档位不传 GpuScan（gpuRequested=false，结果文本如实说明 CPU 评分）。
+    //   「先勾选探测成功、再取消勾选」后不得再注入 GPU。
+    // v3.15.5（fast-gpu）：快速全图档现在也有真实 GPU 路径（中等范围走 GPU 窗口得分表；
+    //   全图局部模式走 GPU 稠密局部瓦片），因此同样注入 GpuScan；是否实际使用由核心按
+    //   数据规模/预算决定，并在结果文本里如实说明。
     const bool gpuOptionEnabled = gpuAccelerationEnabled();
-    const bool multiNeedProbe = gpuOptionEnabled && !fastMode && (!m_gpuProbeDone || !m_gpuAvailable);
+    const bool multiNeedProbe = gpuOptionEnabled && (!m_gpuProbeDone || !m_gpuAvailable);
     if (multiNeedProbe && !m_uiQuiet) {
         setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     }
-    slime::GpuScan* gpu = fastMode ? nullptr : gpuScanForNewRun();
+    slime::GpuScan* gpu = gpuScanForNewRun();
     if (multiNeedProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
     Logger::info(std::string("多人农场 GPU 注入：") +
-                 (gpu ? "已传入 GpuScan（精确档预取位图/窗口评分）"
+                 (gpu ? (fastMode ? "已传入 GpuScan（快速全图档：GPU 窗口得分表/局部瓦片）"
+                                  : "已传入 GpuScan（精确档预取位图/窗口评分）")
                       : (!gpuOptionEnabled ? "GPU 未启用，本次纯 CPU"
-                                           : (fastMode ? "快速全图档按设计纯 CPU"
-                                                       : "GPU 已启用但不可用，本次纯 CPU"))));
+                                           : "GPU 已启用但不可用，本次纯 CPU")));
     applyGpuRuntimeTuningEnv();   // v3.15.4：次级 GPU 选项在多人农场任务开始时同样生效
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
@@ -821,13 +823,30 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     }
     // v3.15.4（GPU 开关审计）：结果文本必须如实反映「主开关」状态，不能静默省略 GPU 行。
     //   * 未启用 ⇒ 明确写「未启用，本次使用 CPU」；
-    //   * 已启用但快速全图档 ⇒ 明确写按设计 CPU 评分（不伪造 GPU 使用）；
+    //   * 已启用：按核心返回的 gpuUsed/gpuScoreUsed + 跳过原因如实说明（快速档也有 GPU 路径）；
     //   * 已启用但不可用/未完成检测 ⇒ 明确写使用 CPU。
     const bool multiGpuEnabledNow = gpuAccelerationEnabled();
     if (!multiGpuEnabledNow) {
         lines << slime::ui::t("ui.multiFarm.result.gpuDisabledCpu");
     } else if (fastTier) {
-        lines << slime::ui::t("ui.multiFarm.result.gpuFastCpu");
+        if (result.gpuScoreUsed) {
+            lines << slime::ui::t("ui.multiFarm.result.gpuFastScore");
+        } else if (result.gpuUsed) {
+            lines << slime::ui::t("ui.multiFarm.result.gpuFastBitmap");
+            if (!result.gpuScoreSkipReason.empty())
+                lines << slime::ui::t("ui.multiFarm.result.gpuScoreSkip")
+                             .arg(QString::fromStdString(result.gpuScoreSkipReason));
+        } else if (result.gpuRequested) {
+            lines << slime::ui::t("ui.multiFarm.result.gpuFastCpu");
+            if (!result.gpuBitmapSkipReason.empty())
+                lines << slime::ui::t("ui.multiFarm.result.gpuReason")
+                             .arg(QString::fromStdString(result.gpuBitmapSkipReason));
+            if (!result.gpuScoreSkipReason.empty())
+                lines << slime::ui::t("ui.multiFarm.result.gpuScoreSkip")
+                             .arg(QString::fromStdString(result.gpuScoreSkipReason));
+        } else {
+            lines << slime::ui::t("ui.multiFarm.result.gpuUnavailableCpu");
+        }
     } else if (result.gpuUsed) {
         lines << (result.gpuScoreUsed ? slime::ui::t("ui.multiFarm.result.gpuBitmapScore")
                                       : slime::ui::t("ui.multiFarm.result.gpuBitmapOnly"));
