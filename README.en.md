@@ -30,7 +30,7 @@ Results match the verified reference implementation bit-for-bit.
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation.
   Download the Setup from Releases manually, verify SHA256, then install;
 - Portable zip builds are discontinued; old zips remain available in historical Releases;
-- Always use the Releases page as the source of truth; current stable: **v3.13.18**. **v3.14.0 has been withdrawn**; keep using v3.13.18. **v3.14.1 test release is available (Pre-release, not stable)**; **v3.15.0 test release is available (Pre-release, not stable)**; **v3.15.2 test release is available (Pre-release, not stable)**; **v3.15.3 is in development (unreleased)**.
+- Always use the Releases page as the source of truth; current stable: **v3.13.18**. **v3.14.0 has been withdrawn**; keep using v3.13.18. **v3.14.1 test release is available (Pre-release, not stable)**; **v3.15.0 test release is available (Pre-release, not stable)**; **v3.15.2 test release is available (Pre-release, not stable)**; **v3.15.3 test release is available (Pre-release, not stable)**.
   **v3.12.3's stable status was withdrawn** (concurrent build-cache/save defect) — users who installed 3.12.3
   should upgrade and rebuild their cache.
 
