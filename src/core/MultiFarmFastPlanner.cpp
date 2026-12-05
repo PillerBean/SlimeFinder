@@ -1015,14 +1015,14 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     int64_t tPlanUs = 0;
     int refineLevels = 0;
 
+    // 并行归并结果会批量到达；进度回调用墙钟限速（只影响回调频率，不影响结果）。
     auto progressCadence = [&]() {
         if (!opts.progress) return;
         const int64_t now = nowMs();
-        if ((processed % 4) == 0 || now - lastProgressMs >= 100) {
-            lastProgressMs = now;
-            const double denom = static_cast<double>((std::max)(expectedSamples, int64_t(1)));
-            merger.progress((std::min)(0.99, static_cast<double>(processed) / denom));
-        }
+        if (now - lastProgressMs < 50) return;
+        lastProgressMs = now;
+        const double denom = static_cast<double>((std::max)(expectedSamples, int64_t(1)));
+        merger.progress((std::min)(0.99, static_cast<double>(processed) / denom));
     };
 
     // 每批局部栅格数量：受内存上限约束。

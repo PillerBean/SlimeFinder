@@ -1226,16 +1226,18 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     };
 
+    // v3.15.x（perf-multi-farm）：并行归并时结果会在极短时间内批量到达，若沿用“每 4 个位置
+    // 一次”会向 GUI 事件队列一次灌入成千上万个进度回调（实测小规模搜索多出约 90ms 界面开销）。
+    // 这里改为按墙钟限速（50ms），只影响进度回调的频率，不影响搜索结果与回调语义。
     auto progressCadence = [&]() {
         if (!opts.progress) return;
         const int64_t nowProgress = nowMs();
-        if ((processed % 4) == 0 || nowProgress - lastProgressMs >= 100) {
-            lastProgressMs = nowProgress;
-            progressNow(totalSmallSquares > 0
-                            ? (std::min)(0.99, static_cast<double>(processed) /
-                                                   static_cast<double>(totalSmallSquares))
-                            : 0.0);
-        }
+        if (nowProgress - lastProgressMs < 50) return;
+        lastProgressMs = nowProgress;
+        progressNow(totalSmallSquares > 0
+                        ? (std::min)(0.99, static_cast<double>(processed) /
+                                               static_cast<double>(totalSmallSquares))
+                        : 0.0);
     };
 
     bool cancelledByUser = false;
