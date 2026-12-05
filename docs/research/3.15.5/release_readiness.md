@@ -116,3 +116,15 @@ run_all_tests -SkipGui：全部通过
   `blocks=14739 weight=14598.356`；两次复核 94.69s / 94.65s 一致。
 - 工作区干净，`flow-315-5` 已推送；仅保留 `main`、`flow-315-5`、`backup/pre-3155`、
   `backup/pre-density-cleanup`；临时 worktree/构建 selftest 目录/根目录 .obj 已清理。
+
+
+## 7. FastFullMap 全图最终复核（真实 GPU）
+
+```text
+5s 预算：GPU 27093.920214 / CPU 25602.732522（+5.82% 得分）
+20s 预算：GPU 28635.076916 / CPU 28635.076916（同分）
+GPU: requested=1 used=1 score=0（全图局部瓦片路径），bitmap_cells=505014 / 2135706
+工具人数：7（最少人数优化后）
+```
+
+全图 GPU 仍只加速局部稠密瓦片，粗采样 CPU；功能真实启用、无伪报。
