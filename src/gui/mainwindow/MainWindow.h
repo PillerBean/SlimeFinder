@@ -42,6 +42,7 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 #include "core/MemoryBudget.h"
 #include "cache/CacheStore.h"
 #include "core/MultiFarmPlanner.h"
+#include "core/MultiFarmPredictor.h"   // v3.15.2（sim-upper）：模拟上界 V1 纯计算模型
 #include "core/SearchTask.h"
 #include "core/SlimeEngine.h"
 #include "core/TimingModel.h"   // v3.15.x：本机耗时函数拟合
@@ -264,6 +265,17 @@ private:
     // v3.15.2（UI 需求 3）：多人农场 → 底部「过程 · 进度」流水（GUI 线程调用；按墙钟限速）。
     // force=true 用于开始/结束/取消等关键节点（不受 500ms 节流限制）。
     void appendMultiFarmStreamLine(const QString& line, int64_t elapsedMs, bool force = false);
+    // v3.15.2（sim-upper）：多人农场「模拟上界」（统计模拟参考，明确未标定）。
+    // 语义：搜完全区域时只有 q 概率存在达到该模拟上界的优质结果；不是严格数学上界。
+    // q 在搜索开始时快照并随其它输入一起锁定；搜索中样本数≥64 且 stddev>0 时冻结 U，
+    // 之后只更新当前最优/模拟上界比值；空闲时参数/q 变化会清空面板（避免展示过期模拟）。
+    void invalidateMultiFarmSimulation();                 // 清空状态 + 面板显示「—」
+    void resetMultiFarmSimulationForSearch(int64_t candidateCount, double probability);
+    void updateMultiFarmSimulationLabels();               // 按 m_multiSim 刷新面板
+    void observeMultiFarmBestForSim(int64_t bestScoreScaled);
+    void freezeMultiFarmSimulation(const MultiFarmProgress& progress);
+    void finishMultiFarmSimulation(const MultiFarmResult& result, int64_t finalBestScaled);
+    void appendMultiFarmSimStreamLine(const QString& line, int64_t elapsedMs, bool force = false);
     void toggleResultPane();
     void adjustMapSquare();
     void fillResultTable();
@@ -289,6 +301,12 @@ private:
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
     void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
     void onGpuCheckChanged(Qt::CheckState state);
+    // v3.15.3：启动时从 config 恢复 GPU 选项（gpu.enabled + 设置里的 defaultGpu），
+    // 不在这里触发 OpenCL 探测 —— 探测统一由启动定时器/用户勾选调用 ensureGpuScanOnce()。
+    void restoreGpuOptionAtStartup();
+    // v3.15.3：启动时 GPU 检测 —— 只要 GPU 已启用（恢复或勾选）就自动检测一次；
+    // 已禁用则明确显示「未启用」。不再依赖已删除的 autoCheckGpuAtStartup 开关。
+    void maybeAutoCheckGpuAtStartup();
     void updateGpuStatusUi();                   // 状态文本（未启用/检测中/可用/不可用）
     // v3.3.6（任务书 Bug 2）：彻底移除临界值；GPU 相关只剩「设备信息 + 实测吞吐 + 提醒文案」
     QString gpuReminderText() const;  // 「GPU 加速不一定比纯 CPU 强…」提醒（tooltip 与状态对话框共用）
@@ -370,8 +388,6 @@ private:
     void updateBuildProgressUi(bool scanning);                // 四项进度 + 「缓存扫描/新区域扫描」
     int64_t buildTotalChunks() const;                         // 本次构建范围的总区块数（去重口径）
     void updateBuildHintUi();                                 // 勾选状态 → 提示文字 + 控件可用性
-    // v3.3.9.1（任务书 2.1）：启动时按设置自动检测 GPU 状态
-    void maybeAutoCheckGpuAtStartup();
 
     int m_lastEffectiveThreads = 0; // v3.3.9（任务书 2.2）：最近一次生效线程数（CPU 上限接线自检用）
     bool m_buildActive = false;
@@ -481,9 +497,35 @@ private:
     std::atomic<bool> m_multiFarmCancel{ false };
     std::thread m_multiThread;
     std::vector<MultiFarmPlan> m_multiPlans;
+    // v3.15.3：最近一次多人农场计算的 GPU 使用诊断（GUI 自检/探针/日志用；镜像 result 字段）。
+    bool m_lastMultiGpuRequested = false;
+    bool m_lastMultiGpuUsed = false;
+    bool m_lastMultiGpuScoreUsed = false;
+    bool m_lastMultiGpuTierFast = false;
+    int64_t m_lastMultiGpuBitmapCells = 0;
+    int64_t m_lastMultiGpuScoreCandidates = 0;
+    QString m_lastMultiGpuSkipReason;   // 位图/评分的首个跳过原因（拼接后展示/记录）
     // v3.15.2（UI 需求 3）：「过程 · 进度」流水的节流时间戳（最近一次追加行的任务已用时 ms）。
     // 只在 GUI 线程读写；worker 只通过 QMetaObject 队列回到 GUI 线程后再写面板。
     int64_t m_multiStreamLastMs = 0;
+    // v3.15.2（sim-upper）：本次搜索的「模拟上界」状态。只在 GUI 线程读写。
+    // 全部文案都写「模拟上界」；模型参考但未标定，不代表真实概率或保证。
+    struct MultiFarmSimState {
+        bool has = false;          // 已求得可用模拟上界
+        bool frozen = false;       // 本次搜索已冻结 U（不再随样本变化）
+        bool warning = false;      // ratio > 100%（模拟口径超出，需标定）
+        double q = 0.05;           // 本次搜索快照的 q（0..1）
+        int64_t candidateCount = 0;
+        double upperScore = 0.0;   // 模拟上界 U（score 单位，非 scaled）
+        double mean = 0.0;         // 统计均值（score 单位）
+        double stddev = 0.0;       // 统计标准差（score 单位）
+        int64_t sampleCount = 0;
+        int64_t currentBestScaled = 0;   // 当前最优分（1e9 定点，与 plan.scoreScaled 同口径）
+        int64_t previousBestScaled = 0;  // 上一次已知最优（用于「较上次最优」）
+        bool hasBest = false;
+        QString improvement;       // 最近一次「较上次最优」文本（首次 / +x.xx%（+x.xx 分）/ 同分）
+        int64_t lastStreamMs = 0;  // 模拟上界流水行独立 500ms 节流
+    } m_multiSim;
     int m_lastSearchUiMode = -1;   // 0=图案 1=单人 2=多人；切换时清空旧结果
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器

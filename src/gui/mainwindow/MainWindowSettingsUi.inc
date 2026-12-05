@@ -61,12 +61,13 @@ void MainWindow::loadAppSettings()
     s.rateUnit = std::clamp(cfgInt(path, "rateUnit", s.rateUnit), 0, 2);
     s.memLimitMB = cfgInt(path, "settings.memLimitMB", s.memLimitMB);
     s.allowHomogeneousResults = cfgBool(path, "settings.allowHomogeneousResults", s.allowHomogeneousResults);
-    s.autoCheckGpuAtStartup = cfgBool(path, "settings.autoCheckGpuAtStartup", s.autoCheckGpuAtStartup);
+    // v3.15.3：settings.autoCheckGpuAtStartup 已废弃 —— GPU 启用即启动时自动检测。
+    // 旧配置里的该键仍可被解析（不报错），但不再影响行为；下次写盘会自然移除。
+    (void)cfgBool(path, "settings.autoCheckGpuAtStartup", false);
     // v3.3.9（任务书 二）：资源控制
     s.cpuLimitPercent = cfgInt(path, "settings.cpuLimitPercent", s.cpuLimitPercent);
     s.memLimitMB = cfgInt(path, "settings.memLimitMB", s.memLimitMB);
     s.allowHomogeneousResults = cfgBool(path, "settings.allowHomogeneousResults", s.allowHomogeneousResults);
-    s.autoCheckGpuAtStartup = cfgBool(path, "settings.autoCheckGpuAtStartup", s.autoCheckGpuAtStartup);
     s.updateReminderDays = cfgInt(path, "settings.updateReminderDays", s.updateReminderDays);
     m_settings = s;
 }
@@ -106,6 +107,13 @@ void MainWindow::applyAppSettings(const AppSettings& s)
         m_cacheFile = newFile;
         updateCacheStatusUi();
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.6533e0806676")).arg(QString::fromStdWString(base.wstring())));
+    }
+    // v3.15.3（预算提示同步）：缓存容量上限同时驱动「缓存构建」页的预算输入与实时摘要。
+    // 旧实现只在设置页更新 m_settings，构建页仍显示旧预算/旧摘要（用户反馈预算不同步）。
+    if (m_w && m_w->bBudget && old.cacheMaxMB != s.cacheMaxMB) {
+        QSignalBlocker block(m_w->bBudget);
+        m_w->bBudget->setValue(std::clamp(s.cacheMaxMB, 64, 32768));
+        updateBuildEstimateLive();
     }
     // 3) v3.3.6 新增项立即生效：主题、提示音、日志面板显示参数、调试模式
     // v3.4.11（用户拍板：全局约束）——**任何设置变更都不重放 QSS，除非主题真的变了**。
@@ -217,10 +225,7 @@ void MainWindow::applyAppSettings(const AppSettings& s)
             QSignalBlocker b(m_w->gpuLimitSpin);
             m_w->gpuLimitSpin->setValue(std::clamp(s.gpuLimitPercent, 10, 100));
         }
-        if (m_w->gpuAutoCheck) {
-            QSignalBlocker b(m_w->gpuAutoCheck);
-            m_w->gpuAutoCheck->setChecked(s.autoCheckGpuAtStartup);
-        }
+        // v3.15.3：gpuAutoCheck 已删除（GPU 启用即启动时自动检测），不再有 UI 同步。
     }
     // 4) 其它项在下次搜索/启动时生效（默认值语义）：**合并写入** config.json
     //    v3.4.11（用户拍板）：这里是「设置改动 → 落盘」的唯一出口；拖动滑块时每 60ms 都同步写整份

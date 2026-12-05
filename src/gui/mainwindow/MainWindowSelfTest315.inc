@@ -24,6 +24,23 @@ int MainWindow::runSelfTest315()
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
     if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
     if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(0.5);
+    // v3.15.3：先让构造阶段排队的「GPU 已启用则启动检测」定时器执行，保证下面的断言
+    // 针对真实启动状态（GPU 禁用时必须是「未启用」，不能是旧的「未检测」文案）。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    // v3.15.3（可选 GPU 自检）：SLIME_UI315_GPU=1 时启用 GPU 并自动检测，后续精确档真实搜索
+    // 会断言 gpuUsed/gpuScoreUsed。无 GPU/未开启该环境变量时优雅跳过（不接触 OpenCL）。
+    const bool selftestGpuWanted = qEnvironmentVariableIntValue("SLIME_UI315_GPU") == 1;
+    if (selftestGpuWanted && m_w->gpuCheck) {
+        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);   // 勾选即触发检测
+        ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
+        updateGpuStatusUi();
+        const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+        check(!st.contains(QStringLiteral("未检测")),
+              "GPU 自检：已启用并检测后状态不再是「未检测」");
+        check(m_gpuProbeDone, "GPU 自检：已启用时完成可用性检测");
+        std::fprintf(stderr, "[UI315] gpu-enable: requested=1 available=%d status='%s'\n",
+                     m_gpuAvailable ? 1 : 0, st.toUtf8().constData());
+    }
 
     // 1) 搜索大类与农场子模式标签
     check(m_w->strictRadio && m_w->farmRadio, "两类搜索单选存在");
@@ -109,6 +126,65 @@ int MainWindow::runSelfTest315()
         check(labelCollect == 1, "多人：名称「收集范围」");
         check(labelPortalCount == 1, "多人：名称「收集所用地狱门数」");
     }
+    // v3.15.2（sim-upper）：「模拟上界」分组控件、q 默认/范围/精度、徽标与「模拟上界」措辞。
+    {
+        check(m_w->multiSimGroup != nullptr && m_w->multiSimQ != nullptr,
+              "模拟上界：分组与 q 输入存在");
+        check(m_w->multiSimUpper && m_w->multiSimRatio && m_w->multiSimRatioBar &&
+                  m_w->multiSimPrevious && m_w->multiSimGap && m_w->multiSimWarning &&
+                  m_w->multiSimModel,
+              "模拟上界：面板行控件齐全");
+        if (m_w->multiSimGroup) {
+            check(m_w->multiSimGroup->title().contains(QStringLiteral("模拟上界")),
+                  "模拟上界：分组标题使用「模拟上界」措辞");
+            check(m_w->multiSimGroup->title().contains(QStringLiteral("未标定")),
+                  "模拟上界：分组标题带「模拟 · 未标定」徽标");
+        }
+        if (m_w->multiSimQ) {
+            check(std::fabs(m_w->multiSimQ->value() - 5.00) < 1e-9,
+                  "模拟上界：q 默认为 5.00%");
+            check(std::fabs(m_w->multiSimQ->minimum() - 0.10) < 1e-9 &&
+                      std::fabs(m_w->multiSimQ->maximum() - 25.00) < 1e-9,
+                  "模拟上界：q 范围 0.1%~25%");
+            check(m_w->multiSimQ->decimals() == 2, "模拟上界：q 保留 2 位小数");
+            check(m_w->multiSimQ->suffix().contains(QStringLiteral("%")),
+                  "模拟上界：q 带 % 后缀");
+            check(m_w->multiSimQ->toolTip().contains(QStringLiteral("模拟上界")) &&
+                      m_w->multiSimQ->toolTip().contains(QStringLiteral("不是严格数学上界")),
+                  "模拟上界：q tooltip 说明统计模拟参考口径");
+        }
+        if (m_w->multiSimModel) {
+            check(m_w->multiSimModel->text().contains(QStringLiteral("模拟")),
+                  "模拟上界：模型徽标文案带「模拟」");
+            check(m_w->multiSimModel->text().contains(QStringLiteral("未标定")),
+                  "模拟上界：模型徽标标明「未标定」");
+        }
+        // q 行标签必须写完整的「模拟上界存在概率」。
+        int qLabelCount = 0;
+        if (m_w->multiSimGroup) {
+            for (QLabel* l : m_w->multiSimGroup->findChildren<QLabel*>()) {
+                if (l && l->text() == slime::ui::t("ui.multiFarm.sim.q")) ++qLabelCount;
+            }
+        }
+        check(qLabelCount == 1, "模拟上界：q 行标签为「模拟上界存在概率」");
+        // 面板内所有出现「上界」的文案必须是「模拟上界」，不允许单独出现「上界」。
+        bool wordingOk = true;
+        if (m_w->multiSimGroup) {
+            for (QLabel* l : m_w->multiSimGroup->findChildren<QLabel*>()) {
+                if (!l) continue;
+                const QString text = l->text();
+                if (!text.contains(QStringLiteral("上界"))) continue;
+                if (!text.contains(QStringLiteral("模拟上界"))) wordingOk = false;
+            }
+        }
+        check(wordingOk, "模拟上界：面板文案只使用「模拟上界」，不出现裸「上界」");
+        resetMultiFarmSimulationForSearch(2401, 0.05);
+        check(m_w->multiSimUpper && m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+              "模拟上界：无统计时模拟上界显示 —");
+        check(m_w->multiSimRatio && m_w->multiSimRatio->text().contains(QStringLiteral("—")),
+              "模拟上界：无统计时比值显示 —");
+        invalidateMultiFarmSimulation();
+    }
     updateStartEnabled();
     check(m_w->start && m_w->start->isEnabled(), "多人：合法输入开始可用");
     if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(100000);
@@ -186,6 +262,30 @@ int MainWindow::runSelfTest315()
     }
     check(finished, "多人：后台搜索结束");
     check(!m_multiPlans.empty(), "多人：至少一个已知最优结果");
+    // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：精确档真实搜索的 GPU 使用断言。
+    //   GPU 启用 + 可用：位图预取与窗口加权评分都必须实际走 GPU；无 GPU 时跳过（不误报失败）。
+    {
+        const bool gpuEnabledNow = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+        const int modeIdx = m_w->multiMode ? m_w->multiMode->currentData().toInt() : 0;
+        std::fprintf(stderr,
+                     "[UI315] multi-gpu: requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
+                     "score_candidates=%lld skip='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
+                     static_cast<long long>(m_lastMultiGpuBitmapCells),
+                     static_cast<long long>(m_lastMultiGpuScoreCandidates),
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (gpuEnabledNow && m_gpuAvailable && modeIdx == 0) {
+            check(m_lastMultiGpuRequested, "多人：GPU 启用且可用时精确档注入 GpuScan");
+            check(m_lastMultiGpuUsed, "多人：GPU 启用且可用时精确档使用 GPU 位图预取");
+            check(m_lastMultiGpuScoreUsed, "多人：GPU 启用且可用时精确档使用 GPU 窗口加权评分");
+            const QString gpuReport = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            check(gpuReport.contains(QStringLiteral("GPU：")), "多人：GPU 实际使用时结果文本有 GPU 行");
+        } else {
+            std::fprintf(stderr, "[UI315] multi-gpu SKIP (enabled=%d available=%d mode=%d)\n",
+                         gpuEnabledNow ? 1 : 0, m_gpuAvailable ? 1 : 0, modeIdx);
+        }
+    }
     // 5.1) 输入单位换算 + 并集边界（地图覆盖层）验证
     if (!m_multiPlans.empty()) {
         const auto& plan = m_multiPlans.front();
@@ -588,6 +688,114 @@ int MainWindow::runSelfTest315()
         std::fprintf(stderr, "[UI315] progress-stream: linesBefore=%d linesAfter=%d\n",
                      streamLinesBefore, streamAfter);
     }
+    // 5.4) v3.15.2（sim-upper）：「模拟上界」面板/比值/较上次最优/结果文本/流水断言 + 截图证据。
+    {
+        // 上一步真实搜索（16 区块 / 8 地狱格 / K=2 / 1.25h）结束后应已生成模拟上界。
+        check(m_multiSim.has, "模拟上界：多人农场搜索后已生成模拟上界");
+        check(m_multiSim.frozen, "模拟上界：本次搜索的模拟上界已冻结");
+        check(m_multiSim.sampleCount >= 2, "模拟上界：统计样本数 >= 2");
+        check(std::isfinite(m_multiSim.upperScore) && m_multiSim.upperScore > 0.0,
+              "模拟上界：模拟上界有限且 > 0");
+        check(std::fabs(m_multiSim.q - 0.05) < 1e-12,
+              "模拟上界：搜索开始快照 q=5.00%");
+        check(m_multiSim.candidateCount > 0, "模拟上界：全区域候选数 > 0");
+        const double ratioPct =
+            m_multiSim.upperScore > 0.0
+                ? static_cast<double>(m_multiSim.currentBestScaled) / 1e9 / m_multiSim.upperScore *
+                      100.0
+                : 0.0;
+        check(std::isfinite(ratioPct) && ratioPct > 0.0, "模拟上界：当前最优/模拟上界 > 0");
+        if (m_w->multiSimUpper) {
+            check(m_w->multiSimUpper->text().contains(QStringLiteral("模拟上界")) &&
+                      !m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+                  "模拟上界：面板显示模拟上界数值");
+        }
+        if (m_w->multiSimRatio) {
+            check(m_w->multiSimRatio->text().contains(QStringLiteral("模拟上界")) &&
+                      m_w->multiSimRatio->text().contains(QStringLiteral("%")),
+                  "模拟上界：面板显示当前最优/模拟上界百分比");
+        }
+        if (m_w->multiSimRatioBar) {
+            const int expectedPermille =
+                static_cast<int>(std::llround(std::clamp(ratioPct, 0.0, 100.0) * 10.0));
+            check(std::abs(m_w->multiSimRatioBar->value() - expectedPermille) <= 1,
+                  "模拟上界：进度条 = 比值（0~100% 钳制）");
+        }
+        if (m_w->multiSimPrevious) {
+            check(m_w->multiSimPrevious->text().contains(QStringLiteral("较上次最优")) &&
+                      (m_w->multiSimPrevious->text().contains(QStringLiteral("首次")) ||
+                       m_w->multiSimPrevious->text().contains(QStringLiteral("+"))),
+                  "模拟上界：面板显示「较上次最优」（首次/提升幅度）");
+        }
+        if (m_w->multiSimGap) {
+            check(m_w->multiSimGap->text().contains(QStringLiteral("剩余差距")),
+                  "模拟上界：面板显示剩余差距");
+        }
+        if (m_w->multiSimWarning) {
+            check(m_w->multiSimWarning->isHidden() == (ratioPct <= 100.0),
+                  "模拟上界：比值 >100% 时才显示「模拟口径超出，需标定」");
+        }
+        // 右侧结果文本三行（模拟上界（q=…）/ 当前最优/模拟上界 / 较上次最优）。
+        {
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const QString upperPrefix =
+                slime::ui::t("ui.multiFarm.sim.resultUpper")
+                    .arg(QStringLiteral("5.00"))
+                    .section(QStringLiteral("%2"), 0, 0);
+            const QString ratioPrefix =
+                slime::ui::t("ui.multiFarm.sim.ratio").section(QStringLiteral("%1"), 0, 0);
+            const QString previousPrefix =
+                slime::ui::t("ui.multiFarm.sim.previous").section(QStringLiteral("%1"), 0, 0);
+            check(report.contains(QStringLiteral("模拟上界（q=5.00%）")),
+                  "模拟上界：结果文本标注 q=5.00%");
+            check(report.contains(upperPrefix), "模拟上界：结果文本包含模拟上界行");
+            check(report.contains(ratioPrefix), "模拟上界：结果文本包含当前最优/模拟上界行");
+            check(report.contains(previousPrefix), "模拟上界：结果文本包含较上次最优行");
+            check(report.contains(QStringLiteral("模拟模型：参考模型 · 未标定")),
+                  "模拟上界：结果文本重复声明未标定口径");
+        }
+        // 底部「过程 · 进度」流水：新最优/收尾时带比值与提升幅度。
+        {
+            const QString streamText = m_progressStream ? m_progressStream->allText() : QString();
+            const QString simStreamPrefix =
+                slime::ui::t("ui.multiFarm.sim.streamBest").section(QStringLiteral("%1"), 0, 0);
+            check(streamText.contains(simStreamPrefix),
+                  "模拟上界：过程·进度包含模拟上界比值流水行");
+        }
+        // 证据截图：单独截多人农场左栏（含模拟上界分组），并输出面板关键数值到日志。
+        const QString shotDir = qEnvironmentVariable("SLIME_UI315_SHOT_DIR");
+        if (!shotDir.isEmpty() && m_w->multiFarmPanel) {
+            QDir().mkpath(shotDir);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 120);
+            const QString path = shotDir + QStringLiteral("/ui315_08_multi_sim_upper.png");
+            if (m_w->multiFarmPanel->grab().save(path))
+                std::fprintf(stderr, "[UI315] evidence=%s\n", path.toUtf8().constData());
+            const QString fullPath = shotDir + QStringLiteral("/ui315_08b_multi_sim_upper_window.png");
+            if (grab().save(fullPath))
+                std::fprintf(stderr, "[UI315] evidence=%s\n", fullPath.toUtf8().constData());
+        }
+        std::fprintf(stderr,
+                     "[UI315] sim-upper: q=%.2f%% candidates=%lld samples=%lld mean=%.3f sd=%.3f "
+                     "U=%.3f best=%.6f ratio=%.4f improvement='%s' warning=%d\n",
+                     m_multiSim.q * 100.0, static_cast<long long>(m_multiSim.candidateCount),
+                     static_cast<long long>(m_multiSim.sampleCount), m_multiSim.mean,
+                     m_multiSim.stddev, m_multiSim.upperScore,
+                     static_cast<double>(m_multiSim.currentBestScaled) / 1e9, ratioPct,
+                     m_multiSim.improvement.toUtf8().constData(), m_multiSim.warning ? 1 : 0);
+        // 空闲时 q 变化 → 旧模拟必须清空为「—」（不能把旧 q 的模拟当成当前值）。
+        if (m_w->multiSimQ) {
+            const double keepQ = m_w->multiSimQ->value();
+            m_w->multiSimQ->setValue(keepQ == 7.5 ? 6.5 : 7.5);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+            check(!m_multiSim.has, "模拟上界：空闲时 q 变化清空旧模拟");
+            check(m_w->multiSimUpper && m_w->multiSimUpper->text().contains(QStringLiteral("—")),
+                  "模拟上界：空闲时 q 变化后模拟上界显示 —");
+            check(m_w->multiSimRatio && m_w->multiSimRatio->text().contains(QStringLiteral("—")),
+                  "模拟上界：空闲时 q 变化后比值显示 —");
+            m_w->multiSimQ->setValue(5.00);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 40);
+        }
+    }
     // 5.5) 运行中持续更新：真实搜索尚未结束时观察流水行数至少两次增长。
     {
         if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(128);   // 128 区块 = 2048 方块
@@ -596,6 +804,9 @@ int MainWindow::runSelfTest315()
         updateStartEnabled();
         const int liveStart = m_progressStream ? m_progressStream->lineCount() : 0;
         runMultiFarmSearch();
+        // v3.15.2（sim-upper）：搜索中 q 与其它输入一起锁定。
+        check(m_multiFarmSearching && m_w->multiSimQ && !m_w->multiSimQ->isEnabled(),
+              "模拟上界：搜索中 q 输入锁定");
         int growthSteps = 0;
         int lastCount = liveStart;
         bool grewWhileRunning = false;
@@ -622,6 +833,8 @@ int MainWindow::runSelfTest315()
             QThread::msleep(10);
         }
         check(liveFinished, "多人：运行中进度验证后取消可正常收尾");
+        check(!m_multiFarmSearching && m_w->multiSimQ && m_w->multiSimQ->isEnabled(),
+              "模拟上界：搜索结束后 q 输入恢复可编辑");
         check(m_progressStream && m_progressStream->lineCount() > liveStart,
               "过程·进度：运行中新增流水行已写入面板");
     }
@@ -659,6 +872,113 @@ int MainWindow::runSelfTest315()
     const bool overlayCleared = !m_map || !m_map->multiFarmOverlay().active;
     check(resultCleared, "切换模式后多人结果文本已清空");
     check(overlayCleared, "切换模式后多人地图覆盖层已清空");
+
+    // ================= v3.15.3：GPU 保存选项重启语义 / 配置迁移 =================
+    // 覆盖用户反馈：保存的 GPU 选项重启后显示「未检测」/ 不再检测。用真实 config.json
+    // + 与构造阶段相同的恢复/检测入口验证；结束时恢复原配置与 GPU 状态。
+    {
+        const auto cfgPath = appDirPath() / kConfigFileName;
+        std::string savedConfig;
+        {
+            std::ifstream in(cfgPath);
+            if (in) savedConfig.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const bool keepGpuChecked = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+        const bool keepDefaultGpu = m_settings.defaultGpu;
+        const bool keepProbeDone = m_gpuProbeDone;
+        const bool keepAvailable = m_gpuAvailable;
+        const std::string keepProbeReason = m_gpuProbeReason;
+        const auto keepGpuScan = m_gpuScan;
+        const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
+
+        // (a) gpu.enabled=false + 旧 settings.autoCheckGpuAtStartup=true（向后兼容：旧键被忽略）
+        //     ⇒ 未启用，且启动不探测；状态必须显示「未启用」而不是旧的「未检测」。
+        {
+            std::ofstream out(cfgPath, std::ios::trunc);
+            out << "{ \"version\": \"" << kAppVersion << "\", \"gpu\": { \"enabled\": false }, "
+                   "\"settings\": { \"autoCheckGpuAtStartup\": true, \"defaultGpu\": false } }\n";
+        }
+        m_settings.defaultGpu = false;
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        m_gpuProbeDone = false;
+        m_gpuAvailable = false;
+        m_gpuScan.reset();
+        restoreGpuOptionAtStartup();
+        maybeAutoCheckGpuAtStartup();
+        check(!m_w->gpuCheck->isChecked(), "重启语义：config gpu.enabled=false 恢复为未启用");
+        check(m_w->gpuStatus && m_w->gpuStatus->text() == slime::ui::t("ui.207ca70ac3f6"),
+              "重启语义：GPU 未启用时状态显示「未启用」而非「未检测」");
+        check(!m_gpuProbeDone, "重启语义：GPU 未启用时启动不探测 OpenCL");
+
+        // (b) gpu.enabled=true ⇒ 恢复勾选；未探测时状态不能是「未启用/未检测」。
+        writeConfigFile(true, keepHistory);
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        m_gpuProbeDone = false;
+        m_gpuAvailable = false;
+        restoreGpuOptionAtStartup();
+        check(m_w->gpuCheck->isChecked(), "重启语义：config gpu.enabled=true 恢复为已勾选");
+        updateGpuStatusUi();
+        {
+            const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+            check(st != slime::ui::t("ui.207ca70ac3f6") && !st.contains(QStringLiteral("未检测")),
+                  "重启语义：已启用但尚未探测时状态为明确的待检测提示");
+        }
+
+        // (c) settings.defaultGpu=true + gpu.enabled=false ⇒ 复选框仍恢复为勾选（默认启用语义）。
+        m_settings.defaultGpu = true;
+        writeConfigFile(false, keepHistory);
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(false);
+        }
+        restoreGpuOptionAtStartup();
+        check(m_w->gpuCheck->isChecked(), "重启语义：settings.defaultGpu=true 时 GPU 选项为勾选");
+
+        // (d) 已启用时的启动自动检测 —— 仅显式开启 GPU 自检（SLIME_UI315_GPU=1）时触碰 OpenCL。
+        if (selftestGpuWanted) {
+            m_settings.defaultGpu = false;
+            writeConfigFile(true, keepHistory);
+            {
+                QSignalBlocker block(m_w->gpuCheck);
+                m_w->gpuCheck->setChecked(true);
+            }
+            m_gpuProbeDone = false;
+            m_gpuAvailable = false;
+            m_gpuScan.reset();
+            maybeAutoCheckGpuAtStartup();
+            const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+            check(m_gpuProbeDone, "重启语义：GPU 已启用时启动自动完成检测");
+            check(!st.contains(QStringLiteral("未检测")) &&
+                      (m_gpuAvailable ? st.contains(QStringLiteral("可用"))
+                                      : st.contains(QStringLiteral("不可用"))),
+                  "重启语义：启动检测后状态明确显示可用/不可用");
+            std::fprintf(stderr, "[UI315] restart-gpu: available=%d status='%s'\n",
+                         m_gpuAvailable ? 1 : 0, st.toUtf8().constData());
+        }
+
+        // 还原原始 config 与状态（自检不得改变用户配置 / 显卡会话状态）。
+        {
+            std::ofstream out(cfgPath, std::ios::trunc);
+            if (!savedConfig.empty()) out << savedConfig;
+        }
+        m_settings.defaultGpu = keepDefaultGpu;
+        m_gpuProbeDone = keepProbeDone;
+        m_gpuAvailable = keepAvailable;
+        m_gpuProbeReason = keepProbeReason;
+        m_gpuScan = keepGpuScan;
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(keepGpuChecked);
+        }
+        updateGpuStatusUi();
+        syncSettingsPageFromState();
+    }
 
     // ================= v3.15.x（搜索页 UI 修复回归断言） =================
     // 覆盖用户反馈的五项：半径行间距、左栏按宽度换行、多人农场输入单位、
@@ -806,6 +1126,87 @@ int MainWindow::runSelfTest315()
             updateMultiFarmEstimate();
             check(m_w->multiEstimate && m_w->multiEstimate->text().contains(QStringLiteral("小时")),
                   "多人农场：耗时估计同时给出小时量级");
+            // v3.15.3（用户反馈：时间预算/无限时间改了但预计耗时标签不刷新）：
+            // 快速全图档的预计耗时依赖时间预算；改预算/切无限必须在控件信号里同步刷新标签。
+            {
+                const int keepMode = m_w->multiMode ? m_w->multiMode->currentIndex() : 0;
+                const int keepSearch = m_w->multiSearchHalf->value();
+                const int keepScatter = m_w->multiScatterHalf->value();
+                const int keepK = m_w->multiPortalCount->value();
+                const double keepHours = m_w->multiTimeHours->value();
+                const bool keepInfinite = m_w->multiInfiniteTime->isChecked();
+                m_w->multiMode->setCurrentIndex(1);        // 快速全图（预算参与估计）
+                m_w->multiSearchHalf->setValue(2048);      // 2048 区块
+                m_w->multiScatterHalf->setValue(64);       // 64 地狱格
+                m_w->multiPortalCount->setValue(2);
+                m_w->multiInfiniteTime->setChecked(false);
+                m_w->multiTimeHours->setEnabled(true);
+                m_w->multiTimeHours->setValue(0.5);        // 触发 valueChanged
+                const QString halfHourText = m_w->multiEstimate->text();
+                const auto estimateFor = [&](int64_t budgetMs) {
+                    return slime::estimateMultiFarmTime(
+                        m_w->multiSearchHalf->value() * 16, m_w->multiScatterHalf->value() * 8,
+                        m_w->multiPortalCount->value(), slime::MultiFarmSearchMode::FastFullMap,
+                        m_w->threads ? m_w->threads->value() : 0, budgetMs);
+                };
+                const slime::MultiFarmEstimate est8h =
+                    estimateFor(static_cast<int64_t>(std::llround(8.0 * 3600000.0)));
+                m_w->multiTimeHours->setValue(8.0);
+                const QString eightHourText = m_w->multiEstimate->text();
+                check(halfHourText != eightHourText,
+                      "多人：修改时间预算同步刷新预计耗时标签");
+                check(eightHourText.contains(
+                          QStringLiteral("约 %1 秒").arg(est8h.seconds, 0, 'f', 1)),
+                      "多人：修改时间预算后预计耗时按新预算重算");
+                const slime::MultiFarmEstimate estInfinite = estimateFor(0);
+                m_w->multiInfiniteTime->setChecked(true);
+                const QString infiniteText = m_w->multiEstimate->text();
+                check(infiniteText != eightHourText,
+                      "多人：切换「无限时间」同步刷新预计耗时标签");
+                check(infiniteText.contains(
+                          QStringLiteral("约 %1 秒").arg(estInfinite.seconds, 0, 'f', 1)),
+                      "多人：无限时间预计耗时按不限时完整工作量重算");
+                // 恢复原控件状态。
+                m_w->multiInfiniteTime->setChecked(keepInfinite);
+                m_w->multiTimeHours->setEnabled(!keepInfinite);
+                m_w->multiTimeHours->setValue(keepHours);
+                m_w->multiSearchHalf->setValue(keepSearch);
+                m_w->multiScatterHalf->setValue(keepScatter);
+                m_w->multiPortalCount->setValue(keepK);
+                if (m_w->multiMode) m_w->multiMode->setCurrentIndex(keepMode);
+                updateMultiFarmEstimate();
+            }
+            // v3.15.3（预算提示同步）：RAM 预算摘要 / 缓存构建预算控件随设置变化刷新。
+            // 注意：自动内存模式的摘要数字随系统可用物理内存浮动，不做「恢复后文本相等」
+            // 断言；用固定手动值验证同步方向，再恢复原设置。
+            if (m_w->memoryBudgetLabel && m_w->bBudget) {
+                const int keepMem = m_settings.memLimitMB;
+                const int keepCache = m_settings.cacheMaxMB;
+                AppSettings budgetSettings = m_settings;
+                budgetSettings.memLimitMB = 1024;   // 手动值 → 摘要文本确定
+                budgetSettings.cacheMaxMB = std::clamp(keepCache + 1024, 64, 32768);
+                applyAppSettings(budgetSettings);
+                const bool ramSynced = m_w->memoryBudgetLabel->text().contains(QStringLiteral("1024"));
+                if (!ramSynced) {
+                    std::fprintf(stderr, "[UI315] ram-sync mismatch after=1024 text='%s'\n",
+                                 m_w->memoryBudgetLabel->text().toUtf8().constData());
+                }
+                check(ramSynced, "RAM 预算摘要跟随内存上限设置同步刷新");
+                check(m_w->bBudget->value() == budgetSettings.cacheMaxMB,
+                      "缓存构建页预算控件跟随缓存容量设置同步");
+                const QString summary1024 = m_w->memoryBudgetLabel->text();
+                budgetSettings.memLimitMB = 2048;
+                applyAppSettings(budgetSettings);
+                check(m_w->memoryBudgetLabel->text() != summary1024 &&
+                          m_w->memoryBudgetLabel->text().contains(QStringLiteral("2048")),
+                      "RAM 预算摘要随内存上限继续同步刷新");
+                // 恢复原设置（自动模式数值随系统可用内存浮动，只校验设置已回落）。
+                budgetSettings.memLimitMB = keepMem;
+                budgetSettings.cacheMaxMB = keepCache;
+                applyAppSettings(budgetSettings);
+                check(m_settings.memLimitMB == keepMem && m_settings.cacheMaxMB == keepCache,
+                      "恢复内存/缓存上限设置");
+            }
         }
 
         // 3) 结果列表：紧凑行高 + 按数据自适应列宽 + 浅色模式高亮行可读
@@ -993,6 +1394,13 @@ int MainWindow::runMultiFarmProbe()
     if (!seed || !*seed) seed = "0";
     m_uiQuiet = true;
     showPage(kPageSearch);
+    // v3.15.3：先跑一轮事件循环 —— 让构造阶段排队的「GPU 已启用则启动检测」定时器执行完，
+    // 这样探针打印/断言的是真实启动检测结果（重启后 saved gpu.enabled 是否被识别）。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    std::fprintf(stderr, "[MULTIPROBE] startup_gpu_status=%s config_gpu_enabled=%d appdir=%s\n",
+                 (m_w->gpuStatus ? m_w->gpuStatus->text() : QStringLiteral("-")).toUtf8().constData(),
+                 gpuEnabledFromConfig() ? 1 : 0,
+                 QCoreApplication::applicationDirPath().toUtf8().constData());
     if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
     onVersionChanged();
     if (m_w->seedEdit) m_w->seedEdit->setText(QString::fromUtf8(seed));
@@ -1078,6 +1486,45 @@ int MainWindow::runMultiFarmProbe()
                          report.toUtf8().constData());
         }
     }
+    // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：GPU 使用字段 + 探针断言。
+    //   * 精确档 + GPU 可用：gpuUsed/gpuScoreUsed 必须为 true（否则 UI_OK=0）；
+    //   * GPU 不可用：SKIP（不因无 GPU 机器失败）；
+    //   * 快速全图档：N/A（按设计 CPU 评分；结果文本必须明确说明）。
+    {
+        const bool gpuWanted = envInt("SLIME_MULTI_GPU", 0) != 0 ||
+                               (m_w->gpuCheck && m_w->gpuCheck->isChecked());
+        const bool exactTier = !m_lastMultiGpuTierFast;
+        std::fprintf(stderr,
+                     "[MULTIPROBE] gpu_flags requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
+                     "score_candidates=%lld skip_reason='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
+                     static_cast<long long>(m_lastMultiGpuBitmapCells),
+                     static_cast<long long>(m_lastMultiGpuScoreCandidates),
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (gpuWanted && exactTier && m_gpuAvailable) {
+            const bool gpuProbeOk =
+                m_lastMultiGpuRequested && m_lastMultiGpuUsed && m_lastMultiGpuScoreUsed;
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const bool gpuLineOk = report.contains(QStringLiteral("GPU："));
+            uiOk = uiOk && gpuProbeOk && gpuLineOk;
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=%s report_gpu_line=%d\n",
+                         (gpuProbeOk && gpuLineOk) ? "PASS" : "FAIL", gpuLineOk ? 1 : 0);
+        } else if (gpuWanted && exactTier) {
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=SKIP (GPU adapter unavailable)\n");
+        } else if (m_lastMultiGpuTierFast && gpuWanted) {
+            // 快速全图档按设计 CPU 评分：结果文本必须明确说明，不能让人误以为 GPU 失效。
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const bool disclosed = report.contains(QStringLiteral("CPU 评分"));
+            uiOk = uiOk && disclosed;
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A tier=fast cpu_scoring_disclosed=%d\n",
+                         disclosed ? 1 : 0);
+        } else {
+            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A (gpu=%d tier=%s)\n", gpuWanted ? 1 : 0,
+                         m_lastMultiGpuTierFast ? "fast" : "exact");
+        }
+    }
+
     if (m_map) {
         const auto overlay = m_map->multiFarmOverlay();
         const auto& ub = m_map->multiFarmUnionBoundary();

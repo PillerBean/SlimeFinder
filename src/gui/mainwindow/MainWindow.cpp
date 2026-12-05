@@ -239,7 +239,7 @@ constexpr int kMaxCards = 2000; // 结果卡片上限（复制结果仍包含全
 // v3.6.6（用户反馈「匹配数/列表数/展示数不一致」）：三者统一使用同一个展示上限，
 //   避免「统计行说显示前 2000 条、表格只画 500 行」这类互相矛盾的数字。
 constexpr int kResultDisplayCap = 500;
-constexpr const char* kAppVersion = "v3.15.2";
+constexpr const char* kAppVersion = "v3.15.3";
 // v3.4.8（用户要求：缓存构建独立成导航条一项）：左导航/页面栈的一一对应表
 //   索引 = 页面索引 = 导航项索引；值 = 图标种类（0 搜索 / 1 缓存构建 / 2 设置）
 constexpr int kNavCount = 3; // v3.10.12.13：移除更新历史，导航 3 项
@@ -786,7 +786,6 @@ struct MainWindow::Widgets {
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
     QCheckBox* gpuStreamCheck = nullptr;    // v3.10.9：图案 GPU 流式
     QSpinBox* gpuLimitSpin = nullptr;       // v3.10.9：GPU 占用率上限
-    QCheckBox* gpuAutoCheck = nullptr;      // v3.10.9：启动时自动检测
 
     QRadioButton* algRingRadio = nullptr; // v3.5.5：环形覆盖（与其它算法并列）
     QRadioButton* shapeSquareRadio = nullptr; // v3.5.6：区域形状=正方形
@@ -808,6 +807,16 @@ struct MainWindow::Widgets {
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
     QLabel* multiEstimate = nullptr;   // v3.15.0：多人农场全图预计耗时
+    // v3.15.3（sim-upper）：多人农场「模拟上界」分组（非严格数学上界，明确未标定）。
+    QGroupBox* multiSimGroup = nullptr;      // 「模拟上界（模拟 · 未标定）」分组
+    QDoubleSpinBox* multiSimQ = nullptr;     // 模拟上界存在概率 q（%，默认 5.00）
+    QLabel* multiSimUpper = nullptr;         // 模拟上界：<score or —>
+    QLabel* multiSimRatio = nullptr;         // 当前最优/模拟上界：<xx.xx%>
+    QProgressBar* multiSimRatioBar = nullptr; // 当前最优/模拟上界 进度条
+    QLabel* multiSimPrevious = nullptr;      // 较上次最优：首次 / +x.xx%（+x.xx 分）/ 同分
+    QLabel* multiSimGap = nullptr;           // 剩余差距：<x.xx%（约 x.xx 分）>
+    QLabel* multiSimWarning = nullptr;       // 模拟口径超出，需标定（ratio > 100% 时显示）
+    QLabel* multiSimModel = nullptr;         // 模拟 · 未标定 徽标 + 模型说明（tooltip）
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）
@@ -943,15 +952,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
             out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  }\n}\n";
         }
     }
-    // v3.2.1：读取 config.json 的 gpu.enabled 并同步到复选框（不触发写回）
-    if (m_w->gpuCheck) {
-        m_loadingConfig = true;
-        m_w->gpuCheck->setChecked(gpuEnabledFromConfig());
-        m_loadingConfig = false;
-    }
+    // v3.15.3：GPU 选项（config gpu.enabled / 设置 defaultGpu）统一在 loadAppSettings()
+    // 之后由 restoreGpuOptionAtStartup() 恢复；启动阶段仍然不在这里触碰 OpenCL ——
+    // 真正探测由 0ms 启动定时器或用户勾选调用 ensureGpuScanOnce()（保留原防崩顺序）。
     // v3.15.0：旧算法配置块（mode/layer/sample）已删除，不再读取。
-    // 说明：主进程启动阶段【完全不接触 OpenCL】（无/异常驱动环境下 LoadLibrary 级原生
-    // 崩溃无法被 C++ 异常捕获）；GPU 可用性仅在用户勾选启用时检测一次（ensureGpuScanOnce）。
     // v3.5.20：F11 在全屏方式之间切换（无边框全屏 / 窗口最大化）
     {
         auto* fsAct = new QAction(this);
@@ -974,6 +978,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
+    // v3.15.3：恢复 GPU 选项（config gpu.enabled + 设置 defaultGpu）。这里只同步复选框
+    // 状态，不触发 OpenCL；启动定时器随后按「已启用就检测」自动探测一次。
+    restoreGpuOptionAtStartup();
+    updateGpuStatusUi();
     // v3.14.1（机械硬盘）：cache.maxSizeMB 过去只约束内存位图，磁盘 pack 可无限增长。
     //   启动时按同一预算淘汰最旧的 local pack；下载包不自动删。
     if (m_cacheStore && qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) {
@@ -1050,7 +1058,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     if (m_settings.defaultThreads > 0) m_w->threads->setValue(m_settings.defaultThreads);
     if (m_settings.defaultTargetCount > 0) m_w->targetCount->setValue(m_settings.defaultTargetCount);
     if (m_settings.defaultStopAtTarget) m_w->stopAtTarget->setChecked(true);
-    if (m_settings.defaultGpu) m_w->gpuCheck->setChecked(true); // 触发一次与勾选一致的探测
     if (!m_settings.defaultPreset.isEmpty() && m_settings.defaultPreset != QLatin1String("none")) {
         const QString p = m_settings.defaultPreset;
         if (p == QLatin1String("near")) applyPreset(20000);     // v3.10.12.8：±5000 → ±20000（GPU 提速后上调）
@@ -1176,9 +1183,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         connect(m_updateBadge, &QLabel::linkActivated, this, [this](const QString&) { openReleasePage(); });
     }
     initUpdateReminder();
-    // v3.3.9.1（任务书 2.1）：按设置决定是否在**启动时**自动检测 GPU 状态。
-    // 用 0ms 单次定时器 ⇒ 先把主界面画出来再探测（无驱动环境下若驱动层原生崩溃，用户至少看到界面
-    // 已经起来了、也便于从日志定位）；默认关闭（历史原因：无/异常 OpenCL 驱动下初始化可能原生崩溃）。
+    // v3.15.3：只要 GPU 已启用（config 恢复或设置默认开启）就自动检测一次；已禁用则明确显示
+    // 「未启用」。仍用 0ms 单次定时器 ⇒ 先把主界面画出来再探测（无驱动环境下若驱动层原生
+    // 崩溃，用户至少看到界面已经起来了、也便于从日志定位）。
     QTimer::singleShot(0, this, [this]() { maybeAutoCheckGpuAtStartup(); });
     // 4) 反馈栏初始信息（任务书 2.2：信息级）
     addFeedback(2, slime::ui::tr(slime::ui::t("ui.3a86af74f548"))

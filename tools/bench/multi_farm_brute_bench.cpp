@@ -15,6 +15,7 @@
 #include "core/MultiFarmPlanner.h"
 #include "core/SlimeEngine.h"
 #include "core/SpawnWeights.h"
+#include "gpu/GpuScanAdapter.h"   // v3.15.3：gpu=1 时真正注入 GpuScan（此前参数被忽略）
 
 #include <algorithm>
 #include <atomic>
@@ -74,6 +75,25 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--stats") == 0) stats = true;
 
+    // v3.15.3：修复「研究探针传 gpu=1 却始终 gpu_used=0」——参数此前被 (void)useGpu 丢弃。
+    // 现在启用时创建真实 OpenCL 适配器并注入 MultiFarmOptions::gpu；无设备时明确打印并回退 CPU。
+    std::unique_ptr<GpuScan> gpuAdapter;
+    std::string gpuErr;
+    if (useGpu != 0) {
+        gpuAdapter = slimegpu::createGpuScanAdapter(&gpuErr);
+        if (!gpuAdapter) {
+            std::fprintf(stderr, "[BENCH] GPU requested but unavailable: %s (CPU fallback)\n",
+                         gpuErr.empty() ? "no OpenCL device" : gpuErr.c_str());
+            useGpu = 0;
+        } else {
+            const std::string dev = gpuAdapter->deviceName();
+            const uint64_t vram = gpuAdapter->globalMemBytes();
+            std::fprintf(stderr, "[BENCH] GPU adapter: %s (vram=%.1f GB)\n",
+                         dev.empty() ? "<unknown>" : dev.c_str(),
+                         static_cast<double>(vram) / (1024.0 * 1024.0 * 1024.0));
+        }
+    }
+
     MultiFarmOptions opt;
     opt.version = Version::Java;
     opt.seed = seed;
@@ -86,8 +106,7 @@ int main(int argc, char** argv)
     opt.threads = threads;
     opt.timeBudgetMs = timeoutMs;
     opt.toolY = -63;
-    opt.gpu = nullptr;
-    (void)useGpu;
+    opt.gpu = gpuAdapter.get();
     (void)stats;
     (void)resolveArgs;
 
@@ -118,10 +137,14 @@ int main(int argc, char** argv)
     }
     std::fprintf(stderr,
                  "[BENCH] searchHalf=%d scatterHalf=%d K=%d threads=%d seed=%lld gpu=%d "
-                 "elapsed_ms=%lld score=%lld complete=%d gpu_used=%d gpu_score=%d best_plans=%zu\n",
+                 "elapsed_ms=%lld score=%lld complete=%d gpu_used=%d gpu_score=%d gpu_skip='%s' "
+                 "best_plans=%zu\n",
                  searchHalf, scatterHalf, portalCount, threads, static_cast<long long>(seed), useGpu,
                  static_cast<long long>(r.elapsedMs), static_cast<long long>(r.best.front().scoreScaled),
-                 r.complete ? 1 : 0, r.gpuUsed ? 1 : 0, r.gpuScoreUsed ? 1 : 0, r.best.size());
+                 r.complete ? 1 : 0, r.gpuUsed ? 1 : 0, r.gpuScoreUsed ? 1 : 0,
+                 (r.gpuBitmapSkipReason.empty() ? r.gpuScoreSkipReason
+                                                : r.gpuBitmapSkipReason).c_str(),
+                 r.best.size());
     const MultiFarmPlan& p = r.best.front();
     std::fprintf(stderr, "[BENCH] small=[%d,%d..%d,%d] tools=%zu\n", p.smallMinX, p.smallMinZ,
                  p.smallMaxX, p.smallMaxZ, p.tools.size());

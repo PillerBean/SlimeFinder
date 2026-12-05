@@ -1436,6 +1436,8 @@ void MainWindow::clearResultsForNewSearch()
     if (m_w->resultView) m_w->resultView->hide();
     if (m_w->resultTable) m_w->resultTable->show();
     m_multiPlans.clear();
+    // v3.15.2（sim-upper）：新搜索/清场时清掉上一次的模拟上界面板，避免把旧模拟当成新结果。
+    invalidateMultiFarmSimulation();
     // 结果文本区在 v3.5.x 起默认折叠：清空时保持折叠状态即可
 }
 

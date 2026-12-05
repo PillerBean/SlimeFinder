@@ -143,6 +143,19 @@ QString multiFarmModeText(int modeValue)
                ? slime::ui::t("ui.multiFarm.mode.fast")
                : slime::ui::t("ui.multiFarm.mode.exhaustive");
 }
+
+// v3.15.2（sim-upper）：模拟上界面板的数值格式。分数按 2 位小数显示（score 口径），
+// 百分比按 2 位小数显示；比值允许 > 100%，不做钳制（模型口径超出时会显示警告行）。
+QString multiFarmSimNum(double v)
+{
+    if (!std::isfinite(v)) return slime::ui::t("ui.multiFarm.sim.dash");
+    return QString::number(v, 'f', 2);
+}
+
+QString multiFarmSimDash()
+{
+    return slime::ui::t("ui.multiFarm.sim.dash");
+}
 } // namespace
 
 // v3.15.2（UI 需求 3）：多人农场进度写进右下角「过程 · 进度」流水。
@@ -158,6 +171,180 @@ void MainWindow::appendMultiFarmStreamLine(const QString& line, int64_t elapsedM
     if (!force) {
         if (m_multiStreamLastMs > 0 && now - m_multiStreamLastMs < 500) return;
         m_multiStreamLastMs = now;
+    }
+    m_progressStream->appendRawLine(QStringLiteral("[%1] %2")
+                                        .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")),
+                                             line));
+}
+
+// ---------------------------------------------------------------------------
+// v3.15.2（sim-upper）：多人农场「模拟上界」面板与状态机（全部在 GUI 线程执行）。
+//
+// 语义（用户可见文案一律写「模拟上界」）：
+//   搜完整个区域时，只有 q 概率实际存在达到该模拟上界的优质结果；
+//   这是统计模拟参考，不是严格数学上界，也不是已标定的真实概率。
+// 实现：q 在搜索开始时快照；搜索中样本数 ≥64 且 stddev>0 时用逐评估位置得分统计冻结一次 U，
+//       之后只刷新「当前最优/模拟上界」与「较上次最优」；结束时若尚未冻结，用最终统计补算。
+// 参数/q 在空闲时变化 → invalidateMultiFarmSimulation() 把面板清成「—」，避免展示过期模拟。
+// ---------------------------------------------------------------------------
+
+void MainWindow::invalidateMultiFarmSimulation()
+{
+    // 空闲/参数变化：丢掉旧模拟结果（不保留过期百分比），但保留「模拟 · 未标定」徽标本身。
+    m_multiSim = MultiFarmSimState{};
+    updateMultiFarmSimulationLabels();
+}
+
+void MainWindow::resetMultiFarmSimulationForSearch(int64_t candidateCount, double probability)
+{
+    m_multiSim = MultiFarmSimState{};
+    m_multiSim.candidateCount = candidateCount;
+    m_multiSim.q = (probability > 0.0 && probability < 1.0) ? probability : 0.05;
+    updateMultiFarmSimulationLabels();
+}
+
+void MainWindow::updateMultiFarmSimulationLabels()
+{
+    if (!m_w) return;
+    const double best = static_cast<double>(m_multiSim.currentBestScaled) / 1e9;
+    const bool hasUpper = m_multiSim.has && m_multiSim.upperScore > 0.0 && std::isfinite(m_multiSim.upperScore);
+
+    if (m_w->multiSimUpper) {
+        const QString text = hasUpper ? multiFarmSimNum(m_multiSim.upperScore) : multiFarmSimDash();
+        m_w->multiSimUpper->setText(slime::ui::t("ui.multiFarm.sim.upper").arg(text));
+    }
+
+    const bool hasRatio = hasUpper && m_multiSim.hasBest && best >= 0.0;
+    const double ratioPct = hasRatio ? best / m_multiSim.upperScore * 100.0 : 0.0;
+    if (m_w->multiSimRatio) {
+        const QString text = hasRatio ? multiFarmSimNum(ratioPct) : multiFarmSimDash();
+        m_w->multiSimRatio->setText(slime::ui::t("ui.multiFarm.sim.ratio").arg(text));
+    }
+    if (m_w->multiSimRatioBar) {
+        // 进度条是 0–100%（0.1% 精度）；ratio>100% 时钉在满格，但文字仍显示真实 >100% 数值。
+        int permille = 0;
+        if (hasRatio) {
+            const double clamped = (std::min)(100.0, (std::max)(0.0, ratioPct));
+            permille = static_cast<int>(std::llround(clamped * 10.0));
+        }
+        m_w->multiSimRatioBar->setValue(std::clamp(permille, 0, 1000));
+    }
+
+    if (m_w->multiSimPrevious) {
+        const QString text = (m_multiSim.hasBest && !m_multiSim.improvement.isEmpty())
+                                 ? m_multiSim.improvement
+                                 : multiFarmSimDash();
+        m_w->multiSimPrevious->setText(slime::ui::t("ui.multiFarm.sim.previous").arg(text));
+    }
+
+    if (m_w->multiSimGap) {
+        if (hasUpper) {
+            // 剩余差距 = 模拟上界 - 当前最优；模型口径超出（U<=best）时按物理意义显示 0 差距，
+            // 同时由下面的警告行明确「模拟口径超出，需标定」（比值文字不被钳制）。
+            const double gapPts = (std::max)(0.0, m_multiSim.upperScore - best);
+            const double gapPct = m_multiSim.upperScore > 0.0
+                                      ? (std::max)(0.0, (m_multiSim.upperScore - best) /
+                                                            m_multiSim.upperScore * 100.0)
+                                      : 0.0;
+            m_w->multiSimGap->setText(
+                slime::ui::t("ui.multiFarm.sim.gap").arg(multiFarmSimNum(gapPct)).arg(
+                    multiFarmSimNum(gapPts)));
+        } else {
+            m_w->multiSimGap->setText(slime::ui::t("ui.multiFarm.sim.gapEmpty"));
+        }
+    }
+
+    m_multiSim.warning = hasRatio && ratioPct > 100.0;
+    if (m_w->multiSimWarning) m_w->multiSimWarning->setVisible(m_multiSim.warning);
+
+    // 徽标/模型说明始终存在：明确「模拟 · 未标定」，不冒充严格数学上界或已校准概率。
+    if (m_w->multiSimModel) m_w->multiSimModel->setText(slime::ui::t("ui.multiFarm.sim.model"));
+}
+
+void MainWindow::observeMultiFarmBestForSim(int64_t bestScoreScaled)
+{
+    if (bestScoreScaled < 0) return;
+    if (!m_multiSim.hasBest) {
+        m_multiSim.hasBest = true;
+        m_multiSim.currentBestScaled = bestScoreScaled;
+        m_multiSim.improvement = slime::ui::t("ui.multiFarm.sim.first");
+    } else if (bestScoreScaled > m_multiSim.currentBestScaled) {
+        const int64_t previous = m_multiSim.currentBestScaled;
+        const double prevScore = static_cast<double>(previous) / 1e9;
+        const double newScore = static_cast<double>(bestScoreScaled) / 1e9;
+        const double pct = prevScore > 0.0 ? (newScore - prevScore) / prevScore * 100.0 : 0.0;
+        m_multiSim.previousBestScaled = previous;
+        m_multiSim.currentBestScaled = bestScoreScaled;
+        m_multiSim.improvement = slime::ui::t("ui.multiFarm.sim.improvement")
+                                     .arg(multiFarmSimNum(pct))
+                                     .arg(multiFarmSimNum(newScore - prevScore));
+    } else if (bestScoreScaled == m_multiSim.currentBestScaled && m_multiSim.hasBest) {
+        // 防御性：核心 onBest 目前只在严格更高时回调；若未来以「同分方案」为事件，
+        // 也必须在界面上标成「同分」而不是伪造提升。
+        m_multiSim.improvement = slime::ui::t("ui.multiFarm.sim.tie");
+    } else {
+        return;   // 过期的更小最优（回调乱序）不覆盖当前值
+    }
+    updateMultiFarmSimulationLabels();
+}
+
+void MainWindow::freezeMultiFarmSimulation(const MultiFarmProgress& progress)
+{
+    if (m_multiSim.frozen) return;
+    if (progress.sampleCount < 64) return;
+    if (!(progress.sampleStddev > 0.0)) return;
+    const auto sim = slime::simulateMultiFarmUpperBound(
+        m_multiSim.q, m_multiSim.candidateCount, progress.sampleCount,
+        progress.sampleMean / 1e9, progress.sampleStddev / 1e9,
+        static_cast<double>((std::max)(progress.bestScore, m_multiSim.currentBestScaled)) / 1e9);
+    if (!sim.ok) return;   // 样本/输入暂不可用：继续等待后续 progress
+    m_multiSim.has = true;
+    m_multiSim.frozen = true;
+    m_multiSim.upperScore = sim.upperScore;
+    m_multiSim.mean = sim.mean;
+    m_multiSim.stddev = sim.stddev;
+    m_multiSim.sampleCount = sim.sampleCount;
+    if (progress.bestScore > m_multiSim.currentBestScaled)
+        observeMultiFarmBestForSim(progress.bestScore);
+    updateMultiFarmSimulationLabels();
+}
+
+void MainWindow::finishMultiFarmSimulation(const MultiFarmResult& result, int64_t finalBestScaled)
+{
+    if (!m_w) return;
+    const int64_t finalBest = (std::max)(finalBestScaled > 0 ? finalBestScaled : 0,
+                                         m_multiSim.currentBestScaled);
+    // 结束兜底：搜索太短（还没到 64 样本）时用最终统计补算一次模拟上界。
+    if (!m_multiSim.frozen && result.ok && result.scoreStats.sampleCount >= 2 &&
+        result.scoreStats.stddev() > 0.0 && m_multiSim.candidateCount > 0) {
+        const auto sim = slime::simulateMultiFarmUpperBound(
+            m_multiSim.q, m_multiSim.candidateCount, result.scoreStats.sampleCount,
+            result.scoreStats.mean / 1e9, result.scoreStats.stddev() / 1e9,
+            static_cast<double>(finalBest) / 1e9);
+        if (sim.ok) {
+            m_multiSim.has = true;
+            m_multiSim.frozen = true;
+            m_multiSim.upperScore = sim.upperScore;
+            m_multiSim.mean = sim.mean;
+            m_multiSim.stddev = sim.stddev;
+            m_multiSim.sampleCount = sim.sampleCount;
+        }
+    }
+    if (finalBest > 0 && (!m_multiSim.hasBest || finalBest > m_multiSim.currentBestScaled))
+        observeMultiFarmBestForSim(finalBest);
+    updateMultiFarmSimulationLabels();
+}
+
+void MainWindow::appendMultiFarmSimStreamLine(const QString& line, int64_t elapsedMs, bool force)
+{
+    if (!m_progressStream) return;
+    (void)elapsedMs;
+    const int64_t now = QDateTime::currentMSecsSinceEpoch();
+    if (!force) {
+        // 与进度流水一样按 500ms 墙钟限速，但使用独立时间戳：新最优不能把进度行的
+        // 节流窗口挤掉，反过来也一样。
+        if (m_multiSim.lastStreamMs > 0 && now - m_multiSim.lastStreamMs < 500) return;
+        m_multiSim.lastStreamMs = now;
     }
     m_progressStream->appendRawLine(QStringLiteral("[%1] %2")
                                         .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")),
@@ -272,14 +459,40 @@ void MainWindow::runMultiFarmSearch()
     const int spawnY = multiFarmSpawnY();
     const int toolY = spawnY;
 
-    if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) ensureGpuScanOnce();
-    slime::GpuScan* gpu = m_gpuAvailable ? m_gpuScan.get() : nullptr;
+    // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：只要复选框勾选就确保探测一次；
+    //   上次检测失败时强制重试（不再让偶发失败把本次会话永久固定在「不可用」）。
+    const bool gpuOptionEnabled = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+    if (gpuOptionEnabled && (!m_gpuProbeDone || !m_gpuAvailable)) {
+        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
+        if (!m_uiQuiet) {
+            setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+        }
+        ensureGpuScanOnce(retryFailedProbe);
+        if (!m_uiQuiet) QApplication::restoreOverrideCursor();
+    }
+    slime::GpuScan* gpu = (gpuOptionEnabled && m_gpuAvailable) ? m_gpuScan.get() : nullptr;
+    Logger::info(std::string("多人农场 GPU 注入：") +
+                 (gpu ? "已传入 GpuScan（精确档预取位图/窗口评分）"
+                      : (gpuOptionEnabled ? "GPU 已启用但不可用，本次纯 CPU"
+                                          : "GPU 未启用，本次纯 CPU")));
+    if (fastMode && gpuOptionEnabled)
+        Logger::info("多人农场：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档）");
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
     m_multiStreamLastMs = 0;
     clearResultsForNewSearch();
     setRunningUi(true);
+    // v3.15.2（sim-upper）：搜索开始快照 q；候选数用核心同口径公式（全区域原始位置数）。
+    // 注意必须在 setRunningUi(true) 之后：它会再次 clearResultsForNewSearch()（含失效旧模拟）。
+    // q 控件随其它输入在下面 setInputsEnabled(false) 一起锁定，搜索中不再变化。
+    {
+        const double qPercent = m_w->multiSimQ ? m_w->multiSimQ->value() : 5.0;
+        const double q = std::clamp(qPercent / 100.0, 0.0001, 0.25);
+        resetMultiFarmSimulationForSearch(slime::multiFarmCandidateCount(searchHalf, scatterHalf), q);
+    }
     setInputsEnabled(false);
     m_w->cancel->setEnabled(true);
     m_w->progress->setRange(0, 1000);
@@ -372,6 +585,11 @@ void MainWindow::runMultiFarmSearch()
                                               .arg(sinceBestSec, 0, 'f', 1)
                                               .arg(bestScore, 0, 'f', 3),
                                           mp.elapsedMs);
+                // v3.15.2（sim-upper）：样本足够（≥64 且 stddev>0）后冻结本次搜索的模拟上界。
+                // progress 可能先于 onBest 观察到更高最优，冻结时一并更新「当前最优」。
+                freezeMultiFarmSimulation(mp);
+                if (m_multiSim.frozen && mp.bestScore > m_multiSim.currentBestScaled)
+                    observeMultiFarmBestForSim(mp.bestScore);
             }, Qt::QueuedConnection);
         };
         opt.onBest = [this, centerX, centerZ, searchHalf](const slime::MultiFarmPlan& plan,
@@ -395,6 +613,19 @@ void MainWindow::runMultiFarmSearch()
                                               .arg(plan.portals.size())
                                               .arg(static_cast<double>(elapsedMs) / 1000.0, 0, 'f', 1),
                                           elapsedMs, true);
+                // v3.15.2（sim-upper）：「较上次最优」状态机 + 冻结后按新最优刷新比值；
+                // 新最优对应的比值/提升写一行独立限速流水（不挤占进度行节流窗口）。
+                observeMultiFarmBestForSim(plan.scoreScaled);
+                if (m_multiSim.frozen) {
+                    const double best = static_cast<double>(m_multiSim.currentBestScaled) / 1e9;
+                    const double ratioPct =
+                        m_multiSim.upperScore > 0.0 ? best / m_multiSim.upperScore * 100.0 : 0.0;
+                    appendMultiFarmSimStreamLine(
+                        slime::ui::t("ui.multiFarm.sim.streamBest")
+                            .arg(multiFarmSimNum(ratioPct))
+                            .arg(m_multiSim.improvement),
+                        elapsedMs);
+                }
             }, Qt::QueuedConnection);
         };
         slime::MultiFarmResult result;
@@ -440,6 +671,9 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
 
     m_multiPlans = result.best;
     const MultiFarmPlan& plan = m_multiPlans.front();
+    // v3.15.2（sim-upper）：收尾补算（若搜索太短没冻结）并更新最终「较上次最优」状态，
+    // 之后左侧面板与右侧结果文本都读取同一份最终状态。
+    finishMultiFarmSimulation(result, plan.scoreScaled);
     // v3.15.2：完成时按控件当前（新单位）值换算内部方块，供报告/覆盖层使用。
     const int centerChunkX = m_w->multiCenterX ? m_w->multiCenterX->value() : 0;
     const int centerChunkZ = m_w->multiCenterZ ? m_w->multiCenterZ->value() : 0;
@@ -453,6 +687,27 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     QStringList lines;
     lines << QStringLiteral("多人农场结果");
     lines << QStringLiteral("得分（1×1 加权面积）：%1").arg(plan.score, 0, 'f', 6);
+    // v3.15.2（sim-upper）：模拟上界三行（q 为本次搜索快照；未生成时显示 —）。
+    {
+        const QString qText = QString::number(m_multiSim.q * 100.0, 'f', 2);
+        const bool hasUpper = m_multiSim.has && m_multiSim.upperScore > 0.0;
+        const double best = static_cast<double>(plan.scoreScaled) / 1e9;
+        const QString upperText = hasUpper ? multiFarmSimNum(m_multiSim.upperScore) : multiFarmSimDash();
+        const QString ratioText =
+            hasUpper ? multiFarmSimNum(best / m_multiSim.upperScore * 100.0) : multiFarmSimDash();
+        const QString improvementText =
+            (m_multiSim.hasBest && !m_multiSim.improvement.isEmpty()) ? m_multiSim.improvement
+                                                                      : multiFarmSimDash();
+        lines << slime::ui::t("ui.multiFarm.sim.resultUpper")
+                     .arg(qText)
+                     .arg(upperText);
+        lines << slime::ui::t("ui.multiFarm.sim.ratio").arg(ratioText);
+        lines << slime::ui::t("ui.multiFarm.sim.previous").arg(improvementText);
+        if (m_multiSim.warning)
+            lines << slime::ui::t("ui.multiFarm.sim.warning");
+        // 明确口径：这是统计模拟参考，不是严格数学上界，也不是已标定的真实概率。
+        lines << slime::ui::t("ui.multiFarm.sim.model");
+    }
     {
         // v3.15.2（AFK 口径，可选依赖）：核心合并后自动显示「有效覆盖（扣除 24 格禁刷球）」。
         const QString effective = multiFarmEffectiveCoverageLine(plan);
@@ -501,15 +756,60 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         }
     }
     lines << QStringLiteral("说明：窗口按 256×256、Nether 整数点×8 映射；工具人覆盖为近似最优。");
-    {
-        // v3.15.x：结果文本标注算法档位；快速全图档明确质量不保证。
-        const slime::MultiFarmSearchMode finishedMode =
-            m_w->multiMode
-                ? static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt())
-                : slime::MultiFarmSearchMode::Exhaustive;
-        if (finishedMode == slime::MultiFarmSearchMode::FastFullMap)
-            lines << QStringLiteral("档位：快速全图（粗步长海螺 + 高分区域细化采样）—— "
-                                    "可在超大/全图范围完成，但结果质量不保证。");
+    // v3.15.x：结果文本标注算法档位；快速全图档明确质量不保证。
+    const slime::MultiFarmSearchMode finishedMode =
+        m_w->multiMode
+            ? static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt())
+            : slime::MultiFarmSearchMode::Exhaustive;
+    const bool fastTier = finishedMode == slime::MultiFarmSearchMode::FastFullMap;
+    // v3.15.3：把本次 GPU 使用诊断镜像到成员（GUI 自检/无界面探针/日志统一读取）。
+    m_lastMultiGpuRequested = result.gpuRequested;
+    m_lastMultiGpuUsed = result.gpuUsed;
+    m_lastMultiGpuScoreUsed = result.gpuScoreUsed;
+    m_lastMultiGpuTierFast = fastTier;
+    m_lastMultiGpuBitmapCells = result.gpuBitmapCells;
+    m_lastMultiGpuScoreCandidates = result.gpuScoreCandidates;
+    m_lastMultiGpuSkipReason.clear();
+    if (!result.gpuBitmapSkipReason.empty())
+        m_lastMultiGpuSkipReason = QString::fromStdString(result.gpuBitmapSkipReason);
+    if (!result.gpuScoreSkipReason.empty()) {
+        if (!m_lastMultiGpuSkipReason.isEmpty()) m_lastMultiGpuSkipReason += QStringLiteral("; ");
+        m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuScoreSkipReason);
+    }
+    if (fastTier) {
+        lines << QStringLiteral("档位：快速全图（粗步长海螺 + 高分区域细化采样）—— "
+                                "可在超大/全图范围完成，但结果质量不保证。");
+        // v3.15.3（用户反馈：开了 GPU 但快速档结果没有 GPU 行，容易误以为 GPU 失效）：
+        // 快速档按设计完全使用 CPU 评分，这里明确说明，不伪造 GPU 使用。
+        if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
+            lines << QStringLiteral("GPU：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档，"
+                                    "本档不参与加速）。");
+        }
+    } else if (result.gpuUsed) {
+        lines << (result.gpuScoreUsed
+                      ? QStringLiteral("GPU：已用于史莱姆位图预取与窗口加权评分。")
+                      : QStringLiteral("GPU：已用于史莱姆位图预取；窗口加权评分使用 CPU 前缀和"
+                                       "（与 GPU 逐位一致）。"));
+        if (!result.gpuScoreUsed && !result.gpuScoreSkipReason.empty())
+            lines << QStringLiteral("    窗口评分未走 GPU 原因：%1")
+                         .arg(QString::fromStdString(result.gpuScoreSkipReason));
+    } else if (result.gpuRequested) {
+        // GPU 已传入但预取失败/超限：明确告知改用 CPU，并给出核心侧原因（不再静默）。
+        lines << QStringLiteral("GPU：已启用，但本次范围未使用 GPU 预处理（改用 CPU，结果正确）。");
+        if (!result.gpuBitmapSkipReason.empty())
+            lines << QStringLiteral("    原因：%1").arg(QString::fromStdString(result.gpuBitmapSkipReason));
+    }
+    if (result.gpuRequested) {
+        Logger::info(std::string("多人农场 GPU 诊断：tier=") + (fastTier ? "fast" : "exhaustive") +
+                     " used=" + (result.gpuUsed ? "1" : "0") +
+                     " score=" + (result.gpuScoreUsed ? "1" : "0") +
+                     " bitmapCells=" + std::to_string(result.gpuBitmapCells) +
+                     " scoreCandidates=" + std::to_string(result.gpuScoreCandidates) +
+                     " reason=" +
+                     (m_lastMultiGpuSkipReason.isEmpty() ? std::string("none")
+                                                         : m_lastMultiGpuSkipReason.toStdString()));
+    } else if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
+        Logger::info("多人农场 GPU 诊断：GPU 已启用但本次未注入 GpuScan（不可用/未完成检测）");
     }
     if (result.cancelled)
         lines << QStringLiteral("状态：已取消，以上为取消时的已知最优结果。");
@@ -517,9 +817,6 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         lines << QStringLiteral("状态：时间预算到期，以上为当前已知最优结果。");
     else
         lines << QStringLiteral("状态：搜索完成。");
-    if (result.gpuUsed)
-        lines << (result.gpuScoreUsed ? QStringLiteral("GPU：已用于史莱姆位图预取与窗口加权评分。")
-                                      : QStringLiteral("GPU：已用于史莱姆位图预取。"));
 
     if (m_w->resultView) {
         m_w->resultView->show();
@@ -573,6 +870,17 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                                       .arg(static_cast<double>(result.elapsedMs) / 1000.0, 0, 'f', 1)
                                       .arg(status),
                                   result.elapsedMs, true);
+    }
+    // v3.15.2（sim-upper）：结束节点补一行模拟上界汇总（最终比值 + 较上次最优）。
+    // 搜索中已按新最优限速写过同类行；这里保证短搜索/无改进搜索也能在流水里留下最终口径。
+    if (m_multiSim.has && m_multiSim.upperScore > 0.0) {
+        const double finalBest = static_cast<double>(plan.scoreScaled) / 1e9;
+        const double finalRatio = finalBest / m_multiSim.upperScore * 100.0;
+        appendMultiFarmSimStreamLine(
+            slime::ui::t("ui.multiFarm.sim.streamBest")
+                .arg(multiFarmSimNum(finalRatio))
+                .arg(m_multiSim.improvement),
+            result.elapsedMs, true);
     }
     setStatus(result.cancelled ? slime::ui::t("ui.multiFarm.status.cancelledStatus")
                                : slime::ui::t("ui.multiFarm.status.completeStatus"));

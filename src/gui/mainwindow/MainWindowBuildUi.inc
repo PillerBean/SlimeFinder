@@ -477,6 +477,89 @@ void MainWindow::buildUi()
         m_w->multiEstimate->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         multiLay->addWidget(m_w->multiEstimate);
 
+        // v3.15.2（sim-upper）：模拟上界分组（统计模拟参考，明确未标定；非严格数学上界）。
+        //   内容顺序：q 输入 → 模拟上界 → 当前最优/模拟上界（进度条）→ 较上次最优 →
+        //   剩余差距 → 模拟模型徽标。所有文案都写「模拟上界」，不出现单独的「上界」。
+        m_w->multiSimGroup = new QGroupBox(slime::ui::t("ui.multiFarm.sim.title"), m_w->multiFarmPanel);
+        m_w->multiSimGroup->setObjectName(QStringLiteral("multiSimGroup"));
+        {
+            auto* simLay = new QVBoxLayout(m_w->multiSimGroup);
+            simLay->setContentsMargins(8, 4, 8, 4);
+            simLay->setSpacing(4);
+
+            auto* qRow = new QHBoxLayout();
+            auto* qLabel = new QLabel(slime::ui::t("ui.multiFarm.sim.q"), m_w->multiSimGroup);
+            qLabel->setWordWrap(true);
+            qRow->addWidget(qLabel, 1);
+            m_w->multiSimQ = new QDoubleSpinBox(m_w->multiSimGroup);
+            m_w->multiSimQ->setRange(0.10, 25.00);   // 0.1% ~ 25%
+            m_w->multiSimQ->setDecimals(2);
+            m_w->multiSimQ->setSingleStep(0.25);
+            m_w->multiSimQ->setValue(5.00);          // 默认 5.00%
+            m_w->multiSimQ->setSuffix(QStringLiteral("%"));
+            m_w->multiSimQ->setKeyboardTracking(false);
+            m_w->multiSimQ->setMinimumWidth(78);
+            m_w->multiSimQ->setMaximumWidth(96);
+            m_w->multiSimQ->setToolTip(slime::ui::t("ui.multiFarm.sim.qTip"));
+            qRow->addWidget(m_w->multiSimQ);
+            simLay->addLayout(qRow);
+
+            m_w->multiSimUpper = new QLabel(slime::ui::t("ui.multiFarm.sim.upper").arg(QStringLiteral("—")),
+                                            m_w->multiSimGroup);
+            m_w->multiSimUpper->setWordWrap(true);
+            m_w->multiSimUpper->setObjectName(QStringLiteral("multiSimUpper"));
+            simLay->addWidget(m_w->multiSimUpper);
+
+            auto* ratioRow = new QHBoxLayout();
+            m_w->multiSimRatio =
+                new QLabel(slime::ui::t("ui.multiFarm.sim.ratio").arg(QStringLiteral("—")),
+                           m_w->multiSimGroup);
+            m_w->multiSimRatio->setWordWrap(true);
+            m_w->multiSimRatio->setObjectName(QStringLiteral("multiSimRatio"));
+            ratioRow->addWidget(m_w->multiSimRatio, 1);
+            m_w->multiSimRatioBar = new QProgressBar(m_w->multiSimGroup);
+            m_w->multiSimRatioBar->setRange(0, 1000);   // 0.1% 精度；>100% 时钳在满格
+            m_w->multiSimRatioBar->setValue(0);
+            m_w->multiSimRatioBar->setTextVisible(false);
+            m_w->multiSimRatioBar->setFixedWidth(72);
+            m_w->multiSimRatioBar->setFixedHeight(12);
+            m_w->multiSimRatioBar->setToolTip(slime::ui::t("ui.multiFarm.sim.ratioTip"));
+            ratioRow->addWidget(m_w->multiSimRatioBar, 0);
+            simLay->addLayout(ratioRow);
+
+            m_w->multiSimPrevious =
+                new QLabel(slime::ui::t("ui.multiFarm.sim.previous").arg(QStringLiteral("—")),
+                           m_w->multiSimGroup);
+            m_w->multiSimPrevious->setWordWrap(true);
+            m_w->multiSimPrevious->setObjectName(QStringLiteral("multiSimPrevious"));
+            simLay->addWidget(m_w->multiSimPrevious);
+
+            m_w->multiSimGap = new QLabel(slime::ui::t("ui.multiFarm.sim.gapEmpty"), m_w->multiSimGroup);
+            m_w->multiSimGap->setWordWrap(true);
+            m_w->multiSimGap->setObjectName(QStringLiteral("multiSimGap"));
+            simLay->addWidget(m_w->multiSimGap);
+
+            m_w->multiSimWarning = new QLabel(slime::ui::t("ui.multiFarm.sim.warning"), m_w->multiSimGroup);
+            m_w->multiSimWarning->setWordWrap(true);
+            m_w->multiSimWarning->setObjectName(QStringLiteral("multiSimWarning"));
+            m_w->multiSimWarning->setStyleSheet(QStringLiteral("color:#b26a00;font-weight:bold;"));
+            m_w->multiSimWarning->hide();
+            simLay->addWidget(m_w->multiSimWarning);
+
+            // 徽标 + 模型说明：始终可见；「模拟 · 未标定」是模拟/标定状态徽标，
+            // 同时明确本模型不是严格数学上界、也不代表已校准的真实概率。
+            m_w->multiSimModel = new QLabel(slime::ui::t("ui.multiFarm.sim.model"), m_w->multiSimGroup);
+            m_w->multiSimModel->setWordWrap(true);
+            m_w->multiSimModel->setObjectName(QStringLiteral("multiSimBadge"));
+            m_w->multiSimModel->setStyleSheet(
+                QStringLiteral("color:#8a5a00;font-size:11px;border:1px solid #c9a227;"
+                               "border-radius:4px;padding:1px 4px;"));
+            m_w->multiSimModel->setToolTip(slime::ui::t("ui.multiFarm.sim.modelTip"));
+            simLay->addWidget(m_w->multiSimModel);
+        }
+        multiLay->addWidget(m_w->multiSimGroup);
+        updateMultiFarmSimulationLabels();
+
         m_w->multiHint = new QLabel(slime::ui::t("ui.multiFarm.hint"), m_w->multiFarmPanel);
         m_w->multiHint->setWordWrap(true);
         m_w->multiHint->setObjectName(QStringLiteral("topSummary"));
@@ -486,6 +569,10 @@ void MainWindow::buildUi()
 
         QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
             if (m_w && m_w->multiTimeHours) m_w->multiTimeHours->setEnabled(!on);
+            // v3.15.3（用户反馈：时间预算/无限时间改了但预计耗时标签不变）：
+            // 预计耗时依赖时间预算（快速全图档按预算选择工作规划），必须同步刷新。
+            updateMultiFarmEstimate();
+            invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：参数变化使旧模拟过期
         });
         // v3.15.2：搜索范围（区块）≥ 收集范围（地狱格 → 方块 = ×8，搜索范围方块 = ×16）
         //   ⇒ 新单位下收集范围上限 = 搜索范围 × 2。
@@ -494,6 +581,7 @@ void MainWindow::buildUi()
                 m_w->multiScatterHalf->setValue(static_cast<int>(2LL * v));
             updateMultiFarmEstimate();
             updateStartEnabled();
+            invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：候选数随范围变化
         });
         QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
                          [this](int v) {
@@ -506,13 +594,38 @@ void MainWindow::buildUi()
                              }
                              updateMultiFarmEstimate();
                              updateStartEnabled();
+                             invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）
                          });
         QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
+                         [this](int) {
+                             updateMultiFarmEstimate();
+                             updateStartEnabled();
+                             invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：分值分布随 K 变化
+                         });
         QObject::connect(m_w->multiMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
+                         [this](int) {
+                             updateMultiFarmEstimate();
+                             updateStartEnabled();
+                             invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：档位不同分布不同
+                         });
         QObject::connect(m_w->multiTimeHours, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                         [this](double) { updateStartEnabled(); });
+                         [this](double) {
+                             // v3.15.3（用户反馈：改时间预算后预计耗时标签不刷新）：
+                             // 预算参与快速全图档估计（工作规划/ETA），必须同步刷新标签。
+                             updateMultiFarmEstimate();
+                             updateStartEnabled();
+                             invalidateMultiFarmSimulation();   // v3.15.2（sim-upper）：预算变化使旧模拟过期
+                         });
+        // v3.15.2（sim-upper）：q 改变只在空闲时生效；搜索中 q 输入已随 setInputsEnabled 锁定，
+        // 这里的变化只可能发生在空闲态，清空旧模拟面板避免「拿旧 q 的模拟当当前值」。
+        QObject::connect(m_w->multiSimQ, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                         [this](double) { invalidateMultiFarmSimulation(); });
+        QObject::connect(m_w->multiCenterX, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled();
+                                       invalidateMultiFarmSimulation(); });
+        QObject::connect(m_w->multiCenterZ, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled();
+                                       invalidateMultiFarmSimulation(); });
         m_w->multiFarmPanel->setVisible(false);
         contentLay->addWidget(m_w->multiFarmPanel);
     }
@@ -903,13 +1016,8 @@ void MainWindow::buildUi()
         rowL->addWidget(m_w->gpuLimitSpin);
         rowL->addStretch();
         advLay->addLayout(rowL);
-        auto* rowA = new QHBoxLayout();
-        m_w->gpuAutoCheck = new QCheckBox(slime::ui::t("ui.039b97bba306"), m_w->gpuAdvPanel);
-        m_w->gpuAutoCheck->setChecked(m_settings.autoCheckGpuAtStartup);
-        m_w->gpuAutoCheck->setToolTip(slime::ui::t("ui.107542ecf736"));
-        rowA->addWidget(m_w->gpuAutoCheck);
-        rowA->addStretch();
-        advLay->addLayout(rowA);
+        // v3.15.3（用户要求）：删除「启动时自动检测 GPU」复选框。GPU 启用（恢复或勾选）后
+        // 启动时总是自动检测，不再提供会与保存状态冲突的独立开关。
         runLay->addWidget(m_w->gpuAdvPanel);
 
         connect(m_w->gpuAdvBtn, &QToolButton::clicked, this, [this]() {
@@ -924,10 +1032,6 @@ void MainWindow::buildUi()
         });
         connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
             m_settings.gpuLimitPercent = std::clamp(v, 10, 100);
-            scheduleConfigWrite();
-        });
-        connect(m_w->gpuAutoCheck, &QCheckBox::toggled, this, [this](bool on) {
-            m_settings.autoCheckGpuAtStartup = on;
             scheduleConfigWrite();
         });
     }

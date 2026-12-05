@@ -1,5 +1,6 @@
 // GpuSession.cpp - GPU 加速会话实现
 #include "gpu/GpuSession.h"
+#include "core/MultiFarmGpuLimits.h" // v3.15.3：多人农场 GPU 窗口得分候选上限（显存自适应）
 #include "utils/SehGuard.h"
 #include "gpu/ClApi.h"
 #include "slime_kernel_embed.h" // 生成的 kSlimeKernelSource（源自 slime_kernel.cl）
@@ -1485,8 +1486,17 @@ bool GpuSession::windowScores(const uint64_t* slimeWords, int wpr, const int64_t
     const int nxCount = nxMax - nxMin + 1;
     const int nzCount = nzMax - nzMin + 1;
     const size_t count = static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount);
-    if (count == 0 || count > 8000000u) {
-        if (err) *err = "GPU 窗口得分候选过多";
+    // v3.15.3：候选上限改为按显存自适应（原硬编码 8M 会把中大范围静默退回 CPU 前缀和
+    // 评分）。规划器侧也会先用同一公式判断并记录原因；这里保留第二道防线，直接调用时
+    // 也给出明确错误而不是悄悄失败。显存未知 → 沿用旧 8M 保守上限。
+    const int64_t cells = static_cast<int64_t>(regionW) * static_cast<int64_t>(regionH);
+    const int64_t candidateLimit =
+        slime::multiFarmGpuScoreCandidateLimit(m_device.globalMemBytes, cells);
+    if (count == 0 || static_cast<int64_t>(count) > candidateLimit) {
+        if (err) {
+            *err = "GPU 窗口得分候选过多（" + std::to_string(count) + " > " +
+                   std::to_string(candidateLimit) + "，显存自适应上限）";
+        }
         return false;
     }
     const size_t wordBytes = static_cast<size_t>(wpr) * static_cast<size_t>(regionH) * sizeof(uint64_t);

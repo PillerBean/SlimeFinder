@@ -75,8 +75,8 @@ struct AppSettings {
     int memLimitMB = 0;                 // 内存上限（MB；0 = 自动 = 1.5GB 分块位图预算）
     // true：允许同密度不同距离的结果；false：每个密度质量只保留最近一个
     bool allowHomogeneousResults = false;
-    // v3.3.9.1（任务书 2.1）：启动时自动检测 GPU 状态（默认关闭；无/异常 OpenCL 驱动下探测有原生崩溃风险）
-    bool autoCheckGpuAtStartup = false;
+    // v3.15.3：删除 autoCheckGpuAtStartup —— 只要 GPU 已启用（config 恢复或勾选）就自动检测。
+    // 旧 config.json 里的同名键读取时被忽略，下次写盘自然迁移掉。
     // ---- 高级 ----
     int updateReminderDays = 30;        // 发布日期超过此天数后显示更新提醒
     bool crashDump = true;              // v3.3.6：崩溃时生成转储文件（默认开启）
@@ -193,7 +193,6 @@ private:
     // v3.15.x（P1）：同质化开关已前移到搜索页 ③ 结果要求；设置页不再有控件，
     //   这里只保存原值以便“应用设置”时不被重置。
     bool m_allowHomogeneousValue = false;
-    QCheckBox* m_autoCheckGpu = nullptr; // v3.3.9.1（任务书 2.1）：启动时自动检查 GPU 状态
     // v3.3.6：崩溃转储 / 调试模式 / 重置所有设置
     QCheckBox* m_crashDump = nullptr;
     QComboBox* mLanguage = nullptr;   // v3.5.19：界面语言

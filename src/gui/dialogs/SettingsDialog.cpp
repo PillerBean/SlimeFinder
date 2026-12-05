@@ -555,11 +555,8 @@ QWidget* SettingsDialog::buildAdvancedPage()
     // v3.15.x（P1）：同质化开关前移到搜索页；设置页不再显示（值由 setValues 带入、原样带回）。
     // 注意：故意不加控件/行，避免与搜索页出现两个不一致的开关。
 
-    // v3.3.9.1（任务书 2.1）：启动时自动检查 GPU 状态
-    m_autoCheckGpu = new QCheckBox(slime::ui::t("ui.52da0772de3c"), page);
-    row = addOptionRow(form, row, slime::ui::t("ui.be04dbe3dfd8"), m_autoCheckGpu,
-                       slime::ui::tr(slime::ui::t("ui.32eda8324001")));
-    m_autoCheckGpu->setChecked(false); // 默认关闭：无/异常 OpenCL 驱动下探测有原生崩溃风险
+    // v3.15.3：删除「启动时自动检查 GPU 状态」开关。GPU 启用（config 恢复或勾选）后
+    // 启动时总是自动检测一次，不再提供会与保存状态冲突的独立选项。
 
     // 更新提醒天数
     m_updateReminderDays = new QSpinBox(page);
@@ -817,7 +814,6 @@ AppSettings SettingsDialog::factoryDefaults()
     s.cpuLimitPercent = 100;
     s.memLimitMB = 0;
     s.allowHomogeneousResults = false;
-    s.autoCheckGpuAtStartup = false; // v3.3.9.1（任务书 2.1）：默认关闭
     s.updateReminderDays = 30;
     s.crashDump = true;
     s.debugMode = false;
@@ -873,7 +869,6 @@ AppSettings SettingsDialog::currentValues() const
     s.gpuLimitPercent = m_gpuLimit->value();
     s.memLimitMB = m_memLimit->value();
     s.allowHomogeneousResults = m_allowHomogeneousValue;
-    s.autoCheckGpuAtStartup = m_autoCheckGpu->isChecked();
     s.updateReminderDays = m_updateReminderDays->value();
     s.crashDump = m_crashDump->isChecked();
     s.debugMode = m_debugMode->isChecked();
@@ -927,7 +922,6 @@ void SettingsDialog::setValues(const AppSettings& s)
     m_gpuLimit->setValue(s.gpuLimitPercent);
     m_memLimit->setValue(s.memLimitMB);
     m_allowHomogeneousValue = s.allowHomogeneousResults;
-    m_autoCheckGpu->setChecked(s.autoCheckGpuAtStartup);
     m_updateReminderDays->setValue(s.updateReminderDays);
     m_crashDump->setChecked(s.crashDump);
     if (mLanguage) {

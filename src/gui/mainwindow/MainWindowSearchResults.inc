@@ -374,13 +374,16 @@ void MainWindow::startSearch()
     opt.gpuScan = nullptr;
     const bool gpuWanted = m_w->gpuCheck && m_w->gpuCheck->isChecked();
     if (gpuWanted) {
-        if (!m_gpuProbeDone) {
+        // v3.15.3：启动时已按要求自动检测；若上次检测失败则在下一次搜索前强制重试一次，
+        // 避免偶发驱动失败把整个会话永久固定在「不可用」（用户反馈：重启后 GPU 没被用上）。
+        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
+        if (!m_gpuProbeDone || retryFailedProbe) {
             // v3.10.3（用户反馈：启动超大范围搜索时界面卡住）：首次 GPU 检测会同步初始化
             //   OpenCL（可达数秒）。这里给出等待光标与明确状态，让用户知道在做什么。
             setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
             if (!m_uiQuiet) QApplication::setOverrideCursor(Qt::WaitCursor);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-            ensureGpuScanOnce();
+            ensureGpuScanOnce(retryFailedProbe);
             if (!m_uiQuiet) QApplication::restoreOverrideCursor();
         }
         if (m_gpuScan && m_gpuAvailable) {

@@ -226,9 +226,11 @@ void MainWindow::setInputsEnabled(bool on)
         // v3.14.1：搜索期间锁定所有会改变搜索条件/结果的控件。
         m_w->shapeSquareRadio, m_w->shapeRingRadio,
         m_w->ringScanCombo, m_w->simDistance,
-        m_w->gpuStreamCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
+        m_w->gpuStreamCheck, m_w->gpuLimitSpin,
         m_w->multiCenterX, m_w->multiCenterZ, m_w->multiSearchHalf, m_w->multiScatterHalf,
-        m_w->multiPortalCount, m_w->multiTimeHours, m_w->multiInfiniteTime
+        m_w->multiPortalCount, m_w->multiTimeHours, m_w->multiInfiniteTime,
+        // v3.15.2（sim-upper）：q 在搜索开始时快照，搜索期间与其它输入一起锁定。
+        m_w->multiSimQ
     };
     // 禁用/启用 QRadioButton 会触发互斥组重选；保存并恢复搜索类别/农场子类/平台选择，
     // 否则多人农场搜索结束后界面会退回「单人农场」，旧结果残留。
@@ -428,8 +430,11 @@ QString MainWindow::algorithmDisplayName() const
 void MainWindow::saveUiStateToConfig()
 {
     if (m_loadingConfig) return;
-    writeConfigFile(cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false),
-                    m_terminal ? m_terminal->history() : QStringList());
+    // v3.15.3：GPU 开关以界面复选框的实时状态为准。旧实现重读 config 里的 gpu.enabled，
+    // 在「本次刚勾选/刚被设置页同步、写盘还没来得及」时会写回旧值（重启后丢选项）。
+    const bool gpuEnabled = (m_w && m_w->gpuCheck) ? m_w->gpuCheck->isChecked()
+                                                   : gpuEnabledFromConfig();
+    writeConfigFile(gpuEnabled, m_terminal ? m_terminal->history() : QStringList());
 }
 
 // ---------------- v3.3.4：命令终端历史持久化（任务书 2.4：config.json 最多 100 条） ----------------
@@ -438,7 +443,9 @@ void MainWindow::saveTerminalHistoryToConfig(const QStringList& history)
     if (m_loadingConfig) return;
     QStringList capped = history;
     while (capped.size() > 100) capped.removeFirst();
-    writeConfigFile(cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false), capped);
+    const bool gpuEnabled = (m_w && m_w->gpuCheck) ? m_w->gpuCheck->isChecked()
+                                                   : gpuEnabledFromConfig();
+    writeConfigFile(gpuEnabled, capped);
 }
 
 // 读取 config.json 的 terminal.history（简单 JSON 字符串数组解析；损坏/缺失时返回空表）

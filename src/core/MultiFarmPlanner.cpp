@@ -36,6 +36,7 @@
 #include "core/MultiFarmPlanner.h"
 
 #include "core/MultiFarmFastPlanner.h"
+#include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPrune.h"
 
 #include <algorithm>
@@ -59,6 +60,29 @@
 #include <vector>
 
 namespace slime {
+
+// v3.15.2（sim-upper）：Welford 流式统计（O(1) 内存，无样本向量）。
+void MultiFarmScoreStats::add(double x)
+{
+    if (!std::isfinite(x)) return;
+    ++sampleCount;
+    const double delta = x - mean;
+    mean += delta / static_cast<double>(sampleCount);
+    m2 += delta * (x - mean);
+}
+
+double MultiFarmScoreStats::variance() const
+{
+    if (sampleCount < 2) return 0.0;
+    const double v = m2 / static_cast<double>(sampleCount - 1);
+    return (std::isfinite(v) && v > 0.0) ? v : 0.0;
+}
+
+double MultiFarmScoreStats::stddev() const
+{
+    return std::sqrt(variance());
+}
+
 namespace {
 
 constexpr int kWindowHalf = 128;       // 主世界窗口半边长（block）
@@ -322,6 +346,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.error.clear();
     result.cancelled = false;
     result.complete = false;
+    result.gpuRequested = opts.gpu != nullptr;
     result.gpuUsed = false;
     result.gpuScoreUsed = false;
 
@@ -378,24 +403,45 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     }
 
+    const int64_t chunkCells = cw * ch;
     SlimeBits bits;
-    // GPU：仅对中等大小区域预取 slime 位图；超大范围退回回调，避免显存/内存爆炸。
-    if (opts.gpu && cw * ch <= 16LL * 1024 * 1024) {
-        const int w = static_cast<int>(cw);
-        const int h = static_cast<int>(ch);
-        std::vector<uint64_t> words;
-        std::string err;
-        if (opts.gpu->scanRectWords(Version::Java, opts.seed, minCX, minCZ, w, h, words, &err) &&
-            words.size() >= static_cast<size_t>((w + 63) / 64) * h) {
-            bits.valid = true;
-            bits.gpu = true;
-            bits.minCX = minCX;
-            bits.minCZ = minCZ;
-            bits.w = w;
-            bits.h = h;
-            bits.wpr = (w + 63) / 64;
-            bits.words = std::move(words);
-            result.gpuUsed = true;
+    // v3.15.3：GPU 位图预取上限改为按设备显存自适应。原实现硬编码 16M 区块格，而精确档
+    // 本身允许到 32M 区块格 ⇒ 16M~32M 范围会静默退回 CPU（用户反馈「GPU 开了没用上」）。
+    // 跳过的原因写入 result.gpuBitmapSkipReason，供 GUI 结果文本 / 探针 / 日志展示。
+    if (opts.gpu) {
+        result.gpuBitmapCells = chunkCells;
+        const int64_t bitmapCellLimit = multiFarmGpuBitmapCellLimit(opts.gpu->globalMemBytes());
+        if (chunkCells > bitmapCellLimit) {
+            result.gpuBitmapSkipReason =
+                "chunk range " + std::to_string(chunkCells) + " cells exceeds GPU bitmap limit " +
+                std::to_string(bitmapCellLimit) + " (vram-aware cap)";
+        } else {
+            const int w = static_cast<int>(cw);
+            const int h = static_cast<int>(ch);
+            std::vector<uint64_t> words;
+            std::string err;
+            if (opts.gpu->scanRectWords(Version::Java, opts.seed, minCX, minCZ, w, h, words, &err) &&
+                words.size() >= static_cast<size_t>((w + 63) / 64) * h) {
+                bits.valid = true;
+                bits.gpu = true;
+                bits.minCX = minCX;
+                bits.minCZ = minCZ;
+                bits.w = w;
+                bits.h = h;
+                bits.wpr = (w + 63) / 64;
+                bits.words = std::move(words);
+                result.gpuUsed = true;
+            } else {
+                result.gpuBitmapSkipReason =
+                    "GPU bitmap prefetch failed" + (err.empty() ? std::string() : ": " + err);
+            }
+        }
+        if (result.gpuUsed) {
+            std::fprintf(stderr, "[multi-farm][gpu] bitmap prefetch used (%lld cells)\n",
+                         static_cast<long long>(chunkCells));
+        } else {
+            std::fprintf(stderr, "[multi-farm][gpu] bitmap not used: %s\n",
+                         result.gpuBitmapSkipReason.c_str());
         }
     }
 
@@ -420,31 +466,68 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
     const int scoreNzMin = ceilDiv(static_cast<int64_t>(opts.centerZ) - opts.searchHalf, 8);
     const int scoreNzMax = floorDiv(static_cast<int64_t>(opts.centerZ) + opts.searchHalf, 8);
-    if (bits.valid && bits.gpu && opts.gpu) {
-        WindowScoreParams wsp;
-        wsp.regionMinCX = minCX;
-        wsp.regionMinCZ = minCZ;
-        wsp.regionW = static_cast<int>(cw);
-        wsp.regionH = static_cast<int>(ch);
-        wsp.wpr = bits.wpr;
-        wsp.slimeWords = bits.words.data();
-        wsp.chunkWeights = chunkWeightGrid.data();
-        wsp.nxMin = scoreNxMin;
-        wsp.nxMax = scoreNxMax;
-        wsp.nzMin = scoreNzMin;
-        wsp.nzMax = scoreNzMax;
-        wsp.windowHalf = kWindowHalf;
-        std::vector<int64_t> gpuScores;
-        std::string scoreErr;
-        if (scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin &&
-            opts.gpu->windowScores(wsp, gpuScores, &scoreErr)) {
-            const size_t expect = static_cast<size_t>(scoreNxMax - scoreNxMin + 1) *
-                                  static_cast<size_t>(scoreNzMax - scoreNzMin + 1);
-            if (gpuScores.size() == expect) {
-                windowScoreCache = std::move(gpuScores);
-                gpuScoreUsed = true;
-                result.gpuScoreUsed = true;
+    // v3.15.3：GPU 窗口评分上限同样改为显存自适应（原硬编码 8M 候选，大范围会静默
+    // 退回 CPU 前缀和评分）。跳过原因写入 result.gpuScoreSkipReason。
+    if (opts.gpu) {
+        const int64_t nxCount = static_cast<int64_t>(scoreNxMax) - scoreNxMin + 1;
+        const int64_t nzCount = static_cast<int64_t>(scoreNzMax) - scoreNzMin + 1;
+        const int64_t scoreCandidates =
+            (nxCount > 0 && nzCount > 0) ? nxCount * nzCount : 0;
+        result.gpuScoreCandidates = scoreCandidates;
+        if (!result.gpuUsed) {
+            result.gpuScoreSkipReason =
+                result.gpuBitmapSkipReason.empty()
+                    ? "GPU bitmap unavailable"
+                    : "GPU bitmap unavailable: " + result.gpuBitmapSkipReason;
+        } else if (scoreCandidates <= 0) {
+            result.gpuScoreSkipReason = "no window-score candidates";
+        } else {
+            const int64_t candidateLimit =
+                multiFarmGpuScoreCandidateLimit(opts.gpu->globalMemBytes(), chunkCells);
+            if (scoreCandidates > candidateLimit) {
+                result.gpuScoreSkipReason =
+                    "window-score candidates " + std::to_string(scoreCandidates) +
+                    " exceed GPU limit " + std::to_string(candidateLimit) + " (vram-aware cap)";
+            } else {
+                WindowScoreParams wsp;
+                wsp.regionMinCX = minCX;
+                wsp.regionMinCZ = minCZ;
+                wsp.regionW = static_cast<int>(cw);
+                wsp.regionH = static_cast<int>(ch);
+                wsp.wpr = bits.wpr;
+                wsp.slimeWords = bits.words.data();
+                wsp.chunkWeights = chunkWeightGrid.data();
+                wsp.nxMin = scoreNxMin;
+                wsp.nxMax = scoreNxMax;
+                wsp.nzMin = scoreNzMin;
+                wsp.nzMax = scoreNzMax;
+                wsp.windowHalf = kWindowHalf;
+                std::vector<int64_t> gpuScores;
+                std::string scoreErr;
+                if (opts.gpu->windowScores(wsp, gpuScores, &scoreErr)) {
+                    const size_t expect = static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount);
+                    if (gpuScores.size() == expect) {
+                        windowScoreCache = std::move(gpuScores);
+                        gpuScoreUsed = true;
+                        result.gpuScoreUsed = true;
+                    } else {
+                        result.gpuScoreSkipReason =
+                            "GPU window scores size mismatch (" + std::to_string(gpuScores.size()) +
+                            " != " + std::to_string(expect) + ")";
+                    }
+                } else {
+                    result.gpuScoreSkipReason = "GPU window scoring failed" +
+                                                (scoreErr.empty() ? std::string() : ": " + scoreErr);
+                }
             }
+        }
+        if (result.gpuScoreUsed) {
+            std::fprintf(stderr,
+                         "[multi-farm][gpu] window scores used (%lld candidates)\n",
+                         static_cast<long long>(scoreCandidates));
+        } else {
+            std::fprintf(stderr, "[multi-farm][gpu] window scores not used: %s\n",
+                         result.gpuScoreSkipReason.c_str());
         }
     }
 
@@ -764,6 +847,10 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // ---- 结果归并（只在调用线程/主线程执行，回调天然串行） ----
 
+    // v3.15.2（sim-upper）：逐评估位置最优分的流式统计。只在归并线程写入，因此无需加锁。
+    // 口径：只含 evaluatePosition 成功返回的位置；被上界剪枝的位置没有得分，不统计。
+    MultiFarmScoreStats scoreStats;
+
     // v3.15.2（brute）：当前已接受的最优分（只增不减），供工作线程做上界剪枝。
     // 写方只有主线程；读方读到偏小的旧值只会让剪枝更保守，不会破坏正确性。
     std::atomic<int64_t> bestSeenScore{ std::numeric_limits<int64_t>::min() };
@@ -912,6 +999,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         const int64_t now = nowMs();
         mp.elapsedMs = now - startMs;
         mp.sinceBestMs = now - lastBestMs;
+        mp.sampleCount = scoreStats.sampleCount;
+        mp.sampleMean = scoreStats.mean;
+        mp.sampleStddev = scoreStats.stddev();
         opts.progress(mp);
     };
 
@@ -1462,6 +1552,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         continue;
                     }
                     anySmall = true;
+                    // v3.15.2（sim-upper）：统计有效评估位置的最优分（剪枝位置不计入）。
+                    scoreStats.add(static_cast<double>(waveResults[i].score));
                     const int64_t tPlan0 = profile ? nowUs() : 0;
                     offerPicks(waveResults[i].small, waveResults[i].score, ws.serialPicks.data(),
                                waveResults[i].pickCount);
@@ -1484,6 +1576,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         continue;
                     }
                     anySmall = true;
+                    // v3.15.2（sim-upper）：统计有效评估位置的最优分（剪枝位置不计入）。
+                    scoreStats.add(static_cast<double>(waveResults[i].score));
                     offerPicks(waveResults[i].small, waveResults[i].score,
                                wavePicks.data() +
                                    static_cast<size_t>(i) * static_cast<size_t>(pickAlloc),
@@ -1507,6 +1601,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && anySmall;
     result.prunedPositions = prunedPositions.load(std::memory_order_relaxed);
+    result.scoreStats = scoreStats;   // v3.15.2（sim-upper）：最终逐位置得分统计
     if (result.best.empty()) return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
