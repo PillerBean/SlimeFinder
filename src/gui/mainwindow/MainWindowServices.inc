@@ -799,7 +799,7 @@ void MainWindow::refreshCacheUi()
             connect(del, &QPushButton::clicked, this, [this, file]() {
                 if (m_running || m_buildActive) {
                     QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                                         QStringLiteral("搜索或缓存构建运行中，不能删除缓存包。"));
+                                         slime::ui::t("ui.cache.busy.delete"));
                     return;
                 }
                 std::string err;
@@ -885,7 +885,7 @@ void MainWindow::importCacheFromPath(const QString& path, bool showProgressDialo
     if (m_running || m_buildActive) {
         if (showResultDialogs) {
             QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                                 QStringLiteral("搜索或缓存构建运行中，不能导入缓存。"));
+                                 slime::ui::t("ui.cache.busy.import"));
         }
         return;
     }
@@ -991,7 +991,7 @@ void MainWindow::clearCache()
 {
     if (m_running || m_buildActive) {
         QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                             QStringLiteral("搜索或缓存构建运行中，不能清空缓存。"));
+                             slime::ui::t("ui.cache.busy.clear"));
         return;
     }
     if (QMessageBox::question(this, slime::ui::t("ui.b56d9ac6c5a0"),
@@ -1002,7 +1002,9 @@ void MainWindow::clearCache()
     m_cache->clear();
     if (!m_cacheStore || !m_cacheStore->clearAll(&err)) {
         QMessageBox::warning(this, slime::ui::t("ui.b56d9ac6c5a0"),
-                             QString::fromStdString(err.empty() ? "清空 v3 缓存失败" : err));
+                             QString::fromStdString(err.empty()
+                                                        ? slime::ui::t("ui.cache.clearFailed").toStdString()
+                                                        : err));
         return;
     }
     std::error_code ec;

@@ -931,8 +931,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         const std::filesystem::path langCfg = appDirPath() / kConfigFileName;
         // v3.11.2：GUI 自检固定用中文构建界面，避免用户配置英文时结构断言假失败；
         //   三种语言包由 scripts/check_ui_text.py 与人工截图回归覆盖。
+        // v3.15.4（i18n 回归）：自检默认中文；需要英文/繁体走查时设置
+        //   SLIME_SELFTEST_LANG=en / zh-TW（仅影响自检模式），配合 SLIME_UI315_SHOT_DIR 抓图。
+        //   自检断言文案本身按中文写死，因此非中文自检只用于布局/截图人工复核，不要求 ALL PASS。
         const bool selftestMode = qEnvironmentVariableIsSet("SLIME_SELFTEST");
-        const std::string lang = selftestMode ? std::string("zh") : cfgString(langCfg, "settings.language", "zh");
+        const std::string lang =
+            selftestMode ? qEnvironmentVariable("SLIME_SELFTEST_LANG", QStringLiteral("zh"))
+                               .trimmed()
+                               .toStdString()
+                         : cfgString(langCfg, "settings.language", "zh");
         slime::ui::setLanguage(lang == "en" ? slime::ui::Language::English
                                   : (lang == "zh-TW" || lang == "tw") ? slime::ui::Language::Traditional
                                   : slime::ui::Language::Chinese);

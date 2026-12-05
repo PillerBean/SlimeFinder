@@ -1,0 +1,4 @@
+﻿[UI315] union-boundary: windows=2 components=1 segments=8 fillRects=3 unionArea=99968
+[UI315] progress-stream: linesBefore=5 linesAfter=10
+[UI315] decimal-spin: step=0.01 typed=[1.01/1.25/2.34/0.05] up=1.02 down2=1.00 typed125up=1.26
+[UI315] decimal-spin-legacy: up_from_1.00=1.50 typed_1.25_up=1.75
