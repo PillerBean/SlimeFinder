@@ -1314,9 +1314,37 @@ static void testCacheV2Format()
         CHECK(after.entryCount() == n0 && after.ranges().size() == r0, "失败后旧文件内容未被破坏");
         std::filesystem::remove_all(fresh, ec);
     }
+    // ---- ④ v3.15.5（升级兼容审计）：损坏/未知版本的单文件缓存必须给出可诊断错误（不静默）----
+    {
+        const auto writeHead = [&dir](const char* name, uint32_t magic, uint32_t ver) {
+            const auto p = dir / name;
+            std::ofstream out(p, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(&magic), 4);
+            out.write(reinterpret_cast<const char*>(&ver), 4);
+            return p;
+        };
+        // 坏魔数：外部/损坏文件不能伪装成有效缓存。
+        const auto badMagic = writeHead("bad_magic.slimecache", 0xDEADBEEFU, 2);
+        CacheManager cmMagic;
+        std::string eMagic;
+        CHECK(!cmMagic.loadFile(badMagic, true, eMagic) && eMagic.find("魔数") != std::string::npos,
+              "坏魔数缓存：加载失败并提示魔数错误（可诊断、不静默）");
+        // 未来版本号：升级/回滚遇到未知格式必须给出「版本不受支持」。
+        const auto badVer = writeHead("bad_ver.slimecache", 0x534C4D45U, 99);
+        CacheManager cmVer;
+        std::string eVer;
+        CHECK(!cmVer.loadFile(badVer, true, eVer) && eVer.find("版本 99") != std::string::npos,
+              "未知版本缓存：加载失败并提示具体版本号（可诊断）");
+        // 截断文件头：不能读到一半就当成功。
+        const auto truncated = writeHead("truncated.slimecache", 0x534C4D45U, 2);
+        CacheManager cmTrunc;
+        std::string eTrunc;
+        CHECK(!cmTrunc.loadFile(truncated, true, eTrunc) && !eTrunc.empty(),
+              "截断缓存：加载失败并给出错误文案（不静默）");
+    }
+
     std::filesystem::remove_all(dir, ec);
 }
-
 // ===================== v3.3.8（任务 3+5 第 3 步：把缓存位图直接当 grid 用） =====================
 // 验收：整区命中缓存位图时，**填充阶段整段跳过**（不再逐区块判定），且结果与不跳过时逐位一致。
 // ===================== v3.3.8（任务 4：缓存优先 + 命中即停） =====================

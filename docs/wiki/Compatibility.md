@@ -33,3 +33,18 @@ SlimeFinder 当前是 **x64 Windows** 构建，基于 Qt 6.11：
 - 推荐 **Windows 10 21H2/22H2 x64** 或 **Windows 11 x64**；
 - Win7/8.1 不受支持，若必须支持需要单独维护 Qt5 构建；
 - 遇到启动失败，先确认系统为 Win10 1809+ x64，再检查 VC++ 运行库/杀毒软件拦截。
+
+## 从 v3.13.18 升级
+
+- `config.json` 可直接沿用（新设置取默认值；旧密度算法 `algorithm` 块等已删除键会在首次保存时自动清理）；
+- **环形内/外半径自 v3.14.1 起固定**（Java 固定 24/128；Bedrock 由模拟距离决定），旧
+  `settings.ringInner/ringOuter` 自定义值不再生效；
+- 缓存格式与 v3.13.18 完全兼容，升级无需重扫/重建；
+- GPU 默认仍关闭；勾选后启动时自动检测；旧的「启动时自动检测」开关已删除；
+- 程序内「检查更新」升级（`/UPDATE=1`）会保留 config 与缓存；手动下载 Setup 覆盖安装会把旧配置
+  改名为 `config.json.legacy` 并重置为默认设置，请优先使用程序内更新入口；
+- 完整结论见仓库
+  [upgrade_compat.md](https://github.com/PillerBean/SlimeFinder/blob/main/docs/research/3.15.5/upgrade_compat.md)
+  （升级）与
+  [install_readiness.md](https://github.com/PillerBean/SlimeFinder/blob/main/docs/research/3.15.5/install_readiness.md)
+  （安装/卸载矩阵）。

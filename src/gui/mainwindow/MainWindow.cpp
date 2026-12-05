@@ -539,8 +539,12 @@ double cfgDouble(const std::filesystem::path& path, const std::string& key, doub
 bool cfgBool(const std::filesystem::path& path, const std::string& key, bool def)
 {
     bool found = false;
-    const std::string v = cfgRawValue(path, key, &found);
+    std::string v = cfgRawValue(path, key, &found);
     if (!found) return def;
+    // v3.15.5（升级兼容审计）：非引号值的扫描在 `}`/`,`/换行处收尾，但 JSON 允许值后带空白。
+    //   部分编辑器/格式化工具会写成 `"enabled": true }`，旧实现按原样比较 ⇒ 布尔值被误判为
+    //   缺省（用户显式关闭/启用被静默丢弃）。这里按 JSON 语义去掉尾部空格/制表符再解析。
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
     if (v == "true" || v == "1") return true;
     if (v == "false" || v == "0") return false;
     return def;

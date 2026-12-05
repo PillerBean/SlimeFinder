@@ -950,6 +950,126 @@ int MainWindow::runSelfTest315()
         const auto keepGpuScan = m_gpuScan;
         const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
 
+        // (a0) v3.15.5（升级兼容审计）：3.13.18 旧 config.json 的读取 / 默认值 / 清理写回。
+        //   旧键表取自 tag v3.13.18 的 writeConfigFile（含 3.15.0 已删除的密度算法块、
+        //   已删除的 autoCheckGpuAtStartup / gpuResultSelfOptimize / ringInner / ringOuter）。
+        //   这里用真实 loadAppSettings()/writeConfigFile() 验证兼容契约，结束后还原用户配置。
+        {
+            const auto readCfgText = [&cfgPath]() {
+                std::string text;
+                std::ifstream in(cfgPath);
+                if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                return text;
+            };
+            // 3.13.18 形态配置（故意包含：密度算法块、已删除键、未转义风格的旧字段、未知键、
+            // window/gpuBench/terminal 块；cache.maxSizeMB 与 settings.cacheMaxMB 双写）。
+            const char* legacy31318 = R"json({
+  "version": "v3.13.18",
+  "search": { "seed": "12345", "targetCount": 3 },
+  "cache": { "maxSizeMB": 10240 },
+  "gpu": { "enabled": true },
+  "log": { "mode": "brief" },
+  "algorithm": { "mode": "layered", "layerBlock": 32, "layerRatio": 1.0, "sampleStep": 8, "sampleExact": false },
+  "terminal": { "history": ["help", "setting"] },
+  "settings": {
+    "wheelAdjust": true, "rememberWindow": true, "autoRestart": false,
+    "defaultAlgorithm": "layered", "defaultThreads": 4, "defaultTargetCount": 3,
+    "defaultPreset": "near", "defaultGpu": true, "defaultStopAtTarget": true,
+    "autoLoadCache": false, "cacheDir": "D:\\SlimeCache", "cacheMaxMB": 10240,
+    "logAtStartup": true, "logLevel": 1, "logSubDir": "logs", "logKeepDays": 7,
+    "logAutoScroll": true, "logMaxLines": 10000, "showGpuReminder": true,
+    "largeRangeWarnChunks": 100000000, "theme": "dark", "language": "en",
+    "mapVersion": 0, "fullscreenMode": "borderless", "soundOnComplete": false,
+    "soundVolume": 70, "crashDump": true, "debugMode": false, "timingFitEnabled": true,
+    "cpuLimitPercent": 80, "gpuLimitPercent": 90, "gpuPatternStream": true,
+    "gpuResultSelfOptimize": false, "memLimitMB": 2048, "allowHomogeneousResults": true,
+    "autoCheckGpuAtStartup": true, "updateReminderDays": 30, "rateUnit": 1,
+    "ringInner": 32, "ringOuter": 160, "ringCoarseStep": 4, "ringStatBands": 4
+  },
+  "gpuBench": { "cpuRate": 123.0, "gpuRate": 456.0, "device": "TestGPU", "cores": 9999 },
+  "window": { "w": 1280, "h": 860, "x": 100, "y": 50 },
+  "unknownFutureBlock": { "foo": 1 }
+})json";
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                out << legacy31318;
+            }
+            loadAppSettings();
+            check(m_settings.cacheMaxMB == 10240,
+                  "旧config：settings.cacheMaxMB 原值保留（不退回新默认 5120）");
+            check(m_settings.language == QStringLiteral("en") && m_settings.theme == QStringLiteral("dark"),
+                  "旧config：language/theme 原值保留");
+            check(m_settings.defaultPreset == QStringLiteral("near") &&
+                      m_settings.defaultThreads == 4 && m_settings.defaultTargetCount == 3,
+                  "旧config：defaultPreset/defaultThreads/defaultTargetCount 原值保留");
+            check(m_settings.cpuLimitPercent == 80 && m_settings.gpuLimitPercent == 90 &&
+                      m_settings.memLimitMB == 2048 && m_settings.allowHomogeneousResults,
+                  "旧config：资源限制/同质化设置原值保留");
+            check(m_settings.autoLoadCache == false && m_settings.updateReminderDays == 30 &&
+                      m_settings.rateUnit == 1 && m_settings.ringCoarseStep == 4,
+                  "旧config：autoLoadCache/updateReminderDays/rateUnit/ringCoarseStep 原值保留");
+            check(m_settings.cacheDir == QStringLiteral("D:\\SlimeCache"),
+                  "旧config：cacheDir 反斜杠路径读取正确（转义还原）");
+            // 已删除的 ringInner/ringOuter 不再生效；Bedrock 模拟距离用新默认 8。
+            check(m_settings.bedrockSimulationDistance == 8,
+                  "旧config：已删除 ringInner/ringOuter 忽略，bedrockSimulationDistance 用默认 8");
+            // 3.15.5 一次性迁移：无 mapVersionSchema 且 mapVersion=0 ⇒ 最新内置 Java 版本。
+            check(m_mapJavaVersionId == slime::defaultJavaVersionId(),
+                  "旧config：mapVersion=0 且无 schema ⇒ 一次性迁移到最新内置 Java 版本");
+            check(gpuEnabledFromConfig(),
+                  "旧config：gpu.enabled=true 仍被识别（升级不会强制关闭用户显式启用）");
+
+            // 写回：旧键清理 + 新键补全 + 合法 JSON。
+            writeConfigFile(true, keepHistory);
+            const std::string text = readCfgText();
+            QJsonParseError perr{};
+            const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(text), &perr);
+            check(perr.error == QJsonParseError::NoError && doc.isObject(),
+                  "旧config：清理写回后仍是合法 JSON（QJsonDocument 可解析）");
+            const QJsonObject root = doc.object();
+            const QJsonObject st = root.value(QStringLiteral("settings")).toObject();
+            check(root.value(QStringLiteral("version")).toString() == QLatin1String(kAppVersion),
+                  "旧config：写回版本 = 当前构建版本");
+            check(st.value(QStringLiteral("mapVersionSchema")).toInt() == 2,
+                  "旧config：写回补全 settings.mapVersionSchema=2（迁移一次性生效）");
+            check(st.value(QStringLiteral("bedrockSimulationDistance")).toInt() == 8,
+                  "旧config：写回补全 settings.bedrockSimulationDistance=8");
+            check(st.value(QStringLiteral("language")).toString() == QStringLiteral("en") &&
+                      st.value(QStringLiteral("rateUnit")).toInt() == 1 &&
+                      root.value(QStringLiteral("cache")).toObject()
+                              .value(QStringLiteral("maxSizeMB")).toInt() == 10240,
+                  "旧config：写回保留 language/rateUnit/cache.maxSizeMB");
+            const bool legacyGone =
+                text.find("algorithm") == std::string::npos &&
+                text.find("defaultAlgorithm") == std::string::npos &&
+                text.find("gpuResultSelfOptimize") == std::string::npos &&
+                text.find("autoCheckGpuAtStartup") == std::string::npos &&
+                text.find("ringInner") == std::string::npos &&
+                text.find("ringOuter") == std::string::npos;
+            check(legacyGone, "旧config：密度算法/已删除键写回时被清理");
+            check(text.find("unknownFutureBlock") == std::string::npos,
+                  "旧config：未知块不被保留（整文件重写的既有契约）");
+            check(text.find("multiFarm") == std::string::npos,
+                  "旧config：多人农场键仍不写 config.json（从未持久化）");
+
+            // 极老配置（只有 cache.maxSizeMB，没有 settings 块）⇒ 缺键全部回退默认。
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                out << "{ \"cache\": { \"maxSizeMB\": 10240 }, \"gpu\": { \"enabled\": false } }\n";
+            }
+            loadAppSettings();
+            check(m_settings.cacheMaxMB == 10240 &&
+                      m_settings.language == QStringLiteral("zh") && m_settings.defaultThreads == 0,
+                  "旧config：仅 cache/gpu 的极老配置缺键回退默认（language=zh 等）");
+
+            // 还原用户 config 并把内存设置重新载入（后续用例依赖真实设置）。
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                if (!savedConfig.empty()) out << savedConfig;
+            }
+            loadAppSettings();
+        }
+
         // (a) gpu.enabled=false + 旧 settings.autoCheckGpuAtStartup=true（向后兼容：旧键被忽略）
         //     ⇒ 未启用，且启动不探测；状态必须显示「未启用」而不是旧的「未检测」。
         {

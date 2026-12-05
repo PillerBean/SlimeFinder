@@ -189,8 +189,8 @@ powershell -ExecutionPolicy Bypass -File scripts\collect_release_assets.ps1 -Ver
 
 ### 版本号与正式/测试版
 
-- **所有版本统一四段版本号**，例如 `3.10.12.9`、`3.10.12.10`（不再用 `X.Y.Z` 表示正式版）；
-- 正式 / 测试**不用版本号区分**，统一在 GitHub Release 上手动标记：
+- **版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源**（当前为三段 `X.Y.Z`，如 `3.15.5`；
+  历史四段版本号如 `3.10.12.10` 仅为归档）；正式 / 测试**不用版本号区分**，统一在 GitHub Release 上手动标记：
   - **正式发布**：Release **不勾** `Pre-release` ⇒ 自动成为 **Latest**；
   - **测试发布**：发布时勾选 `Pre-release`（或命令加 `--prerelease`）⇒ 不会成为 Latest；
 - Latest 由手动发布行为控制；自动更新默认只读 `/releases/latest`，
@@ -200,27 +200,44 @@ powershell -ExecutionPolicy Bypass -File scripts\collect_release_assets.ps1 -Ver
 
 ### 每次发版的固定流程
 
-```bat
-cd /d "<工作区>\SlimeFinder"
-:: 1) 改版本号（CMakeLists / main.cpp / app.rc / MainWindow / 脚本）；不再有内置更新历史
+> **权威流程见 [`docs/release_process_decision.md`](release_process_decision.md)**（Git 历史是唯一事实来源；
+> push 成功才允许建 tag/Release）。下面的命令是当前树的可执行版本；旧的四段版本号示例已不再适用。
+
+```powershell
+cd "<工作区>\SlimeFinder"
+# 1) 版本元数据 + 静态包内容校验（版本唯一来源 src/platform/windows/app.rc 的 APP_VERSION）
+powershell -ExecutionPolicy Bypass -File scripts\release\verify_package_content.ps1
+# 2) 构建 + 全量验证（单测 / 参考对拍 / 完整性审计 / UI 文本 / GUI 自检）
 cmd /c scripts\build\build_repo.cmd
 build\slime_tests.exe --unit
-py -3 tests\verify_against_reference.py
-py -3 scripts\audit_corruption.py
+py -3 tests\reference\verify_against_reference.py
+py -3 scripts\qa\audit_corruption.py
+py -3 scripts\qa\check_ui_text.py
 powershell -NoProfile -Command "& .\scripts\qa\gui_selftest.ps1 -LogDir build\final -GpuOn"
-:: 2) 提交并打 tag
+powershell -ExecutionPolicy Bypass -File scripts\release\verify_release.ps1
+# 3) 提交并推送源码（push 成功后才建 tag / Release）
 git add -A
-git commit -m "release: v3.10.12.9"
-git tag -a v3.10.12.9 -m "SlimeFinder v3.10.12.9"
+git commit -m "release: vX.Y.Z"
 git push origin main
-git push origin v3.10.12.9
-:: 3) 打包并汇总资产
-powershell -NoProfile -Command "& .\scripts\release\package_release.ps1 -Version 3.10.12.9 -SkipSelfTest"
-powershell -NoProfile -Command "& .\scripts\release\build_installer.ps1 -Version 3.10.12.9"
-powershell -ExecutionPolicy Bypass -File scripts\collect_release_assets.ps1 -Version 3.10.12.9
-:: 4) 发布（正式版：不带 --prerelease；测试版：加 --prerelease）
-gh release create v3.10.12.9 "release\3.10.12.9\*" --title "SlimeFinder v3.10.12.9" --notes-file docs\release_notes\v3.10.12.9.md
+git tag -a vX.Y.Z -m "SlimeFinder vX.Y.Z"
+git push origin vX.Y.Z
+# 4) 打包：只发 Setup + SHA256SUMS；不要单独运行 build_installer.ps1
+#    （build_setup_release 会先删除 payload 里的 config.json，保证 /UPDATE=1 更新保留用户设置）
+powershell -ExecutionPolicy Bypass -File scripts\release\build_setup_release.ps1 -Version X.Y.Z
+powershell -ExecutionPolicy Bypass -File scripts\release\verify_package_content.ps1 `
+  -PayloadDir dist\SlimeFinder -SetupPath dist\SlimeFinder-X.Y.Z-Setup.exe -Strict
+# 5) 发布（正式版：不带 --prerelease；测试版：加 --prerelease）
+gh release create vX.Y.Z dist\SlimeFinder-X.Y.Z-Setup.exe dist\SHA256SUMS-X.Y.Z.txt `
+  --title "SlimeFinder vX.Y.Z" --notes-file docs\release_notes\vX.Y.Z.md
+# 6) 发布后：更新清单 + Wiki（见 release_process_decision.md §5/§6）
+py -3 scripts\release\gen_version_manifest.py --channel stable --version X.Y.Z --notes-file docs\release_notes\vX.Y.Z.md
+py -3 scripts\release\gen_version_index.py
+powershell -ExecutionPolicy Bypass -File scripts\release\publish_wiki.ps1
 ```
+
+> 测试版把 `--channel stable` 换成 `--channel beta`、上传清单改 `version-beta.json`；Pre-release 与 Latest 规则见
+> `docs/release_process_decision.md` §2/§4。安装/更新的干净机与管理员验证矩阵见
+> `docs/research/3.15.5/install_readiness.md`。
 
 ### 许可证与仓库展示（已定）
 
