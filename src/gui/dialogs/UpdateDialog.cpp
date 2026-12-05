@@ -972,7 +972,8 @@ void UpdateDialog::startInstallerAndQuit()
                           .arg(QDir::toNativeSeparators(m_downloadPath)));
         return;
     }
-    QTimer::singleShot(200, qApp, &QCoreApplication::quit);
+    // v3.15.5: 200ms 时安装器可能尚未完全启动/文件仍被占用，放宽到 1s 再退出。
+    QTimer::singleShot(1000, qApp, &QCoreApplication::quit);
 }
 
 void UpdateDialog::openDownloadFolder()
