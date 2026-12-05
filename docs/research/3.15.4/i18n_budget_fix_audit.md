@@ -136,6 +136,19 @@ UI text check OK: 1543 keys x 3 languages; 1248 referenced keys present; help as
 | 多人农场探针（en/zh-TW 正文） | config 语言 en / zh-TW 后同参数 | 正文全量翻译，无 CJK/简体残留（探针断言按中文写死，故其 UI_OK 预期为 0） |
 | UI 文案检查 | `py -3 scripts\qa\check_ui_text.py` | OK: 1543 keys × 3 语言、1248 引用 key 全存在 |
 
+全量回归 `scripts\qa\run_all_tests.ps1 -SkipGui`（21:12 起）：构建 / 单元 / SIMD / 集成 /
+探针全部通过；**唯一失败步骤是「参考对拍」**，原因是本 worktree 缺少未跟踪的参考程序
+`tests/reference/SlimeChecker.exe`（主工作区有该文件，历史版本即如此，不是本次改动引入）。
+用主工作区的同版本参考程序复跑：
+
+```text
+py -3 tests\reference\verify_against_reference.py <主工作区>\tests\reference\SlimeChecker.exe build\slime_tests.exe
+===== 汇总：通过 91 项，失败 0 项 =====
+```
+
+证据：`docs/research/3.15.4/evidence/regression_summary.txt`。
+
+
 ## 4. 改动文件
 
 - `src/gui/mainwindow/MainWindowBuildUi.inc`：小数输入统一配置 + 三处步长/范围/locale 修复
