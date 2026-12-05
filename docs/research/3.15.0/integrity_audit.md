@@ -118,6 +118,13 @@ scripts/qa/run_all_tests.ps1 -SkipGui
 - 问题：路径少一层 `qa`、引用已删除的 `opt_probe*`/审计脚本、缺少 Qt DLL PATH。
 - 修复：改为构建 + 单元 + 内核 + 严格参考 + 当前集成测试 + 现有探针 + GUI 自检，并补 Qt PATH。已实际跑通。
 
+## 后续遗留处理（2026-12-05）
+
+- `d4c1791`：修复 K3 预筛 GPU 带内平局次序，`k3_prescan_parity_probe` 全部一致。
+- `e391221`：命名统一（`PrescanParams/PrescanSeed/prescanSeeds/windowSize/minCoverage/farmRadio/...`）。
+- `6acb02e`：删除 80 个未引用密度/网格/算法 i18n 键、精简 `UiStrings`、更新三语 README。
+- 复核：全目标构建成功，单元、内核、严格参考 91 项、多人农场、K3 对拍、GUI 自检通过。
+
 ## 已知遗留（非本次清理回归）
 
 1. ~~K3/环形预筛 GPU 与缓存位图对拍在 8192² 生产参数下存在平局取舍差异~~ **已修复（2026-12-05）**
