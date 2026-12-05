@@ -93,6 +93,7 @@ add_library(slime_core STATIC
     src/core/MultiFarmTools.cpp   # v3.15.2：多人农场挂机点（24 格禁刷球/128 球/Y 自动）模型与后处理
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
     src/core/MultiFarmPrune.cpp # v3.15.2（brute）：精确窗口得分表 + 可证明上界剪枝基础件
+    src/core/MultiFarmStream.cpp # v3.15.2（brute-stream 研究原型）：全图流式精确档
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
@@ -744,6 +745,26 @@ if(MSVC)
 endif()
 if(WIN32)
     target_link_libraries(slime_multi_farm_prune_tests PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute-stream 研究原型）：全图流式精确档与生产 Exhaustive 档的逐位等价/确定性测试。
+# 只新增原型测试；生产路径（MultiFarmPlanner）行为不变。
+add_executable(slime_multi_farm_stream_tests
+    tests/integration/multi_farm_stream_test.cpp
+)
+target_include_directories(slime_multi_farm_stream_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_stream_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_stream_tests PRIVATE /utf-8 /EHsc /permissive-)
+    # 与其它测试目标一致：显式绑定项目头文件依赖，保证 MultiFarmStream.h 变更后必然重编译
+    # （本机 MSVC /showIncludes 前缀被本地化，Ninja 头文件依赖不可靠）。
+    get_target_property(_stream_srcs slime_multi_farm_stream_tests SOURCES)
+    if(_stream_srcs)
+        set_source_files_properties(${_stream_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
+    endif()
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_stream_tests PRIVATE dbghelp)
 endif()
 
 # v3.15.2（brute）：精确档剪枝开/关、串行/并行 的最优分与同分方案集合逐位等价测试。
