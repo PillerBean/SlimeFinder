@@ -73,3 +73,15 @@
   A/B 预筛 +0.25%（噪声内）、质量字段 10/10 一致、CPU plan -18.6%。
   负结果/未采纳：refine 累加 AVX2 化（后续）、桶内存复用池、冷启动核积分图重建、
   GPU 新方向（H1 K2b 已 -17.5%）。详见 `docs/research/3.15.5/singlefarm_deep2.md`。
+
+
+## 收尾结果
+
+- 第二轮单人农场 CPU 精确优化（A8，`singlefarm-deep2-3155`，已合并）：
+  - 热态 plan 400/1000/2000：6.22→3.10 / 10.67→5.25 / 18.42→9.60 ms（约 -48%~-51%）；
+  - 候选密集 -26%~-29%；R=192 -42%；22/22 全输出 SHA256 逐字节一致；
+  - GPU 四分之一图预筛 529.7→531.0ms（噪声内），质量字段 10/10 一致。
+- 最终 H1 全图基准：total 94.69s / prescan 93.24s / blocks=14739 / weight=14598.356；对照社区归一化 4060L 约 129.6%。
+- 合并后最终回归：clean build、unit 45、multi-farm 全部、fast GPU、kernel 16/16、K3、reference 91/91、GUI GPU 关/开 [UI315] ALL PASS、check_ui_text（1353×3）、audit CLEAN、run_all_tests -SkipGui 通过。
+- 研究与临时 worktree/分支已清理；开发分支 `flow-315-5` 已推送；回滚点 `rollback/pre-3155` 与 `backup/pre-3155` 保留。
+- **未打包、未改 version.json/version-beta.json、未发布。**
