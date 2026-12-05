@@ -100,7 +100,7 @@ build\slime_tests.exe --unit
 - [使用者手冊](docs/user_manual.md)
 - [建置與封裝](docs/build_instructions.md)
 - [GitHub 發佈指南](docs/GITHUB_PUBLISH_GUIDE.md)
-- [社群效能對照](docs/community_benchmark_reference.md)
+- [社群效能對照](docs/history/community_benchmark_reference.md)
 
 ## 作者與回饋
 

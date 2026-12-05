@@ -96,7 +96,7 @@ build\slime_tests.exe --unit
 - [用户手册](docs/user_manual.md)
 - [构建与打包](docs/build_instructions.md)
 - [GitHub 发布指南](docs/GITHUB_PUBLISH_GUIDE.md)
-- [社区性能对照](docs/community_benchmark_reference.md)
+- [社区性能对照](docs/history/community_benchmark_reference.md)
 
 ## 作者与反馈
 

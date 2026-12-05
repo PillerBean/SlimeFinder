@@ -105,7 +105,7 @@ This project is **source-available for non-commercial use**:
 - [User manual](docs/user_manual.md)
 - [Build & packaging](docs/build_instructions.md)
 - [GitHub publishing guide](docs/GITHUB_PUBLISH_GUIDE.md)
-- [Community performance reference](docs/community_benchmark_reference.md)
+- [Community performance reference](docs/history/community_benchmark_reference.md)
 
 ## Author & feedback
 
