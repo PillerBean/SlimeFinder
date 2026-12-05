@@ -8,14 +8,15 @@
 // 因此评估/贪心收益都可以按区块做位运算。所有顺序（候选、目标、贪心、修复、删除、交换、
 // 微调）都是确定的 ⇒ 同输入同输出；全过程可取消、规模有界。
 //
-// 优化器结构：
-//   1) 候选圆盘中心：目标区块附近 16 格网格 + 区块中心（规模超限自适应加粗/抽样）；
-//   2) 确定性贪心：每步最大化新增有效覆盖格数（含禁刷并集扣减，通用；Δ=25 时无扣减）；
-//   3) 未覆盖修复：在第一个未覆盖目标格附近搜索最佳中心，保证可构造完整覆盖；
-//   4) 删除冗余假人；
-//   5) 2→1 交换：移除两名假人后用最小包围圆验证单盘能否覆盖其专属目标格；
-//   6) 次目标微调：在保持完整覆盖的前提下最大化逐盘覆盖目标格数（减少圆盘内非目标格）。
+// 优化器结构（v3.15.5 cover 优化：多策略贪心组合 + 更强的 2→1 合并）：
+//   1) 候选圆盘中心：目标区块附近 16 格网格 + 区块中心（外扩 ceil(R)，规模超限自适应
+//      加粗/抽样，略超预算时保留全部）；
+//   2) 3 种确定性贪心（整块优先 / 最左未覆盖优先 / 离质心最远未覆盖优先）各自跑：
+//      贪心 → 未覆盖修复 → 删除冗余 → 2→1 合并（候选池优先、最小包围圆兜底）→ 删除；
+//   3) 策略间取玩家数最少者（平局保留整块优先 ⇒ 与旧实现同解时输出不变）；
+//   4) 次目标微调：保持完整覆盖，最大化逐盘覆盖目标格数（减少圆盘内非目标格）。
 // 最终统计再用 evaluateMultiFarmToolCoverage 对全量目标独立重算（与测试同口径）。
+// multiFarmToolPlayerCountLowerBound 另给出独立集下界（研究/测试报告最优性用）。
 
 #include "core/MultiFarmTools.h"
 
@@ -522,6 +523,205 @@ MultiFarmToolCoverage auditMultiFarmToolCoverage(const std::vector<MultiFarmTool
 }
 
 // ---------------------------------------------------------------------------
+// 最少玩家数下界（独立集）
+// ---------------------------------------------------------------------------
+
+int multiFarmToolPlayerCountLowerBound(const std::vector<MultiFarmToolChunk>& chunks,
+                                       const MultiFarmToolGeometry& geometry)
+{
+    const int64_t actR2 = geometry.activationRadiusSquared();
+    if (actR2 < 0) return 0; // 假人够不到平台层：本下界不适用（也无法覆盖任何目标格）
+    const int64_t twoR2 = 4 * actR2;
+
+    // 目标格（权重>0 且含目标格的区块），按 (cz,cx) 排序保证与输入容器顺序无关。
+    std::vector<MultiFarmToolChunk> targets;
+    targets.reserve(chunks.size());
+    for (const MultiFarmToolChunk& c : chunks) {
+        if (c.weightScaled <= 0) continue;
+        bool any = false;
+        for (uint64_t w : c.blocks) any = any || w != 0;
+        if (!any) continue;
+        targets.push_back(c);
+    }
+    std::sort(targets.begin(), targets.end(),
+              [](const MultiFarmToolChunk& a, const MultiFarmToolChunk& b) {
+                  if (a.cz != b.cz) return a.cz < b.cz;
+                  return a.cx < b.cx;
+              });
+
+    struct PointI {
+        int64_t x = 0;
+        int64_t z = 0;
+    };
+    // 防御性上限：目标格数超限时按固定步长抽样（子集的独立集也是原集的合法下界）。
+    constexpr size_t kLowerBoundMaxCells = 65536;
+    constexpr size_t kLowerBoundMaxSet = 128;
+    size_t totalCells = 0;
+    for (const MultiFarmToolChunk& c : targets)
+        for (int wi = 0; wi < 4; ++wi)
+            totalCells += static_cast<size_t>(std::popcount(c.blocks[static_cast<size_t>(wi)]));
+    if (totalCells == 0) return 0;
+    const size_t cellStride = (totalCells + kLowerBoundMaxCells - 1) / kLowerBoundMaxCells;
+    std::vector<PointI> pts;
+    pts.reserve((std::min)(totalCells, kLowerBoundMaxCells));
+    size_t cellIndex = 0;
+    for (const MultiFarmToolChunk& c : targets) {
+        const int64_t baseX = static_cast<int64_t>(c.cx) * kChunkSide;
+        const int64_t baseZ = static_cast<int64_t>(c.cz) * kChunkSide;
+        for (int wi = 0; wi < 4; ++wi) {
+            uint64_t word = c.blocks[static_cast<size_t>(wi)];
+            while (word) {
+                const int bit = wi * 64 + static_cast<int>(std::countr_zero(word));
+                if (cellIndex % cellStride == 0) {
+                    const int lz = bit / kChunkSide;
+                    const int lx = bit % kChunkSide;
+                    pts.push_back(PointI{ baseX + lx, baseZ + lz });
+                }
+                ++cellIndex;
+                word &= word - 1;
+            }
+        }
+    }
+    const size_t n = pts.size();
+    if (n == 0) return 0;
+    auto farEnough = [&](const PointI& a, const PointI& b) {
+        const int64_t dx = a.x - b.x;
+        const int64_t dz = a.z - b.z;
+        return dx * dx + dz * dz > twoR2;
+    };
+    std::vector<int> chosen;
+    std::vector<int> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    auto greedyByOrder = [&]() {
+        chosen.clear();
+        for (int idx : order) {
+            bool ok = true;
+            for (int c : chosen) {
+                if (!farEnough(pts[static_cast<size_t>(idx)], pts[static_cast<size_t>(c)])) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                chosen.push_back(idx);
+                if (chosen.size() >= kLowerBoundMaxSet) break; // 已够给出强下界
+            }
+        }
+        return chosen.size();
+    };
+    auto farthestSampling = [&](int startIdx) {
+        chosen.clear();
+        chosen.push_back(startIdx);
+        std::vector<int64_t> minD2(n, std::numeric_limits<int64_t>::max());
+        auto updateFrom = [&](int c) {
+            for (size_t i = 0; i < n; ++i) {
+                const int64_t dx = pts[i].x - pts[static_cast<size_t>(c)].x;
+                const int64_t dz = pts[i].z - pts[static_cast<size_t>(c)].z;
+                const int64_t d2 = dx * dx + dz * dz;
+                if (d2 < minD2[i]) minD2[i] = d2;
+            }
+        };
+        updateFrom(startIdx);
+        while (chosen.size() < kLowerBoundMaxSet) {
+            int farIdx = -1;
+            int64_t farD2 = -1;
+            for (size_t i = 0; i < n; ++i) {
+                if (minD2[i] > farD2) {
+                    farD2 = minD2[i];
+                    farIdx = static_cast<int>(i);
+                }
+            }
+            if (farIdx < 0 || farD2 <= twoR2) break;
+            chosen.push_back(farIdx);
+            updateFrom(farIdx);
+        }
+        return chosen.size();
+    };
+
+    int best = 0;
+    // 1) 与 2) 目标收集顺序 / 逆序（确定性）。
+    best = (std::max)(best, static_cast<int>(greedyByOrder()));
+    std::reverse(order.begin(), order.end());
+    best = (std::max)(best, static_cast<int>(greedyByOrder()));
+    // 3) 离目标质心最远优先（先把「边角」选进来）。
+    double centroidX = 0.0;
+    double centroidZ = 0.0;
+    {
+        int64_t sumX = 0;
+        int64_t sumZ = 0;
+        for (const PointI& p : pts) {
+            sumX += p.x;
+            sumZ += p.z;
+        }
+        centroidX = static_cast<double>(sumX) / static_cast<double>(n);
+        centroidZ = static_cast<double>(sumZ) / static_cast<double>(n);
+    }
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        const double da = (static_cast<double>(pts[static_cast<size_t>(a)].x) - centroidX) *
+                              (static_cast<double>(pts[static_cast<size_t>(a)].x) - centroidX) +
+                          (static_cast<double>(pts[static_cast<size_t>(a)].z) - centroidZ) *
+                              (static_cast<double>(pts[static_cast<size_t>(a)].z) - centroidZ);
+        const double db = (static_cast<double>(pts[static_cast<size_t>(b)].x) - centroidX) *
+                              (static_cast<double>(pts[static_cast<size_t>(b)].x) - centroidX) +
+                          (static_cast<double>(pts[static_cast<size_t>(b)].z) - centroidZ) *
+                              (static_cast<double>(pts[static_cast<size_t>(b)].z) - centroidZ);
+        if (da != db) return da > db;
+        return a < b;
+    });
+    best = (std::max)(best, static_cast<int>(greedyByOrder()));
+    // 4) 曼哈顿距离质心最远优先 / 5) 极角序（含逆序）：均为 O(格数 × 下界) 的廉价格式，
+    //    独立集大小随点集形状差异较大，多几个确定性排序能明显加强下界。
+    //    （键值先算好再排序，避免比较器里反复算 atan2。）
+    auto sortByPrecomputedKeys = [&](const std::vector<double>& keys) {
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            if (keys[static_cast<size_t>(a)] != keys[static_cast<size_t>(b)])
+                return keys[static_cast<size_t>(a)] > keys[static_cast<size_t>(b)];
+            return a < b;
+        });
+        best = (std::max)(best, static_cast<int>(greedyByOrder()));
+    };
+    {
+        std::vector<double> manhattan(n, 0.0);
+        std::vector<double> angle(n, 0.0);
+        for (size_t i = 0; i < n; ++i) {
+            manhattan[i] =
+                std::abs(static_cast<double>(pts[i].x) - centroidX) +
+                std::abs(static_cast<double>(pts[i].z) - centroidZ);
+            angle[i] = std::atan2(static_cast<double>(pts[i].z) - centroidZ,
+                                  static_cast<double>(pts[i].x) - centroidX);
+        }
+        sortByPrecomputedKeys(manhattan);
+        sortByPrecomputedKeys(angle);
+        std::vector<double> negAngle(n, 0.0);
+        for (size_t i = 0; i < n; ++i) negAngle[i] = -angle[i];
+        sortByPrecomputedKeys(negAngle);
+    }
+    // 6) 最近点最远采样（多个确定性起点：4 个极端方向）。
+    auto extremeStart = [&](int mode) {
+        int idx = 0;
+        int64_t bestKey = 0;
+        for (size_t i = 0; i < n; ++i) {
+            int64_t key = 0;
+            switch (mode) {
+            case 0: key = pts[i].x + pts[i].z; break;
+            case 1: key = -(pts[i].x + pts[i].z); break;
+            case 2: key = pts[i].x - pts[i].z; break;
+            default: key = pts[i].z - pts[i].x; break;
+            }
+            if (i == 0 || key > bestKey) {
+                bestKey = key;
+                idx = static_cast<int>(i);
+            }
+        }
+        return idx;
+    };
+    for (int mode = 0; mode < 4; ++mode)
+        best = (std::max)(best, static_cast<int>(farthestSampling(extremeStart(mode))));
+    return best;
+}
+
+// ---------------------------------------------------------------------------
 // 最小玩家数覆盖优化器
 // ---------------------------------------------------------------------------
 
@@ -717,7 +917,10 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
             std::vector<std::pair<int, int>> positions;
             std::unordered_set<int64_t> seen;
             bool tooMany = false;
-            const int expand = static_cast<int>(std::ceil(diskRadius)) + kChunkSide;
+            // 外扩 = ceil(R)：圆盘中心必须落在目标格 R 内才可能覆盖它；区块最远格 +R 即够。
+            // （旧实现额外 +1 个区块宽，会把大量只覆盖空白的网格点拉进候选池，稀疏分散目标
+            //  下候选数虚增、触发等距抽样，反而降低质量。）
+            const int expand = static_cast<int>(std::ceil(diskRadius));
             size_t posCount = 0;
             for (size_t j = 0; j < n && !tooMany; ++j) {
                 if ((j & 255) == 255 && cancelled()) {
@@ -777,9 +980,13 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
                       });
             // 候选总数超限：按（排序后位置的）等距抽样保留空间铺开，而不是截断前 N 个
             // （截断会让候选集中在低坐标一侧，严重破坏覆盖质量）。
+            // 软上限：略超 maxCandidates（≤ 5/4）时保留全部 —— 等距抽样会把 3000+ 个候选直接
+            // 砍半（例如 3095 → 1548），对稀疏分散目标明显降低覆盖质量，而多出来的这点规模
+            // 由 maxEntries 继续兜底，仍在界内。
             {
                 size_t stride = candidateStride;
-                if (positions.size() > opts.maxCandidates) {
+                const size_t softLimit = opts.maxCandidates + opts.maxCandidates / 4;
+                if (positions.size() > softLimit) {
                     stride = (std::max)(stride, (positions.size() + opts.maxCandidates - 1) /
                                                     opts.maxCandidates);
                 }
@@ -791,7 +998,7 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
                     positions.swap(sub);
                 }
             }
-            const size_t candidateCount = (std::min)(positions.size(), opts.maxCandidates);
+            const size_t candidateCount = positions.size();
             candidates.assign(candidateCount, Player{});
             for (size_t ci = 0; ci < candidateCount; ++ci) {
                 candidates[ci].x = positions[ci].first;
@@ -904,21 +1111,33 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
         return out;
     }
 
-    // ---- 贪心：每步最大化新增有效覆盖格数；并列取候选顺序最前者（确定性） ----
+    // ---- 多策略确定性贪心组合 ----
+    // 单一「整块优先」贪心在部分几何下会多放 1~2 个假人（例：稠密 256×256 方形最少 4 个，
+    // 整块优先贪心给 5 个）。这里用同一候选池跑 3 种确定性构造策略，每种都走相同的
+    // 修复 / 删除 / 2→1 流程，最后取玩家数最少者；平局保留靠前策略（整块优先）：
+    //   0) FullChunk       —— 现有「整块优先 + 新增格」（稀疏块状目标最稳）；
+    //   1) AnchorMinZ      —— 每步取 (cz,cx) 字典序第一个未覆盖格为锚点，只在该锚点能被
+    //                        覆盖的候选里选新增最多者（先做边角，避免中心盘浪费在大目标上）；
+    //   2) AnchorCenterDist—— 每步取离目标质心最远的未覆盖格为锚点（先做分散/边缘目标）。
+    // 全部顺序固定且只依赖输入 ⇒ 同输入同输出；每轮循环检查取消；规模由既有上限约束。
     std::vector<Mask> cov;
     std::vector<Mask> sup;
     std::vector<Mask> effective;
-    std::vector<Player> players; // 已选玩家（按选择顺序）
+    std::vector<Mask> uncovered; // 未有效覆盖目标格（锚点/修复共用）
+    std::vector<Player> players; // 当前策略的已选玩家（按选择顺序）
     std::vector<int> active;     // 当前有效玩家下标
     std::vector<char> used(candidates.size(), 0);
 
     auto refreshActiveMasks = [&]() {
         computeCoverage(players, active, nullptr, cov, sup);
         effective.assign(n, Mask{ 0, 0, 0, 0 });
+        uncovered.assign(n, Mask{ 0, 0, 0, 0 });
         for (size_t j = 0; j < n; ++j) {
             effective[j] = placementTargets[j].blocks;
             maskAnd(effective[j], cov[j]);
             maskAndNot(effective[j], sup[j]);
+            uncovered[j] = placementTargets[j].blocks;
+            maskAndNot(uncovered[j], effective[j]);
         }
     };
     auto effectiveTotal = [&]() {
@@ -926,73 +1145,222 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
         for (size_t j = 0; j < n; ++j) total += maskPopcount(effective[j]);
         return total;
     };
-
-    // 初始化逐区块并集缓冲（空玩家集合 ⇒ 全 0）；贪心增益计算依赖这些缓冲已分配。
-    refreshActiveMasks();
-    int64_t currentEffective = effectiveTotal();
-    while (currentEffective < rawPlacementBlocks &&
-           static_cast<int>(players.size()) < opts.maxTools) {
-        if (cancelled()) {
-            out.cancelled = true;
-            break;
+    // 未覆盖目标格中按 (z,x) 字典序最小者（确定性；锚点策略/修复共用）。
+    // 注意必须全局比较 z，而不是「区块序 (cz,cx) + 格内序」：同一 cz 行里不同 cx 区块的
+    // 格 z 可能更小（旧实现按区块序会先选到 x 更小但 z 更大的格）。
+    auto firstUncoveredCell = [&](int& ux, int& uz) -> bool {
+        bool found = false;
+        int bestX = 0;
+        int bestZ = 0;
+        for (size_t j = 0; j < n; ++j) {
+            const int baseX = placementTargets[j].cx * kChunkSide;
+            const int baseZ = placementTargets[j].cz * kChunkSide;
+            for (int wi = 0; wi < 4; ++wi) {
+                uint64_t word = uncovered[j][static_cast<size_t>(wi)];
+                while (word) {
+                    const int bit = wi * 64 + static_cast<int>(std::countr_zero(word));
+                    const int lz = bit / kChunkSide;
+                    const int lx = bit % kChunkSide;
+                    const int z = baseZ + lz;
+                    const int x = baseX + lx;
+                    if (!found || z < bestZ || (z == bestZ && x < bestX)) {
+                        found = true;
+                        bestX = x;
+                        bestZ = z;
+                    }
+                    word &= word - 1;
+                }
+            }
         }
-        int64_t bestFull = -1;
-        int64_t bestBlocks = -1;
-        int64_t bestNewAct = -1;
-        int bestCi = -1;
-        for (size_t ci = 0; ci < candidates.size(); ++ci) {
-            if (used[ci]) continue;
-            if ((ci & 63) == 63 && cancelled()) {
-                bestCi = -1;
+        ux = bestX;
+        uz = bestZ;
+        return found;
+    };
+    // 候选盘在当前局面下的收益（整块完成数 / 新增有效目标格 / 新增激活格）。
+    auto candidateGain = [&](const Player& cand, int64_t& newBlocks, int64_t& fullChunks,
+                             int64_t& newAct) {
+        newBlocks = 0;
+        fullChunks = 0;
+        newAct = 0;
+        for (const ActEntry& e : cand.entries) {
+            const size_t cj = static_cast<size_t>(e.chunk);
+            Mask newCov = cov[cj];
+            maskOr(newCov, e.a);
+            Mask newSup = sup[cj];
+            if (e.supIndex >= 0) maskOr(newSup, cand.sup[static_cast<size_t>(e.supIndex)].p);
+            Mask newEff = newCov;
+            maskAndNot(newEff, newSup);
+            maskAnd(newEff, placementTargets[cj].blocks);
+            const int newEffCount = maskPopcount(newEff);
+            newBlocks += static_cast<int64_t>(newEffCount - maskPopcount(effective[cj]));
+            if (newEffCount == targetCounts[cj] && maskPopcount(effective[cj]) < targetCounts[cj])
+                ++fullChunks;
+            Mask na = e.a;
+            maskAndNot(na, cov[cj]);
+            newAct += maskPopcount(na);
+        }
+    };
+    // 候选盘是否覆盖指定目标区块内的指定格（锚点约束；entries 按目标区块下标升序）。
+    auto candidateCovers = [&](const Player& cand, int chunkIdx, int bit) {
+        for (const ActEntry& e : cand.entries) {
+            if (e.chunk == chunkIdx) return ((e.a[static_cast<size_t>(bit >> 6)] >> (bit & 63)) & 1ULL) != 0ULL;
+            if (e.chunk > chunkIdx) break;
+        }
+        return false;
+    };
+    // 目标格质心（「离质心最远」锚点用；double 计算确定）。
+    double centroidX = 0.0;
+    double centroidZ = 0.0;
+    {
+        int64_t sumX = 0;
+        int64_t sumZ = 0;
+        int64_t count = 0;
+        for (const MultiFarmToolChunk& c : placementTargets) {
+            for (int lz = 0; lz < kChunkSide; ++lz) {
+                for (int lx = 0; lx < kChunkSide; ++lx) {
+                    const int bit = lz * kChunkSide + lx;
+                    if (((c.blocks[static_cast<size_t>(bit >> 6)] >> (bit & 63)) & 1ULL) == 0ULL)
+                        continue;
+                    sumX += c.cx * kChunkSide + lx;
+                    sumZ += c.cz * kChunkSide + lz;
+                    ++count;
+                }
+            }
+        }
+        if (count > 0) {
+            centroidX = static_cast<double>(sumX) / static_cast<double>(count);
+            centroidZ = static_cast<double>(sumZ) / static_cast<double>(count);
+        }
+    }
+
+    enum class GreedyMode { FullChunk = 0, AnchorMinZ = 1, AnchorCenterDist = 2 };
+    struct StrategyResult {
+        std::vector<MultiFarmTool> tools;
+        int64_t effectiveBlocks = 0;
+        bool complete = false;
+    };
+    auto betterResult = [](const StrategyResult& a, const StrategyResult& b) {
+        if (a.complete != b.complete) return a.complete;
+        if (!a.complete) return a.effectiveBlocks > b.effectiveBlocks;
+        if (a.tools.size() != b.tools.size()) return a.tools.size() < b.tools.size();
+        return false; // 玩家数相同：保留先出现策略（整块优先 ⇒ 与旧实现同解时输出不变）
+    };
+
+    auto runStrategy = [&](GreedyMode mode) -> StrategyResult {
+        players.clear();
+        active.clear();
+        std::fill(used.begin(), used.end(), char(0));
+        refreshActiveMasks();
+        int64_t currentEffective = effectiveTotal();
+
+        // ---- 贪心 ----
+        while (currentEffective < rawPlacementBlocks &&
+               static_cast<int>(players.size()) < opts.maxTools) {
+            if (cancelled()) {
+                out.cancelled = true;
                 break;
             }
-            const Player& cand = candidates[ci];
-            int64_t newBlocks = 0;
-            int64_t fullChunks = 0;
-            int64_t newAct = 0;
-            for (const ActEntry& e : cand.entries) {
-                const size_t cj = static_cast<size_t>(e.chunk);
-                Mask newCov = cov[cj];
-                maskOr(newCov, e.a);
-                Mask newSup = sup[cj];
-                if (e.supIndex >= 0) maskOr(newSup, cand.sup[static_cast<size_t>(e.supIndex)].p);
-                Mask newEff = newCov;
-                maskAndNot(newEff, newSup);
-                maskAnd(newEff, placementTargets[cj].blocks);
-                const int newEffCount = maskPopcount(newEff);
-                newBlocks += static_cast<int64_t>(newEffCount - maskPopcount(effective[cj]));
-                if (newEffCount == targetCounts[cj] && maskPopcount(effective[cj]) < targetCounts[cj])
-                    ++fullChunks;
-                Mask na = e.a;
-                maskAndNot(na, cov[cj]);
-                newAct += maskPopcount(na);
+            int64_t bestFull = -1;
+            int64_t bestBlocks = -1;
+            int64_t bestNewAct = -1;
+            int bestCi = -1;
+            // 锚点（仅锚点策略）：本轮必须先覆盖的目标格。
+            bool haveAnchor = false;
+            int anchorChunk = -1;
+            int anchorBit = 0;
+            if (mode == GreedyMode::AnchorMinZ) {
+                int ux = 0;
+                int uz = 0;
+                if (!firstUncoveredCell(ux, uz)) break;
+                const int acx = floorDiv(ux, kChunkSide);
+                const int acz = floorDiv(uz, kChunkSide);
+                const auto it = chunkIndex.find(chunkKey(acx, acz));
+                if (it == chunkIndex.end()) break;
+                anchorChunk = it->second;
+                anchorBit = (uz - acz * kChunkSide) * kChunkSide + (ux - acx * kChunkSide);
+                haveAnchor = true;
+            } else if (mode == GreedyMode::AnchorCenterDist) {
+                double bestD2 = -1.0;
+                int bx = 0;
+                int bz = 0;
+                bool found = false;
+                for (size_t j = 0; j < n; ++j) {
+                    const int baseX = placementTargets[j].cx * kChunkSide;
+                    const int baseZ = placementTargets[j].cz * kChunkSide;
+                    for (int wi = 0; wi < 4; ++wi) {
+                        uint64_t word = uncovered[j][static_cast<size_t>(wi)];
+                        while (word) {
+                            const int bit = wi * 64 + static_cast<int>(std::countr_zero(word));
+                            const int lz = bit / kChunkSide;
+                            const int lx = bit % kChunkSide;
+                            const double dx = static_cast<double>(baseX + lx) - centroidX;
+                            const double dz = static_cast<double>(baseZ + lz) - centroidZ;
+                            const double d2 = dx * dx + dz * dz;
+                            if (d2 > bestD2) {
+                                bestD2 = d2;
+                                bx = baseX + lx;
+                                bz = baseZ + lz;
+                                found = true;
+                            }
+                            word &= word - 1;
+                        }
+                    }
+                }
+                if (!found) break;
+                const int acx = floorDiv(bx, kChunkSide);
+                const int acz = floorDiv(bz, kChunkSide);
+                const auto it = chunkIndex.find(chunkKey(acx, acz));
+                if (it == chunkIndex.end()) break;
+                anchorChunk = it->second;
+                anchorBit = (bz - acz * kChunkSide) * kChunkSide + (bx - acx * kChunkSide);
+                haveAnchor = true;
             }
-            // 主目标「最少玩家数」：优先把目标区块整块做完（稀疏/块状目标下按纯新增格贪心
-            // 会把假人浪费在每个区块只差几格的碎边上），同「整块数」再比新增目标格数。
-            const bool better = fullChunks > bestFull ||
-                                (fullChunks == bestFull &&
-                                 (newBlocks > bestBlocks ||
-                                  (newBlocks == bestBlocks && newAct > bestNewAct)));
-            if (better) {
-                bestFull = fullChunks;
-                bestBlocks = newBlocks;
-                bestNewAct = newAct;
-                bestCi = static_cast<int>(ci);
+            for (size_t ci = 0; ci < candidates.size(); ++ci) {
+                if (used[ci]) continue;
+                if ((ci & 63) == 63 && cancelled()) {
+                    bestCi = -1;
+                    break;
+                }
+                const Player& cand = candidates[ci];
+                if (haveAnchor && !candidateCovers(cand, anchorChunk, anchorBit)) continue;
+                int64_t newBlocks = 0;
+                int64_t fullChunks = 0;
+                int64_t newAct = 0;
+                candidateGain(cand, newBlocks, fullChunks, newAct);
+                // 主目标「最少玩家数」：整块优先策略先把目标区块整块做完（稀疏/块状目标下
+                // 按纯新增格贪心会把假人浪费在每个区块只差几格的碎边上），同「整块数」再比
+                // 新增目标格数；锚点策略直接比较新增格数（原型实验里锚点约束本身已提供形状信息）。
+                bool better;
+                if (mode == GreedyMode::FullChunk) {
+                    better = fullChunks > bestFull ||
+                             (fullChunks == bestFull &&
+                              (newBlocks > bestBlocks ||
+                               (newBlocks == bestBlocks && newAct > bestNewAct)));
+                } else {
+                    better = newBlocks > bestBlocks ||
+                             (newBlocks == bestBlocks && newAct > bestNewAct);
+                }
+                if (better) {
+                    bestFull = fullChunks;
+                    bestBlocks = newBlocks;
+                    bestNewAct = newAct;
+                    bestCi = static_cast<int>(ci);
+                }
             }
+            if (bestCi < 0 || (bestFull <= 0 && bestBlocks <= 0)) break;
+            used[static_cast<size_t>(bestCi)] = 1;
+            players.push_back(candidates[static_cast<size_t>(bestCi)]);
+            active.push_back(static_cast<int>(players.size()) - 1);
+            refreshActiveMasks();
+            currentEffective = effectiveTotal();
         }
-        if (bestCi < 0 || (bestFull <= 0 && bestBlocks <= 0)) break;
-        used[static_cast<size_t>(bestCi)] = 1;
-        players.push_back(candidates[static_cast<size_t>(bestCi)]);
-        active.push_back(static_cast<int>(players.size()) - 1);
-        refreshActiveMasks();
-        currentEffective = effectiveTotal();
-    }
-    if (cancelled()) out.cancelled = true;
-    if (trace) {
-        std::fprintf(stderr, "[多农假人] 贪心后：玩家=%zu 有效=%lld/%lld\n", players.size(),
-                     static_cast<long long>(currentEffective),
-                     static_cast<long long>(rawPlacementBlocks));
-    }
+        if (cancelled()) out.cancelled = true;
+        if (trace) {
+            std::fprintf(stderr, "[多农假人] 策略%d 贪心后：玩家=%zu 有效=%lld/%lld\n",
+                         static_cast<int>(mode), players.size(),
+                         static_cast<long long>(currentEffective),
+                         static_cast<long long>(rawPlacementBlocks));
+        }
 
     // ---- 未覆盖修复：在第一个未覆盖目标格附近搜索最佳圆盘中心，保证可构造完整覆盖 ----
     unsigned repairGuard = 0;
@@ -1003,25 +1371,10 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
             out.cancelled = true;
             break;
         }
-        // 找第一个未覆盖目标格（按区块 (cz,cx) + 格内行优先，确定性）。
+        // 找第一个未覆盖目标格（(z,x) 全局字典序，确定性；与锚点策略同口径）。
         int ux = 0;
         int uz = 0;
-        bool foundUncovered = false;
-        for (size_t j = 0; j < n && !foundUncovered; ++j) {
-            Mask rem = placementTargets[j].blocks;
-            maskAndNot(rem, effective[j]);
-            for (int wi = 0; wi < 4; ++wi) {
-                if (rem[static_cast<size_t>(wi)] == 0) continue;
-                const int bit = wi * 64 + static_cast<int>(std::countr_zero(rem[static_cast<size_t>(wi)]));
-                const int lz = bit / kChunkSide;
-                const int lx = bit % kChunkSide;
-                ux = placementTargets[j].cx * kChunkSide + lx;
-                uz = placementTargets[j].cz * kChunkSide + lz;
-                foundUncovered = true;
-                break;
-            }
-        }
-        if (!foundUncovered) break;
+        if (!firstUncoveredCell(ux, uz)) break;
 
         // 候选中心：覆盖该格、且不会把该格压进 24 禁刷圆盘的 16 格网格点。
         const int reach = isqrtNonNeg(actR2);
@@ -1105,82 +1458,154 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
     }
 
     // ---- 2→1 交换：移除两名假人，若其专属目标格能被单个圆盘覆盖则用一名替代 ----
-    if (!out.cancelled) {
-        refreshActiveMasks();
+    // 替换圆盘优先从候选池里找（覆盖全部残差格、候选顺序最前），找不到再用最小包围圆 +
+    // 整数中心。原因：候选池圆盘与构造阶段同源，接续合并成功率更高（纯 MEC 圆心会选到候选池
+    // 外的整点，虽然同样覆盖残差，但会改变后续专属格分布）；两条路径都必须通过完整覆盖验证。
+    // 每成功一次玩家数 -1；轮数/规模有界、可取消。
+    auto runMerge2to1 = [&]() {
+        if (out.cancelled) return;
+        std::vector<Mask> mergeMiss(n, Mask{ 0, 0, 0, 0 });
+        std::vector<int> missChunks;
         bool progress = true;
         int rounds = 0;
-        while (progress && rounds < 2 && !cancelled()) {
+        const int maxRounds =
+            static_cast<int>((std::min)(active.size(), static_cast<size_t>(16)));
+        while (progress && rounds < maxRounds && !cancelled()) {
             progress = false;
             ++rounds;
             const size_t activeSize = active.size();
-            for (size_t i = 0; i < activeSize && !progress; ++i) {
-                for (size_t j = i + 1; j < activeSize; ++j) {
-                    if (cancelled()) break;
-                    std::vector<int> trial;
-                    trial.reserve(activeSize - 2);
-                    for (size_t k = 0; k < activeSize; ++k)
-                        if (k != i && k != j) trial.push_back(active[k]);
-                    computeCoverage(players, trial, nullptr, cov, sup);
-                    // 未覆盖格（仅来自被移除两人的专属覆盖）。
-                    int64_t uncCount = 0;
-                    int minX = std::numeric_limits<int>::max();
-                    int maxX = std::numeric_limits<int>::min();
-                    int minZ = std::numeric_limits<int>::max();
-                    int maxZ = std::numeric_limits<int>::min();
-                    for (size_t jj = 0; jj < n; ++jj) {
-                        Mask eff = placementTargets[jj].blocks;
-                        maskAnd(eff, cov[jj]);
-                        maskAndNot(eff, sup[jj]);
-                        Mask miss = placementTargets[jj].blocks;
-                        maskAndNot(miss, eff);
-                        const int cnt = maskPopcount(miss);
-                        if (cnt == 0) continue;
-                        uncCount += cnt;
-                        const int baseX = placementTargets[jj].cx * kChunkSide;
-                        const int baseZ = placementTargets[jj].cz * kChunkSide;
+            std::vector<std::pair<int, int>> pairs;
+            pairs.reserve(activeSize * (activeSize - 1) / 2);
+            for (size_t i = 0; i < activeSize; ++i)
+                for (size_t j = i + 1; j < activeSize; ++j)
+                    pairs.emplace_back(static_cast<int>(i), static_cast<int>(j));
+            for (const std::pair<int, int>& pr : pairs) {
+                if (cancelled()) break;
+                const size_t i = static_cast<size_t>(pr.first);
+                const size_t j = static_cast<size_t>(pr.second);
+                if (i >= active.size() || j >= active.size()) continue;
+                std::vector<int> trial;
+                trial.reserve(activeSize - 2);
+                for (size_t k = 0; k < active.size(); ++k)
+                    if (k != i && k != j) trial.push_back(active[k]);
+                computeCoverage(players, trial, nullptr, cov, sup);
+                // 未覆盖格（仅来自被移除两人的专属覆盖）。
+                int64_t uncCount = 0;
+                int minX = std::numeric_limits<int>::max();
+                int maxX = std::numeric_limits<int>::min();
+                int minZ = std::numeric_limits<int>::max();
+                int maxZ = std::numeric_limits<int>::min();
+                missChunks.clear();
+                int firstMissChunk = -1;
+                int firstMissBit = 0;
+                for (size_t jj = 0; jj < n; ++jj) {
+                    Mask eff = placementTargets[jj].blocks;
+                    maskAnd(eff, cov[jj]);
+                    maskAndNot(eff, sup[jj]);
+                    Mask miss = placementTargets[jj].blocks;
+                    maskAndNot(miss, eff);
+                    const int cnt = maskPopcount(miss);
+                    if (cnt == 0) continue;
+                    mergeMiss[jj] = miss;
+                    missChunks.push_back(static_cast<int>(jj));
+                    if (firstMissChunk < 0) {
+                        firstMissChunk = static_cast<int>(jj);
                         for (int wi = 0; wi < 4; ++wi) {
-                            uint64_t word = miss[static_cast<size_t>(wi)];
-                            while (word) {
-                                const int bit =
-                                    wi * 64 + static_cast<int>(std::countr_zero(word));
-                                const int lz = bit / kChunkSide;
-                                const int lx = bit % kChunkSide;
-                                const int bx = baseX + lx;
-                                const int bz = baseZ + lz;
-                                minX = (std::min)(minX, bx);
-                                maxX = (std::max)(maxX, bx);
-                                minZ = (std::min)(minZ, bz);
-                                maxZ = (std::max)(maxZ, bz);
-                                word &= word - 1;
+                            if (miss[static_cast<size_t>(wi)] != 0) {
+                                firstMissBit =
+                                    wi * 64 + static_cast<int>(
+                                                  std::countr_zero(miss[static_cast<size_t>(wi)]));
+                                break;
                             }
                         }
                     }
-                    if (uncCount == 0) {
-                        active.swap(trial);
-                        progress = true;
-                        break;
+                    uncCount += cnt;
+                    const int baseX = placementTargets[jj].cx * kChunkSide;
+                    const int baseZ = placementTargets[jj].cz * kChunkSide;
+                    for (int wi = 0; wi < 4; ++wi) {
+                        uint64_t word = miss[static_cast<size_t>(wi)];
+                        while (word) {
+                            const int bit =
+                                wi * 64 + static_cast<int>(std::countr_zero(word));
+                            const int lz = bit / kChunkSide;
+                            const int lx = bit % kChunkSide;
+                            const int bx = baseX + lx;
+                            const int bz = baseZ + lz;
+                            minX = (std::min)(minX, bx);
+                            maxX = (std::max)(maxX, bx);
+                            minZ = (std::min)(minZ, bz);
+                            maxZ = (std::max)(maxZ, bz);
+                            word &= word - 1;
+                        }
                     }
-                    // 单盘直径 2R 是必要条件（bbox 对角超限直接拒绝）。
-                    const int64_t diagX = static_cast<int64_t>(maxX) - minX;
-                    const int64_t diagZ = static_cast<int64_t>(maxZ) - minZ;
-                    const double maxDiag = 2.0 * diskRadius;
-                    if (static_cast<double>(diagX * diagX + diagZ * diagZ) >
-                        maxDiag * maxDiag + 1e-6)
-                        continue;
-                    if (static_cast<size_t>(uncCount) > kMaxMecPoints) continue;
-                    // 提取未覆盖格坐标。
+                }
+                if (uncCount == 0) {
+                    active.swap(trial);
+                    progress = true;
+                    break;
+                }
+                // 单盘覆盖残差的必要条件：bbox 任一方向跨度 ≤ 2R（注意不能用 bbox 对角线：
+                // 包围盒对角线可以大于点集的最大两两距离，会误杀可行合并）。充分性交给
+                // 下面的候选/最小包围圆验证。
+                const int64_t diagX = static_cast<int64_t>(maxX) - minX;
+                const int64_t diagZ = static_cast<int64_t>(maxZ) - minZ;
+                const double maxDiag = 2.0 * diskRadius;
+                if (static_cast<double>(diagX) > maxDiag + 1e-6 ||
+                    static_cast<double>(diagZ) > maxDiag + 1e-6)
+                    continue;
+                if (static_cast<size_t>(uncCount) > kMaxMecPoints) continue;
+                // 1) 候选池优先：找「覆盖全部残差格」的候选圆盘（候选顺序最前者）。
+                Player np;
+                bool haveNp = false;
+                for (size_t ci = 0; ci < candidates.size() && !haveNp; ++ci) {
+                    const Player& cand = candidates[ci];
+                    bool coversFirst = false;
+                    for (const ActEntry& e : cand.entries) {
+                        if (e.chunk == firstMissChunk) {
+                            coversFirst = ((e.a[static_cast<size_t>(firstMissBit >> 6)] >>
+                                            (firstMissBit & 63)) &
+                                           1ULL) != 0ULL;
+                            break;
+                        }
+                        if (e.chunk > firstMissChunk) break;
+                    }
+                    if (!coversFirst) continue;
+                    bool coversAllMiss = true;
+                    for (int mj : missChunks) {
+                        bool chunkOk = false;
+                        for (const ActEntry& e : cand.entries) {
+                            if (e.chunk == mj) {
+                                chunkOk = true;
+                                for (int wi = 0; wi < 4; ++wi) {
+                                    if ((mergeMiss[static_cast<size_t>(mj)][static_cast<size_t>(wi)] &
+                                         ~e.a[static_cast<size_t>(wi)]) != 0) {
+                                        chunkOk = false;
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                            if (e.chunk > mj) break;
+                        }
+                        if (!chunkOk) {
+                            coversAllMiss = false;
+                            break;
+                        }
+                    }
+                    if (!coversAllMiss) continue;
+                    np = cand;
+                    haveNp = true;
+                }
+                if (!haveNp) {
+                    // 2) MEC 回退：提取残差格坐标，求最小包围圆并找覆盖全部残差的整数中心。
                     std::vector<PointD> pts;
                     pts.reserve(static_cast<size_t>(uncCount));
-                    for (size_t jj = 0; jj < n; ++jj) {
-                        Mask eff = placementTargets[jj].blocks;
-                        maskAnd(eff, cov[jj]);
-                        maskAndNot(eff, sup[jj]);
-                        Mask miss = placementTargets[jj].blocks;
-                        maskAndNot(miss, eff);
-                        const int baseX = placementTargets[jj].cx * kChunkSide;
-                        const int baseZ = placementTargets[jj].cz * kChunkSide;
+                    for (int mj : missChunks) {
+                        const int baseX = placementTargets[static_cast<size_t>(mj)].cx * kChunkSide;
+                        const int baseZ = placementTargets[static_cast<size_t>(mj)].cz * kChunkSide;
                         for (int wi = 0; wi < 4; ++wi) {
-                            uint64_t word = miss[static_cast<size_t>(wi)];
+                            uint64_t word =
+                                mergeMiss[static_cast<size_t>(mj)][static_cast<size_t>(wi)];
                             while (word) {
                                 const int bit =
                                     wi * 64 + static_cast<int>(std::countr_zero(word));
@@ -1195,26 +1620,90 @@ MultiFarmToolBuildResult buildMultiFarmTools(const std::vector<MultiFarmToolChun
                     int ncx = 0;
                     int ncz = 0;
                     if (!findIntegerDiskCenter(pts, diskRadius, ncx, ncz)) continue;
-                    Player np = makePlayer(ncx, ncz);
-                    if (np.entries.empty()) continue;
-                    computeCoverage(players, trial, &np, cov, sup);
-                    if (effectiveBlocksOf(cov, sup) != rawPlacementBlocks) continue;
-                    players.push_back(std::move(np));
-                    const int newIdx = static_cast<int>(players.size()) - 1;
-                    trial.push_back(newIdx);
-                    active.swap(trial);
-                    progress = true;
-                    break;
+                    np = makePlayer(ncx, ncz);
                 }
+                if (np.entries.empty()) continue;
+                computeCoverage(players, trial, &np, cov, sup);
+                if (effectiveBlocksOf(cov, sup) != rawPlacementBlocks) continue;
+                const int npX = np.x;
+                const int npZ = np.z;
+                players.push_back(std::move(np));
+                const int newIdx = static_cast<int>(players.size()) - 1;
+                trial.push_back(newIdx);
+                active.swap(trial);
+                progress = true;
+                if (trace) {
+                    std::fprintf(stderr,
+                                 "[多农假人] 2→1 合并：round=%d pair=(%zu,%zu) unc=%lld "
+                                 "candidate=%d new=(%d,%d) -> 玩家=%zu\n",
+                                 rounds, i, j, static_cast<long long>(uncCount),
+                                 haveNp ? 1 : 0, npX, npZ, active.size());
+                }
+                break;
             }
         }
         if (!out.cancelled) runDeletion();
+    };
+    runMerge2to1();
+
+        // ---- 本策略结果（玩家数 / 有效格 / 完整性；供策略组合比较） ----
+        StrategyResult result;
+        refreshActiveMasks();
+        result.effectiveBlocks = effectiveTotal();
+        result.complete = (result.effectiveBlocks == rawPlacementBlocks);
+        result.tools.reserve(active.size());
+        for (int idx : active) {
+            MultiFarmTool t;
+            t.x = players[static_cast<size_t>(idx)].x;
+            t.y = toolY;
+            t.z = players[static_cast<size_t>(idx)].z;
+            result.tools.push_back(t);
+        }
+        std::sort(result.tools.begin(), result.tools.end(),
+                  [](const MultiFarmTool& a, const MultiFarmTool& b) {
+                      if (a.z != b.z) return a.z < b.z;
+                      return a.x < b.x;
+                  });
+        if (trace) {
+            std::fprintf(stderr, "[多农假人] 策略%d 完成：玩家=%zu 完整=%d\n",
+                         static_cast<int>(mode), result.tools.size(), result.complete ? 1 : 0);
+        }
+        return result;
+    };
+
+    // ---- 策略组合：取玩家数最少者（平局保留整块优先，与旧实现同解时输出不变） ----
+    StrategyResult bestResult;
+    bool haveBest = false;
+    {
+        const GreedyMode strategyOrder[] = { GreedyMode::FullChunk, GreedyMode::AnchorMinZ,
+                                            GreedyMode::AnchorCenterDist };
+        for (GreedyMode mode : strategyOrder) {
+            if (out.cancelled) break;
+            StrategyResult r = runStrategy(mode);
+            if (!haveBest || betterResult(r, bestResult)) {
+                bestResult = std::move(r);
+                haveBest = true;
+            }
+            if (out.cancelled) break;
+        }
+    }
+    if (trace) {
+        std::fprintf(stderr, "[多农假人] 策略组合后：选中玩家=%zu 完整=%d\n", bestResult.tools.size(),
+                     bestResult.complete ? 1 : 0);
     }
 
-    // ---- 次目标微调：保持完整覆盖，最大化逐盘覆盖目标格数（减少圆盘内非目标格） ----
-    if (trace) {
-        std::fprintf(stderr, "[多农假人] 删除+2→1 交换后：玩家=%zu\n", active.size());
+    // 用选中解重建玩家列表（保证次目标微调与输出走同一条代码路径）。
+    players.clear();
+    active.clear();
+    if (haveBest) {
+        for (const MultiFarmTool& t : bestResult.tools) {
+            players.push_back(makePlayer(t.x, t.z));
+            active.push_back(static_cast<int>(players.size()) - 1);
+        }
     }
+    refreshActiveMasks();
+
+    // ---- 次目标微调：保持完整覆盖，最大化逐盘覆盖目标格数（减少圆盘内非目标格） ----
     if (!out.cancelled && !active.empty()) {
         static const int kOffsets[][2] = { { 8, 0 },  { -8, 0 },  { 0, 8 },   { 0, -8 },
                                            { 16, 0 }, { -16, 0 }, { 0, 16 },  { 0, -16 },
