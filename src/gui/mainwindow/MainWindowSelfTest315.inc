@@ -60,6 +60,10 @@ int MainWindow::runSelfTest315()
     updateSearchShapeEnabled();
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     check(m_w->multiFarmPanel && m_w->multiFarmPanel->isVisible(), "多人：专用面板可见");
+    updateMultiFarmEstimate();
+    check(m_w->multiEstimate && !m_w->multiEstimate->text().isEmpty() &&
+              m_w->multiEstimate->text().contains(QStringLiteral("预计耗时")),
+          "多人：全图耗时估计可见");
     check(m_w->requirementGroup && !m_w->requirementGroup->isVisible(), "多人：普通要求隐藏");
     check(m_w->searchMethodGroup && !m_w->searchMethodGroup->isVisible(), "多人：算法组隐藏");
     check(m_w->multiCenterX && m_w->multiSearchHalf && m_w->multiScatterHalf &&
@@ -433,6 +437,9 @@ int MainWindow::runMultiFarmProbe()
     std::fprintf(stderr, "[MULTIPROBE] gpu_check=%d gpu_available=%d gpu_obj=%d env_gpu=%d\n",
                  (m_w->gpuCheck && m_w->gpuCheck->isChecked()) ? 1 : 0, m_gpuAvailable ? 1 : 0,
                  m_gpuScan ? 1 : 0, envInt("SLIME_MULTI_GPU", 0));
+    updateMultiFarmEstimate();
+    std::fprintf(stderr, "[MULTIPROBE] estimate=%s\n",
+                 m_w->multiEstimate ? m_w->multiEstimate->text().toUtf8().constData() : "-");
     const int timeoutMs = envInt("SLIME_MULTI_TIMEOUT_MS", 120000);
     std::fprintf(stderr, "[MULTIPROBE] start seed=%s center=(%d,%d) half=%d scatter=%d K=%d minutes=%d\n",
                  seed, envInt("SLIME_MULTI_CENTER_X", 0), envInt("SLIME_MULTI_CENTER_Z", 0),

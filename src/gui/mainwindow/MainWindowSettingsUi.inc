@@ -962,6 +962,7 @@ void MainWindow::updateSearchShapeEnabled()
     }
     if (m_w->modeWarn) m_w->modeWarn->setVisible(false);
 
+    if (multi) updateMultiFarmEstimate();
     if (m_w->presetCombo && !multi) {
         const int expectedPresetCount = pattern ? 4 : 3;
         if (m_presetPatternMode != (pattern ? 1 : 0) || m_w->presetCombo->count() != expectedPresetCount)

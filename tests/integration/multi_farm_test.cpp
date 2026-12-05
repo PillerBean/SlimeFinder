@@ -223,6 +223,19 @@ int main()
         check(maxSinceBest >= 0 && maxElapsed >= 0, "progress timing fields valid");
     }
 
+    // 8) 全图耗时估计：小方形计数与耗时单调性/量级检查。
+    {
+        const MultiFarmEstimate e1 = estimateMultiFarmTime(512, 128, 4);
+        const MultiFarmEstimate e2 = estimateMultiFarmTime(1024, 256, 8);
+        check(e1.ok && e2.ok, "estimate valid");
+        check(e1.smallSquareCount == 9409, "estimate small square count h512/s128");
+        check(e2.smallSquareCount == 37249, "estimate small square count h1024/s256");
+        check(e1.seconds > 0.0 && e1.lowSeconds > 0.0 && e1.highSeconds > e1.seconds,
+              "estimate interval valid");
+        check(e2.seconds > e1.seconds, "estimate grows with search size");
+        check(e1.seconds < 10.0 && e2.seconds < 120.0, "estimate magnitude sensible");
+    }
+
     if (g_fail == 0) {
         std::printf("multi_farm_tests: OK\n");
         return 0;

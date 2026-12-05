@@ -47,6 +47,17 @@ struct MultiFarmPlan {
     int smallMaxZ = 0;
 };
 
+// v3.15.0：多人农场全图耗时估计（不含 GPU 首次初始化）。
+struct MultiFarmEstimate {
+    bool ok = false;
+    int64_t smallSquareCount = 0;
+    double seconds = 0.0;
+    double lowSeconds = 0.0;
+    double highSeconds = 0.0;
+};
+
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount);
+
 struct MultiFarmProgress {
     double fraction = 0.0;
     int64_t bestScore = 0;

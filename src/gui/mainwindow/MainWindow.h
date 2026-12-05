@@ -258,6 +258,7 @@ private:
     bool isSingleFarmMode() const;
     bool isMultiFarmMode() const;
     void runMultiFarmSearch();
+    void updateMultiFarmEstimate();
     void onMultiFarmFinished(const MultiFarmResult& result);
     void stopMultiFarmForShutdown();
     void toggleResultPane();

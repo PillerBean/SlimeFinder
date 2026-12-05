@@ -436,10 +436,16 @@ void MainWindow::buildUi()
         timeRow->addStretch();
         multiLay->addLayout(timeRow);
 
+        m_w->multiEstimate = new QLabel(QString(), m_w->multiFarmPanel);
+        m_w->multiEstimate->setWordWrap(true);
+        m_w->multiEstimate->setObjectName(QStringLiteral("topSummary"));
+        multiLay->addWidget(m_w->multiEstimate);
+
         m_w->multiHint = new QLabel(slime::ui::t("ui.multiFarm.hint"), m_w->multiFarmPanel);
         m_w->multiHint->setWordWrap(true);
         m_w->multiHint->setObjectName(QStringLiteral("topSummary"));
         multiLay->addWidget(m_w->multiHint);
+        updateMultiFarmEstimate();
 
         QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
             if (m_w && m_w->multiTimeMinutes) m_w->multiTimeMinutes->setEnabled(!on);
@@ -447,12 +453,13 @@ void MainWindow::buildUi()
         QObject::connect(m_w->multiSearchHalf, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
             if (m_w && m_w->multiScatterHalf && m_w->multiScatterHalf->value() > v)
                 m_w->multiScatterHalf->setValue(v);
+            updateMultiFarmEstimate();
             updateStartEnabled();
         });
         QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [this](int) { updateStartEnabled(); });
+                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
         QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [this](int) { updateStartEnabled(); });
+                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
         m_w->multiFarmPanel->setVisible(false);
         contentLay->addWidget(m_w->multiFarmPanel);
     }

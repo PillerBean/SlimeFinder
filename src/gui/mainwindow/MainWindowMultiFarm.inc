@@ -65,6 +65,29 @@ void applyMultiFarmOverlay(MapPreviewWidget* map, const MultiFarmPlan& plan, int
 
 } // namespace
 
+void MainWindow::updateMultiFarmEstimate()
+{
+    if (!m_w || !m_w->multiEstimate || !m_w->multiSearchHalf || !m_w->multiScatterHalf ||
+        !m_w->multiPortalCount) {
+        return;
+    }
+    const int searchHalf = m_w->multiSearchHalf->value();
+    const int scatterHalf = m_w->multiScatterHalf->value();
+    const int portalCount = m_w->multiPortalCount->value();
+    const slime::MultiFarmEstimate est =
+        slime::estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+    if (!est.ok) {
+        m_w->multiEstimate->setText(slime::ui::t("ui.multiFarm.badHalves"));
+        return;
+    }
+    m_w->multiEstimate->setText(
+        slime::ui::t("ui.multiFarm.estimate")
+            .arg(est.seconds, 0, 'f', 1)
+            .arg(est.smallSquareCount)
+            .arg(est.lowSeconds, 0, 'f', 1)
+            .arg(est.highSeconds, 0, 'f', 1));
+}
+
 void MainWindow::runMultiFarmSearch()
 {
     if (m_multiFarmSearching || m_running) {

@@ -120,6 +120,28 @@ bool samePlanPortals(const MultiFarmPlan& a, const MultiFarmPlan& b)
 
 } // namespace
 
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount)
+{
+    MultiFarmEstimate e;
+    if (searchHalf <= 0 || scatterHalf <= 0 || scatterHalf > searchHalf || portalCount <= 0) return e;
+    const int freeHalf = searchHalf - scatterHalf;
+    const int rings = freeHalf / 8;
+    e.smallSquareCount = 1 + 4LL * rings * (rings + 1LL);
+    const double candPerSmall = static_cast<double>((scatterHalf / 4 + 1));
+    const double candidates = candPerSmall * candPerSmall;
+    const int pick = portalCount;
+    const int pool = (std::max)(pick + 8, pick * 4);
+    const double kPool = static_cast<double>(pick) * pool;
+    // 回归自本机 4 组实测（K=2/4/6/8，scatter=64/128/192/256），单位为微秒/小方形。
+    const double perSmallUs = 38.39 + 0.005 * candidates + 0.8326 * kPool - 0.0273 * kPool * pick;
+    const double sec = static_cast<double>(e.smallSquareCount) * (std::max)(35.0, perSmallUs) / 1e6;
+    e.ok = true;
+    e.seconds = sec;
+    e.lowSeconds = sec * 0.75;
+    e.highSeconds = sec * 1.35;
+    return e;
+}
+
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 {
     const int64_t startMs = nowMs();

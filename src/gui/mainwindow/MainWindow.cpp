@@ -804,6 +804,7 @@ struct MainWindow::Widgets {
     QSpinBox* multiTimeMinutes = nullptr;     // 时间预算（分钟）
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
+    QLabel* multiEstimate = nullptr;   // v3.15.0：多人农场全图预计耗时
     QButtonGroup* shapeButtonGroup = nullptr;   // v3.5.8
     QButtonGroup* modeButtonGroup = nullptr;    // v3.5.8
     QTableWidget* resultTable = nullptr;  // v3.5.5：结果列表（表头排序 + 每行跳转）

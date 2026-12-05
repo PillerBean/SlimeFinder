@@ -1460,5 +1460,6 @@
   "ui.multiFarm.onlyJava": "Multiplayer farm is Java-only for now (Bedrock portal mechanics differ).",
   "ui.multiFarm.badHalves": "Scatter limit must be > 0 and <= search range.",
   "ui.multiFarm.tooManyPoints": "K exceeds the number of 8-block lattice centers available inside the small square.",
-  "ui.multiFarm.seedRequired": "Multiplayer farm requires a valid Java world seed."
+  "ui.multiFarm.seedRequired": "Multiplayer farm requires a valid Java world seed.",
+  "ui.multiFarm.estimate": "Estimated full-map time: about %1 s (%2 small squares; range about %3-%4 s; excludes first GPU initialization)"
 }
