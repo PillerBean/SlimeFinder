@@ -39,6 +39,13 @@ int64_t nowMs()
         .count();
 }
 
+int64_t nowUs()
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 int floorDiv(int a, int b)
 {
     const int q = a / b;
@@ -182,6 +189,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     std::unordered_map<int64_t, int64_t> weightScaled;
     std::unordered_map<int64_t, bool> slimeCache;
+    std::vector<int64_t> chunkWeightGrid;   // 先声明，填表后供高频查表使用
     auto chunkSlime = [&](int cx, int cz) -> bool {
         if (bits.valid) return bits.at(cx, cz);
         const int64_t k = chunkKey(cx, cz);
@@ -192,6 +200,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return v;
     };
     auto chunkWeightScaled = [&](int cx, int cz) -> int64_t {
+        if (!chunkWeightGrid.empty()) {
+            const int lx = cx - minCX;
+            const int lz = cz - minCZ;
+            if (lx >= 0 && lz >= 0 && lx < cw && lz < ch)
+                return chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) +
+                                       static_cast<size_t>(lx)];
+        }
         const int64_t k = chunkKey(cx, cz);
         auto it = weightScaled.find(k);
         if (it != weightScaled.end()) return it->second;
@@ -204,11 +219,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // v3.15.1：先把权重网格准备好，并一次性用 GPU 计算全搜索范围的 256×256 窗口得分。
     // 候选中心都在 8 格点阵上，后续单窗口得分变成 O(1) 查表，GPU 承担主要计算量。
-    std::vector<int64_t> chunkWeightGrid(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
+    chunkWeightGrid.assign(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
     for (int lz = 0; lz < ch; ++lz) {
         for (int lx = 0; lx < cw; ++lx) {
+            double w = opts.chunkWeight(minCX + lx, minCZ + lz);
+            if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
             chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) + static_cast<size_t>(lx)] =
-                chunkWeightScaled(minCX + lx, minCZ + lz);
+                static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
         }
     }
     bool gpuScoreUsed = false;
@@ -349,15 +366,25 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     };
 
-    // v3.15.1：候选窗口的区块掩码只与中心有关；局部交换时复用，避免每次 trial 重算。
-    auto buildMaskForCandidate = [&](const Candidate& c, std::vector<std::pair<int64_t, ChunkMask>>& out) {
-        out.clear();
-        const int minX = c.cx - kWindowHalf;
-        const int maxX = c.cx + kWindowHalf - 1;
-        const int minZ = c.cz - kWindowHalf;
-        const int maxZ = c.cz + kWindowHalf - 1;
-        for (int ccz = floorDiv(minZ, kChunk); ccz <= floorDiv(maxZ, kChunk); ++ccz) {
-            for (int ccx = floorDiv(minX, kChunk); ccx <= floorDiv(maxX, kChunk); ++ccx) {
+    // v3.15.2：窗口中心在 8 格点阵，chunk 对齐只有 4 种余数；预生成 4 套掩码模板，
+    // 局部交换时直接按模板合并到小方形固定网格，避免为每个候选/每次 trial 重建掩码。
+    struct MaskTemplate {
+        int dx = 0;
+        int dz = 0;
+        ChunkMask mask;
+    };
+    auto buildMaskTemplates = [&](int parityX, int parityZ) {
+        std::vector<MaskTemplate> out;
+        const int cx = parityX ? 8 : 0;
+        const int cz = parityZ ? 8 : 0;
+        const int minX = cx - kWindowHalf;
+        const int maxX = cx + kWindowHalf - 1;
+        const int minZ = cz - kWindowHalf;
+        const int maxZ = cz + kWindowHalf - 1;
+        const int baseCX = floorDiv(minX, kChunk);
+        const int baseCZ = floorDiv(minZ, kChunk);
+        for (int ccz = baseCZ; ccz <= floorDiv(maxZ, kChunk); ++ccz) {
+            for (int ccx = baseCX; ccx <= floorDiv(maxX, kChunk); ++ccx) {
                 const int x0 = (std::max)(minX, ccx * kChunk);
                 const int x1 = (std::min)(maxX, ccx * kChunk + kChunk - 1);
                 const int z0 = (std::max)(minZ, ccz * kChunk);
@@ -371,9 +398,28 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     const uint64_t row = ((~0ULL) >> (63 - (lx1 - lx0))) << lx0;
                     mask.w[lz >> 2] |= row << ((lz & 3) * 16);
                 }
-                out.emplace_back(chunkKey(ccx, ccz), mask);
+                out.push_back(MaskTemplate{ ccx - baseCX, ccz - baseCZ, mask });
             }
         }
+        return out;
+    };
+    std::array<std::vector<MaskTemplate>, 4> maskTemplates;
+    for (int pz = 0; pz < 2; ++pz)
+        for (int px = 0; px < 2; ++px)
+            maskTemplates[static_cast<size_t>(pz * 2 + px)] = buildMaskTemplates(px, pz);
+    struct CandidateMaskRef {
+        const std::vector<MaskTemplate>* tmpl = nullptr;
+        int baseCX = 0;
+        int baseCZ = 0;
+    };
+    auto maskRefFor = [&](const Candidate& c) {
+        const int parityX = (((c.cx % 16) + 16) % 16 == 8) ? 1 : 0;
+        const int parityZ = (((c.cz % 16) + 16) % 16 == 8) ? 1 : 0;
+        CandidateMaskRef r;
+        r.tmpl = &maskTemplates[static_cast<size_t>(parityZ * 2 + parityX)];
+        r.baseCX = floorDiv(c.cx - kWindowHalf, kChunk);
+        r.baseCZ = floorDiv(c.cz - kWindowHalf, kChunk);
+        return r;
     };
 
     // 近似工具人覆盖：把每个有覆盖的有效区块中心当作目标点，用 24~128 环的候选点贪心覆盖。
@@ -478,12 +524,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         }
     };
 
-    auto makePlan = [&](const SmallRect& small, const std::vector<Candidate>& cs) {
+    auto makePlan = [&](const SmallRect& small, const std::vector<Candidate>& cs, int64_t score) {
         MultiFarmPlan p;
         p.smallMinX = small.minX;
         p.smallMinZ = small.minZ;
         p.smallMaxX = small.maxX;
         p.smallMaxZ = small.maxZ;
+        p.scoreScaled = score;
+        p.score = static_cast<double>(score) / static_cast<double>(kWeightScale);
         p.portals.reserve(cs.size());
         p.windows.reserve(cs.size());
         for (const Candidate& c : cs) {
@@ -500,11 +548,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             w.maxZ = c.cz + kWindowHalf - 1;
             p.windows.push_back(w);
         }
-        ScoreMap sm;
-        buildScoreMap(cs, sm);
-        p.scoreScaled = sm.score;
-        p.score = static_cast<double>(sm.score) / static_cast<double>(kWeightScale);
-        buildTools(sm, p);
         return p;
     };
 
@@ -519,23 +562,29 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             opts.onBest(p, now - startMs);
         }
     };
-    auto offer = [&](const MultiFarmPlan& p) {
+    auto offer = [&](MultiFarmPlan& p, const std::vector<Candidate>& cs) {
+        bool accepted = false;
+        bool newBest = false;
         if (result.best.empty()) {
-            result.best.push_back(p);
-            notifyBest(p);
-            return;
-        }
-        if (p.scoreScaled > result.best.front().scoreScaled) {
+            accepted = true;
+            newBest = true;
+        } else if (p.scoreScaled > result.best.front().scoreScaled) {
             result.best.clear();
-            result.best.push_back(p);
-            notifyBest(p);
-            return;
-        }
-        if (p.scoreScaled == result.best.front().scoreScaled) {
-            for (const auto& b : result.best)
+            accepted = true;
+            newBest = true;
+        } else if (p.scoreScaled == result.best.front().scoreScaled) {
+            for (const auto& b : result.best) {
                 if (samePlanPortals(b, p)) return;
-            if (static_cast<int>(result.best.size()) < kMaxTiePlans) result.best.push_back(p);
+            }
+            accepted = static_cast<int>(result.best.size()) < kMaxTiePlans;
         }
+        if (!accepted) return;
+        // 只有真正进入候选集的方案才构造昂贵的挂机点覆盖列表；绝大多数 trial 不需要。
+        ScoreMap sm;
+        buildScoreMap(cs, sm);
+        buildTools(sm, p);
+        result.best.push_back(p);
+        if (newBest) notifyBest(p);
     };
 
     auto progress = [&](double value) {
@@ -571,6 +620,12 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int maxRing = freeHalf;
     const int step = 8;
     int64_t lastProgressMs = startMs;
+    std::vector<int64_t> gridCellWeight;
+    const bool profile = std::getenv("SLIME_MULTI_PROFILE") != nullptr;
+    int64_t tCandidatesUs = 0;
+    int64_t tMasksUs = 0;
+    int64_t tScoreUs = 0;
+    int64_t tPlanUs = 0;
     int processed = 0;
     int totalSmallSquares = 0;
     for (int r = 0; r <= maxRing; r += step)
@@ -592,7 +647,10 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 return a.nx < b.nx;
             });
             cs.resize(static_cast<size_t>(opts.portalCount));
-            offer(makePlan(small, cs));
+            ScoreMap sm;
+            buildScoreMap(cs, sm);
+            MultiFarmPlan initial = makePlan(small, cs, sm.score);
+            offer(initial, cs);
             progress(0.01);
         }
     }
@@ -614,6 +672,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             if (small.minX < opts.centerX - opts.searchHalf || small.maxX > opts.centerX + opts.searchHalf ||
                 small.minZ < opts.centerZ - opts.searchHalf || small.maxZ > opts.centerZ + opts.searchHalf)
                 continue;
+            const int64_t tStage0 = profile ? nowUs() : 0;
             std::vector<Candidate> cs;
             if (!candidateCenters(small, cs)) continue;
             if (static_cast<int>(cs.size()) < opts.portalCount) continue;
@@ -631,49 +690,91 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 });
                 cs.resize(20000);
             }
+            const int pick = (std::min)(opts.portalCount, static_cast<int>(cs.size()));
+            const int poolN = (std::min)(static_cast<int>(cs.size()),
+                                        (std::max)(pick + 8, pick * 4));
             for (Candidate& c : cs) c.singleScore = singleWindowScore(c.cx, c.cz);
-            std::sort(cs.begin(), cs.end(), [](const Candidate& a, const Candidate& b) {
+            // 只需要单窗口分数最高的 poolN 个候选；partial_sort 避免对上千候选全排序。
+            const auto betterSingle = [](const Candidate& a, const Candidate& b) {
                 if (a.singleScore != b.singleScore) return a.singleScore > b.singleScore;
                 if (a.nz != b.nz) return a.nz < b.nz;
                 return a.nx < b.nx;
-            });
-            const int pick = (std::min)(opts.portalCount, static_cast<int>(cs.size()));
+            };
+            if (poolN < static_cast<int>(cs.size())) {
+                std::partial_sort(cs.begin(), cs.begin() + poolN, cs.end(), betterSingle);
+                cs.resize(static_cast<size_t>(poolN));
+            } else {
+                std::sort(cs.begin(), cs.end(), betterSingle);
+            }
+            if (profile) tCandidatesUs += nowUs() - tStage0;
             std::vector<int> sel(pick);
             std::vector<char> inSel(cs.size(), 0);
             for (int i = 0; i < pick; ++i) { sel[i] = i; inSel[i] = 1; }
-            const int poolN = (std::min)(static_cast<int>(cs.size()),
-                                        (std::max)(pick + 8, pick * 4));
-            std::vector<std::vector<std::pair<int64_t, ChunkMask>>> maskCache(
-                static_cast<size_t>(poolN));
-            for (int i = 0; i < poolN; ++i) buildMaskForCandidate(cs[static_cast<size_t>(i)], maskCache[i]);
+            const int gridMinCX = floorDiv(small.minX - kWindowHalf, kChunk);
+            const int gridMinCZ = floorDiv(small.minZ - kWindowHalf, kChunk);
+            const int gridMaxCX = floorDiv(small.maxX + kWindowHalf - 1, kChunk);
+            const int gridMaxCZ = floorDiv(small.maxZ + kWindowHalf - 1, kChunk);
+            const int gridW = gridMaxCX - gridMinCX + 1;
+            const int gridH = gridMaxCZ - gridMinCZ + 1;
+            const int64_t tMask0 = profile ? nowUs() : 0;
+            gridCellWeight.resize(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            for (int lz = 0; lz < gridH; ++lz) {
+                for (int lx = 0; lx < gridW; ++lx) {
+                    const int cx = gridMinCX + lx;
+                    const int cz = gridMinCZ + lz;
+                    int64_t w = chunkSlime(cx, cz) ? chunkWeightScaled(cx, cz) : 0;
+                    gridCellWeight[static_cast<size_t>(lz) * static_cast<size_t>(gridW) +
+                                   static_cast<size_t>(lx)] = (w > 0) ? w : 0;
+                }
+            }
+            std::vector<CandidateMaskRef> maskRefs(static_cast<size_t>(poolN));
+            for (int i = 0; i < poolN; ++i) maskRefs[static_cast<size_t>(i)] = maskRefFor(cs[static_cast<size_t>(i)]);
+            if (profile) tMasksUs += nowUs() - tMask0;
+            const int64_t tScore0 = profile ? nowUs() : 0;
+            std::vector<ChunkMask> unionMasks(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            std::vector<uint32_t> unionStamp(unionMasks.size(), 0);
+            std::vector<int> unionTouched;
+            unionTouched.reserve(static_cast<size_t>(gridW) * static_cast<size_t>(gridH));
+            uint32_t unionGeneration = 0;
             auto scoreOnly = [&](const std::vector<int>& idx) -> int64_t {
-                std::unordered_map<int64_t, ChunkMask> merged;
-                merged.reserve(static_cast<size_t>(idx.size()) * 320);
+                ++unionGeneration;
+                if (unionGeneration == 0) {
+                    std::fill(unionStamp.begin(), unionStamp.end(), 0);
+                    unionGeneration = 1;
+                }
+                unionTouched.clear();
                 for (int i : idx) {
-                    for (const auto& item : maskCache[static_cast<size_t>(i)]) {
-                        ChunkMask& dst = merged[item.first];
-                        dst.w[0] |= item.second.w[0];
-                        dst.w[1] |= item.second.w[1];
-                        dst.w[2] |= item.second.w[2];
-                        dst.w[3] |= item.second.w[3];
+                    const CandidateMaskRef& ref = maskRefs[static_cast<size_t>(i)];
+                    for (const MaskTemplate& mt : *ref.tmpl) {
+                        const int ccx = ref.baseCX + mt.dx;
+                        const int ccz = ref.baseCZ + mt.dz;
+                        const int localIdx = (ccz - gridMinCZ) * gridW + (ccx - gridMinCX);
+                        const size_t at = static_cast<size_t>(localIdx);
+                        if (unionStamp[at] != unionGeneration) {
+                            unionStamp[at] = unionGeneration;
+                            unionMasks[at] = mt.mask;
+                            unionTouched.push_back(localIdx);
+                        } else {
+                            ChunkMask& dst = unionMasks[at];
+                            dst.w[0] |= mt.mask.w[0];
+                            dst.w[1] |= mt.mask.w[1];
+                            dst.w[2] |= mt.mask.w[2];
+                            dst.w[3] |= mt.mask.w[3];
+                        }
                     }
                 }
                 int64_t score = 0;
-                for (const auto& kv : merged) {
-                    const int cx = static_cast<int>(kv.first >> 32);
-                    const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
-                    if (!chunkSlime(cx, cz)) continue;
-                    const int64_t w = chunkWeightScaled(cx, cz);
+                for (int localIdx : unionTouched) {
+                    const int64_t w = gridCellWeight[static_cast<size_t>(localIdx)];
                     if (w <= 0) continue;
                     int blocks = 0;
-                    for (uint64_t v : kv.second.w) blocks += std::popcount(v);
+                    for (uint64_t v : unionMasks[static_cast<size_t>(localIdx)].w) blocks += std::popcount(v);
                     score += static_cast<int64_t>(blocks) * w;
                 }
                 return score;
             };
             int64_t bestLocal = scoreOnly(sel);
-            // 局域交换：修正“单窗口分数前 K 名可能高度重叠”导致的并集损失。
-            for (int pass = 0; pass < 3 && !cancelled(opts); ++pass) {
+            for (int pass = 0; pass < 2 && !cancelled(opts); ++pass) {
                 bool improved = false;
                 for (int si = 0; si < pick && !improved; ++si) {
                     for (int ci = 0; ci < poolN; ++ci) {
@@ -694,11 +795,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 if (!improved) break;
                 if (opts.timeBudgetMs > 0 && nowMs() - startMs >= opts.timeBudgetMs) break;
             }
+            if (profile) tScoreUs += nowUs() - tScore0;
             std::vector<Candidate> picked;
             picked.reserve(sel.size());
             for (int i : sel) picked.push_back(cs[static_cast<size_t>(i)]);
-            MultiFarmPlan plan = makePlan(small, picked);
-            offer(plan);
+            const int64_t tPlan0 = profile ? nowUs() : 0;
+            MultiFarmPlan plan = makePlan(small, picked, bestLocal);
+            offer(plan, picked);
+            if (profile) tPlanUs += nowUs() - tPlan0;
             ++processed;
             const int64_t nowProgress = nowMs();
             if (opts.progress && ((processed % 4) == 0 || nowProgress - lastProgressMs >= 100)) {
@@ -718,6 +822,15 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
+    if (profile) {
+        std::fprintf(stderr,
+                     "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms small=%d\n",
+                     static_cast<long long>(result.elapsedMs),
+                     static_cast<long long>(tCandidatesUs / 1000),
+                     static_cast<long long>(tMasksUs / 1000),
+                     static_cast<long long>(tScoreUs / 1000),
+                     static_cast<long long>(tPlanUs / 1000), processed);
+    }
     return result;
 }
 
