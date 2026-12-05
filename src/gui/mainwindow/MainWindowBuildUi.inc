@@ -381,103 +381,138 @@ void MainWindow::buildUi()
             s->setValue(val);
             s->setGroupSeparatorShown(true);
             s->setKeyboardTracking(false);
-            s->setMinimumWidth(90);
+            // v3.15.2：窄左栏（1000px 窗口）下不能出现横向滚动条 —— 输入框最小宽度收紧，
+            // 行内按剩余空间自动伸展（最长 120px，避免两个中心输入框把行撑爆）。
+            s->setMinimumWidth(68);
+            s->setMaximumWidth(120);
             return s;
         };
         // v3.15.x（UI 优化）：数值输入统一带单位（与缓存构建页「输入框 + 单位标签」的写法一致）。
         auto makeUnit = [&](const char* key) {
             auto* unit = new QLabel(slime::ui::t(key), m_w->multiFarmPanel);
             unit->setObjectName(QStringLiteral("multiFarmUnit"));
+            // v3.15.2：单位标签用 11px 小字，避免「主世界 / 区块」把一行撑宽。
+            unit->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
             return unit;
         };
-        const int kBound = 30000000;
+        // v3.15.2（UI 需求 2）：输入单位锁定为「主世界区块 / 地狱格 / 小时」，内部再换算：
+        //   搜索中心、搜索范围：主世界区块 → 主世界方块（×16）；
+        //   收集范围：地狱格 → 主世界方块（×8）；
+        //   时间预算：小时（小数）→ 毫秒（×3600000）。
+        // 这些值只在本次会话的控件里，不落 config.json（见 MainWindowConfig.inc 的说明），
+        // 因此不存在把旧「方块/分钟」值误当新单位的持久化迁移问题。
+        constexpr int kMultiMaxChunks = 30000000 / 16;            // 30M 方块 = 1,875,000 主世界区块
+        constexpr int kMultiMaxNetherBlocks = 30000000 / 8;       // 30M 方块 = 3,750,000 地狱格
+        // 搜索中心：名称 + 单位一行，X/Z 两个输入框单独一行（窄栏也能完整显示，不出现横向滚动）。
+        auto* centerLabelRow = new QHBoxLayout();
+        centerLabelRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.center"), m_w->multiFarmPanel));
+        centerLabelRow->addStretch();
+        centerLabelRow->addWidget(makeUnit("ui.multiFarm.unit.overworldChunks"));
+        multiLay->addLayout(centerLabelRow);
         auto* centerRow = new QHBoxLayout();
-        centerRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.center"), m_w->multiFarmPanel));
-        m_w->multiCenterX = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
-        m_w->multiCenterZ = makeMultiSpin(-kBound, kBound, 0, m_w->multiFarmPanel);
-        centerRow->addWidget(m_w->multiCenterX);
+        m_w->multiCenterX = makeMultiSpin(-kMultiMaxChunks, kMultiMaxChunks, 0, m_w->multiFarmPanel);
+        m_w->multiCenterZ = makeMultiSpin(-kMultiMaxChunks, kMultiMaxChunks, 0, m_w->multiFarmPanel);
+        centerRow->addWidget(m_w->multiCenterX, 1);
         centerRow->addWidget(new QLabel(QStringLiteral("Z"), m_w->multiFarmPanel));
-        centerRow->addWidget(m_w->multiCenterZ);
-        centerRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
-        centerRow->addStretch();
+        centerRow->addWidget(m_w->multiCenterZ, 1);
         multiLay->addLayout(centerRow);
 
         auto* halfRow = new QHBoxLayout();
         halfRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.searchHalf"), m_w->multiFarmPanel));
-        m_w->multiSearchHalf = makeMultiSpin(1, 30000000, 2048, m_w->multiFarmPanel);
-        halfRow->addWidget(m_w->multiSearchHalf);
-        halfRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
-        halfRow->addStretch();
+        m_w->multiSearchHalf = makeMultiSpin(1, kMultiMaxChunks, 128, m_w->multiFarmPanel); // 128 区块 = 2048 方块
+        halfRow->addWidget(m_w->multiSearchHalf, 1);
+        halfRow->addWidget(makeUnit("ui.multiFarm.unit.overworldChunks"));
         multiLay->addLayout(halfRow);
 
         auto* scatterRow = new QHBoxLayout();
         scatterRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.scatterHalf"), m_w->multiFarmPanel));
-        m_w->multiScatterHalf = makeMultiSpin(1, 30000000, 512, m_w->multiFarmPanel);
-        scatterRow->addWidget(m_w->multiScatterHalf);
-        scatterRow->addWidget(makeUnit("ui.multiFarm.unit.blocks"));
-        scatterRow->addStretch();
+        m_w->multiScatterHalf = makeMultiSpin(1, kMultiMaxNetherBlocks, 64, m_w->multiFarmPanel); // 64 格 = 512 方块
+        scatterRow->addWidget(m_w->multiScatterHalf, 1);
+        scatterRow->addWidget(makeUnit("ui.multiFarm.unit.netherBlocks"));
         multiLay->addLayout(scatterRow);
 
         auto* countRow = new QHBoxLayout();
         countRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.count"), m_w->multiFarmPanel));
         m_w->multiPortalCount = makeMultiSpin(1, 4096, 4, m_w->multiFarmPanel);
-        countRow->addWidget(m_w->multiPortalCount);
+        countRow->addWidget(m_w->multiPortalCount, 1);
         countRow->addWidget(makeUnit("ui.multiFarm.unit.count"));
-        countRow->addStretch();
         multiLay->addLayout(countRow);
 
         // v3.15.x（perf-multi-farm）：算法档位选择。精确档逐 8 格海螺全覆盖（质量最高，
         // 大范围不可行）；快速全图档粗→细自适应采样，可完成全图范围但不保证全局最优。
         auto* modeRow = new QHBoxLayout();
-        modeRow->addWidget(new QLabel(QStringLiteral("算法档位"), m_w->multiFarmPanel));
+        modeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.mode"), m_w->multiFarmPanel));
         m_w->multiMode = new QComboBox(m_w->multiFarmPanel);
-        m_w->multiMode->addItem(QStringLiteral("全量精确（8 格海螺，质量最高）"),
+        m_w->multiMode->addItem(slime::ui::t("ui.multiFarm.mode.exhaustive"),
                                 static_cast<int>(slime::MultiFarmSearchMode::Exhaustive));
-        m_w->multiMode->addItem(QStringLiteral("快速全图（粗→细采样，质量不保证）"),
+        m_w->multiMode->addItem(slime::ui::t("ui.multiFarm.mode.fast"),
                                 static_cast<int>(slime::MultiFarmSearchMode::FastFullMap));
         m_w->multiMode->setCurrentIndex(0);
-        m_w->multiMode->setToolTip(
-            QStringLiteral("全量精确：逐 8 格点阵扫描全部小方形位置，大范围耗时不可行；\n"
-                           "快速全图：粗步长海螺 + 高分区域细化采样，可完成全图范围，结果不保证全局最优。"));
+        m_w->multiMode->setToolTip(slime::ui::t("ui.multiFarm.mode.tip"));
+        // 档位细节放 tooltip；下拉按最小内容宽度收缩，避免撑宽左栏。
+        m_w->multiMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_w->multiMode->setMinimumContentsLength(6);
         modeRow->addWidget(m_w->multiMode, 1);
         multiLay->addLayout(modeRow);
 
         auto* timeRow = new QHBoxLayout();
         timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
-        m_w->multiTimeMinutes = makeMultiSpin(1, 1000000, 10, m_w->multiFarmPanel);
-        timeRow->addWidget(m_w->multiTimeMinutes);
-        timeRow->addWidget(makeUnit("ui.multiFarm.unit.minutes"));
+        m_w->multiTimeHours = new QDoubleSpinBox(m_w->multiFarmPanel);
+        m_w->multiTimeHours->setRange(0.1, 1000000.0);
+        m_w->multiTimeHours->setDecimals(2);
+        m_w->multiTimeHours->setSingleStep(0.5);
+        m_w->multiTimeHours->setValue(0.5);
+        m_w->multiTimeHours->setKeyboardTracking(false);
+        m_w->multiTimeHours->setMinimumWidth(68);
+        m_w->multiTimeHours->setMaximumWidth(120);
+        timeRow->addWidget(m_w->multiTimeHours, 1);
+        timeRow->addWidget(makeUnit("ui.multiFarm.unit.hours"));
         m_w->multiInfiniteTime = new QCheckBox(slime::ui::t("ui.multiFarm.infinite"), m_w->multiFarmPanel);
         timeRow->addWidget(m_w->multiInfiniteTime);
-        timeRow->addStretch();
         multiLay->addLayout(timeRow);
 
         m_w->multiEstimate = new QLabel(QString(), m_w->multiFarmPanel);
         m_w->multiEstimate->setWordWrap(true);
         m_w->multiEstimate->setObjectName(QStringLiteral("topSummary"));
+        m_w->multiEstimate->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         multiLay->addWidget(m_w->multiEstimate);
 
         m_w->multiHint = new QLabel(slime::ui::t("ui.multiFarm.hint"), m_w->multiFarmPanel);
         m_w->multiHint->setWordWrap(true);
         m_w->multiHint->setObjectName(QStringLiteral("topSummary"));
+        m_w->multiHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         multiLay->addWidget(m_w->multiHint);
         updateMultiFarmEstimate();
 
         QObject::connect(m_w->multiInfiniteTime, &QCheckBox::toggled, this, [this](bool on) {
-            if (m_w && m_w->multiTimeMinutes) m_w->multiTimeMinutes->setEnabled(!on);
+            if (m_w && m_w->multiTimeHours) m_w->multiTimeHours->setEnabled(!on);
         });
+        // v3.15.2：搜索范围（区块）≥ 收集范围（地狱格 → 方块 = ×8，搜索范围方块 = ×16）
+        //   ⇒ 新单位下收集范围上限 = 搜索范围 × 2。
         QObject::connect(m_w->multiSearchHalf, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
-            if (m_w && m_w->multiScatterHalf && m_w->multiScatterHalf->value() > v)
-                m_w->multiScatterHalf->setValue(v);
+            if (m_w && m_w->multiScatterHalf && m_w->multiScatterHalf->value() > 2LL * v)
+                m_w->multiScatterHalf->setValue(static_cast<int>(2LL * v));
             updateMultiFarmEstimate();
             updateStartEnabled();
         });
         QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
-                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
+                         [this](int v) {
+                             // v3.15.2：收集范围（地狱格 ×8）不得超过搜索范围（区块 ×16），
+                             // 即新单位下上限 = 搜索范围 × 2；直接输入越界值时自动收窄。
+                             const int cap = m_w->multiSearchHalf ? m_w->multiSearchHalf->value() * 2 : 0;
+                             if (cap > 0 && v > cap) {
+                                 m_w->multiScatterHalf->setValue(cap);
+                                 return;
+                             }
+                             updateMultiFarmEstimate();
+                             updateStartEnabled();
+                         });
         QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
                          [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
         QObject::connect(m_w->multiMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                          [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
+        QObject::connect(m_w->multiTimeHours, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                         [this](double) { updateStartEnabled(); });
         m_w->multiFarmPanel->setVisible(false);
         contentLay->addWidget(m_w->multiFarmPanel);
     }

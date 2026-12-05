@@ -261,6 +261,9 @@ private:
     void updateMultiFarmEstimate();
     void onMultiFarmFinished(const MultiFarmResult& result);
     void stopMultiFarmForShutdown();
+    // v3.15.2（UI 需求 3）：多人农场 → 底部「过程 · 进度」流水（GUI 线程调用；按墙钟限速）。
+    // force=true 用于开始/结束/取消等关键节点（不受 500ms 节流限制）。
+    void appendMultiFarmStreamLine(const QString& line, int64_t elapsedMs, bool force = false);
     void toggleResultPane();
     void adjustMapSquare();
     void fillResultTable();
@@ -478,6 +481,9 @@ private:
     std::atomic<bool> m_multiFarmCancel{ false };
     std::thread m_multiThread;
     std::vector<MultiFarmPlan> m_multiPlans;
+    // v3.15.2（UI 需求 3）：「过程 · 进度」流水的节流时间戳（最近一次追加行的任务已用时 ms）。
+    // 只在 GUI 线程读写；worker 只通过 QMetaObject 队列回到 GUI 线程后再写面板。
+    int64_t m_multiStreamLastMs = 0;
     int m_lastSearchUiMode = -1;   // 0=图案 1=单人 2=多人；切换时清空旧结果
     bool m_ringFinishDiscard = false;         // v3.14.5：关闭窗口时丢弃排队中的完成回调（不触碰销毁中的控件）
     QLabel* m_resultsNotice = nullptr;   // v3.6.5：结果区上方提醒   // v3.6.4：语言巡检定时器

@@ -1462,13 +1462,20 @@ void MainWindow::updateStartEnabled()
             why = slime::ui::t("ui.multiFarm.seedRequired");
         } else if (!m_w->multiSearchHalf || !m_w->multiScatterHalf ||
                    m_w->multiSearchHalf->value() <= 0 || m_w->multiScatterHalf->value() <= 0 ||
-                   m_w->multiScatterHalf->value() > m_w->multiSearchHalf->value()) {
+                   // v3.15.2：搜索范围单位=主世界区块（×16 方块），收集范围单位=地狱格（×8 方块）
+                   m_w->multiScatterHalf->value() * 8LL > m_w->multiSearchHalf->value() * 16LL) {
             why = slime::ui::t("ui.multiFarm.badHalves");
         } else {
             const int k = m_w->multiPortalCount ? m_w->multiPortalCount->value() : 0;
-            const int half = m_w->multiScatterHalf->value();
-            const int lattice = (2 * half) / 8 + 1;
-            if (k <= 0 || k > lattice * lattice) why = slime::ui::t("ui.multiFarm.tooManyPoints");
+            // 点阵位置数按核心内部单位（主世界方块 / 8 格步长）计算。
+            const int scatterHalfBlocks = m_w->multiScatterHalf->value() * 8;
+            const int lattice = (2 * scatterHalfBlocks) / 8 + 1;
+            if (k <= 0 || k > lattice * lattice) {
+                why = slime::ui::t("ui.multiFarm.tooManyPoints");
+            } else if (m_w->multiInfiniteTime && !m_w->multiInfiniteTime->isChecked() &&
+                       (!m_w->multiTimeHours || m_w->multiTimeHours->value() <= 0.0)) {
+                why = slime::ui::t("ui.multiFarm.badBudget");
+            }
         }
     } else if (!bedrock && (seedText.isEmpty() || !seedOk)) why = slime::ui::t("ui.5344ca1e9e8b");
     else if (bedrock && !seedText.isEmpty() && !seedOk) why = slime::ui::t("ui.seed_range_bedrock").arg(seedText);
