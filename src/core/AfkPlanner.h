@@ -56,7 +56,7 @@ struct AfkPlanOptions {
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
     int innerRadius = 0;        // v3.5.8 内半径：过近不刷（环形模式由 UI 传 24；0 = 整圆）
     Platform platform = Platform::Java; // v3.14.1：群系权重表平台（Java/Bedrock 差异）
-    double minDensity = 0.0;    // v3.5.8 最小密度（环带内覆盖率 0~1），低于此值的候选被过滤
+    double minCoverage = 0.0;    // v3.5.8 最小覆盖率（环带内覆盖率 0~1），低于此值的候选被过滤
     int topN = 5;               // 返回前 N 个
     int minSeparation = 24;     // 候选点之间的最小间距（方块），避免给出几乎重合的点
     int coarseStep = 4;         // 粗扫步长（方块）；最终结果仍是 1 格精度
@@ -77,7 +77,7 @@ struct AfkPlanOptions {
     const CacheManager* cache = nullptr;
     // v3.7.6：可选 GPU 覆盖计算（为空 / 不可用 / 区域太小 / 加权模式 ⇒ 走 CPU）
     const class GpuScan* gpuScan = nullptr;
-    // v3.10.12.11：正方形密度预筛得到的种子（区块坐标）。非空时跳过粗扫/抽样，直接精修这些种子。
+    // v3.10.12.11：正方形窗口预筛得到的种子（区块坐标）。非空时跳过粗扫/抽样，直接精修这些种子。
     std::vector<std::pair<int, int>> seedCandidates;
     // H2 research: when true, do not cap seed candidates at 4000; refine every entry
     // (the H2 β_max certificate requires evaluating all candidates that can beat C_best).

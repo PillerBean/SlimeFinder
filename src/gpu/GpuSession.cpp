@@ -616,7 +616,7 @@ fail:
 bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h,
                                int axMin, int axMax, int azMin, int azMax, const uint32_t* enableMasks,
                                const uint32_t* greenMasks, uint32_t maxHits, const std::atomic<bool>& cancel,
-                               std::vector<StreamDensityHit>& out, std::string* err, bool* outTruncated)
+                               std::vector<WindowCountHit>& out, std::string* err, bool* outTruncated)
 {
     out.clear();
     if (!m_ready || !m_impl) {
@@ -763,10 +763,10 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
     return true;
 }
 
-bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSize, int thr, int w, int h,
+bool GpuSession::scanWindowCounts(int64_t worldSeed, bool bedrock, int windowSize, int thr, int w, int h,
                                     int axMin, int axMax, int azMin, int azMax, uint32_t maxHits,
                                     int64_t startX, int64_t startZ, const std::atomic<bool>& cancel,
-                                    std::vector<StreamDensityHit>& out, std::string* err, uint32_t* outTotal,
+                                    std::vector<WindowCountHit>& out, std::string* err, uint32_t* outTotal,
                                     bool earlyStop, int64_t earlyStopTarget, uint32_t keepTop,
                                     bool* outTruncated)
 {
@@ -779,7 +779,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
         if (err) *err = "流式密度匹配内核不可用";
         return false;
     }
-    if (gridSize < 1 || gridSize > 15 || w <= 0 || h <= 0 || maxHits == 0) {
+    if (windowSize < 1 || windowSize > 15 || w <= 0 || h <= 0 || maxHits == 0) {
         if (err) *err = "流式匹配参数非法";
         return false;
     }
@@ -794,7 +794,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
     if (useEarlyStop) {
         // 探针：先只扫最近的一带，估算命中密度；若太少（稀疏命中/低阈值之外）就退回旧路径，
         //   避免「每批同步」在需要全图扫描时反而变慢。
-        const int gp_g = gridSize;
+        const int gp_g = windowSize;
         const int gp_strideX = 256 - gp_g + 1, gp_strideZ = 256 - gp_g + 1;
         const int gp_tilesX = (w - gp_g + 1 + gp_strideX - 1) / gp_strideX;
         const int gp_anchorRowsZ = h - gp_g + 1;
@@ -887,7 +887,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
     if (useEarlyStop) {
         // H1 只作用于下面的通用密度路径（提前停止路径的批次几何按 stride=242 写死）。
         if (ringH1Requested()) logH1Once(false, "early-stop 路径不启用 H1");
-        const int g2 = gridSize;
+        const int g2 = windowSize;
         const int tileW2 = 256, tileH2 = 256;
         const int strideX2 = tileW2 - g2 + 1, strideZ2 = tileH2 - g2 + 1;
         const int tilesX2 = (w - g2 + 1 + strideX2 - 1) / strideX2;
@@ -1067,7 +1067,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
         out.reserve(heap.size());
         while (!heap.empty()) {
             const Cand& c = heap.top();
-            StreamDensityHit h2;
+            WindowCountHit h2;
             h2.x = c.x;
             h2.z = c.z;
             h2.count = c.count;
@@ -1083,7 +1083,7 @@ bool GpuSession::matchDensityStream(int64_t worldSeed, bool bedrock, int gridSiz
         return true;
     }
 
-    const int g = gridSize;
+    const int g = windowSize;
     const int tileW = 256, tileH = 256;   // v3.15.x：与内核 DENS_TILE_H=256 对齐（减少垂直重叠哈希，实测约 -10%）
     // v3.14.0 H1：认证式两级预筛（默认启用；SLIME_RING_H1=0 回退基线；仅 g=15，仅此通用路径）。
     //   锚点按 4x4 分块 → tile 锚点步长固定 240（4 锚点/块 × 60 块），与内核 DENS_H1_STRIDE 对应；

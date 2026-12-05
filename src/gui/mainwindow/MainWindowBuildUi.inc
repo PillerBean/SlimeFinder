@@ -259,10 +259,10 @@ void MainWindow::buildUi()
     //   用户反馈：搜索方式（环形四档 / 匹配算法）取决于「搜索什么类型的结果」（图案/密度）
     //   与「区域形状」（方形/环形），旧顺序把搜索方式放在搜索模式上面，用户要反复上下滚动。
     //   新顺序（从上到下）：① 搜索内容 → ② 搜索方式 → ③ 结果要求 → ④ 执行设置。
-    //   原则：先选「搜什么」，再选「怎么搜」；最低密度/忽略阈值/环形选项/目标数量属于结果要求。
+    //   原则：先选「搜什么」，再选「怎么搜」；最低覆盖率/环形选项/目标数量属于结果要求。
     //   实现：复用原有控件对象与 m_w->* 指针（不重建），只调整创建顺序 / 父布局。
 
-    // ---------- ① 搜索内容（新顶层分组）：图案/密度、方案预设、图案编辑器 或 区域形状 ----------
+    // ---------- ① 搜索内容（新顶层分组）：图案/农场搜索、方案预设、图案编辑器 或 区域形状 ----------
     auto* gContent = new QGroupBox(slime::ui::t("ui.search_content_group"), groupsHost);
     m_w->searchContentGroup = gContent;
     auto* contentLay = new QVBoxLayout(gContent);
@@ -270,21 +270,21 @@ void MainWindow::buildUi()
     contentLay->setSpacing(6);
     groupsLay->addWidget(gContent);
 
-    // ===== 一级：图案 / 密度（v3.5.18 用户要求）=====
+    // ===== 一级：图案 / 农场搜索（v3.5.18 用户要求）=====
     auto* modeRow = new QHBoxLayout();
     m_w->strictRadio = new QRadioButton(slime::ui::t("ui.searchKind.pattern"), gContent);
-    m_w->densityRadio = new QRadioButton(slime::ui::t("ui.searchKind.farm"), gContent);
+    m_w->farmRadio = new QRadioButton(slime::ui::t("ui.searchKind.farm"), gContent);
     {
         auto* modeBtnGroup = new QButtonGroup(gContent);
         modeBtnGroup->addButton(m_w->strictRadio, 0);
-        modeBtnGroup->addButton(m_w->densityRadio, 1);
+        modeBtnGroup->addButton(m_w->farmRadio, 1);
         m_w->modeButtonGroup = modeBtnGroup;
     }
     m_w->strictRadio->setChecked(true);
     m_w->strictRadio->setToolTip(slime::ui::t("ui.searchKind.patternTip"));
-    m_w->densityRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
+    m_w->farmRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
     modeRow->addWidget(m_w->strictRadio);
-    modeRow->addWidget(m_w->densityRadio);
+    modeRow->addWidget(m_w->farmRadio);
     modeRow->addStretch();
     contentLay->addLayout(modeRow);
 
@@ -343,7 +343,7 @@ void MainWindow::buildUi()
     strictLay->addWidget(m_w->inlinePattern);
     contentLay->addWidget(m_w->strictPanel);
 
-    // ===== 二级：区域形状（仅密度模式显示；环形 = 环形覆盖搜索）=====
+    // ===== 二级：区域形状（仅农场模式显示；环形 = 环形覆盖搜索）=====
     m_w->shapeRow = new QWidget(gContent);
     {
         auto* shapeRowLay = new QHBoxLayout(m_w->shapeRow);
@@ -446,7 +446,7 @@ void MainWindow::buildUi()
         contentLay->addWidget(m_w->multiFarmPanel);
     }
 
-    // ---------- ② 搜索方式：环形 = 环形扫描四档；图案 / 正方形密度 = 匹配算法 ----------
+    // ---------- ② 搜索方式：环形 = 环形扫描四档；图案 = 匹配算法 ----------
     auto* gSearchMethod = new QGroupBox(slime::ui::t("ui.search_method_group"), groupsHost);
     m_w->searchMethodGroup = gSearchMethod;
     auto* searchMethodLay = new QVBoxLayout(gSearchMethod);
@@ -474,7 +474,7 @@ void MainWindow::buildUi()
     // v3.15.0：旧密度匹配算法/分层/采样 UI 已删除。
    // 匹配方式 → ② 搜索方式
 
-    // ---------- ③ 结果要求：搜索范围 / 密度阈值 / 正方形网格 / 环形选项 / 停止与数量 ----------
+    // ---------- ③ 结果要求：搜索范围 / 覆盖率下限 / 环形选项 / 停止与数量 ----------
     //   整组始终可见；方案冲突只用控件自身可用性表达（applyResultConflicts），不再整组收起。
     auto* gRequirements = new QGroupBox(slime::ui::t("ui.a62f39a46c98"), groupsHost);
     m_w->requirementGroup = gRequirements;
@@ -577,37 +577,37 @@ void MainWindow::buildUi()
     rangeLay->addLayout(convRow2);
     requirementsLay->addWidget(gRange);   // 搜索范围 → ③ 结果要求
 
-    // v3.15.x（结果要求归组）：最小密度（环带覆盖率下限）属于「结果要求」，农场搜索下常显。
+    // v3.15.x（结果要求归组）：最小覆盖率（环带覆盖率下限）属于「结果要求」，农场搜索下常显。
     //   以前这个控件藏在 densityAdvanced（仅自定义方案展开）里，默认/环形方案下用户看不到也调不了。
     // v3.16.x（四组重排）：整行挂在「结果要求」里（不再属于搜索内容），图案模式整行隐藏。
     // v3.15.0：方形密度的「忽略阈值（最优候选）」开关已随密度引擎删除。
-    m_w->densityThresholdRow = new QWidget(gRequirements);
+    m_w->coverageThresholdRow = new QWidget(gRequirements);
     {
-        auto* densCfgRow = new QHBoxLayout(m_w->densityThresholdRow);
-        densCfgRow->setContentsMargins(6, 0, 6, 0);
-        densCfgRow->setSpacing(6);
-        densCfgRow->addWidget(new QLabel(slime::ui::t("ui.97aed4fd11b2"), m_w->densityThresholdRow));
-        m_w->minDensity = new QDoubleSpinBox(m_w->densityThresholdRow);
-        m_w->minDensity->setRange(0.0, 1.0);
-        m_w->minDensity->setDecimals(3);
-        m_w->minDensity->setSingleStep(0.05);
-        m_w->minDensity->setValue(0.3);
-        m_w->minDensity->setToolTip(slime::ui::t("ui.9f053e5570b1"));
-        densCfgRow->addWidget(m_w->minDensity);
-        densCfgRow->addStretch();
-        m_minDensityCommitted = m_w->minDensity->value();
-        QObject::connect(m_w->minDensity, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        auto* coverageCfgRow = new QHBoxLayout(m_w->coverageThresholdRow);
+        coverageCfgRow->setContentsMargins(6, 0, 6, 0);
+        coverageCfgRow->setSpacing(6);
+        coverageCfgRow->addWidget(new QLabel(slime::ui::t("ui.97aed4fd11b2"), m_w->coverageThresholdRow));
+        m_w->minCoverage = new QDoubleSpinBox(m_w->coverageThresholdRow);
+        m_w->minCoverage->setRange(0.0, 1.0);
+        m_w->minCoverage->setDecimals(3);
+        m_w->minCoverage->setSingleStep(0.05);
+        m_w->minCoverage->setValue(0.3);
+        m_w->minCoverage->setToolTip(slime::ui::t("ui.9f053e5570b1"));
+        coverageCfgRow->addWidget(m_w->minCoverage);
+        coverageCfgRow->addStretch();
+        m_minCoverageCommitted = m_w->minCoverage->value();
+        QObject::connect(m_w->minCoverage, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                          this, [this](double) { applyResultConflicts(); });
         // v3.10.12.11：输入“0”过程中 valueChanged 会连续触发；只在焦点离开/回车后才切自定义方案
-        QObject::connect(m_w->minDensity, &QDoubleSpinBox::editingFinished, this, [this]() {
-            if (!m_w || !m_w->minDensity || m_presetApplying) return;
-            const double v = m_w->minDensity->value();
-            if (v == m_minDensityCommitted) return;
-            m_minDensityCommitted = v;
+        QObject::connect(m_w->minCoverage, &QDoubleSpinBox::editingFinished, this, [this]() {
+            if (!m_w || !m_w->minCoverage || m_presetApplying) return;
+            const double v = m_w->minCoverage->value();
+            if (v == m_minCoverageCommitted) return;
+            m_minCoverageCommitted = v;
             markPresetCustom(slime::ui::t("ui.d67b9dd37ebe"));
         });
     }
-    requirementsLay->addWidget(m_w->densityThresholdRow);
+    requirementsLay->addWidget(m_w->coverageThresholdRow);
 
     // v3.15.0：方形密度专属高级项（正方形网格）已移除。
 
@@ -1282,8 +1282,8 @@ void MainWindow::buildUi()
     if (m_w->strictRadio)
         connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     connect(m_w->bedrockRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
-    if (m_w->densityRadio)
-        connect(m_w->densityRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
+    if (m_w->farmRadio)
+        connect(m_w->farmRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     if (m_w->targetCount)
         connect(m_w->targetCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
                 [this](int) { updateStartEnabled(); });
@@ -1300,7 +1300,7 @@ void MainWindow::buildUi()
     connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool on) {
         if (on) onModeChanged();
     });
-    connect(m_w->densityRadio, &QRadioButton::toggled, this, [this](bool on) {
+    connect(m_w->farmRadio, &QRadioButton::toggled, this, [this](bool on) {
         if (on) onModeChanged();
     });
     connect(m_w->drawPattern, &QPushButton::clicked, this, &MainWindow::editPattern);
@@ -1395,19 +1395,19 @@ void MainWindow::buildUi()
     if (m_w->shapeRingRadio) {
         connect(m_w->shapeRingRadio, &QRadioButton::toggled, this, [this](bool on) {
             if (on) clearResultsForNewSearch();
-            // v3.10.12.10：环形覆盖率天然只有 ~20% 左右，最小密度 0.3 会导致永远 0 结果。
+            // v3.10.12.10：环形覆盖率天然只有 ~20% 左右，最小覆盖率 0.3 会导致永远 0 结果。
             //   切入环形时先把阈值降为 0（用户仍可手动调高），切回正方形时恢复原值。
             if (on) {
-                m_minDensityBeforeRing = m_w->minDensity ? m_w->minDensity->value() : 0.3;
-                if (m_w->minDensity && m_w->minDensity->value() > 0.0) {
-                    m_w->minDensity->setValue(0.0);
-                    m_minDensityCommitted = 0.0;
+                m_minCoverageBeforeRing = m_w->minCoverage ? m_w->minCoverage->value() : 0.3;
+                if (m_w->minCoverage && m_w->minCoverage->value() > 0.0) {
+                    m_w->minCoverage->setValue(0.0);
+                    m_minCoverageCommitted = 0.0;
                     if (!m_uiQuiet)
                         addFeedback(2, slime::ui::tr(slime::ui::t("ui.c8ae47b91135")));
                 }
-            } else if (m_w->minDensity && m_w->minDensity->value() == 0.0) {
-                m_w->minDensity->setValue((std::max)(0.05, m_minDensityBeforeRing));
-                m_minDensityCommitted = m_w->minDensity->value();
+            } else if (m_w->minCoverage && m_w->minCoverage->value() == 0.0) {
+                m_w->minCoverage->setValue((std::max)(0.05, m_minCoverageBeforeRing));
+                m_minCoverageCommitted = m_w->minCoverage->value();
             }
             updateSearchShapeEnabled();
         });
@@ -1418,8 +1418,8 @@ void MainWindow::buildUi()
             updateSearchShapeEnabled();
         });
     }
-    if (m_w->densityRadio) {
-        connect(m_w->densityRadio, &QRadioButton::toggled, this, [this](bool on) {
+    if (m_w->farmRadio) {
+        connect(m_w->farmRadio, &QRadioButton::toggled, this, [this](bool on) {
             if (on) clearResultsForNewSearch();
             updateSearchShapeEnabled();
         });

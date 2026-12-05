@@ -1,7 +1,7 @@
 // k3_prescan_parity_probe.cpp - k3/环形预筛 GPU 与缓存位图两条路径的对拍探针
 //
 // 目的：在同一份真实 Bedrock 位图上比较
-//   GpuScan::prescanDensitySeeds（GPU 全图预筛）与
+//   GpuScan::prescanSeeds（GPU 全图预筛）与
 //   slime::cachePrescanSeeds（缓存位图 CPU 预筛）
 // 的候选种子是否逐条一致，并记录两者耗时/加速比。
 //
@@ -33,14 +33,14 @@ struct RectI {
 
 struct Case {
     const char* tag;
-    double minDensity;
+    double minCoverage;
     int bandRows;
     int topPerBand;
     int maxSeeds;
     int minSeparation;
 };
 
-bool sameSeeds(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>& b)
+bool sameSeeds(const std::vector<PrescanSeed>& a, const std::vector<PrescanSeed>& b)
 {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -49,7 +49,7 @@ bool sameSeeds(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>
     return true;
 }
 
-void reportDiff(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>& b, const char* tag)
+void reportDiff(const std::vector<PrescanSeed>& a, const std::vector<PrescanSeed>& b, const char* tag)
 {
     std::printf("  [%s] 不一致：gpu=%zu cache=%zu\n", tag, a.size(), b.size());
     const size_t n = (std::min)(a.size(), b.size());
@@ -68,32 +68,32 @@ void reportDiff(const std::vector<DensitySeed>& a, const std::vector<DensitySeed
 
 int runCase(slime::GpuScan& gpu, const CacheManager& cache, const RectI& r, int64_t seed, const Case& c)
 {
-    DensityPrescanParams pp;
+    PrescanParams pp;
     pp.version = Version::Bedrock;
     pp.worldSeed = seed;
     pp.minX = r.minX;
     pp.maxX = r.maxX;
     pp.minZ = r.minZ;
     pp.maxZ = r.maxZ;
-    pp.gridSize = 15;
-    pp.minDensity = c.minDensity;
+    pp.windowSize = 15;
+    pp.minCoverage = c.minCoverage;
     pp.bandRows = c.bandRows;
     pp.topPerBand = c.topPerBand;
     pp.maxSeeds = c.maxSeeds;
     pp.minSeparation = c.minSeparation;
     std::atomic<bool> cancel{ false };
-    std::vector<DensitySeed> gpuSeeds, cacheSeeds;
+    std::vector<PrescanSeed> gpuSeeds, cacheSeeds;
     std::string gerr;
     std::string cerr;
 
     // GPU 先跑一次做热身/编译内核，再计时 3 次取最短（小区域下内核/上下文开销占主导）。
-    gpu.prescanDensitySeeds(pp, cancel, gpuSeeds, &gerr);
+    gpu.prescanSeeds(pp, cancel, gpuSeeds, &gerr);
     double gpuMs = 1e18;
     bool okGpu = false;
     for (int rep = 0; rep < 3; ++rep) {
         gpuSeeds.clear();
         const auto t0 = std::chrono::steady_clock::now();
-        okGpu = gpu.prescanDensitySeeds(pp, cancel, gpuSeeds, &gerr);
+        okGpu = gpu.prescanSeeds(pp, cancel, gpuSeeds, &gerr);
         gpuMs = (std::min)(gpuMs, std::chrono::duration<double, std::milli>(
                                        std::chrono::steady_clock::now() - t0)
                                        .count());
@@ -112,7 +112,7 @@ int runCase(slime::GpuScan& gpu, const CacheManager& cache, const RectI& r, int6
     }
 
     std::printf("\n[%s] 区域 %dx%d 阈值=%.2f bandRows=%d topPerBand=%d sep=%d maxSeeds=%d\n", c.tag,
-                r.maxX - r.minX + 1, r.maxZ - r.minZ + 1, c.minDensity, c.bandRows, c.topPerBand,
+                r.maxX - r.minX + 1, r.maxZ - r.minZ + 1, c.minCoverage, c.bandRows, c.topPerBand,
                 c.minSeparation, c.maxSeeds);
     std::printf("  GPU  : ok=%d 种子=%zu 耗时=%.1f ms（%s）\n", static_cast<int>(okGpu),
                 gpuSeeds.size(), gpuMs, gerr.c_str());

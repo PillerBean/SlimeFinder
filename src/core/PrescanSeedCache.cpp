@@ -27,24 +27,25 @@ std::filesystem::path utf8Path(const std::string& utf8)
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
-std::string paramKeyText(const DensityPrescanParams& p)
+std::string paramKeyText(const PrescanParams& p)
 {
     // 只包含影响预筛结果的字段；版本固定为 Bedrock（调用方保证）。
-    uint64_t densityBits = 0;
-    std::memcpy(&densityBits, &p.minDensity, sizeof(double));
+    // 键文本里的 grid=/density= 是历史拼写，保持逐字节一致以兼容既有预设种子资产。
+    uint64_t coverageBits = 0;
+    std::memcpy(&coverageBits, &p.minCoverage, sizeof(double));
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "bedrock|minX=%d|maxX=%d|minZ=%d|maxZ=%d|grid=%d|density=%016llx|band=%d|top=%d|"
                   "max=%d|sep=%d",
-                  p.minX, p.maxX, p.minZ, p.maxZ, p.gridSize,
-                  static_cast<unsigned long long>(densityBits), p.bandRows, p.topPerBand, p.maxSeeds,
+                  p.minX, p.maxX, p.minZ, p.maxZ, p.windowSize,
+                  static_cast<unsigned long long>(coverageBits), p.bandRows, p.topPerBand, p.maxSeeds,
                   p.minSeparation);
     return std::string(buf);
 }
 
 } // namespace
 
-std::string prescanSeedCacheKey(const DensityPrescanParams& p)
+std::string prescanSeedCacheKey(const PrescanParams& p)
 {
     return paramKeyText(p);
 }
@@ -57,22 +58,22 @@ std::string prescanCacheFileName(const std::string& key)
     return std::string(buf);
 }
 
-std::string javaPrescanSeedCacheKey(const DensityPrescanParams& p)
+std::string javaPrescanSeedCacheKey(const PrescanParams& p)
 {
-    uint64_t densityBits = 0;
-    std::memcpy(&densityBits, &p.minDensity, sizeof(double));
+    uint64_t coverageBits = 0;
+    std::memcpy(&coverageBits, &p.minCoverage, sizeof(double));
     char buf[768];
     std::snprintf(buf, sizeof(buf),
                   "java|seed=%lld|minX=%d|maxX=%d|minZ=%d|maxZ=%d|grid=%d|density=%016llx|band=%d|"
                   "top=%d|max=%d|sep=%d",
                   static_cast<long long>(p.worldSeed), p.minX, p.maxX, p.minZ, p.maxZ,
-                  p.gridSize, static_cast<unsigned long long>(densityBits), p.bandRows,
+                  p.windowSize, static_cast<unsigned long long>(coverageBits), p.bandRows,
                   p.topPerBand, p.maxSeeds, p.minSeparation);
     return std::string(buf);
 }
 
 bool loadPrescanSeedCache(const std::string& path, const std::string& key,
-                          std::vector<DensitySeed>& out)
+                          std::vector<PrescanSeed>& out)
 {
     out.clear();
     std::ifstream f(utf8Path(path), std::ios::binary);
@@ -96,13 +97,13 @@ bool loadPrescanSeedCache(const std::string& path, const std::string& key,
             out.clear();
             return false;
         }
-        out.push_back(DensitySeed{ cx, cz, cnt });
+        out.push_back(PrescanSeed{ cx, cz, cnt });
     }
     return !out.empty();
 }
 
 bool savePrescanSeedCache(const std::string& path, const std::string& key,
-                          const std::vector<DensitySeed>& seeds)
+                          const std::vector<PrescanSeed>& seeds)
 {
     if (key.empty() || seeds.empty()) return false;
     std::error_code ec;

@@ -53,7 +53,7 @@ public:
         const int w = static_cast<int>(p.axMax - p.axMin + p.cols);
         const int h = static_cast<int>(p.azMax - p.azMin + p.rows);
         if (w < p.cols || h < p.rows) return false;
-        std::vector<slimegpu::GpuSession::StreamDensityHit> hits;
+        std::vector<slimegpu::GpuSession::WindowCountHit> hits;
         if (!m_session->patternStream(p.worldSeed, p.version == slime::Version::Bedrock, p.rows, p.cols, w, h,
                                       static_cast<int>(p.axMin), static_cast<int>(p.axMax),
                                       static_cast<int>(p.azMin), static_cast<int>(p.azMax), p.enableMasks,
@@ -75,20 +75,20 @@ public:
         return true;
     }
 
-    // v3.10.12.11：全图正方形密度预筛（按窗口密度取种子，供环形精修）
-    bool prescanDensitySeeds(const slime::DensityPrescanParams& p, const std::atomic<bool>& cancel,
-                             std::vector<slime::DensitySeed>& out, std::string* err) const override
+    // v3.10.12.11：全图正方形窗口预筛（按窗口覆盖率取种子，供环形精修）
+    bool prescanSeeds(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
+                             std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {
         out.clear();
         if (!m_session || !m_session->available()) {
             if (err) *err = "GPU 会话不可用";
             return false;
         }
-        if (p.gridSize < 1 || p.gridSize > 15) {
+        if (p.windowSize < 1 || p.windowSize > 15) {
             if (err) *err = "正方形预筛窗口只支持 1..15 区块";
             return false;
         }
-        const int g = p.gridSize;
+        const int g = p.windowSize;
         const int64_t axMin = p.minX;
         const int64_t axMax = static_cast<int64_t>(p.maxX) - g + 1;
         const int64_t azMin = p.minZ;
@@ -105,7 +105,7 @@ public:
         std::vector<Cand> cands;
         cands.reserve(static_cast<size_t>((std::max)(1, p.topPerBand)) *
                       static_cast<size_t>((std::max)(1, (int)((azMax - azMin) / std::max(1, p.bandRows) + 1))));
-        double thr = std::clamp(p.minDensity, 0.0, 1.0);
+        double thr = std::clamp(p.minCoverage, 0.0, 1.0);
         const uint32_t maxHits = 8000000u;
         const int bandRows = (std::max)(64, p.bandRows);
         for (int64_t az0 = azMin; az0 <= azMax; az0 += bandRows) {
@@ -115,13 +115,13 @@ public:
             }
             const int64_t az1 = (std::min)(azMax, az0 + bandRows - 1);
             const int h = static_cast<int>(az1 - az0 + g);
-            std::vector<slimegpu::GpuSession::StreamDensityHit> hits;
+            std::vector<slimegpu::GpuSession::WindowCountHit> hits;
             bool ok = false;
             for (int attempt = 0; attempt < 4 && !ok; ++attempt) {
                 const int thrCount = static_cast<int>(std::ceil(thr * static_cast<double>(g) * g - 1e-9));
                 std::string bandErr;
                 uint32_t total = 0;
-                ok = m_session->matchDensityStream(p.worldSeed, p.version == slime::Version::Bedrock, g,
+                ok = m_session->scanWindowCounts(p.worldSeed, p.version == slime::Version::Bedrock, g,
                                                    (std::max)(1, thrCount), w, h,
                                                    static_cast<int>(axMin), static_cast<int>(axMax),
                                                    static_cast<int>(az0), static_cast<int>(az1), maxHits,
@@ -189,7 +189,7 @@ public:
                 }
             }
             if (!far) continue;
-            out.push_back(slime::DensitySeed{ c.cx, c.cz, c.count });
+            out.push_back(slime::PrescanSeed{ c.cx, c.cz, c.count });
             const int64_t key = (static_cast<int64_t>(gx) << 32) ^ static_cast<uint32_t>(gz);
             occupied[key].push_back(static_cast<int>(out.size() - 1));
         }
@@ -202,19 +202,19 @@ public:
 
     // H2 research: return every threshold hit (no topPerBand/seed separation cap).
     // This is used only by the H2 certification probe.
-    bool prescanDensityHits(const slime::DensityPrescanParams& p, const std::atomic<bool>& cancel,
-                            std::vector<slime::DensitySeed>& out, std::string* err) const override
+    bool prescanHits(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
+                            std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {
         out.clear();
         if (!m_session || !m_session->available()) {
             if (err) *err = "GPU 会话不可用";
             return false;
         }
-        if (p.gridSize < 1 || p.gridSize > 15) {
+        if (p.windowSize < 1 || p.windowSize > 15) {
             if (err) *err = "正方形预筛窗口只支持 1..15 区块";
             return false;
         }
-        const int g = p.gridSize;
+        const int g = p.windowSize;
         const int64_t axMin = p.minX;
         const int64_t axMax = static_cast<int64_t>(p.maxX) - g + 1;
         const int64_t azMin = p.minZ;
@@ -223,7 +223,7 @@ public:
         const int w = static_cast<int>(axMax - axMin + g);
         if (w <= 0) return false;
         const int thrCount = static_cast<int>(std::ceil(
-            std::clamp(p.minDensity, 0.0, 1.0) * static_cast<double>(g) * g - 1e-9));
+            std::clamp(p.minCoverage, 0.0, 1.0) * static_cast<double>(g) * g - 1e-9));
         if (thrCount <= 0) {
             if (err) *err = "H2 阈值必须为正";
             return false;
@@ -237,10 +237,10 @@ public:
             }
             const int64_t az1 = (std::min)(azMax, az0 + bandRows - 1);
             const int h = static_cast<int>(az1 - az0 + g);
-            std::vector<slimegpu::GpuSession::StreamDensityHit> hits;
+            std::vector<slimegpu::GpuSession::WindowCountHit> hits;
             std::string bandErr;
             uint32_t total = 0;
-            if (!m_session->matchDensityStream(p.worldSeed, p.version == slime::Version::Bedrock, g,
+            if (!m_session->scanWindowCounts(p.worldSeed, p.version == slime::Version::Bedrock, g,
                                                (std::max)(1, thrCount), w, h,
                                                static_cast<int>(axMin), static_cast<int>(axMax),
                                                static_cast<int>(az0), static_cast<int>(az1), maxHits,
@@ -251,7 +251,7 @@ public:
             }
             out.reserve(out.size() + hits.size());
             for (const auto& h2 : hits) {
-                out.push_back(slime::DensitySeed{ static_cast<int>(h2.x + g / 2),
+                out.push_back(slime::PrescanSeed{ static_cast<int>(h2.x + g / 2),
                                                   static_cast<int>(h2.z + g / 2),
                                                   static_cast<int>(h2.count) });
             }

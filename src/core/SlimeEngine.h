@@ -42,7 +42,7 @@ struct AnnulusCoverageRequest {
     int innerRadius = 0, outerRadius = 128;
 };
 
-struct DensitySeed {
+struct PrescanSeed {
     int cx = 0;       // 正方形窗口中心（区块坐标）
     int cz = 0;
     int count = 0;    // 窗口内史莱姆区块数
@@ -85,19 +85,19 @@ public:
         return false;
     }
 
-    // v3.10.12.11：正方形密度预筛（按窗口密度取种子，而不是按距离取最近 N 个）。
+    // v3.10.12.11：正方形窗口预筛（按窗口覆盖率取种子，而不是按距离取最近 N 个）。
     //   默认不支持；GPU 实现按 z 带流式扫描，返回全图分散的种子。
-    virtual bool prescanDensitySeeds(const struct DensityPrescanParams& p, const std::atomic<bool>& cancel,
-                                     std::vector<DensitySeed>& out, std::string* err) const
+    virtual bool prescanSeeds(const struct PrescanParams& p, const std::atomic<bool>& cancel,
+                                     std::vector<PrescanSeed>& out, std::string* err) const
     {
         (void)p; (void)cancel; (void)out; (void)err;
         return false;
     }
 
     // H2 research: return ALL threshold windows (no per-band topK / seed separation cap).
-    // Used only by the H2 certification probe; normal production keeps prescanDensitySeeds.
-    virtual bool prescanDensityHits(const struct DensityPrescanParams& p, const std::atomic<bool>& cancel,
-                                    std::vector<DensitySeed>& out, std::string* err) const
+    // Used only by the H2 certification probe; normal production keeps prescanSeeds.
+    virtual bool prescanHits(const struct PrescanParams& p, const std::atomic<bool>& cancel,
+                                    std::vector<PrescanSeed>& out, std::string* err) const
     {
         (void)p; (void)cancel; (void)out; (void)err;
         return false;
@@ -184,13 +184,13 @@ struct MatchResult {
 
 
 // v3.8.4：严格图案的 GPU 流式匹配参数（每个变体一次调用；行掩码长度 = cols）
-// v3.10.12.11：正方形密度预筛参数
-struct DensityPrescanParams {
+// v3.10.12.11：正方形窗口预筛参数（环形/k3 预筛）
+struct PrescanParams {
     Version version = Version::Java;
     int64_t worldSeed = 0;
     int minX = 0, maxX = 0, minZ = 0, maxZ = 0;   // 区块范围
-    int gridSize = 15;           // 正方形窗口边长（区块）
-    double minDensity = 0.18;    // 窗口密度阈值
+    int windowSize = 15;         // 正方形窗口边长（区块）
+    double minCoverage = 0.18;   // 窗口覆盖率下限（窗口内史莱姆区块数 / windowSize²）
     int bandRows = 4096;         // 每批 z 行数
     int topPerBand = 512;        // 每带最多保留多少条（用于分散到全图）
     int maxSeeds = 4000;         // 最终种子数

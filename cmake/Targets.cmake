@@ -80,7 +80,7 @@ add_library(slime_core STATIC
     src/core/FastMt.cpp
     src/core/FastJava.cpp   # v3.6.16：Java 版判定 AVX2（16 lane）
     src/core/CacheManager.cpp
-    src/core/CachePrescan.cpp # v3.15.x（flow-k3-cache）：缓存位图 → 环形/k3 密度预筛种子
+    src/core/CachePrescan.cpp # v3.15.x（flow-k3-cache）：缓存位图 → 环形/k3 预筛种子
     src/core/PrescanSeedCache.cpp # v3.15.x（基岩精确提速）：与种子无关的基岩预筛种子缓存
     src/core/TimingModel.cpp # v3.15.x：本地耗时样本 + 自动模型选择（CV）
     src/core/SearchTask.cpp
@@ -668,7 +668,7 @@ if(MSVC)
     target_compile_options(slime_height_region_local PRIVATE /utf-8 /EHsc /permissive-)
 endif()
 
-# 环形/k3 预筛对拍探针（GPU prescanDensitySeeds vs cachePrescanSeeds）
+# 环形/k3 预筛对拍探针（GPU prescanSeeds vs cachePrescanSeeds）
 add_executable(k3_prescan_parity_probe
     tools/bench/k3_prescan_parity_probe.cpp
 )

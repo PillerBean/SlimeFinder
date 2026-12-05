@@ -116,7 +116,7 @@
 #include "i18n/UiStrings.h"
 #include "gui/panels/ProgressStreamPanel.h" // v3.3.6：底部「进度」分类（累积式纯文字流水）
 #include "gpu/GpuScanAdapter.h" // v3.2.1：GPU 加速（默认关闭；用户勾选+可用才注入，自动回退）
-// v3.15.x（flow-k3-cache）：缓存位图密度预筛（MainWindowRingMap.inc 在 namespace slime 内展开，
+// v3.15.x（flow-k3-cache）：缓存位图预筛（MainWindowRingMap.inc 在 namespace slime 内展开，
 // 头文件必须在这里的全局作用域先包含，否则会形成嵌套 namespace）。
 #include "core/CachePrescan.h"
 // v3.15.x（UX-3）：建议挂机坐标（高度精修）—— 与挂机点对话框共用同一套模型。
@@ -728,14 +728,14 @@ struct MainWindow::Widgets {
     QPushButton* presetBedrock = nullptr;
 
     QRadioButton* strictRadio = nullptr;
-    QRadioButton* densityRadio = nullptr;
+    QRadioButton* farmRadio = nullptr;
     QWidget* strictPanel = nullptr;
     QCheckBox* lockDir = nullptr;
     QPushButton* drawPattern = nullptr;   // 旧弹窗入口（保留成员避免牵连其它代码）
     slime::PatternEditorPanel* inlinePattern = nullptr;   // v3.5.18：内嵌图案编辑器
     QWidget* ringOpts = nullptr;          // v3.5.18：环形专属选项容器
     QLabel* patternInfo = nullptr;
-    QDoubleSpinBox* minDensity = nullptr;   // 农场搜索：环带覆盖率下限
+    QDoubleSpinBox* minCoverage = nullptr;   // 农场搜索：环带覆盖率下限
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
     QLabel* presetDisclaimer = nullptr;     // v3.10.9：自定义方案速度声明
     QGroupBox* resultGroup = nullptr;       // v3.15.x：B 内的「结果要求」子分组（始终可见）
@@ -835,12 +835,12 @@ struct MainWindow::Widgets {
     QScrollArea* mainScroll = nullptr;
 
     // v3.16.x（搜索页四组重排）：① 搜索内容 / ② 搜索方式 / ③ 结果要求 / ④ 执行设置
-    QGroupBox* searchContentGroup = nullptr;  // ① 搜索内容（图案/密度 + 方案预设 + 图案编辑器 / 区域形状）
+    QGroupBox* searchContentGroup = nullptr;  // ① 搜索内容（图案/农场搜索 + 方案预设 + 图案编辑器 / 区域形状）
     QGroupBox* searchMethodGroup = nullptr;   // ② 搜索方式（环形扫描方式 / 匹配算法）
-    QGroupBox* requirementGroup = nullptr;    // ③ 结果要求（范围/密度阈值/正方形网格/环形选项/停止与数量）
+    QGroupBox* requirementGroup = nullptr;    // ③ 结果要求（范围/覆盖率下限/环形选项/停止与数量）
     QGroupBox* executionGroup = nullptr;      // ④ 执行设置（线程/GPU/内存/缓存）
-    QWidget* shapeRow = nullptr;              // ①：区域形状行（仅密度模式可见）
-    QWidget* densityThresholdRow = nullptr;   // ③：最低密度 + 忽略阈值行（仅密度模式可见）
+    QWidget* shapeRow = nullptr;              // ①：区域形状行（仅农场模式可见）
+    QWidget* coverageThresholdRow = nullptr;   // ③：最低覆盖率行（仅农场模式可见）
     QWidget* ringScanRow = nullptr;           // ②：环形扫描方式行（仅环形形状可见）
     QLabel* memoryBudgetLabel = nullptr;      // ④：RAM 预算摘要（只读）
 };

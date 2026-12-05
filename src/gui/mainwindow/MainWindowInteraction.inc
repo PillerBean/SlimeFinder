@@ -1040,7 +1040,7 @@ QString MainWindow::runCommand(const QString& cmd, const QStringList& args)
             return slime::ui::t("ui.11102a93f46d");
         }
         if (m == QLatin1String("farm") || m == QLatin1String("ring")) {
-            m_w->densityRadio->setChecked(true);
+            m_w->farmRadio->setChecked(true);
             return slime::ui::t("ui.177ed434899d");
         }
         return slime::ui::t("ui.f165abcfb21a").arg(m);

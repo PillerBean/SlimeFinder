@@ -24,11 +24,11 @@ int MainWindow::runSelfTest315()
     if (m_w->multiTimeMinutes) m_w->multiTimeMinutes->setValue(1);
 
     // 1) 搜索大类与农场子模式标签
-    check(m_w->strictRadio && m_w->densityRadio, "两类搜索单选存在");
-    if (m_w->strictRadio && m_w->densityRadio) {
+    check(m_w->strictRadio && m_w->farmRadio, "两类搜索单选存在");
+    if (m_w->strictRadio && m_w->farmRadio) {
         check(m_w->strictRadio->text().contains(QStringLiteral("图案搜索")),
               "一级分类：图案搜索");
-        check(m_w->densityRadio->text().contains(QStringLiteral("农场搜索")),
+        check(m_w->farmRadio->text().contains(QStringLiteral("农场搜索")),
               "一级分类：农场搜索");
     }
     if (m_w->shapeRingRadio && m_w->shapeSquareRadio) {
@@ -47,7 +47,7 @@ int MainWindow::runSelfTest315()
     check(m_w->multiFarmPanel && !m_w->multiFarmPanel->isVisible(), "图案：多人面板隐藏");
 
     // 3) 单人农场
-    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
@@ -90,7 +90,7 @@ int MainWindow::runSelfTest315()
 
     // 5) 多人农场真实小范围搜索
     // 4.5 的单人测试切回了环形；这里必须先切回多人农场，否则会在单人UI下启动多人搜索。
-    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
     updateSearchShapeEnabled();
     QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
@@ -183,7 +183,7 @@ int MainWindow::runMultiFarmProbe()
     if (m_w->javaRadio) m_w->javaRadio->setChecked(true);
     onVersionChanged();
     if (m_w->seedEdit) m_w->seedEdit->setText(QString::fromUtf8(seed));
-    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
     updateSearchShapeEnabled();
     if (m_w->multiCenterX) m_w->multiCenterX->setValue(envInt("SLIME_MULTI_CENTER_X", 0));
@@ -297,8 +297,8 @@ int MainWindow::runRingProbe()
         const bool strictMode = modeName && std::string(modeName) == "strict";
         if (strictMode) {
             if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
-        } else if (m_w->densityRadio) {
-            m_w->densityRadio->setChecked(true);
+        } else if (m_w->farmRadio) {
+            m_w->farmRadio->setChecked(true);
         }
         const int threads = envInt("SLIME_PROBE_THREADS", 0);
         if (m_w->threads && threads > 0) m_w->threads->setValue(threads);
@@ -345,7 +345,7 @@ int MainWindow::runRingProbe()
                      m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0);
         return finished ? 0 : 1;
     }
-    if (m_w->densityRadio) m_w->densityRadio->setChecked(true);
+    if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();
     if (m_w->ringScanCombo) {
@@ -353,7 +353,7 @@ int MainWindow::runRingProbe()
         if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
     }
     if (m_w->targetCount) m_w->targetCount->setValue(target);
-    if (m_w->minDensity) m_w->minDensity->setValue(0.0);
+    if (m_w->minCoverage) m_w->minCoverage->setValue(0.0);
     if (m_w->simDistance) m_w->simDistance->setValue(8);
     m_settings.bedrockSimulationDistance = 8;
     if (m_w->gpuCheck) {

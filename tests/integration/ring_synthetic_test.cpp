@@ -1,5 +1,5 @@
 // 合成网格陷阱测试：人为构造史莱姆区块地图，已知环形最优点，
-// 检查“方形密度预筛 + planner 精修/抛光”是否能召回真实最优。
+// 检查“方形窗口预筛 + planner 精修/抛光”是否能召回真实最优。
 //
 // 这些图不是游戏种子，只用于暴露候选核的结构性缺陷：
 //   - 内圈诱饵（中心密、环带空）
@@ -75,7 +75,7 @@ int countSquare(const Map& m, int cx, int cz, int g)
     return n;
 }
 
-// 模拟当前方形 density prescan：15×15 chunk 窗口、每个 chunk 中心打分。
+// 模拟当前方形窗口 prescan：15×15 chunk 窗口、每个 chunk 中心打分。
 std::vector<std::pair<int, int>> squareSeeds(const Map& m, int topK)
 {
     struct S { int score, cx, cz; };

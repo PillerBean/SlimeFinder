@@ -2017,7 +2017,7 @@ static void testAfkPlannerRing()
         o.topN = 3;
         o.minSeparation = 16;
         o.coarseStep = 16;
-        o.minDensity = 0.01;  // 极低阈值：几乎所有位置都达标
+        o.minCoverage = 0.01;  // 极低阈值：几乎所有位置都达标
         const auto v = slime::AfkPlanner::plan(o, pred);
         std::printf("      最小密度 1%%：返回 %zu 个（topN=3）\n", v.size());
         CHECK(v.size() <= 3, "环形 + 最小密度：返回数量不超过目标数量");
@@ -2456,18 +2456,18 @@ static void testStrictStats()
 // 独立暴力参考：逐窗口「逐点重新数」（不走滑动窗口），再复刻分带 / topPerBand /
 // 全局排序 / 去重 / 截断语义。去重用 O(n²) 判定（与 GPU 的 3×3 网格哈希等价：
 // 距离 < sep 的两点必落在同一或相邻网格）。
-static std::vector<DensitySeed> bruteCachePrescan(const DensityPrescanParams& p,
+static std::vector<PrescanSeed> bruteCachePrescan(const PrescanParams& p,
                                                   const std::function<bool(int, int)>& isSlime)
 {
-    std::vector<DensitySeed> kept;
-    const int g = p.gridSize;
+    std::vector<PrescanSeed> kept;
+    const int g = p.windowSize;
     if (g < 1 || g > 15 || !isSlime) return kept;
     const int64_t axMin = p.minX;
     const int64_t axMax = static_cast<int64_t>(p.maxX) - g + 1;
     const int64_t azMin = p.minZ;
     const int64_t azMax = static_cast<int64_t>(p.maxZ) - g + 1;
     if (axMax < axMin || azMax < azMin) return kept;
-    double thr = std::clamp(p.minDensity, 0.0, 1.0);
+    double thr = std::clamp(p.minCoverage, 0.0, 1.0);
     if (!(thr >= 0.0)) thr = 0.0;
     const int thrCount = (std::max)(1, static_cast<int>(std::ceil(thr * g * g - 1e-9)));
     const int64_t bandRows = (std::max)(64, p.bandRows);
@@ -2512,7 +2512,7 @@ static std::vector<DensitySeed> bruteCachePrescan(const DensityPrescanParams& p,
     for (const C& c : cands) {
         if (static_cast<int>(kept.size()) >= maxSeeds) break;
         bool far = true;
-        for (const DensitySeed& k : kept) {
+        for (const PrescanSeed& k : kept) {
             const int ddx = k.cx - c.cx;
             const int ddz = k.cz - c.cz;
             if (ddx * ddx + ddz * ddz < sep * sep) {
@@ -2520,12 +2520,12 @@ static std::vector<DensitySeed> bruteCachePrescan(const DensityPrescanParams& p,
                 break;
             }
         }
-        if (far) kept.push_back(DensitySeed{ c.cx, c.cz, c.count });
+        if (far) kept.push_back(PrescanSeed{ c.cx, c.cz, c.count });
     }
     return kept;
 }
 
-static bool prescanSame(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>& b)
+static bool prescanSame(const std::vector<PrescanSeed>& a, const std::vector<PrescanSeed>& b)
 {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -2534,7 +2534,7 @@ static bool prescanSame(const std::vector<DensitySeed>& a, const std::vector<Den
     return true;
 }
 
-static void reportPrescanDiff(const std::vector<DensitySeed>& got, const std::vector<DensitySeed>& want,
+static void reportPrescanDiff(const std::vector<PrescanSeed>& got, const std::vector<PrescanSeed>& want,
                               const char* tag)
 {
     std::printf("      %s 不一致：got=%zu want=%zu\n", tag, got.size(), want.size());
@@ -2597,19 +2597,19 @@ static void testCachePrescanSeeds()
         CHECK(cache.covers(R), "A: 合成缓存完整覆盖区域");
         const auto isSlime = [&cache](int x, int z) { return cache.lookup(x, z) == 1; };
 
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = R.minX;
         p.maxX = R.maxX;
         p.minZ = R.minZ;
         p.maxZ = R.maxZ;
-        p.gridSize = 15;
-        p.minDensity = 0.18;
+        p.windowSize = 15;
+        p.minCoverage = 0.18;
         p.bandRows = 64; // 小分带：每带独立 topPerBand 截断
         p.topPerBand = 5;
         p.maxSeeds = 100;
         p.minSeparation = 8;
-        std::vector<DensitySeed> got;
+        std::vector<PrescanSeed> got;
         std::string err;
         CHECK(cachePrescanSeeds(cache, p, nullptr, got, &err), "A: 完整覆盖时返回成功");
         CHECK(err.empty(), "A: 成功时不写错误信息");
@@ -2622,8 +2622,8 @@ static void testCachePrescanSeeds()
 
         bool ordered = true;
         for (size_t i = 1; i < got.size(); ++i) {
-            const DensitySeed& a = got[i - 1];
-            const DensitySeed& b = got[i];
+            const PrescanSeed& a = got[i - 1];
+            const PrescanSeed& b = got[i];
             if (a.count < b.count) ordered = false;
             else if (a.count == b.count && (a.cx > b.cx || (a.cx == b.cx && a.cz > b.cz))) ordered = false;
         }
@@ -2638,11 +2638,11 @@ static void testCachePrescanSeeds()
         }
         CHECK(spaced, "A: minSeparation 网格去重生效");
         bool centers = true;
-        for (const DensitySeed& s : got) {
-            const int wx = s.cx - p.gridSize / 2;
-            const int wz = s.cz - p.gridSize / 2;
-            if (wx < p.minX || wx > p.maxX - p.gridSize + 1 || wz < p.minZ ||
-                wz > p.maxZ - p.gridSize + 1) {
+        for (const PrescanSeed& s : got) {
+            const int wx = s.cx - p.windowSize / 2;
+            const int wz = s.cz - p.windowSize / 2;
+            if (wx < p.minX || wx > p.maxX - p.windowSize + 1 || wz < p.minZ ||
+                wz > p.maxZ - p.windowSize + 1) {
                 centers = false;
             }
         }
@@ -2661,19 +2661,19 @@ static void testCachePrescanSeeds()
         CacheManager cache;
         cache.mergeRegion(R, cells);
         const auto isSlime = [&cache](int x, int z) { return cache.lookup(x, z) == 1; };
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = R.minX;
         p.maxX = R.maxX;
         p.minZ = R.minZ;
         p.maxZ = R.maxZ;
-        p.gridSize = 9;
-        p.minDensity = 0.12;
+        p.windowSize = 9;
+        p.minCoverage = 0.12;
         p.bandRows = 100000; // 单带
         p.topPerBand = 64;
         p.maxSeeds = 3;      // 截断到 3 条
         p.minSeparation = 24;
-        std::vector<DensitySeed> got;
+        std::vector<PrescanSeed> got;
         std::string err;
         CHECK(cachePrescanSeeds(cache, p, nullptr, got, &err), "B: 负坐标+大 bandRows 成功");
         CHECK(got.size() == 3, "B: maxSeeds=3 截断生效");
@@ -2694,14 +2694,14 @@ static void testCachePrescanSeeds()
         }
         CacheManager cache;
         cache.mergeRegion(covered, cells);
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = 0;
         p.maxX = 99; // 只覆盖 0..49 ⇒ 部分覆盖
         p.minZ = 0;
         p.maxZ = 99;
-        p.gridSize = 15;
-        std::vector<DensitySeed> got;
+        p.windowSize = 15;
+        std::vector<PrescanSeed> got;
         std::string err = "sentinel";
         CHECK(!cachePrescanSeeds(cache, p, nullptr, got, &err), "C: 部分覆盖返回 false");
         CHECK(err == "缓存未完整覆盖", "C: 部分覆盖 err=缓存未完整覆盖");
@@ -2715,13 +2715,13 @@ static void testCachePrescanSeeds()
 
         p.maxX = 49;
         p.maxZ = 49;
-        p.gridSize = 16; // 非法窗口
+        p.windowSize = 16; // 非法窗口
         err.clear();
         CHECK(!cachePrescanSeeds(cache, p, nullptr, got, &err), "C: gridSize=16 返回 false");
         CHECK(!err.empty(), "C: 非法 gridSize err 非空");
 
         std::atomic<bool> cancel{ true };
-        p.gridSize = 15;
+        p.windowSize = 15;
         err.clear();
         CHECK(!cachePrescanSeeds(cache, p, &cancel, got, &err), "C: 取消返回 false");
         CHECK(err == "已取消", "C: 取消 err=已取消");
@@ -2742,14 +2742,14 @@ static void testCachePrescanSeeds()
             }
             return v;
         };
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = R.minX;
         p.maxX = R.maxX;
         p.minZ = R.minZ;
         p.maxZ = R.maxZ;
-        p.gridSize = 11;
-        p.minDensity = 0.15;
+        p.windowSize = 11;
+        p.minCoverage = 0.15;
         p.bandRows = 64;
         p.topPerBand = 8;
         p.maxSeeds = 50;
@@ -2762,7 +2762,7 @@ static void testCachePrescanSeeds()
             cache.mergeRegion(R, fillSub(R));
             cache.mergeRegion(quads[0], fillSub(quads[0]));
             CHECK(cache.ranges().size() == 2 && cache.covers(R), "D-1: 多 range（大 range 在前）覆盖成立");
-            std::vector<DensitySeed> got;
+            std::vector<PrescanSeed> got;
             std::string err;
             CHECK(cachePrescanSeeds(cache, p, nullptr, got, &err), "D-1: 多 range 快路径成功");
             const auto want = bruteCachePrescan(p, bruteByPattern);
@@ -2777,7 +2777,7 @@ static void testCachePrescanSeeds()
             for (const Rect& s : quads) cache.mergeRegion(s, fillSub(s));
             cache.mergeRegion(R, fillSub(R));
             CHECK(cache.ranges().size() == 5 && cache.covers(R), "D-2: 多 range（子 range 在前）覆盖成立");
-            std::vector<DensitySeed> got;
+            std::vector<PrescanSeed> got;
             std::string err;
             CHECK(cachePrescanSeeds(cache, p, nullptr, got, &err), "D-2: 遮蔽场景仍成功");
             const auto want = bruteCachePrescan(p, bruteByPattern);
@@ -2813,20 +2813,20 @@ static void testCachePrescanSeeds()
                 }
                 CHECK(emptyT, "D-2b: 目标 range 位图为空（真值全在更早的旧 range 里）");
             }
-            DensityPrescanParams ps;
+            PrescanParams ps;
             ps.version = bedrock;
             ps.minX = target.minX;
             ps.maxX = target.maxX;
             ps.minZ = target.minZ;
             ps.maxZ = target.maxZ;
-            ps.gridSize = 11;
-            ps.minDensity = 0.02;
+            ps.windowSize = 11;
+            ps.minCoverage = 0.02;
             ps.bandRows = 64;
             ps.topPerBand = 8;
             ps.maxSeeds = 50;
             ps.minSeparation = 10;
             const auto truth = firstContainingTruth(cache);
-            std::vector<DensitySeed> got;
+            std::vector<PrescanSeed> got;
             std::string err;
             CHECK(cachePrescanSeeds(cache, ps, nullptr, got, &err), "D-2b: 局部遮蔽仍成功");
             CHECK(!got.empty(), "D-2b: 局部遮蔽种子非空");
@@ -2852,14 +2852,14 @@ static void testCachePrescanSeeds()
             CacheManager cache;
             cache.mergeRegion(Rect{ 0, 49, -30, 29 }, fillSub(Rect{ 0, 49, -30, 29 }));
             cache.mergeRegion(Rect{ 50, 99, -30, 29 }, fillSub(Rect{ 50, 99, -30, 29 }));
-            DensityPrescanParams pt;
+            PrescanParams pt;
             pt.version = bedrock;
             pt.minX = 0;
             pt.maxX = 99;
             pt.minZ = -30;
             pt.maxZ = 29;
-            pt.gridSize = 11;
-            std::vector<DensitySeed> got;
+            pt.windowSize = 11;
+            std::vector<PrescanSeed> got;
             std::string err;
             CHECK(!cache.covers(Rect{ 0, 99, -30, 29 }), "D-3: 拼接覆盖不被 covers() 认可");
             CHECK(!cachePrescanSeeds(cache, pt, nullptr, got, &err), "D-3: 拼接覆盖返回 false（回退 GPU）");
@@ -2891,19 +2891,19 @@ static void testCachePrescanSeeds()
         const auto isSlime = [&truth, &R, W](int x, int z) {
             return truth[static_cast<size_t>((z - R.minZ) * W + (x - R.minX))] != 0;
         };
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = R.minX;
         p.maxX = R.maxX;
         p.minZ = R.minZ;
         p.maxZ = R.maxZ;
-        p.gridSize = 15;
-        p.minDensity = density * 0.5; // 低于平均密度 ⇒ 保证有足够多命中窗口
+        p.windowSize = 15;
+        p.minCoverage = density * 0.5; // 低于平均密度 ⇒ 保证有足够多命中窗口
         p.bandRows = 64;              // 96 行 ⇒ 2 带
         p.topPerBand = 32;
         p.maxSeeds = 200;
         p.minSeparation = 8;
-        std::vector<DensitySeed> got;
+        std::vector<PrescanSeed> got;
         std::string err;
         CHECK(cachePrescanSeeds(cache, p, nullptr, got, &err), "E: 真实位图预筛成功");
         CHECK(!got.empty(), "E: 真实位图种子非空");
@@ -2928,19 +2928,19 @@ static void testCachePrescanSeeds()
         }
         CacheManager cache;
         CHECK(cache.addPackedWords(R, words.data(), words.size()), "F: 8192² 合成缓存建立成功");
-        DensityPrescanParams p;
+        PrescanParams p;
         p.version = bedrock;
         p.minX = R.minX;
         p.maxX = R.maxX;
         p.minZ = R.minZ;
         p.maxZ = R.maxZ;
-        p.gridSize = 15;
-        p.minDensity = 0.18;
+        p.windowSize = 15;
+        p.minCoverage = 0.18;
         p.bandRows = 4096;
         p.topPerBand = 512;
         p.maxSeeds = 4000;
         p.minSeparation = 16;
-        std::vector<DensitySeed> got;
+        std::vector<PrescanSeed> got;
         std::string err;
         const auto t0 = std::chrono::steady_clock::now();
         const bool ok = cachePrescanSeeds(cache, p, nullptr, got, &err);
@@ -3048,26 +3048,26 @@ static void testSearchPlanMapping()
 // v3.15.x（基岩精确提速）：基岩预筛种子缓存读写往返/参数指纹校验。
 static void testPrescanSeedCache()
 {
-    slime::DensityPrescanParams p;
+    slime::PrescanParams p;
     p.version = slime::Version::Bedrock;
     p.worldSeed = 0;
     p.minX = -131072;
     p.maxX = 131072;
     p.minZ = -131072;
     p.maxZ = 131072;
-    p.gridSize = 15;
-    p.minDensity = 0.18;
+    p.windowSize = 15;
+    p.minCoverage = 0.18;
     p.bandRows = 4096;
     p.topPerBand = 512;
     p.maxSeeds = 4000;
     p.minSeparation = 16;
-    const std::vector<slime::DensitySeed> seeds{ { 1, 2, 40 }, { -3, 4, 35 }, { 100000, -5000, 41 } };
+    const std::vector<slime::PrescanSeed> seeds{ { 1, 2, 40 }, { -3, 4, 35 }, { 100000, -5000, 41 } };
     const auto path = std::filesystem::temp_directory_path() / "slimefinder_prescan_cache_test.bin";
     std::error_code ec;
     std::filesystem::remove(path, ec);
     const std::string cacheKey = slime::prescanSeedCacheKey(p);
     CHECK(slime::savePrescanSeedCache(path.string(), cacheKey, seeds), "预筛种子缓存：写入成功");
-    std::vector<slime::DensitySeed> loaded;
+    std::vector<slime::PrescanSeed> loaded;
     CHECK(slime::loadPrescanSeedCache(path.string(), cacheKey, loaded), "预筛种子缓存：读取成功");
     CHECK(loaded.size() == seeds.size(), "基岩预筛种子缓存：数量一致");
     bool same = loaded.size() == seeds.size();
@@ -3078,21 +3078,21 @@ static void testPrescanSeedCache()
     CHECK(same, "基岩预筛种子缓存：内容逐项一致");
     auto changed = p;
     changed.minX += 16;
-    std::vector<slime::DensitySeed> loaded2;
+    std::vector<slime::PrescanSeed> loaded2;
     CHECK(!slime::loadPrescanSeedCache(path.string(), slime::prescanSeedCacheKey(changed), loaded2),
           "预筛种子缓存：参数指纹不同时拒绝复用");
-    std::vector<slime::DensitySeed> javaSeeds = seeds;
+    std::vector<slime::PrescanSeed> javaSeeds = seeds;
     auto javaParams = p;
     javaParams.version = slime::Version::Java;
     javaParams.worldSeed = 123456789;
     const std::string javaKey = slime::javaPrescanSeedCacheKey(javaParams);
     const auto javaPath = std::filesystem::temp_directory_path() / "slimefinder_prescan_cache_java_test.bin";
     CHECK(slime::savePrescanSeedCache(javaPath.string(), javaKey, javaSeeds), "Java 预筛种子缓存：写入成功");
-    std::vector<slime::DensitySeed> javaLoaded;
+    std::vector<slime::PrescanSeed> javaLoaded;
     CHECK(slime::loadPrescanSeedCache(javaPath.string(), javaKey, javaLoaded), "Java 预筛种子缓存：读取成功");
     auto otherSeed = javaParams;
     otherSeed.worldSeed += 1;
-    std::vector<slime::DensitySeed> javaLoaded2;
+    std::vector<slime::PrescanSeed> javaLoaded2;
     CHECK(!slime::loadPrescanSeedCache(javaPath.string(), slime::javaPrescanSeedCacheKey(otherSeed), javaLoaded2),
           "Java 预筛种子缓存：不同种子拒绝复用");
     std::filesystem::remove(javaPath, ec);
@@ -3502,7 +3502,7 @@ static int runRingBench(int argc, char** argv)
     o.minSeparation = 24;
     o.coarseStep = 4;
     o.maxWindowBlocks = 2048;
-    o.minDensity = 0.05;
+    o.minCoverage = 0.05;
     o.weightAt = w64;
     o.rowSlime = [seed](int cz, int cx0, int n, uint8_t* out) { SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out); };
     o.forceCoarse = std::getenv("SLIME_RING_FORCE_COARSE") != nullptr;

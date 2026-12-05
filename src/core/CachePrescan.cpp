@@ -1,13 +1,13 @@
-// CachePrescan.cpp - 缓存位图正方形密度预筛（实现）
+// CachePrescan.cpp - 缓存位图正方形窗口预筛（实现）
 //
 // 算法（按 z 带、按行流式，不复制整区域位图）：
 //   1. 对每个 band（top-left z ∈ [az0, az1]）维护 regionW 个「列和」colSum[x]：
 //        colSum[x] = Σ_{z ∈ [z, z+g)} isSlime(x, z)
 //      首行窗口用 g 行累加建立，之后每下移一行「加 z+g-1 行、减 z-1 行」；
-//   2. 每行对 colSum 做水平滑动窗口（O(1)/窗口）得到窗口密度 count，
+//   2. 每行对 colSum 做水平滑动窗口（O(1)/窗口）得到窗口内史莱姆区块数 count，
 //      只把 count ≥ thrCount 的窗口放进本带 topPerBand 的小根堆（堆顶 = 最差）；
 //   3. 全部带汇总后全局排序 + minSeparation 网格哈希去重 + maxSeeds 截断
-//      （与 src/gpu/GpuScanAdapter.cpp prescanDensitySeeds 222-249 行逐行对应）。
+//      （与 src/gpu/GpuScanAdapter.cpp prescanSeeds 222-249 行逐行对应）。
 //
 // 复杂度：O(带数 × (bandRows × 行宽)) 次窗口判定、约 2 次位测试/窗口，
 //   峰值内存 O(行宽 + topPerBand + 带数×topPerBand)。
@@ -99,17 +99,17 @@ void accumulateRowFirstContaining(const std::vector<RangeReader>& readers, int64
 
 } // namespace
 
-bool cachePrescanSeeds(const CacheManager& cache, const DensityPrescanParams& p,
+bool cachePrescanSeeds(const CacheManager& cache, const PrescanParams& p,
                        const std::atomic<bool>* cancel,
-                       std::vector<DensitySeed>& out, std::string* err)
+                       std::vector<PrescanSeed>& out, std::string* err)
 {
     out.clear();
-    const int g = p.gridSize;
+    const int g = p.windowSize;
     if (g < 1 || g > 15) {
         if (err) *err = "正方形预筛窗口只支持 1..15 区块";
         return false;
     }
-    // 窗口左上角的合法范围（与 GPU prescanDensitySeeds 一致）。
+    // 窗口左上角的合法范围（与 GPU prescanSeeds 一致）。
     const int64_t axMin = p.minX;
     const int64_t axMax = static_cast<int64_t>(p.maxX) - g + 1;
     const int64_t azMin = p.minZ;
@@ -172,7 +172,7 @@ bool cachePrescanSeeds(const CacheManager& cache, const DensityPrescanParams& p,
     const int64_t col0 = static_cast<int64_t>(region.minX) - covRect.minX;
 
     // ---- 阈值 / 分带参数（与 GPU 一致）----
-    double thr = std::clamp(p.minDensity, 0.0, 1.0);
+    double thr = std::clamp(p.minCoverage, 0.0, 1.0);
     if (!(thr >= 0.0)) thr = 0.0; // NaN 防御：视作阈值 0
     const int thrCount =
         (std::max)(1, static_cast<int>(std::ceil(thr * static_cast<double>(g) * g - 1e-9)));
@@ -251,7 +251,7 @@ bool cachePrescanSeeds(const CacheManager& cache, const DensityPrescanParams& p,
     }
 
     // ---- 全局排序 + minSeparation 网格哈希去重 + maxSeeds 截断 ----
-    // 与 src/gpu/GpuScanAdapter.cpp prescanDensitySeeds 的 217-249 行一致。
+    // 与 src/gpu/GpuScanAdapter.cpp prescanSeeds 的 217-249 行一致。
     std::sort(cands.begin(), cands.end(), better);
     const int sep = (std::max)(1, p.minSeparation);
     const int maxSeeds = (std::max)(1, p.maxSeeds);
@@ -280,7 +280,7 @@ bool cachePrescanSeeds(const CacheManager& cache, const DensityPrescanParams& p,
             }
         }
         if (!far) continue;
-        out.push_back(DensitySeed{ c.cx, c.cz, c.count });
+        out.push_back(PrescanSeed{ c.cx, c.cz, c.count });
         const int64_t key = (static_cast<int64_t>(gx) << 32) ^ static_cast<uint32_t>(gz);
         occupied[key].push_back(static_cast<int>(out.size() - 1));
     }

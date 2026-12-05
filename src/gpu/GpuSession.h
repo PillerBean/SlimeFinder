@@ -7,7 +7,7 @@
 //   3. 提供矩形区域扫描接口（结果 1 字节/区块，行主序，与 CPU 判定逐位一致）
 //
 // v3.15.0：方形密度搜索已从引擎删除。本文件仍保留 density_stream 系内核，
-//          仅用于「环形/k3 预筛」（DensityPrescanParams），不再有 square-density 匹配接口。
+//          仅用于「环形/k3 预筛」（PrescanParams），不再有 square-density 匹配接口。
 //
 // 本类 Qt 无关、无全局状态；线程模型：同一会话的调用由内部互斥量串行化。
 #pragma once
@@ -72,22 +72,22 @@ public:
     bool scanBedrockWords(int minX, int minZ, int w, int h, std::vector<uint64_t>& out,
                           std::string* err);
 
-    // v3.8.1（流程优化）：全 GPU 流式密度匹配（判定 + 窗口统计都在 GPU，只回传命中）
-    struct StreamDensityHit {
+    // v3.8.1（流程优化）：全 GPU 流式窗口计数扫描（判定 + 窗口统计都在 GPU，只回传命中）
+    struct WindowCountHit {
         int x = 0;
         int z = 0;
-        unsigned char count = 0;   // 窗口内史莱姆区块数（≤ 255；gridSize > 15 时调用方不用流式）
+        unsigned char count = 0;   // 窗口内史莱姆区块数（≤ 255；windowSize > 15 时调用方不用流式）
     };
     // v3.8.4：严格图案流式匹配（一个变体一次调用）
     bool patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h, int axMin,
                        int axMax, int azMin, int azMax, const uint32_t* enableMasks,
                        const uint32_t* greenMasks, uint32_t maxHits, const std::atomic<bool>& cancel,
-                       std::vector<StreamDensityHit>& out, std::string* err,
+                       std::vector<WindowCountHit>& out, std::string* err,
                        bool* outTruncated = nullptr);
 
-    bool matchDensityStream(int64_t worldSeed, bool bedrock, int gridSize, int thr, int w, int h, int axMin,
+    bool scanWindowCounts(int64_t worldSeed, bool bedrock, int windowSize, int thr, int w, int h, int axMin,
                             int axMax, int azMin, int azMax, uint32_t maxHits, int64_t startX, int64_t startZ,
-                            const std::atomic<bool>& cancel, std::vector<StreamDensityHit>& out,
+                            const std::atomic<bool>& cancel, std::vector<WindowCountHit>& out,
                             std::string* err, uint32_t* outTotal = nullptr,
                             bool earlyStop = false, int64_t earlyStopTarget = 0,
                             uint32_t keepTop = 0, bool* outTruncated = nullptr);   // v3.10.12.1：只回传最近的 keepTop 个（0=全部）

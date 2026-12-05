@@ -111,9 +111,9 @@ void MainWindow::retranslateModeUi()
     using slime::ui::text;
     // v3.15.0：搜索大类已改为「图案搜索 / 农场搜索」，不再使用旧 Mode 文案键（否则切语言会变回「密度搜索」）。
     if (m_w->strictRadio) m_w->strictRadio->setText(slime::ui::t("ui.searchKind.pattern"));
-    if (m_w->densityRadio) m_w->densityRadio->setText(slime::ui::t("ui.searchKind.farm"));
+    if (m_w->farmRadio) m_w->farmRadio->setText(slime::ui::t("ui.searchKind.farm"));
     if (m_w->strictRadio) m_w->strictRadio->setToolTip(slime::ui::t("ui.searchKind.patternTip"));
-    if (m_w->densityRadio) m_w->densityRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
+    if (m_w->farmRadio) m_w->farmRadio->setToolTip(slime::ui::t("ui.searchKind.farmTip"));
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setText(text(Key::ShapeSquare));
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setText(text(Key::ShapeRing));
     if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setToolTip(text(Key::ShapeSquareTip));
@@ -216,9 +216,9 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->javaRadio, m_w->bedrockRadio, m_w->seedEdit,
         m_w->minX, m_w->maxX, m_w->minZ, m_w->maxZ,
         m_w->presetNear, m_w->presetLocal, m_w->presetGlobal, m_w->presetWorld, m_w->presetBedrock,
-        m_w->strictRadio, m_w->densityRadio,
+        m_w->strictRadio, m_w->farmRadio,
         m_w->lockDir, m_w->drawPattern, m_w->inlinePattern,
-        m_w->minDensity, m_w->presetCombo,
+        m_w->minCoverage, m_w->presetCombo,
         m_w->importCache, m_w->clearCache, m_w->useCache,
         m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
@@ -233,7 +233,7 @@ void MainWindow::setInputsEnabled(bool on)
     // 禁用/启用 QRadioButton 会触发互斥组重选；保存并恢复搜索类别/农场子类/平台选择，
     // 否则多人农场搜索结束后界面会退回「单人农场」，旧结果残留。
     QRadioButton* radioState[] = { m_w->javaRadio, m_w->bedrockRadio, m_w->strictRadio,
-                                   m_w->densityRadio, m_w->shapeSquareRadio, m_w->shapeRingRadio };
+                                   m_w->farmRadio, m_w->shapeSquareRadio, m_w->shapeRingRadio };
     QList<bool> radioChecked;
     QList<QSignalBlocker*> radioBlockers;
     for (QRadioButton* r : radioState) {
@@ -394,11 +394,11 @@ void MainWindow::onModeChanged(){
     // v3.6.19（用户反馈）：切换图案/密度后，列表里还留着上一种方式的结果 ⇒ 主动清场
     if (m_hasLastOutcome) clearResultsForNewSearch();
     const bool strict = m_w->strictRadio->isChecked();
-    // v3.16.x（搜索页四组重排）：图案/密度开关分别控制「图案编辑器」与「区域形状 + 密度阈值行」，
+    // v3.16.x（搜索页四组重排）：图案/农场搜索开关分别控制「图案编辑器」与「区域形状 + 覆盖率下限行」，
     //   两者分布在 ① 搜索内容 与 ③ 结果要求 两组里，这里先就地切换，再由 updateSearchShapeEnabled 统一收敛。
     if (m_w->strictPanel) m_w->strictPanel->setVisible(strict);
     if (m_w->shapeRow) m_w->shapeRow->setVisible(!strict);
-    if (m_w->densityThresholdRow) m_w->densityThresholdRow->setVisible(!strict);
+    if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(!strict);
     updateStartEnabled();    // v3.6.6：模式/形状切换后同步按钮状态
     if (strict) {
         if (!m_patternSet) {

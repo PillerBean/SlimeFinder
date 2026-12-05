@@ -152,15 +152,15 @@ void MainWindow::runRingSearch()
         const int predictMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
         bool cacheLikely = false;
         if (predictMode >= 2) {
-            slime::DensityPrescanParams pp;
+            slime::PrescanParams pp;
             pp.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
             pp.worldSeed = seed;
             pp.minX = minX;
             pp.maxX = maxX;
             pp.minZ = minZ;
             pp.maxZ = maxZ;
-            pp.gridSize = 15;
-            pp.minDensity = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（质量三 seed 验证一致，命中量/回写下降）
+            pp.windowSize = 15;
+            pp.minCoverage = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（质量三 seed 验证一致，命中量/回写下降）
             pp.bandRows = 4096;
             pp.topPerBand = 512;
             pp.maxSeeds = 4000;
@@ -168,7 +168,7 @@ void MainWindow::runRingSearch()
             const std::string cacheDir = m_settings.cacheDir.isEmpty()
                                              ? appDirUtf8()
                                              : m_settings.cacheDir.toStdString();
-            std::vector<slime::DensitySeed> cachedSeeds;
+            std::vector<slime::PrescanSeed> cachedSeeds;
             if (bedrock) {
                 const std::string key = slime::prescanSeedCacheKey(pp);
                 const std::string file = slime::prescanCacheFileName(key);
@@ -268,7 +268,7 @@ void MainWindow::runRingSearch()
         o.topN = (std::max)(requestedTopN, poolMin);
     }
     // 同质化关闭时不扩大候选池：质量种类不足时返回少于 N，并明确提示。
-    o.minDensity = m_w->minDensity ? (std::max)(0.0, (std::min)(1.0, m_w->minDensity->value())) : 0.0;
+    o.minCoverage = m_w->minCoverage ? (std::max)(0.0, (std::min)(1.0, m_w->minCoverage->value())) : 0.0;
     // v3.6.0：目标数量较大时放宽最小间距（24 → 8 区块），否则密集区域挑不出足够多结果
     o.minSeparation = (requestedTopN > 8) ? 8 : 24;
     o.coarseStep = std::clamp(m_settings.ringCoarseStep, 1, 64);
@@ -555,20 +555,20 @@ void MainWindow::runRingSearch()
             if (autoPrescan) {
                 state->phase.store(1, std::memory_order_relaxed);   // 预筛
                 // v3.15.x（flow-k3-cache）：预设参数对两种种子来源完全一致。
-                slime::DensityPrescanParams pp;
+                slime::PrescanParams pp;
                 pp.version = v;
                 pp.worldSeed = seed;
                 pp.minX = minX;
                 pp.maxX = maxX;
                 pp.minZ = minZ;
                 pp.maxZ = maxZ;
-                pp.gridSize = 15;
-                pp.minDensity = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（三 seed 质量验证一致）
+                pp.windowSize = 15;
+                pp.minCoverage = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（三 seed 质量验证一致）
                 pp.bandRows = 4096;
                 pp.topPerBand = 512;
                 pp.maxSeeds = 4000;
                 pp.minSeparation = 16;
-                std::vector<slime::DensitySeed> seeds;
+                std::vector<slime::PrescanSeed> seeds;
                 std::string perr;
                 // v3.15.x（基岩精确提速）：基岩版的预筛种子与世界种子无关，可按扫描参数/范围缓存。
                 //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
@@ -629,7 +629,7 @@ void MainWindow::runRingSearch()
                 //   3) 两路都不可用 ⇒ 回退快速抽样（原行为，语义不变）。
                 // 数据与取舍见 docs/planning/k3_cache_prescan.md §6/§7。
                 const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
-                                           state->gpu->prescanDensitySeeds(pp, *ringCancel, seeds, &perr);
+                                           state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
                 bool cachePrescanOk = false;
                 if (!prescanFromSeedCache && !gpuPrescanOk && ringCache) {
                     std::string cerr;
@@ -659,10 +659,10 @@ void MainWindow::runRingSearch()
                     if (cachePrescanOk) {
                         state->cachePrescanUsed = true;
                         std::fprintf(stderr, "[环形] 缓存预筛：%zu 个分散种子（阈值 %.2f）\n",
-                                     seeds.size(), pp.minDensity);
+                                     seeds.size(), pp.minCoverage);
                     } else {
                         std::fprintf(stderr, "[环形] 正方形预筛：%zu 个分散种子（阈值 %.2f）\n",
-                                     seeds.size(), pp.minDensity);
+                                     seeds.size(), pp.minCoverage);
                     }
                     // v3.15.x（社区口径 Q2）：固定高度 2D 加权预筛种子筛选 —— 4000 个方形预筛种子
                     //   按 chunk 级 2D 环带加权近似面积排序，取前 48 个再做块级高度精修（只为建议 Y），
@@ -845,7 +845,7 @@ void MainWindow::runRingSearch()
                          });
 
         // v3.15.x（质量优化，Q1）：高度感知重排 —— 对候选池逐个计算“最佳 H 下的折算面积”，
-        //   按折算面积重新排序后再做最小密度/同质化/截断。社区对比口径（折算面积）就是这里的
+        //   按折算面积重新排序后再做最小覆盖率/同质化/截断。社区对比口径（折算面积）就是这里的
         //   effectiveArea：群系权重 × 位于三维球壳 24..128 内的史莱姆方块数，H=0..24 取最大。
         //   此前高度只用于最终结果的“建议坐标”展示，排序仍按 2D，所以质量显示/上限吃不到高度收益。
         if (!cands.empty() && !cancelRequested()) {
@@ -907,16 +907,16 @@ void MainWindow::runRingSearch()
             }
         }
 
-        // v3.5.16（用户反馈）：plan() 里用的是近似覆盖率，严格重算后的密度可能低于阈值。
-        //   这里按严格值再筛一遍，并按「目标数量」截断 —— 保证结果密度一定 >= 设定的最小密度。
-        if (o.minDensity > 0.0) {
+        // v3.5.16（用户反馈）：plan() 里用的是近似覆盖率，严格重算后的覆盖率可能低于阈值。
+        //   这里按严格值再筛一遍，并按「目标数量」截断 —— 保证结果覆盖率一定 >= 设定的最小覆盖率。
+        if (o.minCoverage > 0.0) {
             const size_t before = cands.size();
             cands.erase(std::remove_if(cands.begin(), cands.end(),
                                        [&](const slime::AfkCandidate& c) {
                                            // v3.5.26：按**界面显示值**（3 位小数）比较，
                                            //   避免 0.2996 在表格里显示成 30.0% 却又不满足 0.300 的矛盾
                                            const double shown = std::round(c.coveragePercent / 100.0 * 1000.0) / 1000.0;
-                                           const double want = std::round(o.minDensity * 1000.0) / 1000.0;
+                                           const double want = std::round(o.minCoverage * 1000.0) / 1000.0;
                                            return shown < want;
                                        }),
                         cands.end());
@@ -942,7 +942,7 @@ void MainWindow::runRingSearch()
         // v3.6.1：结果少于目标数量时在日志里说明被什么限制（避免以为程序只能出这么几个）
         if (static_cast<int>(cands.size()) < state->requestedTopN)
             std::fprintf(stderr, "[环形] 结果 %zu < 目标 %d：受最小密度(%.3f)/间距(%d)/质量种类限制\n",
-                         cands.size(), state->requestedTopN, o.minDensity, o.minSeparation);
+                         cands.size(), state->requestedTopN, o.minCoverage, o.minSeparation);
         if (!cands.empty()) {
             std::fprintf(stderr, "[环形] 严格 1 格重算完成：%zu 个候选（最优 %lld 格 / 权重 %lld）\n",
                          cands.size(), static_cast<long long>(cands.front().coveredBlocks),
@@ -1126,7 +1126,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         setStatus(slime::ui::tr(slime::ui::t("ui.a7216f4a8a80")));
     else if (result->emptyAfterFilter)
         setStatus(slime::ui::tr(slime::ui::t("ui.b3df7b1e43a6"))
-                      .arg(o.minDensity, 0, 'f', 3));
+                      .arg(o.minCoverage, 0, 'f', 3));
     const int stride = slime::AfkPlanner::coarseChunkStride((std::max)(result->spanX, result->spanZ));
     const double secs = result->computeSecs > 0.0
                             ? result->computeSecs
@@ -1208,7 +1208,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         st.insert(QStringLiteral("radius"), o.radius);
         st.insert(QStringLiteral("inner_radius"), o.innerRadius);
         st.insert(QStringLiteral("target"), static_cast<double>(result->requestedTopN));
-        st.insert(QStringLiteral("min_density"), o.minDensity);
+        st.insert(QStringLiteral("min_density"), o.minCoverage);
         st.insert(QStringLiteral("min_separation"), o.minSeparation);
         st.insert(QStringLiteral("sim_distance"), result->simDistance);
         const QString seedStr = result->bedrock ? QString()

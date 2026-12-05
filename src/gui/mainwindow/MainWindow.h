@@ -463,8 +463,8 @@ private:
     QWidget* m_resultSpacer = nullptr;   // v3.6.9.1：同上（结果面板）             // v3.6.8：折叠前的地图面板高度，展开时恢复  // v3.6.6：用户拖过分隔条后不再自动改尺寸
     bool m_restartPending = false;
     int m_lastRingOuter = 0;      // v3.6.18：本次环形搜索的有效外沿（模拟距离可能收窄）
-    double m_minDensityBeforeRing = 0.3;  // v3.10.12.10：切回正方形时恢复环形前的阈值
-    double m_minDensityCommitted = 0.3;   // v3.10.12.11：焦点离开后才判断“最小密度被改”
+    double m_minCoverageBeforeRing = 0.3;  // v3.10.12.10：切回正方形时恢复环形前的阈值
+    double m_minCoverageCommitted = 0.3;   // v3.10.12.11：焦点离开后才判断“最小密度被改”
     // v3.15.x（flow-ring-cancel2）：取消标志用 shared_ptr 持有 —— 工作线程按值捕获它，
     //   即使窗口析构后线程被安全丢弃，也不会解引用 MainWindow 成员。
     std::shared_ptr<std::atomic<bool>> m_ringCancel = std::make_shared<std::atomic<bool>>(false);

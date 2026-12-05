@@ -706,9 +706,9 @@ void MainWindow::applyResultConflicts()
 {
     if (!m_w) return;
     // v3.15.0：方形密度的「忽略阈值（最优候选）」开关已删除；
-    // 最小密度现在是农场搜索的环带覆盖率下限，图案搜索下不可用。
+    // 最小覆盖率现在是农场搜索的环带覆盖率下限，图案搜索下不可用。
     const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
-    if (m_w->minDensity) m_w->minDensity->setEnabled(!patternMode);
+    if (m_w->minCoverage) m_w->minCoverage->setEnabled(!patternMode);
 }
 
 // ===================== v3.9.11：结果要求方案（预设） =====================
@@ -722,9 +722,9 @@ struct PresetDef {
     int homogeneous; // -1=跟随设置，0=关闭，1=允许
     int lockDir;     // -1=不改，0=四方向，1=锁定
     int target;      // <=0=不改
-    // v3.15.x：最小密度也是“结果要求”的一部分 —— 方案切换要一起恢复，
-    //   否则用户改过最小密度后选其它方案，提示消失了值却没变（用户反馈）。
-    double minDensity; // <0 = 不改；农场方案 = 0.3（默认），环形方案 = 0.0
+    // v3.15.x：最小覆盖率也是“结果要求”的一部分 —— 方案切换要一起恢复，
+    //   否则用户改过最小覆盖率后选其它方案，提示消失了值却没变（用户反馈）。
+    double minCoverage; // <0 = 不改；农场方案 = 0.3（默认），环形方案 = 0.0
 };
 const PresetDef kPresetFarm[] = {
     { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, 1, -1, -1, 0.3 },
@@ -789,8 +789,8 @@ void MainWindow::applySelectedPreset()
     // v3.15.x（P1）：方案预设同步勾选「允许同质量重复」，用户可见、不再靠内部覆盖值。
     if (pd.homogeneous >= 0 && m_w->allowHomogeneous)
         m_w->allowHomogeneous->setChecked(pd.homogeneous != 0);
-    if (pd.minDensity >= 0.0 && m_w->minDensity)
-        m_w->minDensity->setValue(pd.minDensity);
+    if (pd.minCoverage >= 0.0 && m_w->minCoverage)
+        m_w->minCoverage->setValue(pd.minCoverage);
     if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(pd.stop);
     if (m_w->smartRange) m_w->smartRange->setChecked(pd.smart);
     if (pd.lockDir >= 0 && m_w->lockDir) m_w->lockDir->setChecked(pd.lockDir != 0);
@@ -889,7 +889,7 @@ void MainWindow::updateSearchShapeEnabled()
     if (m_w->presetDisclaimer) m_w->presetDisclaimer->setVisible(false);
 
     // ③ 结果要求：单人农场保留原环形要求；图案保留图案要求；多人农场整套隐藏
-    if (m_w->densityThresholdRow) m_w->densityThresholdRow->setVisible(single);
+    if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(single);
     if (m_w->ringOpts) m_w->ringOpts->setVisible(single);
     if (m_w->ringScanRow) m_w->ringScanRow->setVisible(single);
     // 方形密度已移除：匹配算法块不再出现在任何模式。
@@ -932,7 +932,7 @@ bool MainWindow::isPatternSearch() const
 }
 bool MainWindow::isFarmSearch() const
 {
-    return m_w && m_w->densityRadio && m_w->densityRadio->isChecked();
+    return m_w && m_w->farmRadio && m_w->farmRadio->isChecked();
 }
 bool MainWindow::isSingleFarmMode() const
 {

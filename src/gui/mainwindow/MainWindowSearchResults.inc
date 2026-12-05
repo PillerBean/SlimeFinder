@@ -682,14 +682,14 @@ void MainWindow::updateBuildHintUi()
         static_cast<QWidget*>(m_w->javaRadio),        // 游戏版本：缓存位图语义为基岩版（两个都灰，避免"还要选版本"）
         static_cast<QWidget*>(m_w->bedrockRadio),
         static_cast<QWidget*>(m_w->strictRadio),      // 搜索模式：构建不做匹配
-        static_cast<QWidget*>(m_w->densityRadio),
+        static_cast<QWidget*>(m_w->farmRadio),
         static_cast<QWidget*>(m_w->stopAtTarget),     // 结果筛选：构建不产出结果
         static_cast<QWidget*>(m_w->targetCount),
         static_cast<QWidget*>(m_w->smartRange),
         static_cast<QWidget*>(m_w->seedEdit),         // v3.4.8：构建不需要种子（基岩版判定与种子无关）
         static_cast<QWidget*>(m_w->lockDir)           // v3.4.8：构建不做匹配 ⇒ 方向锁定同样无关
     };
-    if (m_w->minDensity) irrelevant << m_w->minDensity;
+    if (m_w->minCoverage) irrelevant << m_w->minCoverage;
     if (m_w->drawPattern) irrelevant << m_w->drawPattern; // 图案绘制入口：只服务严格匹配
     for (QWidget* w : irrelevant) {
         if (!w) continue;

@@ -1,6 +1,6 @@
 // tools/bench/cache_prescan_compare.cpp - P1 验证探针（v3.15.x）
 //
-// 目的：验证「缓存预筛 cachePrescanSeeds」与「GPU 正方形预筛 prescanDensitySeeds」
+// 目的：验证「缓存预筛 cachePrescanSeeds」与「GPU 正方形预筛 prescanSeeds」
 //   在相同区域/参数下给出相同候选种子，并对比环形/k3 规划的耗时与结果；
 //   同时支持对真实本地缓存（CacheStore）做同样的耗时/结果对照。
 //
@@ -58,17 +58,17 @@ static double envDouble(const char* name, double def)
     return std::atof(v);
 }
 
-static DensityPrescanParams makeParams(const Rect& r)
+static PrescanParams makeParams(const Rect& r)
 {
-    DensityPrescanParams p;
+    PrescanParams p;
     p.version = Version::Bedrock;   // 本地缓存仅 Bedrock；GPU 预筛同样按 Bedrock 判定
     p.worldSeed = 0;                // Bedrock 判定与种子无关
     p.minX = r.minX;
     p.maxX = r.maxX;
     p.minZ = r.minZ;
     p.maxZ = r.maxZ;
-    p.gridSize = envInt("CPS_GRID", 15);
-    p.minDensity = envDouble("CPS_MIN_DENSITY", 0.18);
+    p.windowSize = envInt("CPS_GRID", 15);
+    p.minCoverage = envDouble("CPS_MIN_DENSITY", 0.18);
     p.bandRows = envInt("CPS_BAND_ROWS", 4096);
     p.topPerBand = envInt("CPS_TOP_PER_BAND", 512);
     p.maxSeeds = envInt("CPS_MAX_SEEDS", 4000);
@@ -98,7 +98,7 @@ static bool synthCache(CacheManager& cm, const Rect& rect, std::string* err)
     return cm.hasData();
 }
 
-static void printSeeds(const char* label, const std::vector<DensitySeed>& seeds, double ms)
+static void printSeeds(const char* label, const std::vector<PrescanSeed>& seeds, double ms)
 {
     std::printf("%s seeds=%zu ms=%.1f", label, seeds.size(), ms);
     if (!seeds.empty()) {
@@ -108,7 +108,7 @@ static void printSeeds(const char* label, const std::vector<DensitySeed>& seeds,
     std::printf("\n");
 }
 
-static bool sameSeeds(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>& b)
+static bool sameSeeds(const std::vector<PrescanSeed>& a, const std::vector<PrescanSeed>& b)
 {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -118,7 +118,7 @@ static bool sameSeeds(const std::vector<DensitySeed>& a, const std::vector<Densi
 }
 
 // 用缓存位图复核每个种子的窗口计数（CPU 侧独立于 CachePrescan 的校验）。
-static int countBadSeedCounts(const CacheManager& cm, const std::vector<DensitySeed>& seeds, int g)
+static int countBadSeedCounts(const CacheManager& cm, const std::vector<PrescanSeed>& seeds, int g)
 {
     int bad = 0;
     for (const auto& s : seeds) {
@@ -137,7 +137,7 @@ static int countBadSeedCounts(const CacheManager& cm, const std::vector<DensityS
 
 // 计数多重集是否一致：预筛按 count 取 top，平局时两实现可能选到不同窗口，
 // 因此「集合不同但计数分布相同」不算语义不一致（探针据此区分真错与平局差异）。
-static bool sameCountMultiset(const std::vector<DensitySeed>& a, const std::vector<DensitySeed>& b)
+static bool sameCountMultiset(const std::vector<PrescanSeed>& a, const std::vector<PrescanSeed>& b)
 {
     if (a.size() != b.size()) return false;
     std::vector<int> ca, cb;
@@ -264,11 +264,11 @@ int main(int argc, char** argv)
                     static_cast<double>(cm.bitmapBytes()) / (1024.0 * 1024.0), msSince(t0));
     }
 
-    const DensityPrescanParams pp = makeParams(rect);
-    std::printf("params grid=%d minDensity=%.3f bandRows=%d topPerBand=%d maxSeeds=%d sep=%d\n", pp.gridSize,
-                pp.minDensity, pp.bandRows, pp.topPerBand, pp.maxSeeds, pp.minSeparation);
+    const PrescanParams pp = makeParams(rect);
+    std::printf("params grid=%d minDensity=%.3f bandRows=%d topPerBand=%d maxSeeds=%d sep=%d\n", pp.windowSize,
+                pp.minCoverage, pp.bandRows, pp.topPerBand, pp.maxSeeds, pp.minSeparation);
 
-    std::vector<DensitySeed> cacheSeeds;
+    std::vector<PrescanSeed> cacheSeeds;
     std::string cErr;
     const auto tc = Clock::now();
     const bool cacheOk = cachePrescanSeeds(cm, pp, nullptr, cacheSeeds, &cErr);
@@ -278,14 +278,14 @@ int main(int argc, char** argv)
         return 2;
     }
     printSeeds("CACHE", cacheSeeds, cacheMs);
-    const int badCacheCounts = countBadSeedCounts(cm, cacheSeeds, pp.gridSize);
+    const int badCacheCounts = countBadSeedCounts(cm, cacheSeeds, pp.windowSize);
     std::printf("CACHE seed-count verify: bad=%d/%zu\n", badCacheCounts, cacheSeeds.size());
     if (badCacheCounts != 0) {
         std::printf("CACHE PRESCAN FAIL: 种子窗口计数与缓存位图不一致\n");
         return 3;
     }
 
-    std::vector<DensitySeed> gpuSeeds;
+    std::vector<PrescanSeed> gpuSeeds;
     double gpuMs = 0.0;
     bool gpuOk = false;
     if (!skipGpu) {
@@ -293,7 +293,7 @@ int main(int argc, char** argv)
         auto gpu = slimegpu::createGpuScanAdapter(&gpuErr);
         if (gpu && gpu->available()) {
             const auto tg = Clock::now();
-            gpuOk = gpu->prescanDensitySeeds(pp, std::atomic<bool>{}, gpuSeeds, &gpuErr);
+            gpuOk = gpu->prescanSeeds(pp, std::atomic<bool>{}, gpuSeeds, &gpuErr);
             gpuMs = msSince(tg);
             if (!gpuOk) std::printf("GPU PRESCAN FAIL: %s\n", gpuErr.c_str());
         } else {
@@ -310,7 +310,7 @@ int main(int argc, char** argv)
             for (const auto& s : cacheSeeds)
                 if (std::binary_search(gset.begin(), gset.end(), std::make_pair(s.cx, s.cz))) ++common;
             const bool sameCounts = sameCountMultiset(cacheSeeds, gpuSeeds);
-            const int badGpuCounts = countBadSeedCounts(cm, gpuSeeds, pp.gridSize);
+            const int badGpuCounts = countBadSeedCounts(cm, gpuSeeds, pp.windowSize);
             std::printf(
                 "PARITY seedsIdentical=%d setCommon=%zu cache=%zu gpu=%zu countMultisetEqual=%d gpuCountBad=%d "
                 "speedup=%.2fx\n",
@@ -336,7 +336,7 @@ int main(int argc, char** argv)
     base.radius = std::max(16, envInt("CPS_RADIUS", 128));
     base.innerRadius = std::max(0, envInt("CPS_INNER", 24));
     base.topN = 1;
-    base.minDensity = 0.0;
+    base.minCoverage = 0.0;
     base.minSeparation = 24;
     base.coarseStep = 4;
     base.statBands = 4;

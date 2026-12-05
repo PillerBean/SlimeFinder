@@ -38,8 +38,8 @@ int main(int argc, char** argv)
     const bool randomMode = argc > 1 && std::string(argv[1]) == "random";
     const int topN = std::max(1, std::atoi(std::getenv("RING_TOP_N") ? std::getenv("RING_TOP_N") : "1"));
     const int maxSeeds = std::max(1, std::atoi(std::getenv("RING_MAX_SEEDS") ? std::getenv("RING_MAX_SEEDS") : "4000"));
-    const int gridSize = std::max(1, std::atoi(std::getenv("RING_GRID") ? std::getenv("RING_GRID") : "15"));
-    const int minDensityPct = std::atoi(std::getenv("RING_MIN_DENSITY") ? std::getenv("RING_MIN_DENSITY") : "18");
+    const int windowSize = std::max(1, std::atoi(std::getenv("RING_GRID") ? std::getenv("RING_GRID") : "15"));
+    const int minCoveragePct = std::atoi(std::getenv("RING_MIN_DENSITY") ? std::getenv("RING_MIN_DENSITY") : "18");
     const int minSep = std::atoi(std::getenv("RING_MIN_SEP") ? std::getenv("RING_MIN_SEP") : "24");
     const int topPerBand = std::max(1, std::atoi(std::getenv("RING_TOP_PER_BAND") ? std::getenv("RING_TOP_PER_BAND") : "512"));
     const int localRadius = std::max(1, std::atoi(std::getenv("RING_LOCAL_RADIUS") ? std::getenv("RING_LOCAL_RADIUS") : "512"));
@@ -163,7 +163,7 @@ int main(int argc, char** argv)
     o.radius = outer;
     o.innerRadius = inner;
     o.topN = topN;
-    o.minDensity = 0.0;
+    o.minCoverage = 0.0;
     o.minSeparation = minSep;
     o.statBands = 4;
     o.scanStride = 0;
@@ -190,31 +190,31 @@ int main(int argc, char** argv)
             return 2;
         }
         constexpr long long kBetaMax = 2546;   // default inner24/outer128, block-level
-        const int g = gridSize;
+        const int g = windowSize;
         if (h2Count < 1 || h2Count > g * g) {
             std::printf("H2 error=bad_count\n");
             return 2;
         }
-        DensityPrescanParams pp;
+        PrescanParams pp;
         pp.version = Version::Java;
         pp.worldSeed = seed;
         pp.minX = minX; pp.maxX = maxX;
         pp.minZ = minZ; pp.maxZ = maxZ;
-        pp.gridSize = g;
-        pp.minDensity = static_cast<double>(h2Count) / static_cast<double>(g * g);
+        pp.windowSize = g;
+        pp.minCoverage = static_cast<double>(h2Count) / static_cast<double>(g * g);
         pp.bandRows = 4096;
         std::printf("H2 start seed=%lld range=%d T=%d beta=%lld\n",
                     static_cast<long long>(seed), rangeHalf, h2Count, kBetaMax);
         const auto tScan0 = Clock::now();
-        std::vector<DensitySeed> hits;
+        std::vector<PrescanSeed> hits;
         std::string herr;
-        if (!gpu->prescanDensityHits(pp, std::atomic<bool>{}, hits, &herr)) {
+        if (!gpu->prescanHits(pp, std::atomic<bool>{}, hits, &herr)) {
             std::printf("H2 error=%s\n", herr.c_str());
             return 2;
         }
         const double scanMs = msSince(tScan0);
         std::printf("H2 scan hits=%zu scan_ms=%.1f\n", hits.size(), scanMs);
-        std::sort(hits.begin(), hits.end(), [](const DensitySeed& a, const DensitySeed& b) {
+        std::sort(hits.begin(), hits.end(), [](const PrescanSeed& a, const PrescanSeed& b) {
             if (a.count != b.count) return a.count > b.count;
             if (a.cx != b.cx) return a.cx < b.cx;
             return a.cz < b.cz;
@@ -329,22 +329,22 @@ int main(int argc, char** argv)
     if (usePrescan) {
         const auto t0 = Clock::now();
         if (gpu) {
-            DensityPrescanParams pp;
+            PrescanParams pp;
             pp.version = Version::Java;
             pp.worldSeed = seed;
             pp.minX = minX; pp.maxX = maxX;
             pp.minZ = minZ; pp.maxZ = maxZ;
-            pp.gridSize = gridSize;
-            pp.minDensity = static_cast<double>(minDensityPct) / 100.0;
+            pp.windowSize = windowSize;
+            pp.minCoverage = static_cast<double>(minCoveragePct) / 100.0;
             pp.bandRows = 4096;
             pp.topPerBand = topPerBand;
             pp.maxSeeds = maxSeeds;
             pp.minSeparation = prescanSep;
-            std::vector<DensitySeed> seeds;
+            std::vector<PrescanSeed> seeds;
             std::string err;
-            if (gpu->prescanDensitySeeds(pp, std::atomic<bool>{}, seeds, &err) && !seeds.empty()) {
+            if (gpu->prescanSeeds(pp, std::atomic<bool>{}, seeds, &err) && !seeds.empty()) {
                 if (ringRankSeeds) {
-                    std::vector<std::pair<double, DensitySeed>> ranked;
+                    std::vector<std::pair<double, PrescanSeed>> ranked;
                     ranked.reserve(seeds.size());
                     for (const auto& s : seeds) {
                         int innerCount = 0;
@@ -360,7 +360,7 @@ int main(int argc, char** argv)
                     const size_t keep = (std::min)(ranked.size(), static_cast<size_t>(planSeeds));
                     for (size_t i = 0; i < keep; ++i) seeds.push_back(ranked[i].second);
                 } else if (weightedSeeds && wgrid) {
-                    std::vector<std::pair<double, DensitySeed>> ranked;
+                    std::vector<std::pair<double, PrescanSeed>> ranked;
                     ranked.reserve(seeds.size());
                     for (const auto& s : seeds) {
                         const int bx = s.cx * 16, bz = s.cz * 16;
@@ -384,8 +384,8 @@ int main(int argc, char** argv)
                 }
                 prescanUsed = true;
                 std::printf("prescanSeeds=%zu topN=%d maxSeeds=%d planSeeds=%d grid=%d minDensity=%.2f minSep=%d weightedSeeds=%d\n",
-                            seeds.size(), topN, maxSeeds, planSeeds, gridSize,
-                            static_cast<double>(minDensityPct) / 100.0, minSep, weightedSeeds ? 1 : 0);
+                            seeds.size(), topN, maxSeeds, planSeeds, windowSize,
+                            static_cast<double>(minCoveragePct) / 100.0, minSep, weightedSeeds ? 1 : 0);
             } else {
                 prescanFallback = true;
                 std::printf("prescanFallback err=%s\n", err.c_str());

@@ -689,12 +689,12 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         cand.avgWeight = bestBlocks > 0 ? cand.coveredWeight / static_cast<double>(bestBlocks) : 0.0;
         refined.push_back(cand);
     }
-    if (opt.minDensity > 0.0) {
-        // v3.5.11：最小密度只做筛选，结果数量仍受「目标数量」约束（此前会返回全部达标项，
+    if (opt.minCoverage > 0.0) {
+        // v3.5.11：最小覆盖率只做筛选，结果数量仍受「目标数量」约束（此前会返回全部达标项，
         // 小范围+低阈值时一次刷出几十个站位，与用户设置的 8 个不符）
         std::vector<AfkCandidate> filtered;
         for (const auto& cd : refined) {
-            if (cd.coveragePercent / 100.0 >= opt.minDensity) filtered.push_back(cd);
+            if (cd.coveragePercent / 100.0 >= opt.minCoverage) filtered.push_back(cd);
         }
         return pickSpread(filtered, opt.topN, opt.minSeparation, cancel);
     }
@@ -1040,7 +1040,7 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     const int nThreads = plannerThreads();
     auto stageT0 = std::chrono::steady_clock::now();
     if (!opt.seedCandidates.empty()) {
-        // 正方形密度预筛模式：不做随机抽样/粗扫，直接精修这些种子区域
+        // 正方形窗口预筛模式：不做随机抽样/粗扫，直接精修这些种子区域
         hits.reserve(opt.seedCandidates.size());
         for (const auto& sc : opt.seedCandidates) {
             if (cancelRequested(cancel)) return none;
@@ -1336,9 +1336,9 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
     size_t M = (static_cast<long long>(spanX) * spanZ <= 40000LL) ? 200 : 48;
     M = (std::max)(M, static_cast<size_t>((std::min)(4000, opt.topN * 8)));
     if (!opt.seedCandidates.empty()) M = hits.size();   // 种子模式：全部精修
-    // v3.6.1（用户反馈：环形最多只出 4 个）：最小密度会把大部分候选筛掉，
+    // v3.6.1（用户反馈：环形最多只出 4 个）：最小覆盖率会把大部分候选筛掉，
     //   阈值 >0 时多精修一批，保证「目标数量」还有得挑。
-    if (opt.minDensity > 0.0) M = (std::max)(M, static_cast<size_t>(256));
+    if (opt.minCoverage > 0.0) M = (std::max)(M, static_cast<size_t>(256));
     M = (std::min)(M, static_cast<size_t>(4000));
     if (!opt.seedCandidates.empty() && opt.refineAllSeedCandidates)
         M = hits.size();   // H2 research: refine all emitted candidates for beta_max certificate
@@ -1583,12 +1583,12 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
         std::fprintf(stderr, "[环形] 大范围模式：%dx%d 区块，粗扫步长 %d 区块，候选 %zu\n", spanX, spanZ,
                      strideUsed, refined.size());
     }
-    if (opt.minDensity > 0.0) {
+    if (opt.minCoverage > 0.0) {
         if (cancelRequested(cancel)) return none;
-        // v3.5.11：最小密度只做筛选，结果数量仍受「目标数量」约束
+        // v3.5.11：最小覆盖率只做筛选，结果数量仍受「目标数量」约束
         std::vector<AfkCandidate> filtered;
         for (const auto& cd : refined) {
-            if (cd.coveragePercent / 100.0 >= opt.minDensity) filtered.push_back(cd);
+            if (cd.coveragePercent / 100.0 >= opt.minCoverage) filtered.push_back(cd);
         }
         return pickSpread(filtered, opt.topN, opt.minSeparation, cancel);
     }
