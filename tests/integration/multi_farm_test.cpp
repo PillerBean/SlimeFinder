@@ -384,6 +384,81 @@ int main()
         check(samePlanSet(expected, got), "SLIME_MULTI_SERIAL equals threads=1");
     }
 
+    // 14) v3.15.x：两种算法档位的耗时估计必须有明显差异（全图范围）。
+    {
+        const int64_t bigHalf = 30000000;
+        const MultiFarmEstimate ex =
+            estimateMultiFarmTime(static_cast<int>(bigHalf), 512, 4, MultiFarmSearchMode::Exhaustive);
+        const MultiFarmEstimate fa =
+            estimateMultiFarmTime(static_cast<int>(bigHalf), 512, 4, MultiFarmSearchMode::FastFullMap);
+        check(ex.ok && fa.ok, "mode estimates valid");
+        check(fa.seconds > 0.0 && std::isfinite(fa.seconds), "fast estimate finite");
+        check(ex.seconds > fa.seconds * 10.0, "fast estimate far below exhaustive for full map");
+        check(fa.smallSquareCount > 0 && fa.smallSquareCount < ex.smallSquareCount,
+              "fast sample count below exhaustive position count");
+        check(fa.lowSeconds > 0.0 && fa.highSeconds > fa.seconds, "fast estimate interval valid");
+        // 3 参数兼容接口仍然等价于精确档。
+        const MultiFarmEstimate legacy = estimateMultiFarmTime(512, 128, 4);
+        check(legacy.ok && legacy.smallSquareCount == 9409, "legacy exhaustive estimate unchanged");
+    }
+
+    // 15) v3.15.x：快速全图档在中等范围必须返回合法完整方案。
+    {
+        MultiFarmOptions fast = baseOptions();
+        fast.mode = MultiFarmSearchMode::FastFullMap;
+        fast.portalCount = 2;
+        fast.searchHalf = 1024;
+        fast.scatterHalf = 128;
+        fast.timeBudgetMs = 0;
+        fast.threads = 4;
+        const MultiFarmResult r = planMultiFarm(fast);
+        check(r.ok && !r.best.empty(), "fast mode plan exists");
+        check(r.complete, "fast mode completes unlimited search");
+        check(plansWellFormed(r, 2, 1024), "fast mode plan well formed");
+        check(r.best.front().scoreScaled > 0, "fast mode positive score");
+    }
+
+    // 16) v3.15.x：快速全图档时间预算/立即取消路径都不能为空。
+    {
+        MultiFarmOptions fast = baseOptions();
+        fast.mode = MultiFarmSearchMode::FastFullMap;
+        fast.portalCount = 2;
+        fast.searchHalf = 2048;
+        fast.scatterHalf = 128;
+        fast.timeBudgetMs = 120;
+        fast.threads = 4;
+        const MultiFarmResult r = planMultiFarm(fast);
+        check(r.ok && !r.best.empty(), "fast budget non-empty");
+        check(!r.cancelled, "fast budget not marked cancelled");
+        check(plansWellFormed(r, 2, 2048), "fast budget plan valid");
+
+        MultiFarmOptions c = fast;
+        std::atomic<bool> cancel{ true };
+        c.cancel = &cancel;
+        c.timeBudgetMs = 0;
+        const MultiFarmResult rc = planMultiFarm(c);
+        check(rc.ok && !rc.best.empty(), "fast immediate cancel non-empty");
+        check(rc.cancelled, "fast immediate cancel flag");
+    }
+
+    // 17) v3.15.x：快速档采样是精确档位置集合的子集 -> 最优分不应高于精确档。
+    {
+        MultiFarmOptions ex = baseOptions();
+        ex.portalCount = 2;
+        ex.searchHalf = 384;
+        ex.scatterHalf = 64;
+        ex.timeBudgetMs = 0;
+        ex.threads = 0;
+        const MultiFarmResult re = planMultiFarm(ex);
+        MultiFarmOptions fa = ex;
+        fa.mode = MultiFarmSearchMode::FastFullMap;
+        const MultiFarmResult rf = planMultiFarm(fa);
+        check(re.ok && rf.ok && !re.best.empty() && !rf.best.empty(), "fast vs exhaustive plans");
+        check(rf.best.front().scoreScaled > 0, "fast vs exhaustive positive score");
+        check(rf.best.front().scoreScaled <= re.best.front().scoreScaled,
+              "fast tier best score not above exhaustive");
+    }
+
     if (g_fail == 0) {
         std::printf("multi_farm_tests: OK\n");
         return 0;

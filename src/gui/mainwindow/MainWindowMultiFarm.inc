@@ -74,18 +74,27 @@ void MainWindow::updateMultiFarmEstimate()
     const int searchHalf = m_w->multiSearchHalf->value();
     const int scatterHalf = m_w->multiScatterHalf->value();
     const int portalCount = m_w->multiPortalCount->value();
+    // v3.15.x：预计耗时标签要反映当前选择的算法档位。
+    const slime::MultiFarmSearchMode mode =
+        m_w->multiMode
+            ? static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt())
+            : slime::MultiFarmSearchMode::Exhaustive;
     const slime::MultiFarmEstimate est =
-        slime::estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+        slime::estimateMultiFarmTime(searchHalf, scatterHalf, portalCount, mode);
     if (!est.ok) {
         m_w->multiEstimate->setText(slime::ui::t("ui.multiFarm.badHalves"));
         return;
     }
-    m_w->multiEstimate->setText(
-        slime::ui::t("ui.multiFarm.estimate")
-            .arg(est.seconds, 0, 'f', 1)
-            .arg(est.smallSquareCount)
-            .arg(est.lowSeconds, 0, 'f', 1)
-            .arg(est.highSeconds, 0, 'f', 1));
+    QString text = slime::ui::t("ui.multiFarm.estimate")
+                       .arg(est.seconds, 0, 'f', 1)
+                       .arg(est.smallSquareCount)
+                       .arg(est.lowSeconds, 0, 'f', 1)
+                       .arg(est.highSeconds, 0, 'f', 1);
+    if (mode == slime::MultiFarmSearchMode::FastFullMap) {
+        text += QStringLiteral("（快速全图档：约 %1 个采样位置，粗→细采样，质量不保证）")
+                    .arg(est.smallSquareCount);
+    }
+    m_w->multiEstimate->setText(text);
 }
 
 void MainWindow::runMultiFarmSearch()
@@ -125,6 +134,12 @@ void MainWindow::runMultiFarmSearch()
     const int64_t budgetMs = (m_w->multiInfiniteTime && m_w->multiInfiniteTime->isChecked())
                                  ? 0LL
                                  : static_cast<int64_t>(m_w->multiTimeMinutes->value()) * 60'000LL;
+    // v3.15.x（perf-multi-farm）：算法档位（全量精确 / 快速全图）。
+    const slime::MultiFarmSearchMode searchMode =
+        m_w->multiMode
+            ? static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt())
+            : slime::MultiFarmSearchMode::Exhaustive;
+    const bool fastMode = searchMode == slime::MultiFarmSearchMode::FastFullMap;
     // v3.15.x（perf-multi-farm）：位置评估线程数沿用「执行设置」里的线程数控件（0=自动）。
     const int workerThreads =
         (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
@@ -149,18 +164,20 @@ void MainWindow::runMultiFarmSearch()
         m_w->resultView->show();
         m_w->resultView->setPlainText(QStringLiteral("多人农场搜索中…\n取消或时间预算到期时会返回当前已知最优结果。"));
     }
-    addFeedback(0, QStringLiteral("多人农场开始：K=%1，大方形半边长=%2，小方形半边长=%3，时间预算=%4")
+    addFeedback(0, QStringLiteral("多人农场开始：K=%1，大方形半边长=%2，小方形半边长=%3，时间预算=%4，档位=%5")
                        .arg(portalCount)
                        .arg(searchHalf)
                        .arg(scatterHalf)
-                       .arg(budgetMs == 0 ? QStringLiteral("无限") : QStringLiteral("%1 分钟").arg(budgetMs / 60000)));
+                       .arg(budgetMs == 0 ? QStringLiteral("无限") : QStringLiteral("%1 分钟").arg(budgetMs / 60000))
+                       .arg(fastMode ? QStringLiteral("快速全图（质量不保证）") : QStringLiteral("全量精确")));
 
     if (m_multiThread.joinable()) {
         m_multiFarmCancel.store(true);
         m_multiThread.join();
     }
     m_multiThread = std::thread([this, seed, centerX, centerZ, searchHalf, scatterHalf, portalCount,
-                                 budgetMs, workerThreads, lowestY, toolY, mapVersionId, gpu]() {
+                                 budgetMs, workerThreads, searchMode, lowestY, toolY, mapVersionId,
+                                 gpu]() {
         slime::MultiFarmOptions opt;
         opt.version = slime::Version::Java;
         opt.seed = seed;
@@ -169,6 +186,7 @@ void MainWindow::runMultiFarmSearch()
         opt.searchHalf = searchHalf;
         opt.scatterHalf = scatterHalf;
         opt.portalCount = portalCount;
+        opt.mode = searchMode;
         opt.threads = workerThreads;
         opt.timeBudgetMs = budgetMs;
         opt.toolY = toolY;
@@ -301,6 +319,16 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         }
     }
     lines << QStringLiteral("说明：窗口按 256×256、Nether 整数点×8 映射；工具人覆盖为近似最优。");
+    {
+        // v3.15.x：结果文本标注算法档位；快速全图档明确质量不保证。
+        const slime::MultiFarmSearchMode finishedMode =
+            m_w->multiMode
+                ? static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt())
+                : slime::MultiFarmSearchMode::Exhaustive;
+        if (finishedMode == slime::MultiFarmSearchMode::FastFullMap)
+            lines << QStringLiteral("档位：快速全图（粗步长海螺 + 高分区域细化采样）—— "
+                                    "可在超大/全图范围完成，但结果质量不保证。");
+    }
     if (result.cancelled)
         lines << QStringLiteral("状态：已取消，以上为取消时的已知最优结果。");
     else if (!result.complete)

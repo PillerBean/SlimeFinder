@@ -25,6 +25,8 @@
 
 #include "core/MultiFarmPlanner.h"
 
+#include "core/MultiFarmFastPlanner.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -264,8 +266,20 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
     return e;
 }
 
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode)
+{
+    // v3.15.x：快速全图档使用「粗采样 + 细化」的样本数模型；精确档沿用原回归公式。
+    if (mode == MultiFarmSearchMode::FastFullMap)
+        return estimateMultiFarmFastTime(searchHalf, scatterHalf, portalCount);
+    return estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+}
+
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 {
+    // v3.15.x：算法档位分派。快速全图档完全独立实现（不预计算全范围栅格）。
+    if (opts.mode == MultiFarmSearchMode::FastFullMap) return planMultiFarmFast(opts);
+
     const int64_t startMs = nowMs();
     MultiFarmResult result;
     result.error.clear();

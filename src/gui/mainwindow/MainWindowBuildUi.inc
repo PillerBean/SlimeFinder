@@ -426,6 +426,22 @@ void MainWindow::buildUi()
         countRow->addStretch();
         multiLay->addLayout(countRow);
 
+        // v3.15.x（perf-multi-farm）：算法档位选择。精确档逐 8 格海螺全覆盖（质量最高，
+        // 大范围不可行）；快速全图档粗→细自适应采样，可完成全图范围但不保证全局最优。
+        auto* modeRow = new QHBoxLayout();
+        modeRow->addWidget(new QLabel(QStringLiteral("算法档位"), m_w->multiFarmPanel));
+        m_w->multiMode = new QComboBox(m_w->multiFarmPanel);
+        m_w->multiMode->addItem(QStringLiteral("全量精确（8 格海螺，质量最高）"),
+                                static_cast<int>(slime::MultiFarmSearchMode::Exhaustive));
+        m_w->multiMode->addItem(QStringLiteral("快速全图（粗→细采样，质量不保证）"),
+                                static_cast<int>(slime::MultiFarmSearchMode::FastFullMap));
+        m_w->multiMode->setCurrentIndex(0);
+        m_w->multiMode->setToolTip(
+            QStringLiteral("全量精确：逐 8 格点阵扫描全部小方形位置，大范围耗时不可行；\n"
+                           "快速全图：粗步长海螺 + 高分区域细化采样，可完成全图范围，结果不保证全局最优。"));
+        modeRow->addWidget(m_w->multiMode, 1);
+        multiLay->addLayout(modeRow);
+
         auto* timeRow = new QHBoxLayout();
         timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
         m_w->multiTimeMinutes = makeMultiSpin(1, 1000000, 10, m_w->multiFarmPanel);
@@ -459,6 +475,8 @@ void MainWindow::buildUi()
         QObject::connect(m_w->multiScatterHalf, QOverload<int>::of(&QSpinBox::valueChanged), this,
                          [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
         QObject::connect(m_w->multiPortalCount, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                         [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
+        QObject::connect(m_w->multiMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                          [this](int) { updateMultiFarmEstimate(); updateStartEnabled(); });
         m_w->multiFarmPanel->setVisible(false);
         contentLay->addWidget(m_w->multiFarmPanel);

@@ -433,6 +433,8 @@ int MainWindow::runMultiFarmProbe()
     // v3.15.x（perf-multi-farm）：探针可指定位置评估线程数（缺省沿用当前控件值=逻辑核心数）。
     if (m_w->threads && std::getenv("SLIME_MULTI_THREADS"))
         m_w->threads->setValue(envInt("SLIME_MULTI_THREADS", m_w->threads->value()));
+    // v3.15.x（perf-multi-farm）：探针可指定算法档位（0=全量精确，1=快速全图）。
+    if (m_w->multiMode) m_w->multiMode->setCurrentIndex(envInt("SLIME_MULTI_MODE", 0) == 0 ? 0 : 1);
     if (m_w->gpuCheck && envInt("SLIME_MULTI_GPU", 0) != 0) {
         if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
         if (!m_gpuAvailable) ensureGpuScanOnce(true);
@@ -444,11 +446,12 @@ int MainWindow::runMultiFarmProbe()
     std::fprintf(stderr, "[MULTIPROBE] estimate=%s\n",
                  m_w->multiEstimate ? m_w->multiEstimate->text().toUtf8().constData() : "-");
     const int timeoutMs = envInt("SLIME_MULTI_TIMEOUT_MS", 120000);
-    std::fprintf(stderr, "[MULTIPROBE] start seed=%s center=(%d,%d) half=%d scatter=%d K=%d minutes=%d threads=%d\n",
+    std::fprintf(stderr, "[MULTIPROBE] start seed=%s center=(%d,%d) half=%d scatter=%d K=%d minutes=%d threads=%d mode=%d\n",
                  seed, envInt("SLIME_MULTI_CENTER_X", 0), envInt("SLIME_MULTI_CENTER_Z", 0),
                  envInt("SLIME_MULTI_SEARCH_HALF", 256), envInt("SLIME_MULTI_SCATTER_HALF", 64),
                  envInt("SLIME_MULTI_K", 2), envInt("SLIME_MULTI_MINUTES", 1),
-                 m_w->threads ? m_w->threads->value() : 0);
+                 m_w->threads ? m_w->threads->value() : 0,
+                 m_w->multiMode ? m_w->multiMode->currentIndex() : 0);
     QElapsedTimer searchTimer;
     searchTimer.start();
     runMultiFarmSearch();

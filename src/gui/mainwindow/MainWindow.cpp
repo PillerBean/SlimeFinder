@@ -801,6 +801,7 @@ struct MainWindow::Widgets {
     QSpinBox* multiSearchHalf = nullptr;      // 大方形 1/2 边长（格）
     QSpinBox* multiScatterHalf = nullptr;     // 小方形 1/2 边长（格）
     QSpinBox* multiPortalCount = nullptr;     // 撒点数 K
+    QComboBox* multiMode = nullptr;           // v3.15.x：算法档位（全量精确 / 快速全图）
     QSpinBox* multiTimeMinutes = nullptr;     // 时间预算（分钟）
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
