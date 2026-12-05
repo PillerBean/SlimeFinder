@@ -287,6 +287,31 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
     return estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
 }
 
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode, int threads,
+                                        int64_t timeBudgetMs)
+{
+    // v3.15.2：展示用估计。快速档直接使用本轮小时预算规划；精确档以串行回归为基线，
+    // 按线程数折算并行收益并加固定启动成本。该函数只影响 UI 文案，不参与规划决策。
+    if (mode == MultiFarmSearchMode::FastFullMap)
+        return estimateMultiFarmFastTime(searchHalf, scatterHalf, portalCount, timeBudgetMs);
+    MultiFarmEstimate e = estimateMultiFarmTime(searchHalf, scatterHalf, portalCount);
+    if (!e.ok) return e;
+    int n = threads > 0 ? threads : 8;
+    if (n < 1) n = 1;
+    if (n > 64) n = 64;
+    // 12 线程实测 3.15.1 精确档约 5.4x；brute 档还会进一步加速。保守取 1+0.55*(n-1)，上限 6.5。
+    double speedup = 1.0 + static_cast<double>(n - 1) * 0.55;
+    if (speedup > 6.5) speedup = 6.5;
+    const double fixed = 0.15;
+    e.seconds = e.seconds / speedup + fixed;
+    e.lowSeconds = e.lowSeconds / speedup + fixed * 0.5;
+    e.highSeconds = e.highSeconds / speedup + fixed * 1.5;
+    if (e.lowSeconds > e.seconds) e.lowSeconds = e.seconds * 0.75;
+    if (e.highSeconds < e.seconds) e.highSeconds = e.seconds * 1.35;
+    return e;
+}
+
 MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 {
     // v3.15.x：算法档位分派。快速全图档完全独立实现（不预计算全范围栅格）。

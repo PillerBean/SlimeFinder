@@ -77,6 +77,12 @@ MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int por
 MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
                                         MultiFarmSearchMode mode);
 
+// v3.15.2：GUI 显示用估计：精确档按实际线程数折算并行收益（保守常数模型），
+// 快速档按当前小时预算选择工作规划；3/4 参数旧接口保持不变，供回归基线使用。
+MultiFarmEstimate estimateMultiFarmTime(int searchHalf, int scatterHalf, int portalCount,
+                                        MultiFarmSearchMode mode, int threads,
+                                        int64_t timeBudgetMs);
+
 struct MultiFarmProgress {
     double fraction = 0.0;
     int64_t bestScore = 0;

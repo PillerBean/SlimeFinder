@@ -183,8 +183,15 @@ void MainWindow::updateMultiFarmEstimate()
         m_w->multiEstimate->setText(slime::ui::t("ui.multiFarm.badHalves"));
         return;
     }
+    const int64_t budgetMsForEstimate =
+        (m_w->multiInfiniteTime && m_w->multiInfiniteTime->isChecked())
+            ? 0LL
+            : static_cast<int64_t>(std::llround(
+                  (m_w->multiTimeHours ? m_w->multiTimeHours->value() : 0.5) * kMultiMsPerHour));
+    const int threadsForEstimate = m_w->threads ? m_w->threads->value() : 0;
     const slime::MultiFarmEstimate est =
-        slime::estimateMultiFarmTime(searchHalf, scatterHalf, portalCount, mode);
+        slime::estimateMultiFarmTime(searchHalf, scatterHalf, portalCount, mode,
+                                     threadsForEstimate, budgetMsForEstimate);
     if (!est.ok) {
         m_w->multiEstimate->setText(slime::ui::t("ui.multiFarm.badHalves"));
         return;
