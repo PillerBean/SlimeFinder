@@ -907,12 +907,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_cache = std::make_unique<CacheManager>();
     m_cacheDir = appDirPath() / "cache";
     m_cacheStore = std::make_unique<slime::cache::CacheStore>(m_cacheDir);
-    {
-        std::string cErr;
-        if (!m_cacheStore->load(&cErr)) {
-            Logger::warning("加载 v3 缓存索引失败: " + cErr + "（" + m_cacheDir.string() + "）");
-        }
-    }
+    // v3.15.4（设置开关审计）：「启动时自动加载缓存」开关此前完全未生效，这里按配置决定是否
+    //   读取缓存索引（关闭时保持空索引，用户导入/下载缓存仍会触发 reloadV3CacheAfterImport）。
+    loadCacheStoreAtStartup();
     m_telemetry = std::make_unique<slime::gui::TelemetryClient>();
 
     // v3.3.9（任务书 5.2）：窗口名称精简 —— 去掉「C++」「Qt」「重构」等技术词
@@ -1199,6 +1196,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
+    // v3.15.4：先让仍在后台的 GPU 基准停止发起新的 GPU 测量（线程 detach，但按值持有会话/中止标志）。
+    if (m_gpuBenchAbort) m_gpuBenchAbort->store(true, std::memory_order_relaxed);
     // v3.15.0：多人农场后台线程必须先收口（取消 + join），再销毁成员。
     stopMultiFarmForShutdown();
     // v3.14.5（flow-ring-async）：环形 SearchJob 必须在成员销毁前收口 ——
@@ -1235,16 +1234,20 @@ std::filesystem::path MainWindow::appDirPath() const
 #include "MainWindowConfig.inc"
 void MainWindow::startGpuBenchmark()
 {
+    // v3.15.4（GPU 开关审计）：主开关关闭时绝不启动 GPU 基准（旧实现只要上次探测过就允许）。
+    if (!gpuAccelerationEnabled()) return;
     if (!m_gpuScan || !m_gpuAvailable) return;
     if (m_gpuBenchCpuRate > 0.0 && m_gpuBenchGpuRate > 0.0) return; // 已有结果
     // 基准在后台线程执行（不阻塞界面）；使用独立的 GpuSession 适配器副本
+    m_gpuBenchAbort->store(false, std::memory_order_relaxed);
+    std::shared_ptr<std::atomic<bool>> abort = m_gpuBenchAbort;   // 关闭 GPU 时置位 ⇒ 后续测量立即停止
     std::shared_ptr<slime::GpuScan> gpu = m_gpuScan;
     const Version version = m_w->bedrockRadio->isChecked() ? Version::Bedrock : Version::Java;
     const int cpuThreads = (std::max)(1, m_w->threads->value());
     const std::string devName = gpu->deviceName();
     const uint64_t vram = gpu->globalMemBytes();
     QPointer<MainWindow> self(this);
-    std::thread([self, gpu, version, cpuThreads, devName, vram]() {
+    std::thread([self, gpu, abort, version, cpuThreads, devName, vram]() {
         const int64_t nSmall = 100000;      // 10 万区块（任务书要求）
         const int64_t nLarge = (version == Version::Java) ? 20000000LL : 4000000LL;
         const auto side = [](int64_t n) { return static_cast<int>(std::lround(std::sqrt(static_cast<double>(n)))); };
@@ -1255,6 +1258,8 @@ void MainWindow::startGpuBenchmark()
                 *outSec = benchCpuScanSeconds(version, cpuThreads, w, h);
                 return true;
             }
+            // v3.15.4：GPU 测量前检查主开关是否已被关闭（关闭后不再发起新的 GPU 工作）。
+            if (abort->load(std::memory_order_relaxed)) return false;
             // GPU：端到端（含回读）。v3.7.4：优先用打包字内核（与搜索引擎实际走的路径一致），
             //   否则测量结果会低估 GPU（字节路径回读量是 8 倍）。
             std::vector<uint8_t> buf;
@@ -1262,6 +1267,7 @@ void MainWindow::startGpuBenchmark()
             double best = 1e9;
             std::string err;
             for (int rep = 0; rep < 3; ++rep) {
+                if (abort->load(std::memory_order_relaxed)) return false;
                 const auto t0 = std::chrono::steady_clock::now();
                 bool ok = false;
                 if (w % 64 == 0) ok = gpu->scanRectWords(version, 0, 0, 0, w, h, wbuf, &err);
@@ -1277,6 +1283,7 @@ void MainWindow::startGpuBenchmark()
         if (!measure(nSmall, false, &cpuS) || !measure(nLarge, false, &cpuL) ||
             !measure(nSmall, true, &gpuS) || !measure(nLarge, true, &gpuL))
             return;
+        if (abort->load(std::memory_order_relaxed)) return;
         const double ncpuS = side(nSmall) * side(nSmall), ncpuL = side(nLarge) * side(nLarge);
         // 拟合 t = a + n / r（a = 固定开销，r = 吞吐）；v3.3.6 只用吞吐率做展示，
         // 不再解交叉点、不再给出任何「哪个更快」的结论（任务书 Bug 2：用户决定取消该说法）。
@@ -1285,8 +1292,10 @@ void MainWindow::startGpuBenchmark()
         const double rGpu = (ncpuL - ncpuS) / (gpuL - gpuS);
         const double aGpu = gpuS - ncpuS / rGpu;
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, rCpu, rGpu, aCpu, aGpu, devName, vram, cpuThreads]() {
+        QMetaObject::invokeMethod(self, [self, abort, rCpu, rGpu, aCpu, aGpu, devName, vram, cpuThreads]() {
             if (!self) return;
+            // 排队期间用户可能已关闭 GPU：此时不写入/不刷新状态（避免「未启用」被改回「可用」）。
+            if (abort->load(std::memory_order_relaxed) || !self->gpuAccelerationEnabled()) return;
             self->m_gpuBenchCpuRate = rCpu;
             self->m_gpuBenchGpuRate = rGpu;
             const double ratio = (rCpu > 1.0) ? (rGpu / rCpu) : 0.0;
@@ -1316,7 +1325,8 @@ void MainWindow::startGpuBenchmark()
 // 不再解交叉点、不给出「哪个更快」的结论，也提示用户自行实测决定。
 void MainWindow::updateGpuBenchmarkUi()
 {
-    if (m_w->gpuStatus && m_gpuAvailable) {
+    // v3.15.4（GPU 开关审计）：GPU 主开关关闭时不得把状态文本改回「可用（已启用）」。
+    if (gpuAccelerationEnabled() && m_w->gpuStatus && m_gpuAvailable) {
         m_w->gpuStatus->setText(slime::ui::t("ui.c0ba81d5e5b8"));
         m_w->gpuStatus->setToolTip(m_gpuBenchText);
     }

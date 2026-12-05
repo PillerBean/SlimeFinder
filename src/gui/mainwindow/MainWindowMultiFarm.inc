@@ -461,24 +461,24 @@ void MainWindow::runMultiFarmSearch()
 
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：只要复选框勾选就确保探测一次；
     //   上次检测失败时强制重试（不再让偶发失败把本次会话永久固定在「不可用」）。
-    const bool gpuOptionEnabled = m_w->gpuCheck && m_w->gpuCheck->isChecked();
-    if (gpuOptionEnabled && (!m_gpuProbeDone || !m_gpuAvailable)) {
-        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
-        if (!m_uiQuiet) {
-            setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
-            QApplication::setOverrideCursor(Qt::WaitCursor);
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-        }
-        ensureGpuScanOnce(retryFailedProbe);
-        if (!m_uiQuiet) QApplication::restoreOverrideCursor();
+    // v3.15.4（GPU 开关审计）：判定统一走 gpuAccelerationEnabled()/gpuScanForNewRun()；
+    //   「先勾选探测成功、再取消勾选」后不得再注入 GPU。快速全图档按设计只用 CPU，
+    //   因此该档位不传 GpuScan（gpuRequested=false，结果文本如实说明 CPU 评分）。
+    const bool gpuOptionEnabled = gpuAccelerationEnabled();
+    const bool multiNeedProbe = gpuOptionEnabled && !fastMode && (!m_gpuProbeDone || !m_gpuAvailable);
+    if (multiNeedProbe && !m_uiQuiet) {
+        setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
     }
-    slime::GpuScan* gpu = (gpuOptionEnabled && m_gpuAvailable) ? m_gpuScan.get() : nullptr;
+    slime::GpuScan* gpu = fastMode ? nullptr : gpuScanForNewRun();
+    if (multiNeedProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
     Logger::info(std::string("多人农场 GPU 注入：") +
                  (gpu ? "已传入 GpuScan（精确档预取位图/窗口评分）"
-                      : (gpuOptionEnabled ? "GPU 已启用但不可用，本次纯 CPU"
-                                          : "GPU 未启用，本次纯 CPU")));
-    if (fastMode && gpuOptionEnabled)
-        Logger::info("多人农场：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档）");
+                      : (!gpuOptionEnabled ? "GPU 未启用，本次纯 CPU"
+                                           : (fastMode ? "快速全图档按设计纯 CPU"
+                                                       : "GPU 已启用但不可用，本次纯 CPU"))));
+    applyGpuRuntimeTuningEnv();   // v3.15.4：次级 GPU 选项在多人农场任务开始时同样生效
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
@@ -779,12 +779,17 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     if (fastTier) {
         lines << QStringLiteral("档位：快速全图（粗步长海螺 + 高分区域细化采样）—— "
                                 "可在超大/全图范围完成，但结果质量不保证。");
-        // v3.15.3（用户反馈：开了 GPU 但快速档结果没有 GPU 行，容易误以为 GPU 失效）：
-        // 快速档按设计完全使用 CPU 评分，这里明确说明，不伪造 GPU 使用。
-        if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
-            lines << QStringLiteral("GPU：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档，"
-                                    "本档不参与加速）。");
-        }
+    }
+    // v3.15.4（GPU 开关审计）：结果文本必须如实反映「主开关」状态，不能静默省略 GPU 行。
+    //   * 未启用 ⇒ 明确写「未启用，本次使用 CPU」；
+    //   * 已启用但快速全图档 ⇒ 明确写按设计 CPU 评分（不伪造 GPU 使用）；
+    //   * 已启用但不可用/未完成检测 ⇒ 明确写使用 CPU。
+    const bool multiGpuEnabledNow = gpuAccelerationEnabled();
+    if (!multiGpuEnabledNow) {
+        lines << QStringLiteral("GPU：未启用，本次使用 CPU。");
+    } else if (fastTier) {
+        lines << QStringLiteral("GPU：快速全图档按设计使用 CPU 评分（GPU 仅用于全量精确档，"
+                                "本档不参与加速）。");
     } else if (result.gpuUsed) {
         lines << (result.gpuScoreUsed
                       ? QStringLiteral("GPU：已用于史莱姆位图预取与窗口加权评分。")
@@ -798,6 +803,8 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         lines << QStringLiteral("GPU：已启用，但本次范围未使用 GPU 预处理（改用 CPU，结果正确）。");
         if (!result.gpuBitmapSkipReason.empty())
             lines << QStringLiteral("    原因：%1").arg(QString::fromStdString(result.gpuBitmapSkipReason));
+    } else {
+        lines << QStringLiteral("GPU：已启用但本次不可用（未完成检测或驱动不可用），本次使用 CPU。");
     }
     if (result.gpuRequested) {
         Logger::info(std::string("多人农场 GPU 诊断：tier=") + (fastTier ? "fast" : "exhaustive") +
@@ -808,8 +815,8 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                      " reason=" +
                      (m_lastMultiGpuSkipReason.isEmpty() ? std::string("none")
                                                          : m_lastMultiGpuSkipReason.toStdString()));
-    } else if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
-        Logger::info("多人农场 GPU 诊断：GPU 已启用但本次未注入 GpuScan（不可用/未完成检测）");
+    } else if (multiGpuEnabledNow) {
+        Logger::info("多人农场 GPU 诊断：GPU 已启用但本次未注入 GpuScan（快速档/不可用/未完成检测）");
     }
     if (result.cancelled)
         lines << QStringLiteral("状态：已取消，以上为取消时的已知最优结果。");

@@ -108,6 +108,15 @@ void MainWindow::applyAppSettings(const AppSettings& s)
         updateCacheStatusUi();
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.6533e0806676")).arg(QString::fromStdWString(base.wstring())));
     }
+    // v3.15.4（设置开关审计）：「启动时自动加载缓存」此前完全没接线。本次运行内重新打开 ⇒
+    //   立即加载缓存索引；关闭只影响下次启动（不在运行中卸载已加载缓存，避免打断缓存搜索）。
+    if (old.autoLoadCache != s.autoLoadCache) {
+        if (s.autoLoadCache) {
+            reloadV3CacheAfterImport();
+        } else {
+            Logger::info("设置「启动时自动加载缓存」已关闭：本次运行保持已加载缓存，下次启动生效");
+        }
+    }
     // v3.15.3（预算提示同步）：缓存容量上限同时驱动「缓存构建」页的预算输入与实时摘要。
     // 旧实现只在设置页更新 m_settings，构建页仍显示旧预算/旧摘要（用户反馈预算不同步）。
     if (m_w && m_w->bBudget && old.cacheMaxMB != s.cacheMaxMB) {
@@ -227,6 +236,9 @@ void MainWindow::applyAppSettings(const AppSettings& s)
         }
         // v3.15.3：gpuAutoCheck 已删除（GPU 启用即启动时自动检测），不再有 UI 同步。
     }
+    // v3.15.4（GPU 次级开关审计）：图案流式/占用率上限改动后立即写进引擎环境变量，
+    //   下一次搜索即生效（旧实现只在整图估算路径写，普通搜索永远用旧值/默认值）。
+    applyGpuRuntimeTuningEnv();
     // 4) 其它项在下次搜索/启动时生效（默认值语义）：**合并写入** config.json
     //    v3.4.11（用户拍板）：这里是「设置改动 → 落盘」的唯一出口；拖动滑块时每 60ms 都同步写整份
     //    文件会卡，因此登记待写、空闲 500ms 或滑块释放时再落盘（flushPendingConfigWrite）。

@@ -58,6 +58,51 @@ void MainWindow::saveGpuEnabledToConfig(bool enabled)
     writeConfigFile(enabled, m_terminal ? m_terminal->history() : QStringList());
 }
 
+// ---------------- v3.15.4（GPU 开关审计）：主开关 / 次级选项 / 统一注入入口 ----------------
+
+// GPU 主开关的**实时**状态（用户勾选「启用 GPU 加速」）。所有运行时决定都必须看它，
+// 不能用 m_gpuAvailable/m_gpuScan 代替 —— 那是「上次检测结果」，取消勾选后依然为真。
+bool MainWindow::gpuAccelerationEnabled() const
+{
+    return m_w && m_w->gpuCheck && m_w->gpuCheck->isChecked();
+}
+
+// 次级 GPU 选项（图案流式 / 占用率上限）→ 引擎环境变量。
+// 旧实现只在 wholeMapOptions()（整图估算确认弹窗）里写环境变量，普通搜索/环形/多人
+// 搜索根本不会应用这两个开关；主开关关闭时这里强制 pattern=0、limit=100（引擎即使收到
+// 旧会话残留的 GpuScan 也不会再走图案 GPU 流式/限速路径）。
+void MainWindow::applyGpuRuntimeTuningEnv() const
+{
+    const bool on = gpuAccelerationEnabled();
+    const bool stream = on && m_settings.gpuPatternStream;
+    const int limit = on ? std::clamp(m_settings.gpuLimitPercent, 10, 100) : 100;
+    _putenv_s("SLIME_GPU_PATTERN", stream ? "1" : "0");
+    char buf[16] = {0};
+    std::snprintf(buf, sizeof(buf), "%d", limit);
+    _putenv_s("SLIME_GPU_MAX_PCT", buf);
+}
+
+// 主开关关闭时禁用「图案 GPU 流式 / GPU 占用率」次级控件（搜索运行期由 setInputsEnabled 锁定，
+// 这里额外排除「终端命令在搜索中改状态」的窗口，避免次级控件在运行期被重新启用）。
+void MainWindow::updateGpuSecondaryEnabled()
+{
+    if (!m_w) return;
+    const bool running = m_running || m_ringSearching || m_multiFarmSearching || m_buildActive;
+    const bool on = gpuAccelerationEnabled() && !running;
+    if (m_w->gpuStreamCheck) m_w->gpuStreamCheck->setEnabled(on);
+    if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setEnabled(on);
+}
+
+// 新建搜索/规划任务前取 GPU 会话的唯一入口：主开关关闭 ⇒ 一律 nullptr（不注入）；
+// 已启用但未探测/上次失败 ⇒ 先探测一次；不可用 ⇒ nullptr（调用方回退 CPU）。
+slime::GpuScan* MainWindow::gpuScanForNewRun()
+{
+    if (!gpuAccelerationEnabled()) return nullptr;
+    const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
+    if (!m_gpuProbeDone || retryFailedProbe) ensureGpuScanOnce(retryFailedProbe);
+    return (m_gpuScan && m_gpuAvailable) ? m_gpuScan.get() : nullptr;
+}
+
 // v3.3.0：统一 config.json 写回（version / search / cache / gpu / log / terminal 整体覆盖）。
 // 注意：先读取需保留的值，再截断写入（否则会读到自己清空后的文件）。
 // ---------------- v3.4.12：config.json 写入的 JSON 转义 ----------------
@@ -228,6 +273,9 @@ void MainWindow::restoreGpuOptionAtStartup()
     } else {
         Logger::info("启动恢复 GPU 选项：未启用（勾选后自动检测）");
     }
+    // v3.15.4：次级 GPU 选项随主开关的初始状态收敛；引擎环境变量也按初始状态写好。
+    applyGpuRuntimeTuningEnv();
+    updateGpuSecondaryEnabled();
 }
 
 // v3.15.3（用户反馈：保存的 GPU 选项重启后未检测）：删除 autoCheckGpuAtStartup 开关后，
@@ -307,6 +355,9 @@ void MainWindow::checkGpuCrashLoopOnStartup()
             QSignalBlocker block(m_w->gpuCheck);
             m_w->gpuCheck->setChecked(false);
         }
+        m_gpuBenchAbort->store(true, std::memory_order_relaxed);
+        applyGpuRuntimeTuningEnv();
+        updateGpuSecondaryEnabled();
         writeConfigFile(false, m_terminal ? m_terminal->history() : QStringList());
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.4ff59f2e9677")));
         std::fprintf(stderr, "[gpu] 上次会话未正常结束，已自动禁用 GPU 加速\n");
@@ -315,6 +366,9 @@ void MainWindow::checkGpuCrashLoopOnStartup()
 
 void MainWindow::ensureGpuScanOnce(bool forceRetry)
 {
+    // v3.15.4（GPU 开关审计）：主开关未启用时绝不探测 OpenCL（关闭 = 不碰 GPU，含初始化）。
+    //   探测入口只允许来自「勾选动作 / 启动时已启用 / 搜索路径 gpuScanForNewRun()」。
+    if (!gpuAccelerationEnabled()) return;
     // v3.2.1（修订）：探测从“启动后台线程”改为“用户勾选时同步执行一次”。
     // 原因：无/异常 OpenCL 驱动环境下，LoadLibrary/驱动初始化可发生原生崩溃（非 C++ 异常，
     // try/catch 无法捕获）；若在启动阶段自动触碰 OpenCL，会直接导致“启动/搜索即闪退”。
@@ -346,20 +400,37 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
         Logger::info("GPU 可用性检测结果：不可用，将使用纯 CPU 路径" +
                      (err.empty() ? std::string() : "：" + err));
     }
+    applyGpuRuntimeTuningEnv();   // v3.15.4：探测结果变化后同步次级选项环境变量
     updateGpuStatusUi();
+    updateGpuSecondaryEnabled();
 }
 
 void MainWindow::onGpuCheckChanged(Qt::CheckState state)
 {
     if (m_loadingConfig) return;
     const bool on = (state == Qt::Checked);
-    saveGpuEnabledToConfig(on);
-    Logger::info(on ? "GPU 加速已启用（勾选）" : "GPU 加速已关闭（取消勾选）");
+    if (!on) {
+        // v3.15.4（GPU 开关审计）：取消勾选必须是**全局、立即、可持久**的关闭：
+        //   1) 同步清掉「启动时默认启用 GPU」（settings.defaultGpu），否则重启时
+        //      restoreGpuOptionAtStartup() 会凭旧默认值把它重新勾上（用户反馈"关不掉"）；
+        //   2) 中止仍在跑的 GPU 基准的后续 GPU 测量（允许已发出的单次测量返回）；
+        //   3) 次级选项（图案流式/占用率）立即锁定，环境变量立即归零；
+        //   4) 设置页同步显示 defaultGpu=false，避免 250ms 自动生效把旧值写回。
+        m_settings.defaultGpu = false;
+        m_gpuBenchAbort->store(true, std::memory_order_relaxed);
+        if (m_settingsPage) syncSettingsPageFromState();
+    } else {
+        m_gpuBenchAbort->store(false, std::memory_order_relaxed);
+    }
+    saveGpuEnabledToConfig(on);   // config gpu.enabled 跟随复选框（含 defaultGpu=false 的同步写盘）
+    applyGpuRuntimeTuningEnv();
+    Logger::info(on ? "GPU 加速已启用（勾选）" : "GPU 加速已关闭（取消勾选；所有新任务改用 CPU）");
     if (on) {
         // v3.14.1：首次勾选或上次检测失败后重新勾选时探测；成功过则不重复触碰 OpenCL。
         ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
     }
     updateGpuStatusUi();
+    updateGpuSecondaryEnabled();
     // v3.3.6（任务书 Bug 2 + 4.3「显示 GPU 加速提醒」）：勾选时按设置推送「不一定更快」提醒
     if (on && m_settings.showGpuReminder) {
         m_gpuReminderShown = true;
@@ -406,7 +477,11 @@ void MainWindow::applyInlineThemeColors()
 QString MainWindow::gpuStatusText() const
 {
     QString text;
-    if (!m_gpuProbeDone) {
+    // v3.15.4（GPU 开关审计）：主开关关闭时状态对话框也必须如实说「未启用」，
+    //   不能因为曾经检测成功就显示「可用（已启用）」误导用户以为 GPU 还在工作。
+    if (!gpuAccelerationEnabled()) {
+        text = slime::ui::t("ui.207ca70ac3f6");
+    } else if (!m_gpuProbeDone) {
         text = slime::ui::t("ui.3d68689da69a");
     } else if (!m_gpuAvailable) {
         text = slime::ui::t("ui.8ecc4126994d");
@@ -458,14 +533,16 @@ void MainWindow::updateGpuStatusUi()
         text = slime::ui::t("ui.b47adc07c963");
     }
     m_w->gpuStatus->setText(text);
-    const bool pendingProbe = m_w->gpuCheck && m_w->gpuCheck->isChecked() && !m_gpuProbeDone;
-    m_w->gpuStatus->setStyleSheet(pendingProbe
-                                      ? (darkTheme() ? QStringLiteral("color:#B8B8B8;")
-                                                     : QStringLiteral("color:#666666;"))
-                                      : (m_gpuAvailable ? (darkTheme() ? QStringLiteral("color:#7EC97E;")
-                                                                       : QStringLiteral("color:#2E6B2E;"))
-                                                        : (darkTheme() ? QStringLiteral("color:#FF9E9E;")
-                                                                       : QStringLiteral("color:#B03020;"))));
+    const bool pendingProbe = checked && !m_gpuProbeDone;
+    // v3.15.4：未启用时用中性灰（旧实现沿用上次检测结果的红/绿，容易让用户以为 GPU 仍在工作）。
+    m_w->gpuStatus->setStyleSheet(
+        !checked ? (darkTheme() ? QStringLiteral("color:#B8B8B8;") : QStringLiteral("color:#666666;"))
+                 : (pendingProbe ? (darkTheme() ? QStringLiteral("color:#B8B8B8;")
+                                                : QStringLiteral("color:#666666;"))
+                                 : (m_gpuAvailable ? (darkTheme() ? QStringLiteral("color:#7EC97E;")
+                                                                  : QStringLiteral("color:#2E6B2E;"))
+                                                   : (darkTheme() ? QStringLiteral("color:#FF9E9E;")
+                                                                  : QStringLiteral("color:#B03020;")))));
     if (m_w->gpuCheck) {
         // v3.3.6（任务书 Bug 2）：tooltip 只保留提醒文案（不再有阈值提示）
         m_w->gpuCheck->setToolTip(gpuReminderText());
