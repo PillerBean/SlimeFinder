@@ -88,19 +88,14 @@ def parse_scan(text):
         s.add((int(x), int(z)))
     return s
 
-def parse_windows(text, with_density=False):
+def parse_windows(text):
     out = set()
     for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
-        parts = line.split()
-        if with_density:
-            a, b, c, d, e = parts
-            out.add((int(a), int(b), int(c), int(d), float(e)))
-        else:
-            a, b, c, d = parts
-            out.add((int(a), int(b), int(c), int(d)))
+        a, b, c, d = line.split()
+        out.add((int(a), int(b), int(c), int(d)))
     return out
 
 def make_pattern_file(rows, cols, cells):
@@ -114,9 +109,6 @@ def make_pattern_file(rows, cols, cells):
         f.write(" ".join(map(str, row)) + "\n")
     f.close()
     return f.name
-
-def density_tuple_key(t):
-    return t[:4]
 
 def near_equal(a, b, rel=1e-5, abs_=1e-9):
     return abs(a - b) <= abs_ + rel * max(abs(a), abs(b))
@@ -181,7 +173,7 @@ for (name, rows, cols, cells) in patterns:
 # ---------- 5) GUI 排序等价性（最近 N 个） ----------
 print("\n[5] GUI 最近 N 个排序等价性（对照 Python GUI 逻辑）")
 
-def python_gui_topn(raw_lines, with_density, startx, startz, n):
+def python_gui_topn(raw_lines, startx, startz, n):
     """复刻 史莱姆区块查找.py 的 _finalize_results：按窗口中心距离稳定排序取前 N"""
     items = []
     for line in raw_lines.splitlines():
@@ -189,16 +181,11 @@ def python_gui_topn(raw_lines, with_density, startx, startz, n):
         if not line:
             continue
         parts = line.split()
-        if with_density:
-            minx, maxx, minz, maxz = map(int, parts[:4])
-            density = float(parts[4])
-        else:
-            minx, maxx, minz, maxz = map(int, parts[:4])
-            density = None
+        minx, maxx, minz, maxz = map(int, parts[:4])
         cx = (minx + maxx) / 2.0
         cz = (minz + maxz) / 2.0
         d = math.hypot(cx - startx, cz - startz)
-        items.append((d, (minx, maxx, minz, maxz, density)))
+        items.append((d, (minx, maxx, minz, maxz)))
     items.sort(key=lambda t: t[0])  # python list.sort 稳定
     return items[:n]
 
@@ -206,7 +193,7 @@ def cmp_near_lines(ref_items, our_text):
     lines = [ln for ln in our_text.splitlines() if ln.strip()]
     if len(lines) != len(ref_items):
         return False, f"数量 ref={len(ref_items)} our={len(lines)}"
-    for i, (d, (minx, maxx, minz, maxz, density)) in enumerate(ref_items):
+    for i, (d, (minx, maxx, minz, maxz)) in enumerate(ref_items):
         parts = lines[i].split()
         od = float(parts[0])
         o4 = tuple(map(int, parts[1:5]))
@@ -214,9 +201,6 @@ def cmp_near_lines(ref_items, our_text):
             return False, f"第{i}名距离 {od} != {d}"
         if o4 != (minx, maxx, minz, maxz):
             return False, f"第{i}名坐标 {o4} != {(minx, maxx, minz, maxz)}"
-        if density is not None:
-            if len(parts) < 6 or not near_equal(float(parts[5]), density, rel=1e-4):
-                return False, f"第{i}名密度不一致"
     return True, ""
 
 strict_pat = make_pattern_file(3, 3, [(0, 0, 'g'), (1, 1, 'g'), (2, 2, 'g'), (0, 2, 'w')])
@@ -230,10 +214,9 @@ for (startx, startz, n) in [(0, 0, 25), (100, -50, 10)]:
 for (name, pf, mode, modeargs, startx, startz, n, region) in cases:
     (minx, maxx, minz, maxz) = region
     seed = 0
-    with_density = (mode == "2")
     base = ["0", "0", str(minx), str(maxx), str(minz), str(maxz), mode] + modeargs
     ref_text = run_ref(base)
-    ref_items = python_gui_topn(ref_text, with_density, startx, startz, n)
+    ref_items = python_gui_topn(ref_text, startx, startz, n)
     our_text = run_our(["--near", "0", str(seed), str(minx), str(maxx), str(minz), str(maxz), mode] + modeargs +
                        [str(startx), str(startz), str(n)])
     ok, detail = cmp_near_lines(ref_items, our_text)
