@@ -406,103 +406,46 @@ MultiFarmPlan makePlan(const SmallRect& small, const std::vector<Candidate>& cs,
     return p;
 }
 
-// 近似最少挂机点（与精确档同一贪心算法；只在被接受的方案上调用）。
+// v3.15.2：挂机点后处理（core/MultiFarmTools；与精确档同一份模型/优化器）。
+// 多个挂机点同时存在：24 格球形禁刷区全局并集扣除、128 格球形激活范围逐玩家计算，
+// Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）。只在被接受的方案上调用（调用线程）。
 void buildTools(const MultiFarmOptions& opts, const LocalRaster& raster, const ScoreMap& sm,
                 MultiFarmPlan& plan)
 {
-    std::vector<std::pair<int, int>> targets;
+    std::vector<MultiFarmToolChunk> targets;
     targets.reserve(sm.masks.size());
     for (const auto& kv : sm.masks) {
         const int cx = static_cast<int>(kv.first >> 32);
         const int cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
-        if (!raster.slimeAt(cx, cz) || raster.weightAt(cx, cz) <= 0) continue;
+        if (!raster.slimeAt(cx, cz)) continue;
+        const int64_t w = raster.weightAt(cx, cz);
+        if (w <= 0) continue;
         bool any = false;
         for (uint64_t v : kv.second.w) any = any || v != 0;
-        if (any) targets.emplace_back(cx * kChunk + 8, cz * kChunk + 8);
+        if (!any) continue;
+        MultiFarmToolChunk t;
+        t.cx = cx;
+        t.cz = cz;
+        t.weightScaled = w;
+        t.blocks = kv.second.w;
+        targets.push_back(t);
     }
-    if (targets.empty()) return;
-    struct ToolCand {
-        int x, z;
-        std::vector<int> cover;
-    };
-    std::vector<std::pair<int, int>> centers;
-    centers.reserve(targets.size() * 8);
-    static const int off[8][2] = { { 72, 0 }, { -72, 0 }, { 0, 72 }, { 0, -72 },
-                                    { 51, 51 }, { -51, 51 }, { 51, -51 }, { -51, -51 } };
-    for (const auto& t : targets) {
-        if (cancelled(opts)) return;
-        for (const auto& d : off) centers.emplace_back(t.first + d[0], t.second + d[1]);
-    }
-    std::sort(centers.begin(), centers.end());
-    centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
-    std::vector<ToolCand> cands;
-    cands.reserve(centers.size());
-    for (const auto& c : centers) {
-        ToolCand tc;
-        tc.x = c.first;
-        tc.z = c.second;
-        tc.cover.reserve(targets.size());
-        for (size_t i = 0; i < targets.size(); ++i) {
-            const int x0 = targets[i].first - 8;
-            const int x1 = targets[i].first + 7;
-            const int z0 = targets[i].second - 8;
-            const int z1 = targets[i].second + 7;
-            const double ddx = (c.first < x0) ? (x0 - c.first) : (c.first > x1 ? c.first - x1 : 0);
-            const double ddz = (c.second < z0) ? (z0 - c.second) : (c.second > z1 ? c.second - z1 : 0);
-            const double inner = std::sqrt(ddx * ddx + ddz * ddz);
-            const double farX = (std::max)(std::abs(c.first - x0), std::abs(c.first - x1));
-            const double farZ = (std::max)(std::abs(c.second - z0), std::abs(c.second - z1));
-            const double outer = std::sqrt(farX * farX + farZ * farZ);
-            if (inner >= 24.0 && outer <= 128.0) tc.cover.push_back(static_cast<int>(i));
-        }
-        if (!tc.cover.empty()) cands.push_back(std::move(tc));
-    }
-    std::vector<char> covered(targets.size(), 0);
-    size_t left = targets.size();
-    std::unordered_set<int64_t> used;
-    while (left > 0) {
-        if (cancelled(opts)) return;
-        int best = -1;
-        size_t bestGain = 0;
-        for (size_t ci = 0; ci < cands.size(); ++ci) {
-            if ((ci & 255) == 0 && cancelled(opts)) return;
-            const int64_t key = (static_cast<int64_t>(cands[ci].x) << 32) ^
-                                static_cast<uint32_t>(cands[ci].z);
-            if (used.count(key)) continue;
-            size_t gain = 0;
-            for (int idx : cands[ci].cover) gain += covered[static_cast<size_t>(idx)] ? 0 : 1;
-            if (gain > bestGain) {
-                bestGain = gain;
-                best = static_cast<int>(ci);
-            }
-        }
-        if (best < 0) {
-            for (size_t i = 0; i < targets.size(); ++i) {
-                if (covered[i]) continue;
-                MultiFarmTool t;
-                t.x = targets[i].first + 72;
-                t.y = opts.toolY;
-                t.z = targets[i].second;
-                plan.tools.push_back(t);
-                covered[i] = 1;
-                --left;
-            }
-            break;
-        }
-        MultiFarmTool t;
-        t.x = cands[best].x;
-        t.y = opts.toolY;
-        t.z = cands[best].z;
-        plan.tools.push_back(t);
-        const int64_t key = (static_cast<int64_t>(t.x) << 32) ^ static_cast<uint32_t>(t.z);
-        used.insert(key);
-        for (int idx : cands[best].cover) {
-            if (!covered[static_cast<size_t>(idx)]) {
-                covered[static_cast<size_t>(idx)] = 1;
-                --left;
-            }
-        }
-    }
+    MultiFarmToolOptions toolOpts;
+    toolOpts.autoToolY = opts.autoToolY;
+    toolOpts.toolY = opts.toolY;
+    toolOpts.autoSpawnPlaneY = opts.autoSpawnPlaneY;
+    toolOpts.spawnPlaneY = opts.spawnPlaneY;
+    toolOpts.cancel = opts.cancel;
+    MultiFarmToolBuildResult built = buildMultiFarmTools(targets, toolOpts);
+    plan.tools = std::move(built.tools);
+    plan.effectiveScoreScaled = built.coverage.effectiveScoreScaled;
+    plan.effectiveScore =
+        static_cast<double>(built.coverage.effectiveScoreScaled) / static_cast<double>(kWeightScale);
+    plan.suppressedScoreScaled = built.coverage.suppressedScoreScaled;
+    plan.unactivatedScoreScaled = built.coverage.unactivatedScoreScaled;
+    plan.toolY = built.coverage.toolY;
+    plan.spawnPlaneY = built.coverage.spawnPlaneY;
+    plan.coverageExact = built.coverage.exact;
 }
 
 // 单采样位置评估：抽样候选 -> top-poolN -> 局域交换最大化并集得分。
@@ -735,10 +678,13 @@ bool sameSmallRect(const SmallRect& a, const SmallRect& b)
 // 方案合并（只在调用线程执行；回调串行）。
 class FastMerger {
 public:
-    FastMerger(const MultiFarmOptions& opts, MultiFarmResult& result, int64_t startMs)
-        : opts_(opts), result_(result), startMs_(startMs), lastBestMs_(startMs)
+    FastMerger(const MultiFarmOptions& opts, MultiFarmResult& result, int64_t startMs, bool profile)
+        : opts_(opts), result_(result), startMs_(startMs), lastBestMs_(startMs), profile_(profile)
     {
     }
+
+    int acceptedCount() const { return accepted_; }
+    int64_t toolBuildUs() const { return toolBuildUs_; }
 
     void progress(double fraction)
     {
@@ -760,9 +706,12 @@ public:
         bool newBest = false;
         if (!accept(plan.scoreScaled, picks.data(), static_cast<int>(picks.size()), &newBest))
             return;
+        const int64_t tBuild = profile_ ? nowUs() : 0;
         ScoreMap sm;
         buildScoreMap(opts_, raster, cs, sm);
         buildTools(opts_, raster, sm, plan);
+        ++accepted_;
+        if (profile_) toolBuildUs_ += nowUs() - tBuild;
         result_.best.push_back(plan);
         if (newBest) notifyBest(result_.best.back());
     }
@@ -771,6 +720,7 @@ public:
     {
         bool newBest = false;
         if (!accept(score, picks, count, &newBest)) return;
+        const int64_t tBuild = profile_ ? nowUs() : 0;
         LocalRaster raster;
         buildLocalRaster(opts_, small, raster);
         std::vector<Candidate> cs;
@@ -787,6 +737,8 @@ public:
         buildScoreMap(opts_, raster, cs, sm);
         MultiFarmPlan plan = makePlan(small, cs, score);
         buildTools(opts_, raster, sm, plan);
+        ++accepted_;
+        if (profile_) toolBuildUs_ += nowUs() - tBuild;
         result_.best.push_back(std::move(plan));
         if (newBest) notifyBest(result_.best.back());
     }
@@ -835,6 +787,9 @@ private:
     int64_t startMs_ = 0;
     int64_t lastBestMs_ = 0;
     int64_t lastBestNotifyMs_ = 0;
+    bool profile_ = false;
+    int accepted_ = 0;
+    int64_t toolBuildUs_ = 0;
 };
 
 } // namespace
@@ -930,7 +885,7 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     }
 
     const std::array<std::vector<MaskTemplate>, 4> templates = buildMaskTemplates();
-    FastMerger merger(opts, result, startMs);
+    FastMerger merger(opts, result, startMs, profile);
 
     // 初始可行解：中心小方形（保证任何取消/超时路径都至少有一个可行结果）。
     {
@@ -1234,12 +1189,13 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
         }
         std::fprintf(stderr,
                      "[multi-fast-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms "
-                     "samples=%d coarse_step=%d refine_levels=%d threads=%d\n",
+                     "tools=%lldms accepted=%d samples=%d coarse_step=%d refine_levels=%d threads=%d\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(tCandidateUs / 1000),
                      static_cast<long long>(tMaskUs / 1000),
-                     static_cast<long long>(tScoreUs / 1000), processed, coarseStep, refineLevels,
-                     threads);
+                     static_cast<long long>(tScoreUs / 1000),
+                     static_cast<long long>(merger.toolBuildUs() / 1000), merger.acceptedCount(),
+                     processed, coarseStep, refineLevels, threads);
     }
     return result;
 }

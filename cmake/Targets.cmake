@@ -90,6 +90,7 @@ add_library(slime_core STATIC
     src/core/MemoryBudget.cpp
     src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
     src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
+    src/core/MultiFarmTools.cpp   # v3.15.2：多人农场挂机点（24 格禁刷球/128 球/Y 自动）模型与后处理
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
@@ -460,6 +461,17 @@ if(MSVC)
     target_link_libraries(slime_multi_farm_tests PRIVATE dbghelp)
     target_compile_options(slime_multi_farm_tests PRIVATE /utf-8)
 endif()
+
+# v3.15.2：多人农场挂机点模型/优化器单元测试（24 格禁刷球全局并集、128 格激活球、Y 自动选择）。
+add_executable(slime_multi_farm_tools_tests
+    tests/integration/multi_farm_tools_test.cpp
+)
+target_include_directories(slime_multi_farm_tools_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_tools_tests PRIVATE slime_core)
+if(MSVC)
+    target_link_libraries(slime_multi_farm_tools_tests PRIVATE dbghelp)
+    target_compile_options(slime_multi_farm_tools_tests PRIVATE /utf-8)
+endif()
 add_executable(slime_afk_cancel_tests
     tests/integration/afk_cancel_test.cpp
 )
@@ -652,7 +664,8 @@ endif()
 # 所有目标的源文件显式依赖全部项目头文件（含构建期生成的 slime_kernel_embed.h）：
 # 任何头文件变更都会重编译受影响的对象，不依赖 /showIncludes（本地化前缀不可靠）。
 if(MSVC)
-    foreach(_tgt SlimeFinder slime_core slime_tests slime_gpu slime_ocl_probe slime_kernel_tests)
+    foreach(_tgt SlimeFinder slime_core slime_tests slime_gpu slime_ocl_probe slime_kernel_tests
+                  slime_multi_farm_tests slime_multi_farm_tools_tests)
         get_target_property(_srcs ${_tgt} SOURCES)
         if(_srcs)
             set_source_files_properties(${_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")

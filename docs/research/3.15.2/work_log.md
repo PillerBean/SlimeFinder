@@ -52,3 +52,9 @@
 - i18n：zh-CN / zh-TW / en-US 三语言包同步新增/改写多人农场键，键集合与占位符一致，
   `scripts/qa/check_ui_text.py` 通过。
 - 自检：`[UI315] ALL PASS`；新增并集边界几何、单位换算、布局换行、进度流水断言与截图证据。
+
+- 挂机点（afk-3152）：新增 `core/MultiFarmTools`（24 格 3D 禁刷球全局并集、128 格激活球、
+  区块中心水平 128 规则、自动 Y=39、后处理优化器）；精确档/快速档接线；`MultiFarmPlan`
+  追加 effectiveScore/suppressedScore/unactivatedScore/toolY/spawnPlaneY/coverageExact；
+  新增/扩充测试（`slime_multi_farm_tools_tests`、`slime_multi_farm_tests`）；研究记录见
+  `afk_spawn_model.md`。旧 Y=-63 在"刷怪平台层 39"假设下有效覆盖仅约 55% 的证据见该文 §7.5。
