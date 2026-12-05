@@ -91,6 +91,7 @@ add_library(slime_core STATIC
     src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
     src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
+    src/core/MultiFarmPrune.cpp # v3.15.2（brute）：精确窗口得分表 + 可证明上界剪枝基础件
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
@@ -693,6 +694,33 @@ if(MSVC)
 endif()
 if(WIN32)
     target_link_libraries(cache_prescan_compare PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute）：多人农场「保最优性」加速/上界剪枝基础件测试。
+#   unit 部分：窗口得分表 vs 朴素实现、区域 top-K 上界 vs 暴力并集、排名/收集等价。
+add_executable(slime_multi_farm_prune_tests
+    tests/unit/multi_farm_prune_test.cpp
+)
+target_include_directories(slime_multi_farm_prune_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_prune_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_prune_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_prune_tests PRIVATE dbghelp)
+endif()
+
+# v3.15.2（brute）：精确档剪枝开/关、串行/并行 的最优分与同分方案集合逐位等价测试。
+add_executable(slime_multi_farm_prune_equiv_tests
+    tests/integration/multi_farm_prune_equiv_test.cpp
+)
+target_include_directories(slime_multi_farm_prune_equiv_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_prune_equiv_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE dbghelp)
 endif()
 
 
