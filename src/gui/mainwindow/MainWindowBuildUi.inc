@@ -523,7 +523,7 @@ void MainWindow::buildUi()
             m_w->multiSimRatioBar->setTextVisible(false);
             m_w->multiSimRatioBar->setFixedWidth(72);
             m_w->multiSimRatioBar->setFixedHeight(12);
-            m_w->multiSimRatioBar->setToolTip(slime::ui::t("ui.multiFarm.sim.ratio"));
+            m_w->multiSimRatioBar->setToolTip(slime::ui::t("ui.multiFarm.sim.ratioTip"));
             ratioRow->addWidget(m_w->multiSimRatioBar, 0);
             simLay->addLayout(ratioRow);
 

@@ -1465,6 +1465,7 @@
   "ui.multiFarm.sim.dash": "—",
   "ui.multiFarm.sim.upper": "模拟上界：%1",
   "ui.multiFarm.sim.ratio": "当前最优/模拟上界：%1%",
+  "ui.multiFarm.sim.ratioTip": "进度条显示当前最优占模拟上界的百分比（0–100%；比值超过 100% 时进度条停在满格，文字仍显示真实值）。",
   "ui.multiFarm.sim.previous": "较上次最优：%1",
   "ui.multiFarm.sim.first": "首次",
   "ui.multiFarm.sim.improvement": "+%1%（+%2 分）",
