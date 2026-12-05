@@ -1459,7 +1459,7 @@
   "ui.multiFarm.badHalves": "Collection range must be > 0 and, once converted to Overworld blocks, must not exceed the search range.",
   "ui.multiFarm.tooManyPoints": "K exceeds the number of 8-block lattice centers available inside the small square.",
   "ui.multiFarm.seedRequired": "Multiplayer farm requires a valid Java world seed.",
-  "ui.multiFarm.sim.title": "Simulated upper bound (simulated · uncalibrated)",
+  "ui.multiFarm.sim.title": "Simulated upper bound (uncalibrated)",
   "ui.multiFarm.sim.q": "Simulated upper-bound existence probability",
   "ui.multiFarm.sim.qTip": "When the whole region is searched, a good result reaching this simulated upper bound exists only with probability q. This is a statistical simulation reference, not a strict mathematical upper bound.",
   "ui.multiFarm.sim.dash": "—",

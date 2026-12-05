@@ -1459,7 +1459,7 @@
   "ui.multiFarm.badHalves": "收集範圍必須大於 0，且換算成主世界方塊後不超過搜尋範圍。",
   "ui.multiFarm.tooManyPoints": "收集所用地獄門數 K 超過小方形內可用的 8 格點陣位置數。",
   "ui.multiFarm.seedRequired": "多人農場需要合法的 Java 世界種子。",
-  "ui.multiFarm.sim.title": "模擬上界（模擬 · 未標定）",
+  "ui.multiFarm.sim.title": "模擬上界（未標定）",
   "ui.multiFarm.sim.q": "模擬上界存在機率",
   "ui.multiFarm.sim.qTip": "搜完整個區域時，只有 q 機率實際存在達到該模擬上界的優質結果；這是統計模擬參考，不是嚴格數學上界。",
   "ui.multiFarm.sim.dash": "—",
