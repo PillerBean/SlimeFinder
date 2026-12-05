@@ -85,3 +85,13 @@
 - 合并后最终回归：clean build、unit 45、multi-farm 全部、fast GPU、kernel 16/16、K3、reference 91/91、GUI GPU 关/开 [UI315] ALL PASS、check_ui_text（1353×3）、audit CLEAN、run_all_tests -SkipGui 通过。
 - 研究与临时 worktree/分支已清理；开发分支 `flow-315-5` 已推送；回滚点 `rollback/pre-3155` 与 `backup/pre-3155` 保留。
 - **未打包、未改 version.json/version-beta.json、未发布。**
+
+
+## 最终冻结验证（收尾）
+
+- HEAD `881772b`，最终 clean-first 全量构建 exit 0。
+- 最终 `slime_tests --unit`、kernel 16/16、reference 91/91 通过；GUI GPU 关/开 `[UI315] ALL PASS`；`run_all_tests -SkipGui` 全部通过。
+- 最终独立审计：`audit_corruption` CLEAN、`check_ui_text` 1353×3、无冲突标记、无打包/版本清单改动、无临时二进制入库。
+- 回滚点已推送远端：`backup/pre-3155` 与 tag `rollback/pre-3155` = main base d610ef6。
+- 研究 worktree/分支已关闭；根目录 .obj、build/selftest_*、临时日志已清理。
+- 仅提交代码/文档；未打包、未发布。
