@@ -1465,6 +1465,7 @@
   "ui.multiFarm.sim.dash": "—",
   "ui.multiFarm.sim.upper": "Simulated upper bound: %1",
   "ui.multiFarm.sim.ratio": "Current best / simulated upper bound: %1%",
+  "ui.multiFarm.sim.ratioTip": "Progress bar showing the current best as a percentage of the simulated upper bound (0-100%; the bar stays full above 100% while the text still shows the real value).",
   "ui.multiFarm.sim.previous": "Change vs previous best: %1",
   "ui.multiFarm.sim.first": "first",
   "ui.multiFarm.sim.improvement": "+%1% (+%2 points)",
