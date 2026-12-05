@@ -2388,7 +2388,7 @@ static void testAfkPlannerLargeArea()
 //   每个候选的内核精修覆盖格数必须等于逐格统计值。
 static void testAfkPlannerChunkCoarseStride()
 {
-    std::printf("\n[44] 环形粗扫卷积对齐偏移（scanStride 2/3/4/5）\n");
+    std::printf("\n[44] 环形粗扫卷积对齐偏移 / 稠密分支 / 多 z 带（scanStride 1/2/3/4/5/8）\n");
     struct Expected {
         int x, z;
         long long blocks;
@@ -2418,6 +2418,17 @@ static void testAfkPlannerChunkCoarseStride()
         { "100x100 stride2 加权", 100, 2, 128, true,
           { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { 539, 150, 7957, 32 },
             { -224, 783, 7807, 32 }, { 527, 204, 7827, 32 }, { 492, 204, 7776, 31 }, { -689, 527, 7793, 31 } } },
+        // v3.15.5（单人农场精确性能研究）新增：覆盖 stride=1 稠密卷积分支与「多 z 带」流式粗扫。
+        //   C1（占用阶段按线程直接分列带桶，替换旧的串行 stripChunks→buckets 合并）在 stride=1
+        //   分支、以及跨带（每个 z 带独立重建每线程桶）都必须与优化前逐字段一致。
+        //   期望值同样来自基线二进制（base 4f90baa 构建）的逐字段导出。
+        { "100x100 stride1 加权（稠密分支）", 100, 1, 128, true,
+          { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { -672, 521, 8452, 33 },
+            { 539, 150, 7957, 32 }, { -256, 767, 7889, 33 }, { 534, 203, 7921, 31 }, { -224, 785, 7840, 32 } } },
+        { "3000x3000 stride8 无权重（2 个 z 带）", 3000, 8, 128, false,
+          { { 4671, -13108, 10526, 41 }, { -8353, 5425, 10454, 42 }, { 17968, 13744, 10445, 44 },
+            { 15438, 11103, 10170, 38 }, { -10416, -21804, 10074, 40 }, { -22971, 18231, 10047, 38 },
+            { 10047, 18113, 10036, 41 }, { 9543, -10422, 9902, 39 } } },
     };
     const slime::Version v = slime::Version::Java;
     const int64_t seed = 12345;
@@ -2476,6 +2487,25 @@ static void testAfkPlannerChunkCoarseStride()
             };
         }
         const auto got = AfkPlanner::plan(o, pred);
+        // v3.15.5：并行分桶（占用阶段按线程直接生成列带桶）后必须保持完全确定性 ——
+        //   同一次调用同参数连跑两次，全部候选的所有字段必须逐位一致（不允许线程调度影响结果）。
+        const auto gotAgain = AfkPlanner::plan(o, pred);
+        int determinismBad = 0;
+        if (got.size() != gotAgain.size()) {
+            determinismBad = 1;
+        } else {
+            for (size_t i = 0; i < got.size(); ++i) {
+                const AfkCandidate& a = got[i];
+                const AfkCandidate& b = gotAgain[i];
+                if (a.x != b.x || a.z != b.z || a.coveredBlocks != b.coveredBlocks ||
+                    a.coveredChunks != b.coveredChunks || a.coveragePercent != b.coveragePercent ||
+                    a.coveredWeight != b.coveredWeight || a.avgWeight != b.avgWeight ||
+                    a.centroidX != b.centroidX || a.centroidZ != b.centroidZ || a.centerDist != b.centerDist ||
+                    a.chunkX != b.chunkX || a.chunkZ != b.chunkZ || a.onChunkCorner != b.onChunkCorner) {
+                    ++determinismBad;
+                }
+            }
+        }
         std::printf("      %s：返回 %zu 个（期望 %zu 个）\n", c.name, got.size(), c.expected.size());
         CHECK(got.size() == c.expected.size(), "粗扫：返回数量与基线一致");
         const size_t n = (std::min)(got.size(), c.expected.size());
@@ -2494,6 +2524,7 @@ static void testAfkPlannerChunkCoarseStride()
         }
         CHECK(fieldBad == 0, "粗扫：候选位置/覆盖/区块数/排序与基线逐字段一致");
         CHECK(coverBad == 0, "粗扫：内核精修覆盖格数 == 逐格统计（独立实现交叉校验）");
+        CHECK(determinismBad == 0, "粗扫：并行分桶后结果完全确定（两次调用逐字段一致）");
     }
 }
 
