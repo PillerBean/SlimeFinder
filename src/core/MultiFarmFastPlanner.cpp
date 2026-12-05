@@ -1250,8 +1250,16 @@ public:
         const int64_t now = nowMs();
         mp.elapsedMs = now - startMs_;
         mp.sinceBestMs = now - lastBestMs_;
+        // v3.15.2（sim-upper）：把已采样位置的得分流式统计带给 GUI（与 bestScore 同单位）。
+        mp.sampleCount = stats_.sampleCount;
+        mp.sampleMean = stats_.mean;
+        mp.sampleStddev = stats_.stddev();
         opts_.progress(mp);
     }
+
+    // v3.15.2（sim-upper）：每个有效采样结果在进入最优/同分判定之前统计（含未被接受的样本）。
+    void observeSample(int64_t score) { stats_.add(static_cast<double>(score)); }
+    const MultiFarmScoreStats& stats() const { return stats_; }
 
     void offerInitial(const Raster& raster, MultiFarmPlan& plan, const std::vector<Candidate>& cs)
     {
@@ -1335,6 +1343,7 @@ private:
     int64_t startMs_ = 0;
     int64_t lastBestMs_ = 0;
     int64_t lastBestNotifyMs_ = 0;
+    MultiFarmScoreStats stats_;   // v3.15.2（sim-upper）：有效采样位置得分流式统计
 };
 
 } // namespace
@@ -1672,6 +1681,8 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                 if (!results[static_cast<size_t>(i)].valid) continue;
                 anySmall = true;
                 const FastResult& r = results[static_cast<size_t>(i)];
+                // v3.15.2（sim-upper）：先统计每个有效采样结果，再进入最优/同分归并。
+                merger.observeSample(r.score);
                 const int64_t tMerge0 = profile ? nowUs() : 0;
                 const Raster raster = useGlobal
                                           ? globalRaster
@@ -2001,6 +2012,7 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     // ---------------------------------------------------------------- 收尾
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && converged && anySmall;
+    result.scoreStats = merger.stats();   // v3.15.2（sim-upper）：最终逐采样位置得分统计
     if (result.best.empty()) return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;

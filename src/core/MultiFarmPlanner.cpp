@@ -59,6 +59,29 @@
 #include <vector>
 
 namespace slime {
+
+// v3.15.2（sim-upper）：Welford 流式统计（O(1) 内存，无样本向量）。
+void MultiFarmScoreStats::add(double x)
+{
+    if (!std::isfinite(x)) return;
+    ++sampleCount;
+    const double delta = x - mean;
+    mean += delta / static_cast<double>(sampleCount);
+    m2 += delta * (x - mean);
+}
+
+double MultiFarmScoreStats::variance() const
+{
+    if (sampleCount < 2) return 0.0;
+    const double v = m2 / static_cast<double>(sampleCount - 1);
+    return (std::isfinite(v) && v > 0.0) ? v : 0.0;
+}
+
+double MultiFarmScoreStats::stddev() const
+{
+    return std::sqrt(variance());
+}
+
 namespace {
 
 constexpr int kWindowHalf = 128;       // 主世界窗口半边长（block）
@@ -764,6 +787,10 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // ---- 结果归并（只在调用线程/主线程执行，回调天然串行） ----
 
+    // v3.15.2（sim-upper）：逐评估位置最优分的流式统计。只在归并线程写入，因此无需加锁。
+    // 口径：只含 evaluatePosition 成功返回的位置；被上界剪枝的位置没有得分，不统计。
+    MultiFarmScoreStats scoreStats;
+
     // v3.15.2（brute）：当前已接受的最优分（只增不减），供工作线程做上界剪枝。
     // 写方只有主线程；读方读到偏小的旧值只会让剪枝更保守，不会破坏正确性。
     std::atomic<int64_t> bestSeenScore{ std::numeric_limits<int64_t>::min() };
@@ -912,6 +939,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         const int64_t now = nowMs();
         mp.elapsedMs = now - startMs;
         mp.sinceBestMs = now - lastBestMs;
+        mp.sampleCount = scoreStats.sampleCount;
+        mp.sampleMean = scoreStats.mean;
+        mp.sampleStddev = scoreStats.stddev();
         opts.progress(mp);
     };
 
@@ -1462,6 +1492,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         continue;
                     }
                     anySmall = true;
+                    // v3.15.2（sim-upper）：统计有效评估位置的最优分（剪枝位置不计入）。
+                    scoreStats.add(static_cast<double>(waveResults[i].score));
                     const int64_t tPlan0 = profile ? nowUs() : 0;
                     offerPicks(waveResults[i].small, waveResults[i].score, ws.serialPicks.data(),
                                waveResults[i].pickCount);
@@ -1484,6 +1516,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         continue;
                     }
                     anySmall = true;
+                    // v3.15.2（sim-upper）：统计有效评估位置的最优分（剪枝位置不计入）。
+                    scoreStats.add(static_cast<double>(waveResults[i].score));
                     offerPicks(waveResults[i].small, waveResults[i].score,
                                wavePicks.data() +
                                    static_cast<size_t>(i) * static_cast<size_t>(pickAlloc),
@@ -1507,6 +1541,7 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && anySmall;
     result.prunedPositions = prunedPositions.load(std::memory_order_relaxed);
+    result.scoreStats = scoreStats;   // v3.15.2（sim-upper）：最终逐位置得分统计
     if (result.best.empty()) return fail("no feasible plan");
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;

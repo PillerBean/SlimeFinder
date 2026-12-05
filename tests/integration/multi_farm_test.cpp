@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
 using namespace slime;
 
@@ -295,6 +296,7 @@ int main()
         int progressNotifies = 0;
         int64_t maxElapsed = 0;
         int64_t maxSinceBest = 0;
+        int64_t maxSampleCount = 0;
         opt.onBest = [&](const MultiFarmPlan&, int64_t elapsedMs) {
             ++bestNotifies;
             maxElapsed = (std::max)(maxElapsed, elapsedMs);
@@ -302,6 +304,7 @@ int main()
         opt.progress = [&](const MultiFarmProgress& p) {
             ++progressNotifies;
             maxSinceBest = (std::max)(maxSinceBest, p.sinceBestMs);
+            maxSampleCount = (std::max)(maxSampleCount, p.sampleCount);
         };
         MultiFarmResult r = planMultiFarm(opt);
         check(r.ok && !r.best.empty(), "mock GPU plan");
@@ -312,6 +315,9 @@ int main()
         check(bestNotifies > 0, "onBest fired");
         check(progressNotifies > 0, "progress fired");
         check(maxSinceBest >= 0 && maxElapsed >= 0, "progress timing fields valid");
+        // v3.15.2（sim-upper）：progress 暴露逐评估位置得分统计。
+        check(maxSampleCount > 0, "progress exposes sample count");
+        check(r.scoreStats.sampleCount >= maxSampleCount, "final stats >= last progress stats");
     }
 
     // 8) 全图耗时估计：小方形计数与耗时单调性/量级检查。
@@ -561,6 +567,44 @@ int main()
             check(distinct, "multi-tool positions distinct");
             check(p.effectiveScoreScaled > 0, "multi-tool effective positive");
         }
+    }
+
+    // 21) v3.15.2（sim-upper）：精确档逐评估位置得分统计（Welford）有效、有界、均值合理。
+    //     注意不能用 baseOptions 的「全史莱姆 + 权重 1」均匀世界：各位置得分完全相同，
+    //     按定义 stddev=0（模型不会生成模拟上界）。这里用确定性的稀疏史莱姆 + 变化权重，
+    //     让位置得分离散度 >0，才符合真实世界统计前提。
+    {
+        MultiFarmOptions o = unlimitedOptions(2, 128, 32, 2);
+        o.isSlimeChunk = [](int cx, int cz) {
+            return (((cx * 73856093) ^ (cz * 19349663)) % 5) != 0;
+        };
+        o.chunkWeight = [](int cx, int cz) {
+            return 1.0 + 0.1 * static_cast<double>((cx * 31 + cz * 17) & 7);
+        };
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && r.complete && !r.best.empty(), "sim stats exact plan ok");
+        check(r.scoreStats.sampleCount > 0, "sim stats sampleCount > 0 (exact)");
+        check(r.scoreStats.mean > 0.0 && std::isfinite(r.scoreStats.mean),
+              "sim stats mean positive and finite");
+        check(r.scoreStats.stddev() > 0.0 && std::isfinite(r.scoreStats.stddev()),
+              "sim stats stddev positive and finite");
+        // 全区域位置数 = 1+4n(n+1)，n=(128-32)/8=12 → 625；统计数不能超过位置总数。
+        check(r.scoreStats.sampleCount <= 625, "sim stats bounded by full-region positions");
+        check(r.scoreStats.mean <= static_cast<double>(r.best.front().scoreScaled),
+              "sim stats mean not above accepted best");
+        // 均匀（完全平移不变）世界：按定义 stddev=0，模拟上界不应生成。
+        const MultiFarmResult uniform = planMultiFarm(unlimitedOptions(2, 128, 32, 2));
+        check(uniform.ok && uniform.scoreStats.sampleCount > 0,
+              "sim stats uniform world samples collected");
+        check(uniform.scoreStats.stddev() == 0.0,
+              "sim stats uniform world stddev=0 (model not applicable)");
+        // Welford 复算：add 与直接公式在相同输入上一致（统计结构自洽）。
+        MultiFarmScoreStats fresh;
+        for (const double v : { 100.0, 200.0, 300.0, 400.0 }) fresh.add(v);
+        check(fresh.sampleCount == 4, "Welford count");
+        check(std::abs(fresh.mean - 250.0) < 1e-12, "Welford mean");
+        check(std::abs(fresh.variance() - (50000.0 / 3.0)) < 1e-9, "Welford sample variance");
+        check(fresh.sampleCount >= 2 && fresh.stddev() > 0.0, "Welford stddev");
     }
 
     if (g_fail == 0) {

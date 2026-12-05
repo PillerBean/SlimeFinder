@@ -92,6 +92,7 @@ add_library(slime_core STATIC
     src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
     src/core/MultiFarmTools.cpp   # v3.15.2：多人农场挂机点（24 格禁刷球/128 球/Y 自动）模型与后处理
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
+    src/core/MultiFarmPredictor.cpp # v3.15.2（sim-upper）：模拟上界 V1 纯计算模型
     src/core/MultiFarmPrune.cpp # v3.15.2（brute）：精确窗口得分表 + 可证明上界剪枝基础件
     src/core/MultiFarmStream.cpp # v3.15.2（brute-stream 研究原型）：全图流式精确档
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
@@ -504,6 +505,21 @@ target_link_libraries(slime_multi_farm_fast_tests PRIVATE slime_core)
 if(MSVC)
     target_link_libraries(slime_multi_farm_fast_tests PRIVATE dbghelp)
     target_compile_options(slime_multi_farm_fast_tests PRIVATE /utf-8 /EHsc /permissive-)
+endif()
+
+# v3.15.2（sim-upper）：「模拟上界」V1 纯计算模型单元测试（候选数/分位数/单调性/ratio 边界）。
+add_executable(slime_multi_farm_predictor_tests
+    tests/unit/multi_farm_predictor_test.cpp
+)
+target_include_directories(slime_multi_farm_predictor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_predictor_tests PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_multi_farm_predictor_tests PRIVATE /utf-8 /EHsc /permissive-)
+    # 与其它测试目标一致：显式绑定项目头文件依赖（本机 MSVC /showIncludes 前缀被本地化，Ninja 头依赖不可靠）。
+    get_target_property(_predictor_srcs slime_multi_farm_predictor_tests SOURCES)
+    if(_predictor_srcs)
+        set_source_files_properties(${_predictor_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
+    endif()
 endif()
 
 

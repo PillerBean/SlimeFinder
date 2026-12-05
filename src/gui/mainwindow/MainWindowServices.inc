@@ -228,7 +228,9 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->ringScanCombo, m_w->simDistance,
         m_w->gpuStreamCheck, m_w->gpuLimitSpin, m_w->gpuAutoCheck,
         m_w->multiCenterX, m_w->multiCenterZ, m_w->multiSearchHalf, m_w->multiScatterHalf,
-        m_w->multiPortalCount, m_w->multiTimeHours, m_w->multiInfiniteTime
+        m_w->multiPortalCount, m_w->multiTimeHours, m_w->multiInfiniteTime,
+        // v3.15.2（sim-upper）：q 在搜索开始时快照，搜索期间与其它输入一起锁定。
+        m_w->multiSimQ
     };
     // 禁用/启用 QRadioButton 会触发互斥组重选；保存并恢复搜索类别/农场子类/平台选择，
     // 否则多人农场搜索结束后界面会退回「单人农场」，旧结果残留。
