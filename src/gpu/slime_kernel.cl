@@ -102,14 +102,16 @@ static inline int java_hit_incr(uint baseLo, uint baseHi, uint t1, uint d, uint 
     const int hiTail = (int)carry - (int)(t1 >> 31) - (int)(t2 >> 31);
     const uint sLo = baseLo + lo;
     const uint carry2 = (sLo < baseLo) ? 1u : 0u;
-    uint lcgLo = sLo ^ 987234911u;
-    uint lcgHi = baseHi + (uint)hiTail + carry2;
-    lcgLo ^= 0xDEECE66Du;
-    lcgHi = (lcgHi ^ 5u) & 0xFFFFu;
+    // v3.15.5：两个 XOR 常量合并成一个（编译器理论上可折叠，显式写出更稳）。
+    const uint lcgLo = sLo ^ (987234911u ^ 0xDEECE66Du);
+    const uint lcgHi = ((baseHi + (uint)hiTail + carry2) ^ 5u) & 0xFFFFu;
+    // v3.15.5：cross 只需要低 16 位 ⇒ lcgLo*5 用「左移+加」代替 32 位乘法
+    //   （GPU 上 32 位乘法比加法贵；*5 mod 2^16 与 (<<2)+ 等价，逐位不变）。
     const ulong prod = (ulong)lcgLo * (ulong)0xDEECE66Du;
-    const uint cross = ((uint)(lcgLo * 5u) + (uint)(lcgHi * 0xE66Du)) & 0xFFFFu;
-    const ulong r = (prod + ((ulong)cross << 32) + 0xBUL) & 0xFFFFFFFFFFFFUL;
-    const uint bits = (uint)(r >> 17u);
+    const uint cross = ((lcgLo << 2u) + lcgLo + lcgHi * 0xE66Du) & 0xFFFFu;
+    // v3.15.5：直接拼出 >>17 后的 31 位，省掉一次 64 位 & 0xFFFFFFFFFFFF。
+    const ulong a = prod + 0xBUL;
+    const uint bits = ((uint)a >> 17u) + ((((uint)(a >> 32u) + cross) & 0xFFFFu) << 15u);
     return mod10_is_zero(bits);
 }
 

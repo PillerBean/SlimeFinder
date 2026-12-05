@@ -987,6 +987,28 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     const int kk = 2 * k + 1;
     const bool weighted = static_cast<bool>(opt.weightAt);
 
+    // 2) 粗扫：按 z 带流式（内存与范围无关）
+    struct Hit {
+        int64_t score;
+        int cx, cz;
+    };
+    std::vector<Hit> hits;
+    int stride = 1;
+    const int nThreads = plannerThreads();
+    auto stageT0 = std::chrono::steady_clock::now();
+    if (!opt.seedCandidates.empty()) {
+        // 正方形窗口预筛模式：不做随机抽样/粗扫，直接精修这些种子区域
+        hits.reserve(opt.seedCandidates.size());
+        for (const auto& sc : opt.seedCandidates) {
+            if (cancelRequested(cancel)) return none;
+            if (sc.first < ax0 || sc.first > ax1 || sc.second < az0 || sc.second > az1) continue;
+            hits.push_back(Hit{ 1, sc.first, sc.second });
+        }
+    } else {
+    // v3.15.5（单人农场精确性能研究）：卷积核/反向核只在「真正需要粗扫卷积」的分支里构建。
+    //   种子模式（GPU 预筛 / 缓存预筛命中 → seedCandidates）不跑卷积、也不读 kernSum/kernRev，
+    //   旧实现无条件在函数入口构建 4 套 (2k+1)²×16×16 环带核（每个约 29.6 万次双精度距离判定），
+    //   白付 ~0.5–1.5 ms；这里下沉到卷积分支，零输出变化（生产主路径直接受益）。
     // 1) 核：区块单元（16x16）与环带的交叠格数；按 (R, inner, 子偏移) 缓存
     static std::mutex kernelMutex;
     static std::unordered_map<int64_t, std::vector<int32_t>> kernelCache;
@@ -1038,24 +1060,6 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         for (int di = 0; di < kk; ++di)
             kernRev[static_cast<size_t>(dj) * kk + di] = kernSum[static_cast<size_t>(dj) * kk + (kk - 1 - di)];
 
-    // 2) 粗扫：按 z 带流式（内存与范围无关）
-    struct Hit {
-        int64_t score;
-        int cx, cz;
-    };
-    std::vector<Hit> hits;
-    int stride = 1;
-    const int nThreads = plannerThreads();
-    auto stageT0 = std::chrono::steady_clock::now();
-    if (!opt.seedCandidates.empty()) {
-        // 正方形窗口预筛模式：不做随机抽样/粗扫，直接精修这些种子区域
-        hits.reserve(opt.seedCandidates.size());
-        for (const auto& sc : opt.seedCandidates) {
-            if (cancelRequested(cancel)) return none;
-            if (sc.first < ax0 || sc.first > ax1 || sc.second < az0 || sc.second > az1) continue;
-            hits.push_back(Hit{ 1, sc.first, sc.second });
-        }
-    } else {
     stride = coarseChunkStride((std::max)(spanX, spanZ));
     // v3.5.20：快速模式（scanStride = 0）再套一层「候选点数预算」——大范围自动加步长，
     //   把粗扫候选压到 ~40 万以内（1 格核精修 + 3x3 抛光仍会把这些区域挖出来）。
@@ -1200,19 +1204,36 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         //   occ 缓冲写了全程没人读 —— 去掉它省下每带约 24MB 的写入/清零流量。
         std::vector<int16_t> wq;   // 千分比权重（0..4000，int16 足够）
         if (weighted) wq.assign(static_cast<size_t>(ow) * oh, 0);
-        // 2a) 占用 + 权重（按 32 行分带并行），同时收集本带的史莱姆区块
+        // 2a) 占用 + 权重（按 32 行分带并行），同时按线程直接分列带桶
+        // v3.15.5（单人农场精确性能研究）：桶改为在占用阶段「按线程直接生成」。
+        //   旧实现：占用并行结束后**串行**合并 stripChunks，对每个史莱姆区块做 2 次运行期除数
+        //   的整数除法（⇒ 硬件 idiv）再 push 到全局桶。1000²/2000² 档分别约 10.4 万 / 40.7 万
+        //   个史莱姆区块 ⇒ 该串行阶段实测占 plan 的 10%+。现在除法与入桶一起摊到 occThreads
+        //   个线程。
+        //   每个（线程, 列带）桶是独立对象、不存在并发写；占用阶段的 OpenMP 隐式屏障保证
+        //   散射阶段能看到全部桶。归桶公式（b0/b1）与原实现逐字相同，散射内部仍做同样的
+        //   边界过滤 ⇒ 累加到 sc 的项与旧实现完全一致（只是整数加法次序不同；int32 累加
+        //   无溢出、整数加法可交换结合 ⇒ 结果逐位一致）。
         const int strips = (oh + 31) / 32;
-        std::vector<std::vector<std::pair<int, int>>> stripChunks(static_cast<size_t>(strips));
         const bool doParallel = oh >= 64;
         const int occThreads = doParallel ? nThreads : 1;
+        const int bucketQ = stride * colW;   // 每个列带覆盖的区块 x 宽度
+        std::vector<std::vector<std::pair<int, int>>> threadBuckets(
+            static_cast<size_t>(occThreads) * static_cast<size_t>(colCount));
 #pragma omp parallel for schedule(static) num_threads(occThreads) if (doParallel)
         for (int s = 0; s < (doParallel ? strips : 1); ++s) {
             if (cancel && cancel->load(std::memory_order_relaxed)) continue;
+#ifdef _OPENMP
+            const int tid = doParallel ? omp_get_thread_num() : 0;
+#else
+            const int tid = 0;
+#endif
             const int j0 = (doParallel ? s * 32 : 0);
             const int j1 = (doParallel ? (std::min)(oh - 1, j0 + 31) : oh - 1);
             std::vector<uint8_t> rowBuf;
             if (haveRowSlime) rowBuf.assign(static_cast<size_t>(ow), 0);
-            std::vector<std::pair<int, int>>& myChunks = stripChunks[static_cast<size_t>(doParallel ? s : 0)];
+            std::vector<std::pair<int, int>>* myBuckets =
+                threadBuckets.data() + static_cast<size_t>(tid) * static_cast<size_t>(colCount);
             for (int j = j0; j <= j1; ++j) {
                 if (cancelRequested(cancel)) break;
                 const int cz = oz0 + j;
@@ -1230,23 +1251,13 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
                         wq[idx] = static_cast<int16_t>(
                             std::lround((std::max)(0.0, (std::min)(4.0, wv)) * kWeightScale));
                     }
-                    myChunks.emplace_back(cx, cz);
+                    const int b0 = (std::max)(0, (std::min)(colCount - 1, (cx - k - ax0) / bucketQ));
+                    const int b1 = (std::max)(0, (std::min)(colCount - 1, (cx + k - ax0) / bucketQ));
+                    for (int b2 = b0; b2 <= b1; ++b2) myBuckets[b2].emplace_back(cx, cz);
                 }
             }
         }
         if (cancel && cancel->load(std::memory_order_relaxed)) return none;
-        // 2b) 合并本带区块并按列带分桶（每块最多进两个桶）
-        std::vector<std::vector<std::pair<int, int>>> buckets(static_cast<size_t>(colCount));
-        size_t mergeGuard = 0;
-        for (const auto& list : stripChunks) {
-            for (const auto& c : list) {
-                // 超大范围时这里可能有几十万条，按 16384 条检查一次取消
-                if ((++mergeGuard & 0x3FFFu) == 0 && cancelRequested(cancel)) return none;
-                const int b0 = (std::max)(0, (std::min)(colCount - 1, (c.first - k - ax0) / (stride * colW)));
-                const int b1 = (std::max)(0, (std::min)(colCount - 1, (c.first + k - ax0) / (stride * colW)));
-                for (int b = b0; b <= b1; ++b) buckets[static_cast<size_t>(b)].push_back(c);
-            }
-        }
         // 2c) 散射（按列带并行）
         std::vector<std::vector<Hit>> bandHits(static_cast<size_t>(colCount));
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nThreads)
@@ -1262,7 +1273,11 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
             const int cxMax = ax0 + jx1 * stride;
             if (stride == 1) {
                 unsigned chunkGuard = 0;
-                for (const auto& sk : buckets[static_cast<size_t>(b)]) {
+                for (int tb = 0; tb < occThreads && !cancelRequested(cancel); ++tb) {
+                    const std::vector<std::pair<int, int>>& bucketList =
+                        threadBuckets[static_cast<size_t>(tb) * static_cast<size_t>(colCount) +
+                                      static_cast<size_t>(b)];
+                for (const auto& sk : bucketList) {
                     // OpenMP 循环内不能 return：按每 16 个区块检查一次，置本地标志后 break。
                     if ((++chunkGuard & 15u) == 0 && cancelRequested(cancel)) break;
                     const int scx = sk.first, scz = sk.second;
@@ -1286,6 +1301,7 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
 for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                     }
                 }
+                }
             } else {
                 // v3.15.4（CPU 规划性能研究）：只遍历「落在粗扫网格上」的核偏移。
                 //   旧实现对每个史莱姆区块把 (2k+1)² 个 (di,dj) 全扫一遍，再对每个偏移做
@@ -1295,7 +1311,11 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                 //   结合且无溢出 ⇒ 逐位一致），证明与差分测试见
                 //   docs/research/3.15.4/cpu_single_farm_perf.md。
                 unsigned chunkGuard = 0;
-                for (const auto& sk : buckets[static_cast<size_t>(b)]) {
+                for (int tb = 0; tb < occThreads && !cancelRequested(cancel); ++tb) {
+                    const std::vector<std::pair<int, int>>& bucketList =
+                        threadBuckets[static_cast<size_t>(tb) * static_cast<size_t>(colCount) +
+                                      static_cast<size_t>(b)];
+                for (const auto& sk : bucketList) {
                     // OpenMP 循环内不能 return：按每 16 个区块检查一次，置本地标志后 break。
                     if ((++chunkGuard & 15u) == 0 && cancelRequested(cancel)) break;
                     const int scx = sk.first, scz = sk.second;
@@ -1321,6 +1341,7 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                             dstRow[jx] += krow[di + k] * wm;
                         }
                     }
+                }
                 }
             }
             // 取消后不再把该列带的中间结果收集进 hits（避免拼出「部分扫描」的候选表）。
