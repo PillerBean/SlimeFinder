@@ -1,0 +1,1 @@
+﻿check_ui_text.py: UI text check OK: 1543 keys x 3 languages; 1248 referenced keys present
