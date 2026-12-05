@@ -6,7 +6,9 @@
 //   （平台上方 Δ=25 > 24 禁刷半径）⇒ 平台层是半径 R = sqrt(128²-25²) ≈ 125.536 的实心圆盘；
 // - 逐 1×1 格朴素参考（直接按 2D 圆盘距离）与 evaluate/audit 三种实现交叉一致；
 // - 合成目标上的完整覆盖（未覆盖目标格 = 0、禁刷违规 = 0、全部假人 Y=-38、逐格独立验证）；
-// - 最少玩家数 vs 旧（3.15.2 环带）贪心：新优化器玩家数不得更多；
+// - 最少玩家数 vs 旧（3.15.2 环带）贪心 / 改进前基线：新优化器玩家数不得更多；
+// - 独立集下界 API：精确最优合成用例（下界 == 玩家数 ⇒ 已证最优）；
+// - 真实配置矩阵 10 例：raw 得分与旧算法逐位一致、完整覆盖、玩家数 <= 旧、玩家数 >= 下界；
 // - raw 窗口得分口径不变：独立重建「窗口并集 ∩ 史莱姆 ∩ 权重>0」后逐位相等；
 // - 确定性（同输入同输出）、取消路径、规模上限显式报告（不静默降级）；
 // - 端到端 planMultiFarm 接线。
@@ -237,6 +239,60 @@ std::vector<MultiFarmToolChunk> makeDenseGrid(int side, int64_t weight)
     for (int cz = 0; cz < side; ++cz)
         for (int cx = 0; cx < side; ++cx) chunks.push_back(makeChunk(cx, cz, weight));
     return chunks;
+}
+
+// 从方案窗口独立重建目标区块集合（窗口并集 ∩ 史莱姆区块 ∩ 权重>0 的 1×1 格），
+// 与计划器内 buildTools 的口径一致；用于 raw 得分逐位核对与下界计算。
+template <typename SlimeFn, typename WeightFn>
+std::vector<MultiFarmToolChunk> rebuildTargetChunks(const MultiFarmPlan& plan, SlimeFn isSlime,
+                                                    WeightFn weightAt)
+{
+    std::unordered_map<int64_t, Mask> targets;
+    for (const MultiFarmWindow& w : plan.windows) {
+        const int minCX = (w.minX >= 0) ? w.minX / 16 : -((-w.minX + 15) / 16);
+        const int maxCX = (w.maxX >= 0) ? w.maxX / 16 : -((-w.maxX + 15) / 16);
+        const int minCZ = (w.minZ >= 0) ? w.minZ / 16 : -((-w.minZ + 15) / 16);
+        const int maxCZ = (w.maxZ >= 0) ? w.maxZ / 16 : -((-w.maxZ + 15) / 16);
+        for (int cz = minCZ; cz <= maxCZ; ++cz) {
+            for (int cx = minCX; cx <= maxCX; ++cx) {
+                if (!isSlime(cx, cz)) continue;
+                const int x0 = (std::max)(w.minX, cx * 16);
+                const int x1 = (std::min)(w.maxX, cx * 16 + 15);
+                const int z0 = (std::max)(w.minZ, cz * 16);
+                const int z1 = (std::min)(w.maxZ, cz * 16 + 15);
+                if (x1 < x0 || z1 < z0) continue;
+                Mask& m = targets[chunkKey(cx, cz)];
+                for (int z = z0; z <= z1; ++z)
+                    for (int x = x0; x <= x1; ++x) setBlock(m, x - cx * 16, z - cz * 16);
+            }
+        }
+    }
+    std::vector<MultiFarmToolChunk> chunks;
+    chunks.reserve(targets.size());
+    for (const auto& kv : targets) {
+        const double w = weightAt(static_cast<int>(kv.first >> 32),
+                                  static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL)));
+        if (w <= 0.0) continue;
+        MultiFarmToolChunk c;
+        c.cx = static_cast<int>(kv.first >> 32);
+        c.cz = static_cast<int>(static_cast<int32_t>(kv.first & 0xffffffffULL));
+        c.weightScaled = (std::max)(static_cast<int64_t>(1), std::llround(w * 1e9));
+        c.blocks = kv.second;
+        chunks.push_back(c);
+    }
+    std::sort(chunks.begin(), chunks.end(), [](const MultiFarmToolChunk& a, const MultiFarmToolChunk& b) {
+        if (a.cz != b.cz) return a.cz < b.cz;
+        return a.cx < b.cx;
+    });
+    return chunks;
+}
+
+int64_t targetBlocksOf(const std::vector<MultiFarmToolChunk>& chunks)
+{
+    int64_t total = 0;
+    for (const MultiFarmToolChunk& c : chunks)
+        for (uint64_t w : c.blocks) total += static_cast<int64_t>(std::popcount(w));
+    return total;
 }
 
 // 旧（3.15.2）挂机点贪心：目标 = 区块中心；候选 = 目标 ±(72/51) 偏移；要求整块 16×16
@@ -551,13 +607,16 @@ void testCompleteCoverageSynthetic()
         check(evaluated.effectiveScoreScaled == r.coverage.effectiveScoreScaled &&
                   evaluated.uncoveredBlocks == r.coverage.uncoveredBlocks,
               "dense builder coverage equals evaluate()");
-        check(r.tools.size() >= 4, "dense 256×256 至少 4 个假人（四角各需一个圆盘）");
-        check(r.tools.size() <= 8, "dense 256×256 玩家数有界（四角下界 + 启发式余量）");
+        // v3.15.5 优化器改进：稠密 256×256 方形的最小玩家数 = 4（下界 4 + 构造 4 已证最优）。
+        const int lb = multiFarmToolPlayerCountLowerBound(chunks, g);
+        check(lb == 4, "dense 256×256 独立集下界 = 4");
+        check(r.tools.size() == static_cast<size_t>(lb),
+              "dense 256×256 玩家数 = 下界（已证最优，改进前为 5）");
         std::printf("dense 16x16: tools=%zu raw_blocks=%lld uncovered=%lld suppressed=%lld "
-                    "R=%.3f time=%.1fms\n",
+                    "R=%.3f lowerBound=%d time=%.1fms\n",
                     r.tools.size(), static_cast<long long>(r.coverage.rawBlocks),
                     static_cast<long long>(r.coverage.uncoveredBlocks),
-                    static_cast<long long>(r.coverage.suppressedBlocks), g.diskRadius(),
+                    static_cast<long long>(r.coverage.suppressedBlocks), g.diskRadius(), lb,
                     static_cast<double>(buildUs) / 1000.0);
     }
     // 稀疏 40×40 区块（约 10% 史莱姆）：完整覆盖；逐格独立验证。
@@ -576,11 +635,19 @@ void testCompleteCoverageSynthetic()
               "sparse 40x40 brute-force 逐格完整");
         checkCoverageMatchesNaive(r.coverage, chunks, r.tools, g, "sparse builder coverage");
         std::printf("sparse 40x40 (~10%% slime): tools=%zu targets=%lld covered=%lld "
-                    "uncovered=%lld time=%.1fms\n",
+                    "uncovered=%lld lowerBound=%d time=%.1fms\n",
                     r.tools.size(), static_cast<long long>(r.coverage.rawBlocks),
                     static_cast<long long>(r.coverage.effectiveBlocks),
                     static_cast<long long>(r.coverage.uncoveredBlocks),
+                    multiFarmToolPlayerCountLowerBound(chunks, g),
                     static_cast<double>(buildUs) / 1000.0);
+        // v3.15.5 优化器改进：稀疏 40×40 的玩家数从 14 降到 12（下界 9，未证最优）。
+        check(r.tools.size() <= 12, "sparse 40x40 玩家数 <= 12（改进前 14）");
+        check(multiFarmToolPlayerCountLowerBound(chunks, g) >= 9,
+              "sparse 40x40 独立集下界 >= 9");
+        check(r.tools.size() >=
+                  static_cast<size_t>(multiFarmToolPlayerCountLowerBound(chunks, g)),
+              "sparse 40x40 玩家数 >= 下界");
     }
     // 全部假人同一固定高度 Y=-38（平台上方 25 格）。
     {
@@ -594,26 +661,124 @@ void testCompleteCoverageSynthetic()
     }
 }
 
-void testMinPlayerCountVsLegacy()
+void testLowerBound()
 {
-    std::printf("\n[最少玩家数] 新优化器 vs 旧（3.15.2 环带）贪心\n");
+    std::printf("\n[下界] 独立集下界（两两距离 > 2R ⇒ 每盘至多一个）\n");
+    const MultiFarmToolGeometry g = platformGeometry();
+    MultiFarmToolOptions o;
+    check(multiFarmToolPlayerCountLowerBound({}, g) == 0, "空目标下界 = 0");
+    {
+        const std::vector<MultiFarmToolChunk> one{ makeChunk(0, 0, kWeightScale) };
+        check(multiFarmToolPlayerCountLowerBound(one, g) == 1, "单区块下界 = 1");
+    }
+    {
+        // 区块 (0,0) 与 (30,0)：区块内最远格间距 15，两区块最近格水平距离 480-15=465 > 2R。
+        const std::vector<MultiFarmToolChunk> two{ makeChunk(0, 0, kWeightScale),
+                                                   makeChunk(30, 0, kWeightScale) };
+        check(multiFarmToolPlayerCountLowerBound(two, g) == 2, "两个远隔区块下界 = 2");
+    }
+    {
+        // 四角四区块：任意两块最近水平距离都 > 2R。
+        const std::vector<MultiFarmToolChunk> four{ makeChunk(0, 0, kWeightScale),
+                                                    makeChunk(30, 0, kWeightScale),
+                                                    makeChunk(0, 30, kWeightScale),
+                                                    makeChunk(30, 30, kWeightScale) };
+        check(multiFarmToolPlayerCountLowerBound(four, g) == 4, "四角远隔区块下界 = 4");
+    }
+    {
+        // 稠密方形：四角两两距离 255 > 2R ≈ 251.07 ⇒ 下界 4（构造 4 ⇒ 最优 4）。
+        const std::vector<MultiFarmToolChunk> dense = makeDenseGrid(16, kWeightScale);
+        check(multiFarmToolPlayerCountLowerBound(dense, g) == 4, "稠密 256×256 下界 = 4");
+    }
+    {
+        // 单区块全目标 = 一个盘，目标格两两距离最大 21.2 < 2R ⇒ 下界 1。
+        const std::vector<MultiFarmToolChunk> dense8 = makeDenseGrid(8, kWeightScale);
+        const int lb = multiFarmToolPlayerCountLowerBound(dense8, g);
+        check(lb == 1, "稠密 128×128 下界 = 1");
+        const MultiFarmToolBuildResult r = buildMultiFarmTools(dense8, o);
+        check(r.tools.size() == static_cast<size_t>(lb), "稠密 128×128 玩家数 = 下界");
+    }
+    // 确定性：同输入同输出。
+    {
+        const std::vector<MultiFarmToolChunk> chunks = makeSyntheticGrid(24, kWeightScale, 3, 7);
+        const int a = multiFarmToolPlayerCountLowerBound(chunks, g);
+        const int b = multiFarmToolPlayerCountLowerBound(chunks, g);
+        check(a == b && a >= 1, "下界确定性");
+        const MultiFarmToolBuildResult r = buildMultiFarmTools(chunks, o);
+        check(r.tools.size() >= static_cast<size_t>(a), "下界 <= 优化器玩家数");
+    }
+}
+
+// 已知精确最优的合成实例：玩家数必须等于下界（下界 + 构造 ⇒ 已证最优），且旧贪心不得更少。
+void testExactOptimumSynthetic()
+{
+    std::printf("\n[精确最优] 合成实例：新玩家数 == 下界（已证最优）\n");
+    const MultiFarmToolGeometry g = platformGeometry();
     MultiFarmToolOptions o;
     struct Case {
         std::vector<MultiFarmToolChunk> chunks;
+        int optimum;
+        int legacyHint; // 旧环带贪心在此类实例上的期望（仅打印对照）
         const char* name;
     };
     std::vector<Case> cases;
-    cases.push_back(Case{ makeSyntheticGrid(40, kWeightScale, 7, 13), "sparse 40x40 (~10%)" });
-    cases.push_back(Case{ makeSyntheticGrid(24, kWeightScale, 3, 7), "sparse 24x24 (~10%)" });
-    cases.push_back(Case{ makeDenseGrid(8, kWeightScale), "dense 8x8" });
+    cases.push_back(Case{ { makeChunk(0, 0, kWeightScale) }, 1, 1, "单区块" });
+    cases.push_back(Case{ { makeChunk(0, 0, kWeightScale), makeChunk(30, 0, kWeightScale) }, 2, 2,
+                          "两个远隔区块" });
+    cases.push_back(Case{ { makeChunk(0, 0, kWeightScale), makeChunk(30, 0, kWeightScale),
+                            makeChunk(0, 30, kWeightScale), makeChunk(30, 30, kWeightScale) },
+                          4, 4, "四角远隔区块" });
+    cases.push_back(Case{ makeDenseGrid(8, kWeightScale), 1, 2, "稠密 128×128 方形" });
+    for (const Case& c : cases) {
+        const int lb = multiFarmToolPlayerCountLowerBound(c.chunks, g);
+        const MultiFarmToolBuildResult r = buildMultiFarmTools(c.chunks, o);
+        const int64_t expectedRaw = targetBlocksOf(c.chunks) * kWeightScale;
+        check(r.coverage.complete && r.coverage.uncoveredBlocks == 0,
+              "精确最优用例完整覆盖");
+        check(r.coverage.rawScoreScaled == expectedRaw, "精确最优用例 raw 得分不变");
+        check(lb == c.optimum, "精确最优用例独立集下界 = 已知最优");
+        check(r.tools.size() == static_cast<size_t>(c.optimum),
+              "精确最优用例玩家数 = 下界 = 已知最优");
+        check(bruteUncoveredCount(c.chunks, r.tools, g) == 0, "精确最优用例逐格复核");
+        const std::vector<MultiFarmTool> legacy = legacyRingGreedy(c.chunks);
+        std::printf("  %-18s: new=%zu optimum=%d legacy=%zu raw=%lld\n", c.name, r.tools.size(),
+                    c.optimum, legacy.size(), static_cast<long long>(expectedRaw));
+        (void)c.legacyHint;
+    }
+}
+
+void testMinPlayerCountVsLegacy()
+{
+    std::printf("\n[最少玩家数] 新优化器 vs 旧（3.15.2 环带）贪心 / 改进前基线\n");
+    MultiFarmToolOptions o;
+    struct Case {
+        std::vector<MultiFarmToolChunk> chunks;
+        size_t oldTools; // v3.15.5 合并基线（改进前优化器）
+        size_t maxTools; // 改进后回归上界（改进前实测 / 下界证明值）
+        const char* name;
+    };
+    std::vector<Case> cases;
+    // 改进前：sparse40=14、sparse24=5、dense8=1。改进后实测：12 / 5 / 1。
+    cases.push_back(
+        Case{ makeSyntheticGrid(40, kWeightScale, 7, 13), 14, 12, "sparse 40x40 (~10%)" });
+    cases.push_back(
+        Case{ makeSyntheticGrid(24, kWeightScale, 3, 7), 5, 5, "sparse 24x24 (~10%)" });
+    cases.push_back(Case{ makeDenseGrid(8, kWeightScale), 1, 1, "dense 8x8" });
+    const MultiFarmToolGeometry g = multiFarmDefaultToolGeometry();
     for (const Case& c : cases) {
         const MultiFarmToolBuildResult r = buildMultiFarmTools(c.chunks, o);
         const std::vector<MultiFarmTool> legacy = legacyRingGreedy(c.chunks);
+        const int lb = multiFarmToolPlayerCountLowerBound(c.chunks, g);
         check(r.coverage.complete, c.name);
         check(r.coverage.complete && r.tools.size() <= legacy.size(),
               "新优化器玩家数 <= 旧环带贪心");
-        std::printf("  %s: new=%zu legacy=%zu targets=%lld\n", c.name, r.tools.size(),
-                    legacy.size(), static_cast<long long>(r.coverage.rawBlocks));
+        check(r.tools.size() <= c.oldTools, "新优化器玩家数 <= 改进前基线");
+        check(r.tools.size() <= c.maxTools, "新优化器玩家数 <= 改进后回归上界");
+        check(r.tools.size() >= static_cast<size_t>(lb), "新优化器玩家数 >= 独立集下界");
+        std::printf("  %s: new=%zu old=%zu legacy=%zu lowerBound=%d%s targets=%lld\n", c.name,
+                    r.tools.size(), c.oldTools, legacy.size(), lb,
+                    r.tools.size() == static_cast<size_t>(lb) ? " [已证最优]" : "",
+                    static_cast<long long>(r.coverage.rawBlocks));
     }
 }
 
@@ -835,6 +1000,107 @@ void testPlanIntegrationRealWorld()
                 plan.coverage.complete ? 1 : 0);
 }
 
+void testRealisticToolCounts()
+{
+    // v3.15.5 优化器改进回归：真实种子/群系权重 + 全史莱姆两种口径的配置矩阵。
+    // 断言：
+    //   * 窗口 raw 得分与旧算法逐位一致（本模块只做后处理，不改变搜索/得分口径）；
+    //   * 完整覆盖硬约束（未覆盖 0 / 禁刷违规 0）；
+    //   * 玩家数 <= 改进前（3.15.5 合并基线，括号内记录旧值）且 >= 独立集下界；
+    //   * 下界 == 玩家数即「该实例上已证最优」。
+    std::printf("\n[真实配置矩阵] 玩家数 <= 旧算法（raw 得分逐位一致）\n");
+    struct Case {
+        int seed;
+        int searchHalf;
+        int scatterHalf;
+        int k;
+        bool allSlime;
+        size_t oldTools;          // 改进前（3.15.5 合并基线）玩家数
+        int64_t baselineRawScore; // 改进前窗口得分（逐位回归）
+        int64_t baselineRawBlocks;
+        const char* name;
+    };
+    const Case cases[] = {
+        { 0, 512, 64, 4, false, 4, 16985676047104LL, 17664, "biome seed0 half512 K4" },
+        { 0, 512, 64, 2, false, 4, 14446023759680LL, 14784, "biome seed0 half512 K2" },
+        { 1, 512, 64, 4, false, 5, 19287804876160LL, 19648, "biome seed1 half512 K4" },
+        { 42, 512, 64, 4, false, 4, 17276968104832LL, 17408, "biome seed42 half512 K4" },
+        { 12345, 512, 64, 4, false, 5, 16702890414336LL, 16896, "biome seed12345 half512 K4" },
+        { 0, 256, 64, 4, false, 4, 15266681673984LL, 15360, "biome seed0 half256 K4" },
+        { 7, 256, 64, 2, false, 5, 15339076917120LL, 15488, "biome seed7 half256 K2" },
+        { 12345, 512, 128, 4, true, 7, 23936000000000LL, 23936, "allslime seed12345 half512 K4" },
+        { 0, 512, 128, 4, true, 10, 25088000000000LL, 25088, "allslime seed0 half512 K4" },
+        { 42, 512, 128, 4, true, 8, 23040000000000LL, 23040, "allslime seed42 half512 K4" },
+    };
+    int improved = 0;
+    int provenOptimal = 0;
+    for (const Case& c : cases) {
+        BiomeMap biome;
+        check(biome.init(defaultJavaVersionId(), c.seed), "matrix biome init");
+        MultiFarmOptions opt;
+        opt.version = Version::Java;
+        opt.seed = c.seed;
+        opt.centerX = 0;
+        opt.centerZ = 0;
+        opt.searchHalf = c.searchHalf;
+        opt.scatterHalf = c.scatterHalf;
+        opt.portalCount = c.k;
+        opt.timeBudgetMs = 0;
+        opt.threads = 2;
+        opt.isSlimeChunk = [c](int cx, int cz) {
+            return SlimeEngine::isSlimeChunkJava(c.seed, cx, cz);
+        };
+        auto weightAt = [&](int cx, int cz) -> double {
+            if (c.allSlime) return 1.0;
+            const int biomeId = biome.biomeAtY(cx * 16 + 8, 39, cz * 16 + 8, 1);
+            if (biomeId < 0) return 0.0;
+            return spawnWeight(biomeId, Platform::Java);
+        };
+        opt.chunkWeight = weightAt;
+        const MultiFarmResult res = planMultiFarm(opt);
+        check(res.ok && !res.best.empty(), "matrix plan ok");
+        if (!res.ok || res.best.empty()) continue;
+        const MultiFarmPlan& p = res.best.front();
+        check(static_cast<int>(p.portals.size()) == c.k, "matrix K 一致");
+        // raw 口径逐位不变。
+        check(p.scoreScaled == c.baselineRawScore, "matrix raw 得分与旧算法逐位一致");
+        check(p.coverage.rawScoreScaled == p.scoreScaled, "matrix coverage.raw == plan.score");
+        check(p.coverage.rawBlocks == c.baselineRawBlocks, "matrix 目标格数与旧算法一致");
+        // 硬约束。
+        check(p.coverage.complete && p.coverage.uncoveredBlocks == 0, "matrix 完整覆盖");
+        check(p.coverage.suppressedBlocks == 0, "matrix 无禁刷违规");
+        check(p.coverage.effectiveScoreScaled == p.scoreScaled, "matrix effective == raw");
+        check(p.coverage.consistent(), "matrix coverage 恒等式");
+        // 独立重建目标集（窗口并集 ∩ 史莱姆 ∩ 权重>0），核对块数 + 计算下界 + 后处理耗时。
+        const std::vector<MultiFarmToolChunk> rebuilt =
+            rebuildTargetChunks(p, opt.isSlimeChunk, weightAt);
+        check(targetBlocksOf(rebuilt) == p.coverage.rawBlocks, "matrix 重建目标格数一致");
+        const int lb = multiFarmToolPlayerCountLowerBound(rebuilt, multiFarmDefaultToolGeometry());
+        check(p.tools.size() >= static_cast<size_t>(lb), "matrix 玩家数 >= 独立集下界");
+        check(p.tools.size() <= c.oldTools, "matrix 玩家数 <= 旧算法");
+        if (p.tools.size() < c.oldTools) ++improved;
+        if (p.tools.size() == static_cast<size_t>(lb)) ++provenOptimal;
+        // 后处理耗时（仅 buildMultiFarmTools，排除搜索）：与文档中的旧基线对照用。
+        const auto tPost0 = std::chrono::steady_clock::now();
+        const MultiFarmToolBuildResult post = buildMultiFarmTools(rebuilt, MultiFarmToolOptions{});
+        const double postMs =
+            static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - tPost0)
+                                    .count()) /
+            1000.0;
+        check(post.coverage.complete, "matrix 后处理独立调用完整覆盖");
+        std::printf("  %-32s tools=%zu (old %zu) lowerBound=%d%s raw=%lld blocks=%lld "
+                    "post=%.2fms\n",
+                    c.name, p.tools.size(), c.oldTools, lb,
+                    p.tools.size() == static_cast<size_t>(lb) ? " [已证最优]" : "",
+                    static_cast<long long>(p.scoreScaled),
+                    static_cast<long long>(p.coverage.rawBlocks), postMs);
+    }
+    std::printf("  矩阵汇总：改进 %d/%zu 例，其中已证最优 %d 例\n", improved,
+                sizeof(cases) / sizeof(cases[0]), provenOptimal);
+    check(improved >= 5, "真实配置矩阵至少 5 例玩家数下降");
+}
+
 } // namespace
 
 int main()
@@ -843,11 +1109,14 @@ int main()
     testLockedGeometry();
     testMultiToolAndVerticalOffsets();
     testCompleteCoverageSynthetic();
+    testLowerBound();
+    testExactOptimumSynthetic();
     testMinPlayerCountVsLegacy();
     testDeterminismCancelAndCaps();
     testRawWindowScoreUnchanged();
     testPlanIntegration();
     testPlanIntegrationRealWorld();
+    testRealisticToolCounts();
 
     if (g_fail == 0) {
         std::printf("multi_farm_tools_tests: OK\n");

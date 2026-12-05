@@ -20,10 +20,12 @@
 //
 // 算法（2D 等半径圆盘集合覆盖）：
 //   * 目标按 16×16 区块位掩码存储；候选圆盘中心 = 目标区块附近 16 格网格 + 区块中心，
-//     规模超限时自适应加粗（候选数/条目数有界）；
-//   * 确定性贪心（每步最大化新增有效覆盖格数）→ 未覆盖修复（在未覆盖格附近找最佳中心，
-//     保证可构造完整覆盖）→ 删除冗余 → 2→1 交换（最小包围圆验证单盘可替代）→ 次目标微调；
-//   * 全程可取消、规模有界、同输入同输出；coverage.exact=false 标记目标规模超限时的近似。
+//     规模超限时自适应加粗（候选数/条目数有界，略超软上限时保留全部）；
+//   * 多策略确定性贪心（整块优先 / 最左未覆盖优先 / 离质心最远未覆盖优先）→ 未覆盖修复
+//     → 冗余删除 → 2→1 合并（候选池优先，最小包围圆兜底）→ 策略间取玩家数最少者
+//     → 次目标微调；平局保留整块优先策略 ⇒ 与旧实现同解时输出不变；
+//   * 全程可取消、规模有界、同输入同输出；coverage.exact=false 标记目标规模超限时的近似；
+//   * multiFarmToolPlayerCountLowerBound 给出独立集下界（研究/测试报告最优性差距用）。
 //
 // 本模块 Qt 无关：精确档、快速全图档、单元测试与独立审计共用。
 
@@ -146,6 +148,14 @@ MultiFarmToolCoverage evaluateMultiFarmToolCoverage(const std::vector<MultiFarmT
 MultiFarmToolCoverage auditMultiFarmToolCoverage(const std::vector<MultiFarmToolChunk>& chunks,
                                                  const std::vector<MultiFarmTool>& tools,
                                                  const MultiFarmToolGeometry& geometry);
+
+// 最少玩家数下界（独立集论证）：若目标格集合中存在两两水平距离 > 2R 的子集 W，则任一激活圆盘
+// 至多覆盖 W 中的一个格 ⇒ 至少需要 |W| 个假人。实现取多种确定性顺序的贪心独立集 + 最近点
+// 最远采样，返回找到的最大 |W|。用途：研究/测试里报告启发式解与最优值的差距（当
+// lowerBound == 实际玩家数时即证明该解最优）；确定性、规模有界（超限按固定步长抽样，子集的
+// 独立集仍是全集的合法下界），不参与生产放置。
+int multiFarmToolPlayerCountLowerBound(const std::vector<MultiFarmToolChunk>& chunks,
+                                       const MultiFarmToolGeometry& geometry);
 
 // 最小玩家数后处理优化器：为窗口并集目标放置（近似最少）的假人，硬约束 = 完整覆盖。
 // - 全部假人 Y = geometry.toolY（锁定几何下 = -38），同一固定高度；
