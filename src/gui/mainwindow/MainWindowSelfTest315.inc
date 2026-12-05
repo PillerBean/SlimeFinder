@@ -1,6 +1,56 @@
 // v3.15.0：新模式 GUI 自检（图案搜索 / 农场搜索 / 单人 / 多人）。
 // 旧方形密度自检保留在 MainWindowSelfTest.inc，仅 SLIME_LEGACY_SELFTEST=1 时运行。
 
+namespace {
+// v3.15.4（GPU 开关审计自检）：计数用假 GPU 适配器 —— 不接触 OpenCL，只统计「有没有人调用 GPU」。
+// 所有能力接口返回 false（调用方按既有逻辑回退 CPU，搜索结果仍正确），从而可以在无显卡机器上
+// 断言：主开关关闭 ⇒ 调用次数必须为 0；主开关打开且「可用」⇒ 对应路径至少被调用一次。
+class SelftestCountingGpuScan final : public slime::GpuScan {
+public:
+    mutable std::atomic<int> calls{ 0 };
+    bool available() const noexcept override { return true; }
+    bool annulusCoverage(const slime::AnnulusCoverageRequest&, std::vector<int>&,
+                         std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    bool scanRect(slime::Version, int64_t, int, int, int, int, std::vector<uint8_t>&,
+                  std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    bool scanRectWords(slime::Version, int64_t, int, int, int, int, std::vector<uint64_t>&,
+                       std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    bool windowScores(const slime::WindowScoreParams&, std::vector<int64_t>&,
+                      std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    bool matchPattern(const slime::PatternMatchParams&, const std::atomic<bool>&,
+                      std::vector<slime::MatchResult>&, std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    bool prescanSeeds(const slime::PrescanParams&, const std::atomic<bool>&,
+                      std::vector<slime::PrescanSeed>&, std::string*) const override
+    {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    std::string deviceName() const override { return "SELFTEST-FAKE-GPU"; }
+    uint64_t globalMemBytes() const noexcept override { return 256ull * 1024 * 1024; }
+    uint32_t computeUnits() const noexcept override { return 4; }
+};
+} // namespace
+
 int MainWindow::runSelfTest315()
 {
     m_uiQuiet = true;
@@ -989,6 +1039,332 @@ int MainWindow::runSelfTest315()
         syncSettingsPageFromState();
     }
 
+    // ================= v3.15.4：GPU 主开关「关闭即不启用」回归（假 GPU，不依赖真实显卡） =================
+    // 覆盖用户反馈的核心 bug 族：先勾选并检测成功（m_gpuScan/m_gpuAvailable 为真），再取消勾选后，
+    // 环形预筛 / 多人农场 / 图案搜索仍可能绕过主开关继续使用 GPU。这里用计数假适配器：
+    //   * 假适配器 available()=true，但所有能力返回 false（调用方照旧回退 CPU，结果正确）；
+    //   * 只统计「有没有人调用 GPU」——关闭时必须 0 次，开启时对应路径必须被调用。
+    {
+        auto fake = std::make_shared<SelftestCountingGpuScan>();
+        const auto cfgPath = appDirPath() / kConfigFileName;
+        std::string savedConfig;
+        {
+            std::ifstream in(cfgPath);
+            if (in) savedConfig.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const bool keepChecked = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+        const bool keepDefaultGpu = m_settings.defaultGpu;
+        const bool keepProbeDone = m_gpuProbeDone;
+        const bool keepAvailable = m_gpuAvailable;
+        const std::string keepProbeReason = m_gpuProbeReason;
+        const auto keepGpuScan = m_gpuScan;
+        const double keepBenchCpu = m_gpuBenchCpuRate;
+        const double keepBenchGpu = m_gpuBenchGpuRate;
+        const bool keepStream = m_settings.gpuPatternStream;
+        const int keepLimit = m_settings.gpuLimitPercent;
+        const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
+        const slime::Pattern keepPattern = m_pattern;
+        const bool keepPatternSet = m_patternSet;
+        // 基准已有结果 ⇒ 勾选时不会重复启动 GPU 基准线程（避免它的假调用污染计数）。
+        m_gpuBenchCpuRate = 1.0;
+        m_gpuBenchGpuRate = 1.0;
+
+        // 1) 模拟「曾经勾选并检测成功」，然后真实取消勾选（走 onGpuCheckChanged 的关闭路径）。
+        m_gpuScan = fake;
+        m_gpuAvailable = true;
+        m_gpuProbeDone = true;
+        m_gpuProbeReason.clear();
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(true);
+        }
+        m_settings.defaultGpu = true;
+        writeConfigFile(true, keepHistory);
+        m_w->gpuCheck->setChecked(false);   // 真实信号：应清除 defaultGpu / 停基准 / 生效环境变量
+        check(m_w->gpuCheck && !m_w->gpuCheck->isChecked(), "GPU 关闭：复选框为未勾选");
+        check(!m_settings.defaultGpu, "GPU 关闭：同步清除「启动时默认启用 GPU」（重启不会又被勾上）");
+        check(gpuEnabledFromConfig() == false, "GPU 关闭：config gpu.enabled=false 已落盘");
+        {
+            std::string cfgText;
+            std::ifstream in(cfgPath);
+            if (in) cfgText.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            check(cfgText.find("\"enabled\": false") != std::string::npos,
+                  "GPU 关闭：config.json 的 gpu.enabled 跟随复选框写为 false");
+            check(cfgText.find("\"defaultGpu\": false") != std::string::npos,
+                  "GPU 关闭：config.json 的 settings.defaultGpu 写为 false");
+        }
+        check(m_settingsPage && !m_settingsPage->currentValues().defaultGpu,
+              "GPU 关闭：设置页「默认启用 GPU」同步为未勾选（不会被 60ms 自动生效写回旧值）");
+        check(m_w->gpuStreamCheck && !m_w->gpuStreamCheck->isEnabled(),
+              "GPU 关闭：次级开关「图案 GPU 流式」立即禁用");
+        check(m_w->gpuLimitSpin && !m_w->gpuLimitSpin->isEnabled(),
+              "GPU 关闭：次级开关「GPU 占用率上限」立即禁用");
+        check(qgetenv("SLIME_GPU_PATTERN") == QByteArray("0"),
+              "GPU 关闭：引擎环境变量 SLIME_GPU_PATTERN 立即归零");
+        check(gpuScanForNewRun() == nullptr, "GPU 关闭：gpuScanForNewRun() 不返回任何 GPU 会话");
+
+        // 2) 环形搜索：先前检测成功 + 已取消勾选 ⇒ 不得注入、不得调用 GPU。
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("12345"));
+        if (m_w->ringScanCombo) {
+            const int idx = m_w->ringScanCombo->findData(3);   // 预筛档（会走 prescanSeeds）
+            if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
+        }
+        for (QSpinBox* sb : { m_w->minX, m_w->maxX, m_w->minZ, m_w->maxZ }) {
+            if (sb) sb->setValue(sb == m_w->maxX || sb == m_w->maxZ ? 20 : -20);
+        }
+        if (m_w->targetCount) m_w->targetCount->setValue(1);
+        if (m_w->minCoverage) m_w->minCoverage->setValue(0.0);
+        if (m_w->simDistance) m_w->simDistance->setValue(8);
+        const int callsBeforeRingOff = fake->calls.load();
+        m_lastRingGpuInjected = true;   // 先置脏，确认 runRingSearch 会重新判定
+        runRingSearch();
+        const bool ringOffDone = waitForRingSearchIdle(30000);
+        check(ringOffDone, "GPU关闭：环形搜索完成（CPU）");
+        check(!m_lastRingGpuInjected, "GPU关闭：环形搜索未注入 GpuScan（检测过也不注入）");
+        check(fake->calls.load() == callsBeforeRingOff,
+              "GPU关闭：环形预筛/覆盖未调用 GPU（假适配器调用次数为 0）");
+        std::fprintf(stderr, "[UI315] gpu-off ring: injected=%d calls=%d\n",
+                     m_lastRingGpuInjected ? 1 : 0, fake->calls.load() - callsBeforeRingOff);
+
+        // 3) 多人农场（全量精确档）：不得请求/调用 GPU，结果文本明确写 CPU。
+        if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("0"));
+        if (m_w->multiCenterX) m_w->multiCenterX->setValue(1);
+        if (m_w->multiCenterZ) m_w->multiCenterZ->setValue(-1);
+        if (m_w->multiSearchHalf) m_w->multiSearchHalf->setValue(16);
+        if (m_w->multiScatterHalf) m_w->multiScatterHalf->setValue(8);
+        if (m_w->multiPortalCount) m_w->multiPortalCount->setValue(2);
+        if (m_w->multiInfiniteTime) m_w->multiInfiniteTime->setChecked(false);
+        if (m_w->multiTimeHours) m_w->multiTimeHours->setValue(0.5);
+        if (m_w->multiMode) m_w->multiMode->setCurrentIndex(0);   // 全量精确
+        m_multiPlans.clear();
+        const int callsBeforeMultiOff = fake->calls.load();
+        runMultiFarmSearch();
+        bool multiOffDone = false;
+        for (int waited = 0; waited < 90000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) { multiOffDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(multiOffDone, "GPU关闭：多人农场搜索完成（CPU）");
+        check(!m_lastMultiGpuRequested && !m_lastMultiGpuUsed && !m_lastMultiGpuScoreUsed,
+              "GPU关闭：多人农场未请求/未使用 GPU");
+        check(fake->calls.load() == callsBeforeMultiOff, "GPU关闭：多人农场未调用 GPU（假适配器 0 次）");
+        {
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            check(report.contains(QStringLiteral("未启用，本次使用 CPU")),
+                  "GPU关闭：多人农场结果文本明确标注「未启用，本次使用 CPU」");
+            std::fprintf(stderr, "[UI315] gpu-off multi: requested=%d used=%d calls=%d\n",
+                         m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                         fake->calls.load() - callsBeforeMultiOff);
+        }
+
+        // 4) 图案（窗口）搜索：不得注入 GPU，过程摘要如实写 CPU。
+        if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        if (m_w->seedEdit) m_w->seedEdit->setText(QStringLiteral("12345"));
+        for (QSpinBox* sb : { m_w->minX, m_w->maxX, m_w->minZ, m_w->maxZ }) {
+            if (sb) sb->setValue(sb == m_w->maxX || sb == m_w->maxZ ? 20 : -20);
+        }
+        {
+            slime::Pattern p(1, 1);
+            p.set(0, 0, CellState::Green);
+            m_pattern = p;
+            m_patternSet = true;
+        }
+        const int callsBeforeWindowOff = fake->calls.load();
+        m_lastSearchGpuInjected = true;   // 先置脏，确认 startSearch 会重新判定
+        startSearch();
+        bool windowOffDone = false;
+        for (int waited = 0; waited < 60000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_running) { windowOffDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(windowOffDone, "GPU关闭：图案搜索完成（CPU）");
+        check(!m_lastSearchGpuInjected, "GPU关闭：图案搜索未注入 GpuScan");
+        check(!m_lastOutcome.gpuScanUsed && !m_lastOutcome.gpuMatchUsed,
+              "GPU关闭：图案搜索结果 gpuScan/gpuMatch 均为 0");
+        check(processSummaryText(m_lastOutcome).contains(QStringLiteral("CPU")),
+              "GPU关闭：图案搜索过程摘要如实写 CPU 路径");
+        check(fake->calls.load() == callsBeforeWindowOff, "GPU关闭：图案搜索未调用 GPU（假适配器 0 次）");
+        std::fprintf(stderr, "[UI315] gpu-off window: injected=%d calls=%d\n",
+                     m_lastSearchGpuInjected ? 1 : 0, fake->calls.load() - callsBeforeWindowOff);
+
+        // 5) 重新勾选（假适配器可用）⇒ 对应路径必须真的把工作交给 GPU；次级开关立即生效。
+        m_w->gpuCheck->setChecked(true);
+        check(gpuScanForNewRun() != nullptr, "GPU开启：gpuScanForNewRun() 返回可用会话");
+        check(m_w->gpuStreamCheck && m_w->gpuStreamCheck->isEnabled(),
+              "GPU开启：次级开关「图案 GPU 流式」恢复可用");
+        check(m_w->gpuLimitSpin && m_w->gpuLimitSpin->isEnabled(),
+              "GPU开启：次级开关「GPU 占用率上限」恢复可用");
+        {
+            // 次级开关即时生效（此前只在整图估算路径写环境变量，普通搜索永不生效）。
+            m_w->gpuStreamCheck->setChecked(false);
+            check(qgetenv("SLIME_GPU_PATTERN") == QByteArray("0"),
+                  "次级开关：图案流式取消勾选 ⇒ SLIME_GPU_PATTERN=0（立即）");
+            m_w->gpuStreamCheck->setChecked(true);
+            check(qgetenv("SLIME_GPU_PATTERN") == QByteArray("1"),
+                  "次级开关：图案流式勾选 ⇒ SLIME_GPU_PATTERN=1（立即）");
+            check(m_settingsPage && m_settingsPage->currentValues().gpuPatternStream,
+                  "次级开关：搜索页高级面板与设置页同一份值（不会互相覆盖）");
+            m_w->gpuLimitSpin->setValue(55);
+            check(qgetenv("SLIME_GPU_MAX_PCT") == QByteArray("55"),
+                  "次级开关：GPU 占用率上限 55% ⇒ SLIME_GPU_MAX_PCT=55（立即）");
+            check(m_settingsPage && m_settingsPage->currentValues().gpuLimitPercent == 55,
+                  "次级开关：占用率上限在设置页同步为 55");
+        }
+        if (m_w->ringScanCombo) {
+            const int idx = m_w->ringScanCombo->findData(3);
+            if (idx >= 0) m_w->ringScanCombo->setCurrentIndex(idx);
+        }
+        // 切回单人农场（环形）模式：上一步图案搜索把一级分类切到了「图案搜索」。
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        const int callsBeforeRingOn = fake->calls.load();
+        runRingSearch();
+        const bool ringOnDone = waitForRingSearchIdle(30000);
+        check(ringOnDone, "GPU开启：环形搜索完成");
+        check(m_lastRingGpuInjected, "GPU开启：环形搜索注入 GpuScan（可用且已勾选）");
+        check(fake->calls.load() > callsBeforeRingOn, "GPU开启：环形预筛/覆盖确实调用 GPU");
+        std::fprintf(stderr, "[UI315] gpu-on ring: injected=%d calls=%d\n",
+                     m_lastRingGpuInjected ? 1 : 0, fake->calls.load() - callsBeforeRingOn);
+        if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        m_multiPlans.clear();
+        const int callsBeforeMultiOn = fake->calls.load();
+        runMultiFarmSearch();
+        bool multiOnDone = false;
+        for (int waited = 0; waited < 90000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) { multiOnDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(multiOnDone, "GPU开启：多人农场搜索完成");
+        check(m_lastMultiGpuRequested, "GPU开启：多人农场精确档请求 GpuScan");
+        check(fake->calls.load() > callsBeforeMultiOn, "GPU开启：多人农场确实调用 GPU（位图/评分接口）");
+        std::fprintf(stderr, "[UI315] gpu-on multi: requested=%d used=%d calls=%d\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     fake->calls.load() - callsBeforeMultiOn);
+        if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        const int callsBeforeWindowOn = fake->calls.load();
+        startSearch();
+        bool windowOnDone = false;
+        for (int waited = 0; waited < 60000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_running) { windowOnDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(windowOnDone, "GPU开启：图案搜索完成");
+        check(m_lastSearchGpuInjected, "GPU开启：图案搜索注入 GpuScan（可用且已勾选）");
+        std::fprintf(stderr, "[UI315] gpu-on window: injected=%d calls=%d\n",
+                     m_lastSearchGpuInjected ? 1 : 0, fake->calls.load() - callsBeforeWindowOn);
+
+        // 6) 还原用户配置 / 设置 / GPU 会话状态（自检不得改变真实状态）。
+        {
+            std::ofstream out(cfgPath, std::ios::trunc);
+            if (!savedConfig.empty()) out << savedConfig;
+        }
+        m_settings.defaultGpu = keepDefaultGpu;
+        m_settings.gpuPatternStream = keepStream;
+        m_settings.gpuLimitPercent = keepLimit;
+        m_gpuProbeDone = keepProbeDone;
+        m_gpuAvailable = keepAvailable;
+        m_gpuProbeReason = keepProbeReason;
+        m_gpuScan = keepGpuScan;
+        m_gpuBenchCpuRate = keepBenchCpu;
+        m_gpuBenchGpuRate = keepBenchGpu;
+        m_pattern = keepPattern;
+        m_patternSet = keepPatternSet;
+        {
+            QSignalBlocker block(m_w->gpuCheck);
+            m_w->gpuCheck->setChecked(keepChecked);
+            if (m_w->gpuStreamCheck) m_w->gpuStreamCheck->setChecked(keepStream);
+            if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setValue(keepLimit);
+        }
+        if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
+        if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        updateSearchShapeEnabled();
+        applyGpuRuntimeTuningEnv();
+        updateGpuSecondaryEnabled();
+        updateGpuStatusUi();
+        syncSettingsPageFromState();
+    }
+
+    // ================= v3.15.4：设置开关「启动时自动加载缓存」真实生效 =================
+    // 该开关此前只存在于设置页/配置里，从未被读取（构造阶段永远加载缓存索引）。
+    {
+        const auto root = std::filesystem::temp_directory_path() /
+                          ("slime_selftest_autoload_" +
+                           std::to_string(QCoreApplication::applicationPid()));
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        std::filesystem::create_directories(root / "local", ec);
+        // 缓存 pack 要求 1024 区块对齐（1 个 block = 1024×1024）。
+        std::vector<uint8_t> bitmap((1024 * 1024 + 7) / 8, 0xFF);
+        slime::cache::PackRect rect;
+        rect.minX = 0;
+        rect.maxX = 1023;
+        rect.minZ = 0;
+        rect.maxZ = 1023;
+        std::string packErr;
+        const bool packOk = slime::cache::writePack(root / "local" / "pack-000001.slmz", rect,
+                                                    bitmap.data(), bitmap.size(), &packErr);
+        check(packOk, "设置开关：测试缓存 pack 写入成功");
+        std::fprintf(stderr, "[UI315] autoload-cache pack: ok=%d err='%s'\n", packOk ? 1 : 0,
+                     packErr.c_str());
+        if (packOk) {
+            // 建好 index.json（正常导入流程也会写索引；loadCacheStoreAtStartup 只读索引）。
+            {
+                slime::cache::CacheStore idxStore(root);
+                std::string idxErr;
+                const bool idxOk = idxStore.load(&idxErr, true);
+                check(idxOk && !idxStore.packs().empty(), "设置开关：测试缓存索引建立成功");
+                std::fprintf(stderr, "[UI315] autoload-cache index: ok=%d packs=%zu err='%s'\n",
+                             idxOk ? 1 : 0, idxStore.packs().size(), idxErr.c_str());
+            }
+            const auto cfgPath = appDirPath() / kConfigFileName;
+            std::string savedConfig;
+            {
+                std::ifstream in(cfgPath);
+                if (in) savedConfig.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+            const bool keepAuto = m_settings.autoLoadCache;
+            const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
+            auto keepStore = std::move(m_cacheStore);
+            // (a) 关闭 ⇒ 启动不加载缓存索引（即使磁盘上已有 pack）。
+            m_settings.autoLoadCache = false;
+            writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(), keepHistory);
+            m_cacheStore = std::make_unique<slime::cache::CacheStore>(root);
+            loadCacheStoreAtStartup();
+            check(m_cacheStore->packs().empty(),
+                  "设置开关：autoLoadCache=false 时启动不加载缓存索引（磁盘有 pack）");
+            std::fprintf(stderr, "[UI315] autoload-cache off: packs=%zu\n", m_cacheStore->packs().size());
+            // (b) 打开 ⇒ 启动加载缓存索引。
+            m_settings.autoLoadCache = true;
+            writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(), keepHistory);
+            m_cacheStore = std::make_unique<slime::cache::CacheStore>(root);
+            loadCacheStoreAtStartup();
+            check(!m_cacheStore->packs().empty(),
+                  "设置开关：autoLoadCache=true 时启动加载缓存索引");
+            std::fprintf(stderr, "[UI315] autoload-cache on: packs=%zu\n", m_cacheStore->packs().size());
+            // 还原：缓存存储、设置、配置文件。
+            m_cacheStore = std::move(keepStore);
+            m_settings.autoLoadCache = keepAuto;
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                if (!savedConfig.empty()) out << savedConfig;
+            }
+        }
+        std::filesystem::remove_all(root, ec);
+    }
+
     // ================= v3.15.x（搜索页 UI 修复回归断言） =================
     // 覆盖用户反馈的五项：半径行间距、左栏按宽度换行、多人农场输入单位、
     // 结果列表紧凑/自适应列宽、浅色模式高亮行白字白底（点击后无法恢复）。
@@ -1502,12 +1878,22 @@ int MainWindow::runMultiFarmProbe()
         m_w->threads->setValue(envInt("SLIME_MULTI_THREADS", m_w->threads->value()));
     // v3.15.x（perf-multi-farm）：探针可指定算法档位（0=全量精确，1=快速全图）。
     if (m_w->multiMode) m_w->multiMode->setCurrentIndex(envInt("SLIME_MULTI_MODE", 0) == 0 ? 0 : 1);
-    if (m_w->gpuCheck && envInt("SLIME_MULTI_GPU", 0) != 0) {
-        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
-        if (!m_gpuAvailable) ensureGpuScanOnce(true);
+    // v3.15.4（GPU 开关探针）：SLIME_MULTI_GPU 控制 GPU 主开关状态：
+    //   0=强制关闭（默认，不探测）；1=开启并探测；2=先开启并探测，再取消勾选
+    //   （复现/回归「关闭后仍使用 GPU」的审计场景）。
+    const int multiGpuMode = envInt("SLIME_MULTI_GPU", 0);
+    if (m_w->gpuCheck) {
+        if (multiGpuMode == 0) {
+            if (m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+        } else {
+            if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+            if (!m_gpuAvailable) ensureGpuScanOnce(true);
+            if (multiGpuMode == 2 && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+        }
     }
-    std::fprintf(stderr, "[MULTIPROBE] gpu_check=%d gpu_available=%d gpu_obj=%d env_gpu=%d\n",
-                 (m_w->gpuCheck && m_w->gpuCheck->isChecked()) ? 1 : 0, m_gpuAvailable ? 1 : 0,
+    const bool multiGpuEnabledAtStart = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+    std::fprintf(stderr, "[MULTIPROBE] gpu_mode=%d gpu_enabled=%d gpu_available=%d gpu_obj=%d env_gpu=%d\n",
+                 multiGpuMode, multiGpuEnabledAtStart ? 1 : 0, m_gpuAvailable ? 1 : 0,
                  m_gpuScan ? 1 : 0, envInt("SLIME_MULTI_GPU", 0));
     updateMultiFarmEstimate();
     std::fprintf(stderr, "[MULTIPROBE] estimate=%s\n",
@@ -1572,8 +1958,9 @@ int MainWindow::runMultiFarmProbe()
     //   * GPU 不可用：SKIP（不因无 GPU 机器失败）；
     //   * 快速全图档：N/A（按设计 CPU 评分；结果文本必须明确说明）。
     {
-        const bool gpuWanted = envInt("SLIME_MULTI_GPU", 0) != 0 ||
-                               (m_w->gpuCheck && m_w->gpuCheck->isChecked());
+        // v3.15.4：用**主开关真实状态**判定期望（SLIME_MULTI_GPU=2 会先探测再取消勾选，
+        //   此时必须按「已关闭」断言：不请求 GPU + 结果文本写 CPU）。
+        const bool gpuWanted = multiGpuEnabledAtStart;
         const bool exactTier = !m_lastMultiGpuTierFast;
         std::fprintf(stderr,
                      "[MULTIPROBE] gpu_flags requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
@@ -1600,6 +1987,18 @@ int MainWindow::runMultiFarmProbe()
             uiOk = uiOk && disclosed;
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A tier=fast cpu_scoring_disclosed=%d\n",
                          disclosed ? 1 : 0);
+        } else if (!multiGpuEnabledAtStart) {
+            // v3.15.4（GPU 开关审计）：主开关关闭时，多人农场必须完全不请求/不使用 GPU，
+            //   且结果文本明确说明本次走 CPU（不能静默）。
+            const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            const bool noGpuUse = !m_lastMultiGpuRequested && !m_lastMultiGpuUsed &&
+                                  !m_lastMultiGpuScoreUsed;
+            const bool cpuDisclosed = report.contains(QStringLiteral("未启用，本次使用 CPU"));
+            uiOk = uiOk && noGpuUse && cpuDisclosed;
+            std::fprintf(stderr,
+                         "[MULTIPROBE] gpu_assert=%s (gpu disabled: requested/used must be 0) "
+                         "cpu_disclosed=%d\n",
+                         (noGpuUse && cpuDisclosed) ? "PASS" : "FAIL", cpuDisclosed ? 1 : 0);
         } else {
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A (gpu=%d tier=%s)\n", gpuWanted ? 1 : 0,
                          m_lastMultiGpuTierFast ? "fast" : "exact");
@@ -1688,6 +2087,13 @@ int MainWindow::runRingProbe()
         const bool strictMode = modeName && std::string(modeName) == "strict";
         if (strictMode) {
             if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
+            // v3.15.4：图案搜索探针需要有效图案（1×1 绿色 = 只要求该区块是史莱姆区块）。
+            slime::Pattern probePattern(1, 1);
+            probePattern.set(0, 0, slime::CellState::Green);
+            m_pattern = probePattern;
+            m_patternSet = true;
+            // 方向锁定 = 单变体，图案 GPU 流式只在该模式启用（与产品默认一致地可测）。
+            if (m_w->lockDir) m_w->lockDir->setChecked(true);
         } else if (m_w->farmRadio) {
             m_w->farmRadio->setChecked(true);
         }
@@ -1699,11 +2105,20 @@ int MainWindow::runRingProbe()
         if (m_w->useCache) m_w->useCache->setChecked(useCache);
         if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(envInt("SLIME_PROBE_STOP", 0) != 0);
         if (m_w->smartRange) m_w->smartRange->setChecked(false);
-        const bool gpuWanted = envInt("SLIME_PROBE_GPU", 0) != 0;
+        // v3.15.4（GPU 开关探针）：SLIME_PROBE_GPU 控制 GPU 主开关状态：
+        //   0=强制关闭（默认，不探测）；1=开启并探测；2=先开启并探测，再取消勾选
+        //   （复现/回归「关闭后仍使用 GPU」的审计场景）。
+        const int searchGpuMode = envInt("SLIME_PROBE_GPU", 0);
         if (m_w->gpuCheck) {
-            m_w->gpuCheck->setChecked(gpuWanted);
-            if (gpuWanted) ensureGpuScanOnce();
+            if (searchGpuMode == 0) {
+                if (m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+            } else {
+                if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+                ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
+                if (searchGpuMode == 2 && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+            }
         }
+        const bool searchGpuEnabledAtStart = m_w->gpuCheck && m_w->gpuCheck->isChecked();
         if (m_w->minX) m_w->minX->setValue(-range);
         if (m_w->maxX) m_w->maxX->setValue(range);
         if (m_w->minZ) m_w->minZ->setValue(-range);
@@ -1711,12 +2126,21 @@ int MainWindow::runRingProbe()
         const int timeout = envInt("SLIME_PROBE_TIMEOUT_MS", 600000);
         std::fprintf(stderr,
                      "[SEARCHPROBE] start version=%s seed=%s ui=%s range=%d threads=%d target=%d "
-                     "gpu=%d cache=%d timeout_ms=%d\n",
+                     "gpu_mode=%d gpu_enabled=%d gpu_available=%d gpu_obj=%d cache=%d timeout_ms=%d\n",
                      probeBedrock ? "bedrock" : "java", seed, strictMode ? "pattern" : "farm",
                      range, m_w->threads ? m_w->threads->value() : 0,
-                     m_w->targetCount ? m_w->targetCount->value() : 0, gpuWanted ? 1 : 0,
+                     m_w->targetCount ? m_w->targetCount->value() : 0, searchGpuMode,
+                     searchGpuEnabledAtStart ? 1 : 0, m_gpuAvailable ? 1 : 0, m_gpuScan ? 1 : 0,
                      useCache ? 1 : 0, timeout);
         startSearch();
+        // 注入决策在 startSearch() 内同步完成（工作线程启动前）：关掉 GPU 后必须没有注入。
+        const bool searchGpuInjected = m_lastSearchGpuInjected;
+        std::fprintf(stderr, "[SEARCHPROBE] gpu_injected=%d gpu_enabled_at_start=%d\n",
+                     searchGpuInjected ? 1 : 0, searchGpuEnabledAtStart ? 1 : 0);
+        if (!searchGpuEnabledAtStart && searchGpuInjected) {
+            std::fprintf(stderr,
+                         "[SEARCHPROBE] FAIL: GPU 主开关未启用，图案搜索仍注入了 GpuScan（关闭后仍走 GPU）\n");
+        }
         bool finished = false;
         for (int waited = 0; waited < timeout; waited += 50) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
@@ -1734,7 +2158,13 @@ int MainWindow::runRingProbe()
                      static_cast<long long>(m_lastOutcome.stats.scannedChunks),
                      m_lastOutcome.totalFound, m_lastOutcome.gpuScanUsed ? 1 : 0,
                      m_lastOutcome.gpuMatchUsed ? 1 : 0, m_lastOutcome.cacheFillSkipped ? 1 : 0);
-        return finished ? 0 : 1;
+        const QString searchSummary = processSummaryText(m_lastOutcome);
+        const bool gpuGateOk = searchGpuEnabledAtStart || !searchGpuInjected;
+        const bool cpuDisclosed = searchSummary.contains(QStringLiteral("CPU"));
+        std::fprintf(stderr, "[SEARCHPROBE] gpu_assert=%s cpu_disclosed=%d\n",
+                     (gpuGateOk && (searchGpuEnabledAtStart || cpuDisclosed)) ? "PASS" : "FAIL",
+                     cpuDisclosed ? 1 : 0);
+        return (finished && gpuGateOk && (searchGpuEnabledAtStart || cpuDisclosed)) ? 0 : 1;
     }
     if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
@@ -1747,19 +2177,39 @@ int MainWindow::runRingProbe()
     if (m_w->minCoverage) m_w->minCoverage->setValue(0.0);
     if (m_w->simDistance) m_w->simDistance->setValue(8);
     m_settings.bedrockSimulationDistance = 8;
+    // v3.15.4（GPU 开关探针）：SLIME_RING_GPU 控制 GPU 主开关状态：
+    //   0=保持/切到关闭（不探测）；1=开启并探测（默认，兼容旧行为）；
+    //   2=先开启并探测，再取消勾选（复现/回归「关闭后仍使用 GPU」的审计场景）。
+    const int ringGpuMode = envInt("SLIME_RING_GPU", 1);
     if (m_w->gpuCheck) {
-        if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
-        ensureGpuScanOnce();   // 配置里已勾选时启动阶段不会初始化，这里强制探测一次
+        if (ringGpuMode == 0) {
+            if (m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+        } else {
+            if (!m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
+            ensureGpuScanOnce(m_gpuProbeDone && !m_gpuAvailable);
+            if (ringGpuMode == 2 && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+        }
     }
     if (m_w->minX) m_w->minX->setValue(-range);
     if (m_w->maxX) m_w->maxX->setValue(range);
     if (m_w->minZ) m_w->minZ->setValue(-range);
     if (m_w->maxZ) m_w->maxZ->setValue(range);
     m_lastAfk.clear();
-    std::fprintf(stderr, "[PROBE] start version=%s seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu=%d\n",
+    m_lastRingGpuInjected = false;
+    const bool ringGpuEnabledAtStart = m_w->gpuCheck && m_w->gpuCheck->isChecked();
+    std::fprintf(stderr, "[PROBE] start version=%s seed=%s mode=%d inner=%d outer=%d target=%d range=%d gpu_mode=%d gpu_enabled=%d gpu_available=%d gpu_obj=%d\n",
                  probeBedrock ? "bedrock" : "java", seed, mode, inner, outer, target, range,
-                 m_gpuAvailable ? 1 : 0);
+                 ringGpuMode, ringGpuEnabledAtStart ? 1 : 0, m_gpuAvailable ? 1 : 0,
+                 m_gpuScan ? 1 : 0);
     runRingSearch();
+    // 注入决策在 runRingSearch() 内同步完成（工作线程启动前）：取消勾选后必须没有注入。
+    const bool ringGpuInjected = m_lastRingGpuInjected;
+    std::fprintf(stderr, "[PROBE] gpu_injected=%d gpu_enabled_at_start=%d\n",
+                 ringGpuInjected ? 1 : 0, ringGpuEnabledAtStart ? 1 : 0);
+    if (!ringGpuEnabledAtStart && ringGpuInjected) {
+        std::fprintf(stderr,
+                     "[PROBE] FAIL: GPU 主开关未启用，环形搜索仍注入了 GpuScan（关闭后仍走 GPU）\n");
+    }
     const bool ok = waitForRingSearchIdle(timeoutMs);
     std::fprintf(stderr, "[PROBE] done ok=%d candidates=%zu outer=%d\n", ok ? 1 : 0, m_lastAfk.size(),
                  m_lastRingOuter);
@@ -1773,5 +2223,6 @@ int MainWindow::runRingProbe()
                      c.hasHeight ? 1 : 0, c.bestHeight, c.effectiveArea,
                      static_cast<long long>(c.heightBlocks));
     }
-    return ok ? 0 : 1;
+    const bool gpuGateOk = ringGpuEnabledAtStart || !ringGpuInjected;
+    return (ok && gpuGateOk) ? 0 : 1;
 }

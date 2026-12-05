@@ -96,6 +96,7 @@ QString MainWindow::timingPredictionText(const slime::SearchOptions& opt) const
 
 void MainWindow::startSearch()
 {
+    m_lastSearchGpuInjected = false;   // v3.15.4：每次运行重新判定 GPU 注入（诊断）
     if (m_running) {
         // v3.3.7（P0-2）：自检/自动化模式下**不能**用模态框（GUI 线程会被永久阻塞，
         // 实测导致自检挂死 600 秒以上）；这里只提示并忽略重复启动。
@@ -371,29 +372,35 @@ void MainWindow::startSearch()
 
     // v3.2.1：GPU 加速仅在「用户勾选 且 检测可用」时注入（默认关闭；绝不自动启用）。
     // 勾选但不可用/未检测 → 静默回退 CPU，仅记录日志，不弹窗不崩溃。
+    // v3.15.4（GPU 开关审计）：勾选判定统一走 gpuAccelerationEnabled()/gpuScanForNewRun()，
+    //   取消勾选后即使 m_gpuScan/m_gpuAvailable 仍保留上次检测结果也不会再注入。
     opt.gpuScan = nullptr;
-    const bool gpuWanted = m_w->gpuCheck && m_w->gpuCheck->isChecked();
-    if (gpuWanted) {
+    if (gpuAccelerationEnabled()) {
         // v3.15.3：启动时已按要求自动检测；若上次检测失败则在下一次搜索前强制重试一次，
         // 避免偶发驱动失败把整个会话永久固定在「不可用」（用户反馈：重启后 GPU 没被用上）。
-        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
-        if (!m_gpuProbeDone || retryFailedProbe) {
-            // v3.10.3（用户反馈：启动超大范围搜索时界面卡住）：首次 GPU 检测会同步初始化
-            //   OpenCL（可达数秒）。这里给出等待光标与明确状态，让用户知道在做什么。
+        // v3.10.3（用户反馈：启动超大范围搜索时界面卡住）：首次 GPU 检测会同步初始化
+        //   OpenCL（可达数秒）。这里给出等待光标与明确状态，让用户知道在做什么。
+        const bool needProbe = !m_gpuProbeDone || (m_gpuProbeDone && !m_gpuAvailable);
+        if (needProbe) {
             setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
             if (!m_uiQuiet) QApplication::setOverrideCursor(Qt::WaitCursor);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-            ensureGpuScanOnce(retryFailedProbe);
-            if (!m_uiQuiet) QApplication::restoreOverrideCursor();
         }
-        if (m_gpuScan && m_gpuAvailable) {
-            opt.gpuScan = m_gpuScan.get();
+        opt.gpuScan = gpuScanForNewRun();
+        if (needProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
+        if (opt.gpuScan) {
             Logger::info("本次搜索启用 GPU 扫描加速（区域达到阈值时由引擎自动使用，失败自动回退 CPU）");
         } else {
             Logger::info("GPU 已勾选但不可用，本次搜索使用 CPU"
                          + (m_gpuProbeReason.empty() ? std::string() : "：" + m_gpuProbeReason));
         }
+    } else {
+        Logger::info("GPU 主开关未启用，本次搜索使用 CPU");
     }
+    // v3.15.4：次级 GPU 选项（图案流式/占用率上限）在每次任务开始时按主开关写进引擎环境变量。
+    applyGpuRuntimeTuningEnv();
+    // v3.15.4（GPU 开关审计诊断）：本次窗口搜索是否真的把 GpuScan 注入引擎（探针/自检断言用）。
+    m_lastSearchGpuInjected = (opt.gpuScan != nullptr);
 
     // v3.4.12（用户实测：构建时仍被要求设置搜索模式）：**必须在引擎校验之前**把构建语义归一。
     //   构建只做史莱姆判定 + 写缓存，不做图案匹配；若界面还停在「严格图案匹配」且未画图案，
@@ -772,6 +779,19 @@ void MainWindow::syncSettingsPageFromState()
     m_settingsSyncGuard = true;
     m_settingsPage->setValues(m_settings);
     m_settingsSyncGuard = false;
+    // v3.15.4（设置开关审计）：搜索页「GPU 设置」高级面板与设置页共用同一份 m_settings。
+    //   buildUi() 早于 loadAppSettings()，旧实现只有设置页被收敛，高级面板仍停在出厂默认值
+    //   （config 里 gpuPatternStream=false 时，搜索页却显示勾选）。这里一并收敛（信号阻塞）。
+    if (m_w) {
+        if (m_w->gpuStreamCheck) {
+            QSignalBlocker block(m_w->gpuStreamCheck);
+            m_w->gpuStreamCheck->setChecked(m_settings.gpuPatternStream);
+        }
+        if (m_w->gpuLimitSpin) {
+            QSignalBlocker block(m_w->gpuLimitSpin);
+            m_w->gpuLimitSpin->setValue(std::clamp(m_settings.gpuLimitPercent, 10, 100));
+        }
+    }
     // 页面已经等于真实状态 ⇒ 挂起的「自动生效」没有意义，停掉以免又拿页面值回写一遍
     if (m_settingsApplyTimer) m_settingsApplyTimer->stop();
 }
@@ -1218,7 +1238,10 @@ slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOpti
     slime::TimingContext ctx;
     ctx.kind = slime::TimingKind::Window;
     ctx.version = opt.version;
-    const bool gpuExpected = m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu);
+    // v3.15.4（GPU 开关审计）：只有真正把 GpuScan 注入引擎的这次运行才算 GPU 样本；
+    //   旧实现用 m_gpuAvailable && (opt.gpuScan || m_settings.defaultGpu)，会把
+    //   「主开关已关闭、只是设置里还留着默认启用」的纯 CPU 运行也标成 GPU。
+    const bool gpuExpected = (opt.gpuScan != nullptr);
     ctx.sourceClass = gpuExpected ? 1 : 0;
     ctx.gpuUsed = gpuExpected;
     ctx.cacheUsed = opt.useCache;
@@ -1232,7 +1255,8 @@ slime::TimingContext MainWindow::makeWindowTimingContext(const slime::SearchOpti
     ctx.workChunks = areaChunks;
     // 图案搜索实测 scannedChunks≈面积，不要用引擎估算的 evalChunks（分块路径会含额外重叠）。
     ctx.targetCount = info.targetCount;
-    ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+    ctx.deviceKey = slime::TimingModel::currentDeviceKey(
+        gpuExpected && m_gpuScan ? m_gpuScan->deviceName() : std::string());
     return ctx;
 }
 
@@ -1257,7 +1281,9 @@ void MainWindow::recordWindowTimingSample(const slime::SearchReport& report, con
     sample.ctx.threads = st.threadsUsed > 0 ? st.threadsUsed : 1;
     sample.ctx.workChunks = st.scannedChunks;
     sample.ctx.targetCount = info.targetCount;
-    sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+    // v3.15.4（GPU 开关审计）：未使用 GPU 的样本不写 GPU 设备名（避免 CPU 样本被 GPU 设备键隔离）。
+    sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(
+        gpuUsed && m_gpuScan ? m_gpuScan->deviceName() : std::string());
     sample.prescanMs = st.scanMs;
     sample.matchMs = st.matchMs;
     sample.refineMs = st.fillMs;

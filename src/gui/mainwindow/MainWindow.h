@@ -301,6 +301,20 @@ private:
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
     void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
     void onGpuCheckChanged(Qt::CheckState state);
+    // v3.15.4（GPU 开关审计）：主开关的**运行时**实时判定 —— 所有注入点必须走这里，
+    //   不能因为「曾经检测成功」(m_gpuScan/m_gpuAvailable) 就在取消勾选后继续使用 GPU。
+    bool gpuAccelerationEnabled() const;
+    // v3.15.4：新建搜索/规划任务前取 GPU 会话 —— 主开关关闭或不可用时一律返回 nullptr；
+    //   已启用但尚未探测（或上次失败）时先完成一次探测。所有执行路径（图案/环形/多人）统一走这里。
+    slime::GpuScan* gpuScanForNewRun();
+    // v3.15.4：把次级 GPU 选项（图案流式 / 占用率上限）同步到引擎环境变量。
+    //   主开关关闭时强制 pattern=0、limit=100，避免旧环境变量让引擎侧仍有 GPU 行为。
+    void applyGpuRuntimeTuningEnv() const;
+    // v3.15.4：主开关关闭时禁用「图案 GPU 流式 / GPU 占用率」次级控件（搜索运行期由
+    //   setInputsEnabled 统一锁定时不调用本函数）。
+    void updateGpuSecondaryEnabled();
+    // v3.15.4：启动时按 settings.autoLoadCache 决定是否加载缓存索引（此前该开关不生效）。
+    void loadCacheStoreAtStartup();
     // v3.15.3：启动时从 config 恢复 GPU 选项（gpu.enabled + 设置里的 defaultGpu），
     // 不在这里触发 OpenCL 探测 —— 探测统一由启动定时器/用户勾选调用 ensureGpuScanOnce()。
     void restoreGpuOptionAtStartup();
@@ -492,6 +506,10 @@ private:
     // v3.15.x（UX-4）：正在运行的环形任务（GUI 线程只读 phase，用于顶部进度行/底部进度流水）。
     RingSearchResultPtr m_ringUiState;
     bool m_ringSearching = false;             // v3.10.12.11：环形搜索（含预筛）进行中
+    // v3.15.4（GPU 开关审计）：最近一次搜索是否真的把 GPU 注入执行路径（自检/探针诊断用）。
+    //   只反映「本次运行实际注入」，不是「检测过 GPU」；取消勾选后必须为 false。
+    bool m_lastSearchGpuInjected = false;     // 图案/窗口搜索（startSearch）
+    bool m_lastRingGpuInjected = false;       // 环形/单人农场搜索（runRingSearch）
     // v3.15.0：多人农场后台搜索状态
     bool m_multiFarmSearching = false;
     std::atomic<bool> m_multiFarmCancel{ false };
@@ -570,6 +588,8 @@ private:
     double m_gpuBenchCpuRate = 0.0;      // 实测 CPU 吞吐（区块/秒，当前版本）
     double m_gpuBenchGpuRate = 0.0;      // 实测 GPU 吞吐（区块/秒，含回读）
     QString m_gpuBenchText;              // 实测吞吐结论文本（状态对话框用；v3.3.6 不再给交叉点）
+    std::shared_ptr<std::atomic<bool>> m_gpuBenchAbort =
+        std::make_shared<std::atomic<bool>>(false); // v3.15.4：取消勾选 GPU 时中止基准的后续 GPU 测量
     bool m_updateBrowserOpened = false;  // v3.3.5 Bug 4：仅当用户点「打开浏览器」时置位
 
     // 菜单动作（自检断言用）

@@ -78,16 +78,15 @@ inline uint64_t packBytesToBits(const uint8_t* src, int64_t n, int shiftBits) no
 
 // v3.7.1（用户要求）：GPU 占用率上限 —— 环境变量 SLIME_GPU_MAX_PCT（10~100），
 //   由界面写进环境；引擎在每个瓦片后按占空比休眠，保持「GPU 忙时间 / 总时间」不超过上限。
+// v3.15.4（次级开关审计）：改为**每次读取**（旧实现 static 缓存首次值 —— 用户运行中改
+//   「GPU 占用率上限」后，后续搜索/后续瓦片仍用旧值，等于该开关不生效）。
 int gpuLimitPercentEnv() noexcept
 {
-    static const int pct = [] {
-        const char* e = std::getenv("SLIME_GPU_MAX_PCT");
-        int v = (e && *e) ? std::atoi(e) : 100;
-        if (v < 10) v = 10;
-        if (v > 100) v = 100;
-        return v;
-    }();
-    return pct;
+    const char* e = std::getenv("SLIME_GPU_MAX_PCT");
+    int v = (e && *e) ? std::atoi(e) : 100;
+    if (v < 10) v = 10;
+    if (v > 100) v = 100;
+    return v;
 }
 
 // v3.7.1：GPU 阶段两段计时（内核+回读 / 逐行集成），SLIME_PROFILE=1 时输出

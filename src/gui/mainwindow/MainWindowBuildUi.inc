@@ -1043,10 +1043,19 @@ void MainWindow::buildUi()
         connect(m_w->gpuStreamCheck, &QCheckBox::toggled, this, [this](bool on) {
             m_settings.gpuPatternStream = on;
             scheduleConfigWrite();
+            // v3.15.4（GPU 次级开关审计）：搜索页高级面板与设置页是同一份设置 ——
+            //   旧实现只改 m_settings，设置页仍保留旧值，之后任何设置页改动都会把旧值
+            //   整包写回（表现为「勾了图案流式又被自动恢复成关」）。这里立即双向收敛，
+            //   并把新值写进引擎环境变量（主开关关闭时仍强制为 0）。
+            syncSettingsPageFromState();
+            applyGpuRuntimeTuningEnv();
         });
         connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
             m_settings.gpuLimitPercent = std::clamp(v, 10, 100);
             scheduleConfigWrite();
+            // v3.15.4：同上（占用率上限此前只在整图估算时写入环境变量，普通搜索根本不生效）。
+            syncSettingsPageFromState();
+            applyGpuRuntimeTuningEnv();
         });
     }
     executionLay->addWidget(gPerf);   // v3.16.x：性能设置 → ④ 执行设置
@@ -1777,6 +1786,9 @@ void MainWindow::resetAllSettings()
     m_settingsPage->setValues(def);
     m_settings = m_settingsPage->currentValues();
     applyAppSettings(m_settings);
+    // v3.15.4（设置开关审计）：出厂默认 GPU = 关闭。旧实现只把 settings.defaultGpu 复位，
+    //   若用户此前手动勾选过 GPU（与 defaultGpu 无关），「恢复所有设置」后 GPU 仍保持启用。
+    if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
     writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(),
                     m_terminal ? m_terminal->history() : QStringList());
     const slime::ThemeMode mode = slime::ThemeManager::modeFromString(m_settings.theme);

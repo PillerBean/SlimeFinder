@@ -87,6 +87,7 @@ QString ringPhaseName(int phase)
 void MainWindow::runRingSearch()
 {
     if (!m_w) return;
+    m_lastRingGpuInjected = false;   // v3.15.4：每次运行重新判定 GPU 注入（诊断）
     // v3.14.5：环形规划在后台运行，同一时刻只允许一个。重复入口（命令终端/快捷键）
     //   等价于「取消当前」：先两阶段取消，完成后由 finishRingSearch 复位按钮。
     if (m_ringSearching || m_ringJob.active()) {
@@ -190,10 +191,16 @@ void MainWindow::runRingSearch()
         slime::TimingContext tc;
         tc.kind = slime::TimingKind::Ring;
         tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
-        tc.sourceClass = predictMode == 0 ? 0 : (cacheLikely ? 2 : 1);
+        // v3.15.4（GPU 开关审计）：预测的实际执行来源必须与本次运行一致 ——
+        //   预筛种子缓存命中 ⇒ 缓存路径（2）；否则主开关已关闭/不可用 ⇒ CPU（0），
+        //   不能因为「曾经检测到 GPU」就把 CPU 环形搜索预测成 GPU 档。
+        const bool ringPrescanFromCacheLikely = cacheLikely;
+        const bool ringGpuWillRun = !ringPrescanFromCacheLikely && gpuAccelerationEnabled() &&
+                                    m_gpuAvailable && m_gpuScan;
+        tc.sourceClass = predictMode == 0 ? 0 : (ringPrescanFromCacheLikely ? 2 : (ringGpuWillRun ? 1 : 0));
         tc.variant = predictMode;
         tc.gpuUsed = tc.sourceClass == 1;
-        tc.cacheUsed = cacheLikely;
+        tc.cacheUsed = ringPrescanFromCacheLikely;
         tc.threads = 1;
         const int64_t areaChunks = static_cast<int64_t>(spanX) * static_cast<int64_t>(spanZ);
         tc.workChunks = tc.sourceClass == 2 ? 0
@@ -201,7 +208,8 @@ void MainWindow::runRingSearch()
                                                    ? areaChunks
                                                    : (std::min)(areaChunks, int64_t{ 400000 }));
         tc.targetCount = m_w->targetCount ? m_w->targetCount->value() : 1;
-        tc.deviceKey = slime::TimingModel::currentDeviceKey(m_gpuScan ? m_gpuScan->deviceName() : "");
+        tc.deviceKey = slime::TimingModel::currentDeviceKey(
+            ringGpuWillRun && m_gpuScan ? m_gpuScan->deviceName() : std::string());
         const auto prediction = slime::TimingModel::instance().predict(tc);
         if (prediction.ok) {
             ringTimingOk = true;
@@ -285,7 +293,23 @@ void MainWindow::runRingSearch()
     }
     o.statBands = std::clamp(m_settings.ringStatBands, 1, 16);
     // v3.7.6：环形覆盖可交给 GPU（失败/太小/加权会自动走 CPU）
-    o.gpuScan = (m_gpuScan && m_gpuAvailable) ? m_gpuScan.get() : nullptr;
+    // v3.15.4（GPU 开关审计）：是否注入 GPU 必须看**主开关实时状态**（gpuScanForNewRun），
+    //   不能只看 m_gpuScan/m_gpuAvailable（那是上次检测结果）——旧实现导致「先勾选探测成功、
+    //   再取消勾选」后环形搜索仍把 GpuScan 传给预筛/覆盖计算，GPU 继续工作。
+    {
+        const bool needProbe = gpuAccelerationEnabled() && (!m_gpuProbeDone || !m_gpuAvailable);
+        if (needProbe) {
+            if (!m_uiQuiet) {
+                setStatus(slime::ui::tr(slime::ui::t("ui.85e816a88b92")));
+                QApplication::setOverrideCursor(Qt::WaitCursor);
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            }
+        }
+        o.gpuScan = gpuScanForNewRun();
+        if (needProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
+    }
+    m_lastRingGpuInjected = (o.gpuScan != nullptr);
+    applyGpuRuntimeTuningEnv();   // v3.15.4：次级 GPU 选项在环形任务开始时同样生效
     // v3.5.17：0 = 快速（粗扫+精修），1 = 精确（逐区块）
     // v3.10.12.11：2 = 自动正方形预筛 + 环形精修
     // v3.15.x：3 = 方形预筛 + k=3 环带上界复核 + 精修
@@ -478,7 +502,9 @@ void MainWindow::runRingSearch()
     state->useBiomeWeight = useBiomeWeight;
     state->gpuScanEnabled = (state->options.gpuScan != nullptr);
     // 预筛/覆盖计算用到的 GPU 会话用 shared_ptr 持有，避免后台线程读到已被释放的成员。
-    if (m_gpuScan && m_gpuAvailable) state->gpu = m_gpuScan;
+    // v3.15.4（GPU 开关审计）：只有本次真的注入了 GPU 才把会话交给后台任务；
+    //   旧实现无条件按 m_gpuScan && m_gpuAvailable 传，等于绕过主开关。
+    if (state->options.gpuScan) state->gpu = m_gpuScan;
 
     m_ringCancel->store(false, std::memory_order_relaxed);
     m_ringSearching = true;
@@ -1141,12 +1167,17 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.appVersion = kAppVersion;
         sample.ctx.kind = slime::TimingKind::Ring;
         sample.ctx.version = result->version;
-        sample.ctx.sourceClass = result->prescanCacheHit ? 2 : (result->prescanUsed ? 1 : 0);
+        // v3.15.4（GPU 开关审计）：预筛来源 = 种子缓存/缓存位图 ⇒ 缓存样本（2）；
+        //   只有确实由 GPU 会话完成预筛才算 GPU 样本（1）。旧实现把「缓存位图预筛」也标成
+        //   GPU，且不看本次是否真的注入了 GPU 会话。
+        const bool ringCachePrescan = result->prescanCacheHit || result->cachePrescanUsed;
+        const bool ringGpuPrescan = result->gpu && result->prescanUsed && !ringCachePrescan;
+        sample.ctx.sourceClass = ringCachePrescan ? 2 : (result->prescanUsed ? 1 : 0);
         sample.ctx.variant = result->k3Used ? 3
                                             : (result->autoPrescan ? 2
                                                                    : (result->options.scanStride == 1 ? 1 : 0));
-        sample.ctx.gpuUsed = result->prescanUsed && !result->prescanCacheHit;
-        sample.ctx.cacheUsed = result->prescanCacheHit || result->cachePrescanUsed;
+        sample.ctx.gpuUsed = ringGpuPrescan;
+        sample.ctx.cacheUsed = ringCachePrescan;
         sample.ctx.threads = 1;
         const int64_t areaChunks = static_cast<int64_t>(result->spanX) * result->spanZ;
         sample.ctx.workChunks = sample.ctx.sourceClass == 2
@@ -1157,7 +1188,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                                                         static_cast<int64_t>(result->scatterSamples)));
         sample.ctx.targetCount = result->requestedTopN;
         sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(
-            result->gpu ? result->gpu->deviceName() : "");
+            ringGpuPrescan && result->gpu ? result->gpu->deviceName() : std::string());
         sample.refineMs = result->heightRefineMs;
         sample.totalMs = secs * 1000.0;
         slime::TimingModel::instance().observe(sample);
@@ -1702,9 +1733,11 @@ void MainWindow::showAfkDialog()
 
 void MainWindow::showGpuStatus()
 {
-    if (!m_gpuProbeDone) ensureGpuScanOnce(); // 与搜索路径相同的初始化
+    // v3.15.4（GPU 开关审计）：主开关关闭时只报告「未启用」，不再为看一眼状态去初始化 OpenCL
+    //   （关闭 = 不碰 GPU；需要检测时用户勾选即可，或执行命令 gpu on）。
+    if (gpuAccelerationEnabled() && !m_gpuProbeDone) ensureGpuScanOnce(); // 与搜索路径相同的初始化
     const QString body = gpuStatusText();     // 对话框正文（自检直接断言同一函数）
-    const bool Ok = m_gpuAvailable && m_gpuScan != nullptr;
+    const bool Ok = gpuAccelerationEnabled() && m_gpuAvailable && m_gpuScan != nullptr;
     const QString text = Ok ? (QStringLiteral("✅ ") + body) : (QStringLiteral("❌ ") + body);
     updateGpuStatusUi(); // 同步左侧状态标签文字与主题色
     addFeedback(Ok ? 2 : 1, text);

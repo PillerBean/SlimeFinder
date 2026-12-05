@@ -1541,5 +1541,7 @@
   "ui.cache.busy.delete": "A search or cache build is running; cannot delete cache packs.",
   "ui.cache.busy.import": "A search or cache build is running; cannot import cache.",
   "ui.cache.busy.clear": "A search or cache build is running; cannot clear the cache.",
-  "ui.cache.clearFailed": "Failed to clear the v3 cache"
+  "ui.cache.clearFailed": "Failed to clear the v3 cache",
+  "ui.multiFarm.result.gpuDisabledCpu": "GPU: disabled; this run uses CPU.",
+  "ui.multiFarm.result.gpuUnavailableCpu": "GPU: enabled but unavailable (probe incomplete or driver unavailable); this run uses CPU."
 }
