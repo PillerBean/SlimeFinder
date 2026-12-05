@@ -12,6 +12,9 @@
 #include <unordered_set>
 #include <vector>
 #include <limits>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 #include "core/BiomeMap.h"
 
@@ -59,6 +62,53 @@ inline bool cancelRequested(const std::atomic<bool>* cancel) noexcept
 
 // 权重千分比（1.0 → 1000），全程用整数比较，避免内层循环里成千上万次 lround
 constexpr int32_t kWeightScale = 1000;
+
+// v3.15.5（单人农场 CPU 精确性能研究）：64 位尾零计数 —— 占用图按字遍历命中位用。
+inline int ctz64(uint64_t v) noexcept
+{
+#if defined(_MSC_VER)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, v);
+    return static_cast<int>(idx);
+#else
+    return __builtin_ctzll(v);
+#endif
+}
+
+// v3.15.5：粗扫散射的入桶条目 —— 权重与「列/行对齐余数」随条目携带。
+//   旧实现把权重存进整幅 wq（ow×oh 个 int16，代价是与占用图同尺寸的分配/清零/随机写读），
+//   权重只被「该区块参与散射」用到，随条目携带后 wq 完全删除（值和语义逐位不变）。
+//   mx/mz = floorMod(cx-ax0, stride) / floorMod(cz-bz0, stride)（0..stride-1），
+//   供散射阶段直接定位对齐偏移，免掉每个入桶条目的取模除法。
+struct BucketEntry {
+    int32_t cx = 0;
+    int32_t cz = 0;
+    int16_t wm = 0;   // 权重千分比（0..4000）
+    int8_t mx = 0;    // floorMod(cx - ax0, stride)
+    int8_t mz = 0;    // floorMod(cz - bz0, stride)
+};
+
+// v3.15.5：运行期除数的精确地整除（stride 在一次 plan 内固定）。
+//   double 倒数 + 余数修正：|v| ≤ 2^31、stride ≥ 1 时 double 的 53 位尾数足以保证估计值
+//   与精确商相差不超过 1，修正循环把结果校正成整数精确值（不是近似）。
+struct FastDiv {
+    double inv = 1.0;
+    int s = 1;
+    explicit FastDiv(int stride) noexcept : inv(1.0 / static_cast<double>(stride)), s(stride) {}
+    inline int floorDiv(int v) const noexcept
+    {
+        int q = static_cast<int>(std::floor(static_cast<double>(v) * inv));
+        int r = v - q * s;
+        while (r < 0) { --q; r += s; }
+        while (r >= s) { ++q; r -= s; }
+        return q;
+    }
+    inline int floorMod(int v) const noexcept
+    {
+        const int q = floorDiv(v);
+        return v - q * s;
+    }
+};
 
 // 方块坐标 → 区块坐标（向下取整，负数正确）
 inline int floorDiv16(int v) noexcept
@@ -326,27 +376,52 @@ AfkCandidate makeCandidateKnown(int x, int z, int r, int64_t covered, int covere
 }
 
 // 从候选列表里挑选「互不相邻」的前 N 个（按覆盖降序、间距约束）
+// v3.15.5（单人农场 CPU 精确性能研究）：排序改为「只排 32B 的排序键 + 原始下标」。
+//   AfkCandidate 约 100+ 字节，种子模式下一次要排 4000 个（≈0.5~1.5 ms 全花在搬大结构体上）；
+//   改成排 (score, centerDist, x, z, idx) 后按相同比较器逐个输出，比较序列与旧实现完全一致
+//   （比较器只看这几个字段，初始顺序同为候选下标升序）⇒ 输出顺序与旧实现逐项相同。
+//   keep 非空时在输出阶段跳过不满足条件的候选，等价于旧的「先过滤成 filtered 再排序」
+//   （过滤不改变相对次序，故最终选择结果相同），同时省掉一次整表拷贝。
 std::vector<AfkCandidate> pickSpread(std::vector<AfkCandidate>& all, int topN, int minSep,
-                                     const std::atomic<bool>* cancel = nullptr)
+                                     const std::atomic<bool>* cancel = nullptr,
+                                     const std::function<bool(const AfkCandidate&)>* keep = nullptr)
 {
     if (cancelRequested(cancel)) return {};
-    std::sort(all.begin(), all.end(), [](const AfkCandidate& a, const AfkCandidate& b) {
+    struct PickKey {
+        double w;      // 排序权重（coveredWeight>0 用它，否则用 coveredBlocks）
+        double dist;   // centerDist
+        int x = 0;
+        int z = 0;
+        uint32_t idx = 0;
+    };
+    std::vector<PickKey> keys(all.size());
+    for (size_t i = 0; i < all.size(); ++i) {
+        const AfkCandidate& c = all[i];
+        PickKey& k = keys[i];
+        k.w = (c.coveredWeight > 0.0) ? c.coveredWeight : static_cast<double>(c.coveredBlocks);
+        k.dist = c.centerDist;
+        k.x = c.x;
+        k.z = c.z;
+        k.idx = static_cast<uint32_t>(i);
+    }
+    std::sort(keys.begin(), keys.end(), [](const PickKey& a, const PickKey& b) {
         // v3.5.7：有加权值时按加权覆盖排（建农场时群系效率更关键），否则按面积
-        const double aw = (a.coveredWeight > 0.0) ? a.coveredWeight : static_cast<double>(a.coveredBlocks);
-        const double bw = (b.coveredWeight > 0.0) ? b.coveredWeight : static_cast<double>(b.coveredBlocks);
-        if (std::abs(aw - bw) > 1e-9) return aw > bw;
+        if (std::abs(a.w - b.w) > 1e-9) return a.w > b.w;
         // 覆盖面积打平：优先取更靠近「覆盖区块重心」的点（对称、便于建造，且唯一可解释）
-        if (std::abs(a.centerDist - b.centerDist) > 1e-9) return a.centerDist < b.centerDist;
+        if (std::abs(a.dist - b.dist) > 1e-9) return a.dist < b.dist;
         if (a.x != b.x) return a.x < b.x;
         return a.z < b.z;
     });
     std::vector<AfkCandidate> out;
+    out.reserve(static_cast<size_t>((std::max)(0, topN)));
     const int sep2 = minSep * minSep;
-    for (const AfkCandidate& c : all) {
+    for (const PickKey& k : keys) {
         if (cancelRequested(cancel)) return {};
+        const AfkCandidate& c = all[static_cast<size_t>(k.idx)];
+        if (keep != nullptr && !(*keep)(c)) continue;
         bool far = true;
-        for (const AfkCandidate& k : out) {
-            const int dx = c.x - k.x, dz = c.z - k.z;
+        for (const AfkCandidate& o : out) {
+            const int dx = c.x - o.x, dz = c.z - o.z;
             if (dx * dx + dz * dz < sep2) { far = false; break; }
         }
         if (!far) continue;
@@ -700,11 +775,12 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
     if (opt.minCoverage > 0.0) {
         // v3.5.11：最小覆盖率只做筛选，结果数量仍受「目标数量」约束（此前会返回全部达标项，
         // 小范围+低阈值时一次刷出几十个站位，与用户设置的 8 个不符）
-        std::vector<AfkCandidate> filtered;
-        for (const auto& cd : refined) {
-            if (cd.coveragePercent / 100.0 >= opt.minCoverage) filtered.push_back(cd);
-        }
-        return pickSpread(filtered, opt.topN, opt.minSeparation, cancel);
+        // v3.15.5：过滤在 pickSpread 输出阶段完成（不再整表拷贝 filtered）。
+        const double minCov = opt.minCoverage;
+        const std::function<bool(const AfkCandidate&)> keep = [minCov](const AfkCandidate& cd) {
+            return cd.coveragePercent / 100.0 >= minCov;
+        };
+        return pickSpread(refined, opt.topN, opt.minSeparation, cancel, &keep);
     }
     return pickSpread(refined, opt.topN, opt.minSeparation, cancel);
 }
@@ -986,11 +1062,20 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     const int k = (R + 15) / 16;                 // 半径跨越的区块数
     const int kk = 2 * k + 1;
     const bool weighted = static_cast<bool>(opt.weightAt);
+    // v3.15.5：整行批量判定回调（字节 / 64 位打包版）——占用与精修阶段共用。
+    const bool haveRowSlime = static_cast<bool>(opt.rowSlime);
+    const bool haveRowWords = static_cast<bool>(opt.rowSlimeWords);
 
     // 2) 粗扫：按 z 带流式（内存与范围无关）
     struct Hit {
         int64_t score;
         int cx, cz;
+    };
+    // 命中全序（分数降序、cx 升序、cz 升序）；锚点位置唯一 ⇒ 严格全序。
+    const auto hitBetter = [](const Hit& a, const Hit& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.cx != b.cx) return a.cx < b.cx;
+        return a.cz < b.cz;
     };
     std::vector<Hit> hits;
     int stride = 1;
@@ -1094,7 +1179,6 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     }
     const int colW = (nX + colBands - 1) / colBands;
     const int colCount = (nX + colW - 1) / colW;
-    const bool haveRowSlime = static_cast<bool>(opt.rowSlime);
 
     // v3.5.17：超大范围（>2 亿区块）走「等距抽样」—— 每个样本直接算 (2k+1)^2 区块窗口的核分，
     //   不铺占用图 ⇒ 内存与耗时都有界；随后仍走同一套 1 格核精修 + 抛光。精确模式（scanStride=1）不抽样。
@@ -1194,32 +1278,57 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         std::fprintf(stderr, "[环形] 随机撒点：%lld 个（种子 %llu），命中 %zu（%.1f ms）\n", want,
                      static_cast<unsigned long long>(seedUsed), hits.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stageT0).count());
-    } else
+    } else {
+    // v3.15.5（单人农场 CPU 精确性能研究）：列带入桶边界 LUT。
+    //   行内列号 i 与区块坐标的关系：cx = ax0 - k + i，于是
+    //     b0 = clamp((cx - k - ax0) / bucketQ) = clamp((i - 2k) / bucketQ)
+    //     b1 = clamp((cx + k - ax0) / bucketQ) = clamp(i / bucketQ)
+    //   （i - 2k 为负时 C++ 截断除法结果 ≤ 0，clamp 到 0 —— 与旧实现的 clamp 逐值相同）。
+    //   每个史莱姆区块 2 次运行期除数整数除法（硬件 idiv）由此变成 2 次 LUT 读。
+    const int bucketQ = stride * colW;   // 每个列带覆盖的区块 x 宽度
+    // v3.15.5：运行期除数（stride）的精确快除法 —— 占用/散射阶段的对齐余数用它，
+    //   避免每区块/每入桶条目 2~4 次硬件 idiv（见 FastDiv 说明）。
+    const FastDiv fastDiv(stride);
+    // 对齐余数随入桶条目携带（int8）⇒ stride ≤ 127 才走该快路径；更大 stride（仅诊断覆盖）走旧公式。
+    const bool fastAlign = stride > 1 && stride <= 127;
+    std::vector<int32_t> bucketLoLut(static_cast<size_t>(ow));
+    std::vector<int32_t> bucketHiLut(static_cast<size_t>(ow));
+    for (int i = 0; i < ow; ++i) {
+        const int v = i - 2 * k;
+        bucketLoLut[static_cast<size_t>(i)] = v <= 0 ? 0 : (std::min)(colCount - 1, v / bucketQ);
+        bucketHiLut[static_cast<size_t>(i)] = (std::min)(colCount - 1, i / bucketQ);
+    }
+    // v3.15.5（单人农场 CPU 精确性能研究）：粗扫「局部 top-M 最大堆」的目标数量 M。
+    //   与下方精修前的 M 公式相同（非种子模式下不依赖 hits.size()）。全局 top-M 必定来自
+    //   各（z 带, 列带）分段局部 top-M：若某命中不在本段前 M 名，本段已有 M 个按全序更优的
+    //   命中，它不可能进全局前 M。因此分段只保留 top-M 不改变后续精修/排序结果。
+    size_t Mplan = (static_cast<long long>(spanX) * spanZ <= 40000LL) ? 200 : 48;
+    Mplan = (std::max)(Mplan, static_cast<size_t>((std::min)(4000, opt.topN * 8)));
+    if (opt.minCoverage > 0.0) Mplan = (std::max)(Mplan, static_cast<size_t>(256));
+    Mplan = (std::min)(Mplan, static_cast<size_t>(4000));
     for (int bz0 = az0; bz0 <= az1; bz0 += bandRows) {
         if (cancel && cancel->load(std::memory_order_relaxed)) return none;
         const int bz1 = (std::min)(az1, bz0 + bandRows - 1);
         const int oz0 = bz0 - k;
         const int oh = (bz1 - bz0 + 1) + 2 * k;
-        // v3.6.9（计算逻辑优化）：本带只需要「史莱姆区块列表」+ 权重，
-        //   occ 缓冲写了全程没人读 —— 去掉它省下每带约 24MB 的写入/清零流量。
-        std::vector<int16_t> wq;   // 千分比权重（0..4000，int16 足够）
-        if (weighted) wq.assign(static_cast<size_t>(ow) * oh, 0);
         // 2a) 占用 + 权重（按 32 行分带并行），同时按线程直接分列带桶
         // v3.15.5（单人农场精确性能研究）：桶改为在占用阶段「按线程直接生成」。
         //   旧实现：占用并行结束后**串行**合并 stripChunks，对每个史莱姆区块做 2 次运行期除数
         //   的整数除法（⇒ 硬件 idiv）再 push 到全局桶。1000²/2000² 档分别约 10.4 万 / 40.7 万
-        //   个史莱姆区块 ⇒ 该串行阶段实测占 plan 的 10%+。现在除法与入桶一起摊到 occThreads
-        //   个线程。
+        //   个史莱姆区块 ⇒ 该串行阶段实测占 plan 的 10%+。现在除法（改成 LUT）与入桶一起摊到
+        //   occThreads 个线程。
         //   每个（线程, 列带）桶是独立对象、不存在并发写；占用阶段的 OpenMP 隐式屏障保证
-        //   散射阶段能看到全部桶。归桶公式（b0/b1）与原实现逐字相同，散射内部仍做同样的
+        //   散射阶段能看到全部桶。归桶公式（b0/b1）与原实现逐值相同，散射内部仍做同样的
         //   边界过滤 ⇒ 累加到 sc 的项与旧实现完全一致（只是整数加法次序不同；int32 累加
         //   无溢出、整数加法可交换结合 ⇒ 结果逐位一致）。
         const int strips = (oh + 31) / 32;
         const bool doParallel = oh >= 64;
         const int occThreads = doParallel ? nThreads : 1;
-        const int bucketQ = stride * colW;   // 每个列带覆盖的区块 x 宽度
-        std::vector<std::vector<std::pair<int, int>>> threadBuckets(
+        std::vector<std::vector<BucketEntry>> threadBuckets(
             static_cast<size_t>(occThreads) * static_cast<size_t>(colCount));
+        const int wordCount = (ow + 63) / 64;
+        const int rowWordsTailBits = ow & 63;
+        const uint64_t rowWordsTailMask = rowWordsTailBits == 0 ? ~0ULL : ((1ULL << rowWordsTailBits) - 1ULL);
 #pragma omp parallel for schedule(static) num_threads(occThreads) if (doParallel)
         for (int s = 0; s < (doParallel ? strips : 1); ++s) {
             if (cancel && cancel->load(std::memory_order_relaxed)) continue;
@@ -1231,29 +1340,62 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
             const int j0 = (doParallel ? s * 32 : 0);
             const int j1 = (doParallel ? (std::min)(oh - 1, j0 + 31) : oh - 1);
             std::vector<uint8_t> rowBuf;
-            if (haveRowSlime) rowBuf.assign(static_cast<size_t>(ow), 0);
-            std::vector<std::pair<int, int>>* myBuckets =
+            if (!haveRowWords && haveRowSlime) rowBuf.assign(static_cast<size_t>(ow), 0);
+            std::vector<uint64_t> rowWords(static_cast<size_t>(wordCount), 0);
+            std::vector<BucketEntry>* myBuckets =
                 threadBuckets.data() + static_cast<size_t>(tid) * static_cast<size_t>(colCount);
+            // 单个史莱姆区块的「权重 + 入桶」负载。
+            const auto emitChunk = [&](int i, int j, int cz) {
+                const int cx = ax0 - k + i;
+                int32_t wm = kWeightScale;
+                if (weighted) {
+                    const double wv = opt.weightAt(cx * 16 + 8, cz * 16 + 8);
+                    wm = static_cast<int32_t>(
+                        std::lround((std::max)(0.0, (std::min)(4.0, wv)) * kWeightScale));
+                    if (wm == 0) return;   // 旧实现入桶后在散射时跳过；提前跳过等价（无任何累加）
+                }
+                const int32_t b0 = bucketLoLut[static_cast<size_t>(i)];
+                const int32_t b1 = bucketHiLut[static_cast<size_t>(i)];
+                // 对齐余数：mx = (cx - ax0) mod stride = (i - k) mod stride；
+                //           mz = (cz - bz0) mod stride = (j - k) mod stride。
+                const int8_t mx =
+                    fastAlign ? static_cast<int8_t>(fastDiv.floorMod(i - k)) : static_cast<int8_t>(0);
+                const int8_t mz =
+                    fastAlign ? static_cast<int8_t>(fastDiv.floorMod(j - k)) : static_cast<int8_t>(0);
+                const BucketEntry e{ cx, cz, static_cast<int16_t>(wm), mx, mz };
+                for (int b2 = b0; b2 <= b1; ++b2) myBuckets[b2].push_back(e);
+            };
             for (int j = j0; j <= j1; ++j) {
                 if (cancelRequested(cancel)) break;
                 const int cz = oz0 + j;
-                if (haveRowSlime) {
-                    opt.rowSlime(cz, ax0 - k, ow, rowBuf.data());
-                }
-                for (int i = 0; i < ow; ++i) {
-                    if ((i & 1023) == 0 && cancelRequested(cancel)) break;   // 超宽行按 1024 格检查
-                    const int cx = ax0 - k + i;
-                    const bool sl = haveRowSlime ? (rowBuf[static_cast<size_t>(i)] != 0) : isSlime(cx, cz);
-                    if (!sl) continue;
-                    const size_t idx = static_cast<size_t>(j) * ow + i;
-                    if (weighted) {
-                        const double wv = opt.weightAt(cx * 16 + 8, cz * 16 + 8);
-                        wq[idx] = static_cast<int16_t>(
-                            std::lround((std::max)(0.0, (std::min)(4.0, wv)) * kWeightScale));
+                if (haveRowWords) {
+                    opt.rowSlimeWords(cz, ax0 - k, ow, rowWords.data());
+                    // 尾字高位清零（回调契约已保证，这里再兜底一次，避免越界列号）。
+                    if (rowWordsTailBits != 0 && wordCount > 0)
+                        rowWords[static_cast<size_t>(wordCount - 1)] &= rowWordsTailMask;
+                    for (int w = 0; w < wordCount; ++w) {
+                        if ((w & 15) == 0 && cancelRequested(cancel)) break;
+                        uint64_t bits = rowWords[static_cast<size_t>(w)];
+                        while (bits != 0) {
+                            const int bit = ctz64(bits);
+                            bits &= bits - 1;
+                            const int i = w * 64 + bit;
+                            if (i >= ow) break;   // 兜底（正常不会出现）
+                            emitChunk(i, j, cz);
+                        }
                     }
-                    const int b0 = (std::max)(0, (std::min)(colCount - 1, (cx - k - ax0) / bucketQ));
-                    const int b1 = (std::max)(0, (std::min)(colCount - 1, (cx + k - ax0) / bucketQ));
-                    for (int b2 = b0; b2 <= b1; ++b2) myBuckets[b2].emplace_back(cx, cz);
+                } else if (haveRowSlime) {
+                    opt.rowSlime(cz, ax0 - k, ow, rowBuf.data());
+                    for (int i = 0; i < ow; ++i) {
+                        if ((i & 1023) == 0 && cancelRequested(cancel)) break;   // 超宽行按 1024 格检查
+                        if (rowBuf[static_cast<size_t>(i)] != 0) emitChunk(i, j, cz);
+                    }
+                } else {
+                    const int cxBaseRow = ax0 - k;
+                    for (int i = 0; i < ow; ++i) {
+                        if ((i & 1023) == 0 && cancelRequested(cancel)) break;
+                        if (isSlime(cxBaseRow + i, cz)) emitChunk(i, j, cz);
+                    }
                 }
             }
         }
@@ -1274,18 +1416,16 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
             if (stride == 1) {
                 unsigned chunkGuard = 0;
                 for (int tb = 0; tb < occThreads && !cancelRequested(cancel); ++tb) {
-                    const std::vector<std::pair<int, int>>& bucketList =
+                    const std::vector<BucketEntry>& bucketList =
                         threadBuckets[static_cast<size_t>(tb) * static_cast<size_t>(colCount) +
                                       static_cast<size_t>(b)];
                 for (const auto& sk : bucketList) {
                     // OpenMP 循环内不能 return：按每 16 个区块检查一次，置本地标志后 break。
                     if ((++chunkGuard & 15u) == 0 && cancelRequested(cancel)) break;
-                    const int scx = sk.first, scz = sk.second;
+                    const int scx = sk.cx, scz = sk.cz;
                     if (scx + k < cxBase || scx - k > cxMax) continue;
                     if (scz + k < bz0 || scz - k > bz1) continue;
-                    const int32_t wm =
-                        weighted ? wq[static_cast<size_t>(scz - oz0) * ow + (scx - ax0 + k)] : kWeightScale;
-                    if (wm == 0) continue;
+                    const int32_t wm = sk.wm;
                     const int dj0 = (std::max)(-k, scz - bz1);
                     const int dj1 = (std::min)(k, scz - bz0);
                     const int di0 = (std::max)(-k, scx - cxMax);
@@ -1312,33 +1452,46 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
                 //   docs/research/3.15.4/cpu_single_farm_perf.md。
                 unsigned chunkGuard = 0;
                 for (int tb = 0; tb < occThreads && !cancelRequested(cancel); ++tb) {
-                    const std::vector<std::pair<int, int>>& bucketList =
+                    const std::vector<BucketEntry>& bucketList =
                         threadBuckets[static_cast<size_t>(tb) * static_cast<size_t>(colCount) +
                                       static_cast<size_t>(b)];
                 for (const auto& sk : bucketList) {
                     // OpenMP 循环内不能 return：按每 16 个区块检查一次，置本地标志后 break。
                     if ((++chunkGuard & 15u) == 0 && cancelRequested(cancel)) break;
-                    const int scx = sk.first, scz = sk.second;
+                    const int scx = sk.cx, scz = sk.cz;
                     if (scx + k < cxBase || scx - k > cxMax) continue;
                     if (scz + k < bz0 || scz - k > bz1) continue;
-                    const int32_t wm =
-                        weighted ? wq[static_cast<size_t>(scz - oz0) * ow + (scx - ax0 + k)] : kWeightScale;
-                    if (wm == 0) continue;
+                    const int32_t wm = sk.wm;
                     // z：dz = scz - dj，要求落在本带、且 (dz - bz0) ≡ 0 (mod stride)。
                     const int djLo = (std::max)(-k, scz - bz1);
                     const int djHi = (std::min)(k, scz - bz0);
-                    const int dj0 = djLo + floorMod(floorMod(scz - bz0, stride) - djLo, stride);
                     // x：dx = scx - di，要求落在本列带、且 (dx - ax0) ≡ 0 (mod stride)。
                     const int diLo = (std::max)(-k, scx - cxMax);
                     const int diHi = (std::min)(k, scx - cxBase);
-                    const int di0 = diLo + floorMod(floorMod(scx - ax0, stride) - diLo, stride);
-                    for (int dj = dj0; dj <= djHi; dj += stride) {
-                        const int jz = (scz - dj - bz0) / stride;
+                    int dj0, di0;
+                    if (fastAlign) {
+                        // 对齐余数已随条目携带（占用阶段算好 = (cz-bz0)/(cx-ax0) mod stride），
+                        //   这里只做一次「小数取模」——比旧的两次运行期 idiv 便宜得多。
+                        dj0 = djLo + fastDiv.floorMod(static_cast<int>(sk.mz) - djLo);
+                        di0 = diLo + fastDiv.floorMod(static_cast<int>(sk.mx) - diLo);
+                    } else {
+                        dj0 = djLo + floorMod(floorMod(scz - bz0, stride) - djLo, stride);
+                        di0 = diLo + floorMod(floorMod(scx - ax0, stride) - diLo, stride);
+                    }
+                    if (di0 > diHi) continue;
+                    // v3.15.5：内层索引改为「递减计数」——di/dj 每次加 stride 时
+                    //   anchor_x = scx-di、anchor_z = scz-dj 恰好减 stride ⇒
+                    //   jx=(anchor_x-ax0)/stride、jz=(anchor_z-bz0)/stride 各减 1。
+                    //   两个起点都是整除（对齐保证），因此内层不再有硬件 idiv。
+                    int jz = fastDiv.floorDiv(scz - dj0 - bz0);
+                    int jx = fastDiv.floorDiv(scx - di0 - ax0) - jx0;
+                    const int nAligned = fastDiv.floorDiv(diHi - di0) + 1;
+                    for (int dj = dj0; dj <= djHi; dj += stride, --jz) {
                         int32_t* __restrict dstRow = sc.data() + static_cast<size_t>(jz) * bnX;
                         const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
-                        for (int di = di0; di <= diHi; di += stride) {
-                            const int jx = (scx - di - ax0) / stride - jx0;
-                            dstRow[jx] += krow[di + k] * wm;
+                        int jxCur = jx;
+                        for (int di = di0; di <= diHi; di += stride, --jxCur) {
+                            dstRow[jxCur] += krow[di + k] * wm;
                         }
                     }
                 }
@@ -1347,12 +1500,27 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
             // 取消后不再把该列带的中间结果收集进 hits（避免拼出「部分扫描」的候选表）。
             if (cancelRequested(cancel)) continue;
             std::vector<Hit>& bh = bandHits[static_cast<size_t>(b)];
+            const size_t localKeep = Mplan;
+            if (bh.capacity() < localKeep) bh.reserve(localKeep);
+            // v3.15.5：局部 top-M 最大堆（堆顶是当前第 M 名）。最多保留 M 个命中，
+            //   避免把 25 万级候选全量拷贝/排序（以及随之而来的大块内存分配/释放）。
+            //   堆用「更优」全序做比较器：std::make_heap 的「最大元」= 该序下最差 = 第 M 名。
             for (int jz = 0; jz < bnZ; ++jz) {
                 if (cancelRequested(cancel)) break;
                 const int cz = bz0 + jz * stride;
                 const int32_t* __restrict row = sc.data() + static_cast<size_t>(jz) * bnX;
                 for (int jx = 0; jx < bnX; ++jx) {
-                    if (row[jx] > 0) bh.push_back(Hit{ static_cast<int64_t>(row[jx]), ax0 + (jx0 + jx) * stride, cz });
+                    const int32_t v = row[jx];
+                    if (v <= 0) continue;
+                    const Hit h{ static_cast<int64_t>(v), ax0 + (jx0 + jx) * stride, cz };
+                    if (bh.size() < localKeep) {
+                        bh.push_back(h);
+                        if (bh.size() == localKeep) std::make_heap(bh.begin(), bh.end(), hitBetter);
+                    } else if (hitBetter(h, bh.front())) {
+                        std::pop_heap(bh.begin(), bh.end(), hitBetter);
+                        bh.back() = h;
+                        std::push_heap(bh.begin(), bh.end(), hitBetter);
+                    }
                 }
             }
         }
@@ -1360,6 +1528,7 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
         for (const auto& bh : bandHits) hits.insert(hits.end(), bh.begin(), bh.end());
         if (cancelRequested(cancel)) return none;
     }
+    }   // else：非种子模式（占用 + 散射）
     }   // end seedCandidates empty branch
     if (cancelRequested(cancel)) return none;
     if (hits.empty()) return none;
@@ -1381,12 +1550,7 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
         M = hits.size();   // H2 research: refine all emitted candidates for beta_max certificate
     const size_t keep = (std::min)(M, hits.size());
     if (cancelRequested(cancel)) return none;
-    std::partial_sort(hits.begin(), hits.begin() + keep, hits.end(),
-                      [](const Hit& a, const Hit& b) {
-                          if (a.score != b.score) return a.score > b.score;
-                          if (a.cx != b.cx) return a.cx < b.cx;
-                          return a.cz < b.cz;
-                      });
+    std::partial_sort(hits.begin(), hits.begin() + keep, hits.end(), hitBetter);
     if (cancelRequested(cancel)) return none;
 
     // 4) 内核精修：把「区块内 256 个 1 格站位」里的最优解出来
@@ -1418,32 +1582,70 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
         // 每个候选一个检查点；窗口建表/累加内部还有更细的检查。
         if (cancelRequested(cancel)) return false;
         std::vector<uint8_t> winOcc(static_cast<size_t>(kk) * kk, 0);
-        std::vector<int32_t> winW(static_cast<size_t>(kk) * kk, 0);
-        for (int dj = -k; dj <= k; ++dj) {
-            if (cancelRequested(cancel)) return false;
-            for (int di = -k; di <= k; ++di) {
-                const size_t idx = static_cast<size_t>(dj + k) * kk + (di + k);
-                const bool sl = isSlime(ccx + di, ccz + dj);
-                winOcc[idx] = sl ? 1 : 0;
-                if (sl) winW[idx] = chunkWeightMilli(ccx + di, ccz + dj);
-            }
-        }
-        // v3.5.25：把窗口里的史莱姆格收成稀疏表 —— 内层只遍历 ~11% 的格子，且去掉两个分支。
-        //   数学上完全等价（cnt==0 或 orow==0 的项本来就贡献 0），结果逐位一致。
         int32_t spKoff[1024];
         int32_t spW[1024];
         int nsp = 0;
-        for (int dj = -k; dj <= k; ++dj) {
-            if (cancelRequested(cancel)) return false;
-            for (int di = -k; di <= k; ++di) {
-                const size_t idx = static_cast<size_t>(dj + k) * kk + (di + k);
-                if (winOcc[idx] && nsp < 1024) {
-                    spKoff[nsp] = static_cast<int32_t>(idx);
-                    spW[nsp] = winW[idx];
-                    ++nsp;
+        // v3.15.5（单人农场 CPU 精确性能研究）：窗口建表 + 稀疏表一次完成。
+        //   优先用整行批量判定回调（Java：AVX2 16-lane），比逐区块 isSlime 谓词快数倍；
+        //   命中位按 dj/di 升序展开，稀疏表顺序与旧实现完全一致（累加次序无关紧要，
+        //   但保持同序便于逐位复核）。权重在展开命中位时顺便算（与旧实现同一函数、同一参数）。
+        if (haveRowWords) {
+            const int wcount = (kk + 63) / 64;
+            std::vector<uint64_t> wbuf(static_cast<size_t>(wcount), 0);
+            for (int dj = -k; dj <= k; ++dj) {
+                if (cancelRequested(cancel)) return false;
+                opt.rowSlimeWords(ccz + dj, ccx - k, kk, wbuf.data());
+                const int rowBase = (dj + k) * kk;
+                for (int w = 0; w < wcount; ++w) {
+                    uint64_t bits = wbuf[static_cast<size_t>(w)];
+                    while (bits != 0) {
+                        const int bit = ctz64(bits);
+                        bits &= bits - 1;
+                        const int di = w * 64 + bit;
+                        if (di >= kk) break;   // 兜底
+                        const int idx = rowBase + di;
+                        winOcc[static_cast<size_t>(idx)] = 1;
+                        if (nsp < 1024) {
+                            spKoff[nsp] = idx;
+                            spW[nsp] = weighted ? chunkWeightMilli(ccx - k + di, ccz + dj) : kWeightScale;
+                            ++nsp;
+                        }
+                    }
+                }
+            }
+        } else if (haveRowSlime) {
+            std::vector<uint8_t> rowBuf(static_cast<size_t>(kk), 0);
+            for (int dj = -k; dj <= k; ++dj) {
+                if (cancelRequested(cancel)) return false;
+                opt.rowSlime(ccz + dj, ccx - k, kk, rowBuf.data());
+                const int rowBase = (dj + k) * kk;
+                for (int di = 0; di < kk; ++di) {
+                    if (rowBuf[static_cast<size_t>(di)] == 0) continue;
+                    const int idx = rowBase + di;
+                    winOcc[static_cast<size_t>(idx)] = 1;
+                    if (nsp < 1024) {
+                        spKoff[nsp] = idx;
+                        spW[nsp] = weighted ? chunkWeightMilli(ccx - k + di, ccz + dj) : kWeightScale;
+                        ++nsp;
+                    }
+                }
+            }
+        } else {
+            for (int dj = -k; dj <= k; ++dj) {
+                if (cancelRequested(cancel)) return false;
+                for (int di = -k; di <= k; ++di) {
+                    const int idx = (dj + k) * kk + (di + k);
+                    if (!isSlime(ccx + di, ccz + dj)) continue;
+                    winOcc[static_cast<size_t>(idx)] = 1;
+                    if (nsp < 1024) {
+                        spKoff[nsp] = idx;
+                        spW[nsp] = weighted ? chunkWeightMilli(ccx + di, ccz + dj) : kWeightScale;
+                        ++nsp;
+                    }
                 }
             }
         }
+        // v3.5.25：稀疏表（仅史莱姆格）已在上面建表时一并收集；内层只遍历 ~11% 的格子。
         // v3.5.25：改为「对每个史莱姆格，一次累加 256 个亚格」——核数据连续、命中 L1。
         //   与旧实现逐格求和完全等价（只是循环次序对调），结果逐位一致。
         int32_t accScore[256] = { 0 };
@@ -1623,11 +1825,12 @@ for (int t = 0; t < n; ++t) dst[t] += kp[t] * wm;
     if (opt.minCoverage > 0.0) {
         if (cancelRequested(cancel)) return none;
         // v3.5.11：最小覆盖率只做筛选，结果数量仍受「目标数量」约束
-        std::vector<AfkCandidate> filtered;
-        for (const auto& cd : refined) {
-            if (cd.coveragePercent / 100.0 >= opt.minCoverage) filtered.push_back(cd);
-        }
-        return pickSpread(filtered, opt.topN, opt.minSeparation, cancel);
+        // v3.15.5：过滤在 pickSpread 输出阶段完成（不再整表拷贝 filtered）。
+        const double minCov = opt.minCoverage;
+        const std::function<bool(const AfkCandidate&)> keep = [minCov](const AfkCandidate& cd) {
+            return cd.coveragePercent / 100.0 >= minCov;
+        };
+        return pickSpread(refined, opt.topN, opt.minSeparation, cancel, &keep);
     }
     return pickSpread(refined, opt.topN, opt.minSeparation, cancel);
 }

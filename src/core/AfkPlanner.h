@@ -89,6 +89,11 @@ struct AfkPlanOptions {
     // v3.5.15：可选的「整行批量判定」回调（cz, cx0, n, out）—— 提供时占用图按行走它，
     //   比逐点 isSlime 快数倍（Java 版直接用 SlimeEngine::fillSlimeRowJava）。须线程安全。
     std::function<void(int cz, int cx0, int n, uint8_t* out)> rowSlime;
+    // v3.15.5（单人农场 CPU 精确性能研究）：整行 64 位打包判定的可选回调
+    //   （cz, cx0, n, outWords；outWords[ceil(n/64)]，bit i = (cx0+i, cz) 是史莱姆区块）。
+    //   提供时占用图/精修窗口按字遍历（只访问命中位），省去逐格字节扫描与展开。
+    //   与 rowSlime 同时提供时优先用本回调；须线程安全。
+    std::function<void(int cz, int cx0, int n, uint64_t* outWords)> rowSlimeWords;
 };
 
 // 判定函数：该区块是否史莱姆区块（可来自引擎，也可来自缓存）
