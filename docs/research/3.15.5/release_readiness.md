@@ -106,3 +106,13 @@ run_all_tests -SkipGui：全部通过
 - 模拟上界为未标定工程参考，不是严格数学上界。
 - 多人农场挂机点启发式非全局最优；稀疏随机仍有下界间隙（已如实报告）。
 - 单人农场 CPU 正常 GPU 路径整体收益有限；本轮优化集中在纯 CPU 大范围与 GPU 预筛。
+
+
+## 6. 最终冻结前复核（2026-12-06 06:00 左右）
+
+- CPU `--bench-ring 2000` 最终二进制：`AfkPlanner::plan=13.7ms`，合计 19.6ms；
+  （对比 3.15.3 审计基线 32.1ms / 合计38.3ms）。
+- H1 全图最终二进制：`total_ms=94647.6`，`prescan_ms=93202.4`，`plan_ms=15.5`，
+  `blocks=14739 weight=14598.356`；两次复核 94.69s / 94.65s 一致。
+- 工作区干净，`flow-315-5` 已推送；仅保留 `main`、`flow-315-5`、`backup/pre-3155`、
+  `backup/pre-density-cleanup`；临时 worktree/构建 selftest 目录/根目录 .obj 已清理。
