@@ -6,6 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
+| SlimeFinder v3.15.4（测试版） | 测试版 | [v3.15.4](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.4) |
 | SlimeFinder v3.15.3（测试版） | 测试版 | [v3.15.3](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.3) |
 | SlimeFinder v3.15.2（测试版） | 测试版 | [v3.15.2](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.2) |
 | SlimeFinder v3.15.0（测试版） | 测试版 | [v3.15.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.0) |
@@ -173,4 +174,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 166 个已发布版本。
+共 167 个已发布版本。
