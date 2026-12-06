@@ -2059,8 +2059,18 @@ int MainWindow::runSelfTest315()
                       rm.contains(QStringLiteral("RAM")),
                   "resource monitor topbar shows CPU/GPU/RAM");
             check(m_resourceTimer && m_resourceTimer->isActive(), "resource monitor timer active");
-            std::printf("[UI315] resource-monitor: text='%s' timer_active=%d\n",
-                        rm.toUtf8().constData(), (m_resourceTimer && m_resourceTimer->isActive()) ? 1 : 0);
+            double sampleUs = -1.0;
+            if (m_systemMetrics) {
+                QElapsedTimer rt;
+                rt.start();
+                constexpr int kSamples = 5;
+                for (int i = 0; i < kSamples; ++i) (void)m_systemMetrics->sample();
+                sampleUs = static_cast<double>(rt.nsecsElapsed()) / 1000.0 / kSamples;
+            }
+            check(sampleUs >= 0.0, "resource monitor sample is callable");
+            std::printf("[UI315] resource-monitor: text='%s' timer_active=%d sample_us=%.2f\n",
+                        rm.toUtf8().constData(), (m_resourceTimer && m_resourceTimer->isActive()) ? 1 : 0,
+                        sampleUs);
         } else {
             check(false, "resource monitor label exists");
         }
