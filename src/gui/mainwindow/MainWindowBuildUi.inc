@@ -1561,7 +1561,8 @@ void MainWindow::buildUi()
             if (m_hasLastOutcome) clearResultsForNewSearch();
             updateMapFromForm();
             saveMapVersionToConfig();
-            updateStartEnabled();
+            // v3.15.6.1：版本变化会改变「多人农场」可选性；及时禁用并回退单人农场。
+            updateSearchShapeEnabled();
         });
     }
     // v3.5.18：内嵌图案编辑器 —— 画布变化直接写回 m_pattern 并刷新提示
