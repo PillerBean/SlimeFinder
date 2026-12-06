@@ -728,6 +728,28 @@ type_family = sulfur_cube, animal, mob
 ```
 
 
+#### 正式版逐版核对（只列已发布版本）
+
+| 正式版 | sulfur cube 是否存在 | `type_family` 含 `monster` | `spawn_category` | `population_control` |
+|---|---:|---:|---|---|
+| 26.20.26 | 否（仍是实验内容） | N/A | N/A | N/A |
+| 26.30.5 | 是 | **否** | monster | monster |
+| 26.40.05 | 是 | **否** | monster | monster |
+| 26.50.4 | 是 | **否** | monster | monster |
+| 26.60.5 | 是 | **否** | monster | monster |
+
+结论：
+
+```text
+按实体 type_family/“monster 标签”口径：
+  正式版 26.30 起没有 monster 标签。
+
+按生成分类口径：
+  spawn_category 和 spawn_rules 的 population_control 仍为 monster。
+  两者不是同一个字段，不能混称。
+```
+
+
 ```text
 Sulfur Cube：weight 150，群体 2~4，任意亮度
 Slime：      weight 100，仅 slime chunk，群体 1
