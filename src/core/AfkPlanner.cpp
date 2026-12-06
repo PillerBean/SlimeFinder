@@ -1894,7 +1894,8 @@ AfkPlanner::StrictStatsInfo AfkPlanner::measureStrictForCandidates(std::vector<A
                 const int c4x0 = bx0 >= 0 ? bx0 / 4 : -((-bx0 + 3) / 4);
                 const int c4z0 = bz0 >= 0 ? bz0 / 4 : -((-bz0 + 3) / 4);
                 const int gw2 = (2 * r) / 4 + 3, gh2 = gw2;
-                if (gw2 > 0 && wgrid.init(localBiome.get(), opt.platform, 4, c4x0 * 4, c4z0 * 4, gw2, gh2))
+                if (gw2 > 0 && wgrid.init(localBiome.get(), opt.platform, 4, c4x0 * 4, c4z0 * 4, gw2, gh2,
+                                          opt.biomeSampleY))
                     weightedOpt.weightAt = [&wgrid](int bx, int bz) { return wgrid.weightAt(bx, bz); };
             }
             const int r0 = -rAll + static_cast<int>(static_cast<long long>(rows) * b / bands);

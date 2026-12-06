@@ -48,6 +48,9 @@ public:
 
     // 批量采样（地图渲染用）：以 (blockX, blockZ) 为左上角，取 wCells×hCells 个 scale 网格的群系 id
     bool genArea(int scale, int blockX, int blockZ, int wCells, int hCells, std::vector<int>& out) const;
+    // v3.16.x：指定 Y 的批量群系采样（三维群系；农场层权重）
+    bool genAreaAtY(int scale, int blockX, int blockY, int blockZ, int wCells, int hCells,
+                    std::vector<int>& out) const;
 
     // 群系颜色 / 名称（未知 id 返回中性灰与 "unknown"）
     static uint32_t colorFor(int biomeId);
@@ -77,7 +80,8 @@ private:
 class BiomeWeightGrid {
 public:
     // blockX/blockZ 为窗口左上角的方块坐标（通常已按 scale 对齐）；wCells×hCells 为格子数
-    bool init(const BiomeMap* map, Platform platform, int scale, int blockX, int blockZ, int wCells, int hCells);
+    bool init(const BiomeMap* map, Platform platform, int scale, int blockX, int blockZ, int wCells, int hCells,
+              int blockY = 39);
     bool valid() const noexcept { return m_ok; }
     int cellsX() const noexcept { return m_gw; }
     int cellsZ() const noexcept { return m_gh; }
@@ -93,6 +97,7 @@ private:
     const BiomeMap* m_map = nullptr;
     Platform m_platform = Platform::Java;
     int m_scale = 4;
+    int m_blockY = 39;
     int m_cx0 = 0, m_cz0 = 0, m_gw = 0, m_gh = 0;
     bool m_ok = false;
     mutable std::vector<float> m_w;   // -1 = 尚未采样（权重本身可以为 0，不能拿 0 当哨兵）

@@ -96,6 +96,7 @@ add_library(slime_core STATIC
     src/core/MultiFarmPrune.cpp # v3.15.2（brute）：精确窗口得分表 + 可证明上界剪枝基础件
     src/core/MultiFarmStream.cpp # v3.15.2（brute-stream 研究原型）：全图流式精确档
     src/core/HeightRefiner.cpp # v3.15.x：高度感知最终评分
+    src/core/BedrockFarm.cpp   # v3.16.x: Bedrock layered farm model
     src/core/BiomeMap.cpp     # v3.5.2（任务 2/3）：cubiomes 群系地图（彩色预览 / 权重数据底座）
     src/core/SpawnWeights.cpp # v3.5.2（任务 3）：群系 → 史莱姆刷怪效率权重（Wiki 数据）
     src/core/PerfLog.cpp        # E3.3.7.2（任务书步骤 2 / P1-D）：引擎侧性能事件

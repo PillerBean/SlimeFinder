@@ -606,9 +606,17 @@ void MainWindow::fillResultTable()
                           : slime::ui::t("ui.result_coord_header"));
         hdr->setToolTip(slime::ui::t("ui.result_afk_coord_tip"));
     }
+    const bool bedrockLayered = ring && !m_lastAfk.empty() && m_lastAfk.front().bedrockLayered;
     if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
-        hdr->setText(slime::ui::t("ui.result_area_header"));
-        hdr->setToolTip(slime::ui::t("ui.result_area_tip"));
+        hdr->setText(bedrockLayered ? slime::ui::t("ui.result_bedrock_area_header")
+                                    : slime::ui::t("ui.result_area_header"));
+        hdr->setToolTip(bedrockLayered ? slime::ui::t("ui.result_bedrock_area_tip")
+                                             .arg(QStringLiteral("—"))
+                                             .arg(QStringLiteral("—"))
+                                             .arg(QStringLiteral("—"))
+                                             .arg(QStringLiteral("—"))
+                                             .arg(QStringLiteral("—"))
+                                       : slime::ui::t("ui.result_area_tip"));
     }
     // v3.10.3（用户要求）：极窄结果列的自适应 —— 按视口宽度隐藏次要列、
     //   列宽仍可由用户拖动；视口比内容更窄时出现横向滚动条。
@@ -670,6 +678,14 @@ void MainWindow::fillResultTable()
                                             : static_cast<qlonglong>(afk->coveredBlocks);
             auto* it4 = new ResultQualityItem(areaValue, static_cast<double>(afk->coveredBlocks));
             it4->setText(QString::number(areaValue));
+            if (afk->bedrockLayered) {
+                it4->setToolTip(slime::ui::t("ui.result_bedrock_area_tip")
+                                    .arg(afk->farmAverageEfficiency, 0, 'f', 0)
+                                    .arg(afk->farmLayers)
+                                    .arg(afk->farmValidLayers)
+                                    .arg(afk->farmActiveLayers)
+                                    .arg(afk->farmSulfurLayers));
+            } else
             it4->setToolTip(afk->hasHeight
                                 ? slime::ui::t("ui.result_area_detail")
                                       .arg(areaValue)

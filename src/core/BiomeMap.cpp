@@ -201,6 +201,12 @@ int BiomeMap::biomeAt(int blockX, int blockZ, int scale) const
 
 bool BiomeMap::genArea(int scale, int blockX, int blockZ, int wCells, int hCells, std::vector<int>& out) const
 {
+    return genAreaAtY(scale, blockX, kSurfaceY, blockZ, wCells, hCells, out);
+}
+
+bool BiomeMap::genAreaAtY(int scale, int blockX, int blockY, int blockZ, int wCells, int hCells,
+                          std::vector<int>& out) const
+{
     out.clear();
     if (wCells <= 0 || hCells <= 0) return false;
     const int s = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
@@ -210,7 +216,8 @@ bool BiomeMap::genArea(int scale, int blockX, int blockZ, int wCells, int hCells
     r.z = cellCoord(blockZ, s);
     r.sx = wCells;
     r.sz = hCells;
-    r.y = cellY(s);
+    r.y = (s == 1) ? blockY
+                   : (blockY >= 0 ? blockY / s : -(((-blockY) + s - 1) / s));
     r.sy = 1;
     out.assign(static_cast<size_t>(wCells) * hCells, 0);
 
@@ -308,7 +315,7 @@ const char* BiomeMap::labelForVersionId(int versionId)
 // ---------------------------------------------------------------------------
 
 bool BiomeWeightGrid::init(const BiomeMap* map, Platform platform, int scale, int blockX, int blockZ,
-                           int wCells, int hCells)
+                           int wCells, int hCells, int blockY)
 {
     m_ok = false;
     m_map = nullptr;
@@ -318,6 +325,7 @@ bool BiomeWeightGrid::init(const BiomeMap* map, Platform platform, int scale, in
     if (!map || !map->valid() || wCells <= 0 || hCells <= 0) return false;
     m_scale = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
     m_platform = platform;
+    m_blockY = blockY;
     m_cx0 = cellCoord(blockX, m_scale);
     m_cz0 = cellCoord(blockZ, m_scale);
     m_gw = wCells;
@@ -337,7 +345,8 @@ double BiomeWeightGrid::weightAt(int blockX, int blockZ) const
     float& slot = m_w[static_cast<size_t>(iz) * m_gw + ix];
     if (slot < 0.0f) {
         // 与 genArea 完全同一坐标：格子 (cx,cz) 的采样点就是 (cx*scale, cz*scale)
-        const int id = m_map->biomeAt((m_cx0 + ix) * m_scale, (m_cz0 + iz) * m_scale, m_scale);
+        const int id = m_map->biomeAtY((m_cx0 + ix) * m_scale, m_blockY,
+                                       (m_cz0 + iz) * m_scale, m_scale);
         slot = static_cast<float>(slime::spawnWeight(id, m_platform));
         ++m_samples;
     }

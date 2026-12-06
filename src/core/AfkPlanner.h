@@ -47,7 +47,16 @@ struct AfkCandidate {
     int heightBandHi = 0;
     double effectiveArea = 0.0;   // 块级群系加权有效面积
     int64_t heightBlocks = 0;     // 有效方块数
-    int afkBaseY = -63;           // 平台顶面绝对 Y（旧版本为 1）
+    int afkBaseY = -63;
+    // v3.16.x: Bedrock layered farm model (fixed footprint + 26/10 layer average)
+    bool bedrockLayered = false;
+    int farmCenterX = 0;
+    int farmCenterZ = 0;
+    int farmLayers = 0;
+    int farmValidLayers = 0;
+    int farmActiveLayers = 0;
+    int farmSulfurLayers = 0;
+    double farmAverageEfficiency = 0.0;           // 平台顶面绝对 Y（旧版本为 1）
 };
 
 class CacheManager;
@@ -56,6 +65,7 @@ struct AfkPlanOptions {
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
     int innerRadius = 0;        // v3.5.8 内半径：过近不刷（环形模式由 UI 传 24；0 = 整圆）
     Platform platform = Platform::Java; // v3.14.1：群系权重表平台（Java/Bedrock 差异）
+    int biomeSampleY = 39;      // v3.16.x: fixed farm-layer Y for 3D biome weighting
     double minCoverage = 0.0;    // v3.5.8 最小覆盖率（环带内覆盖率 0~1），低于此值的候选被过滤
     int topN = 5;               // 返回前 N 个
     int minSeparation = 24;     // 候选点之间的最小间距（方块），避免给出几乎重合的点

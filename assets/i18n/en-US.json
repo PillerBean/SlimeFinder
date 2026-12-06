@@ -257,7 +257,7 @@
   "ui.46e1efeb268a": "Map",
   "ui.476bd74f4d20": "Threads %1 exceed the %2 physical cores: hyperthreading gains are limited",
   "ui.479f490966ed": "Auto-load cache at startup",
-  "ui.4855e48a8f7a": "The Simulated Distance setting (block) for the game.Scrubbing monsters only occurs within the simulated distance,\n16 × When the analog distance is < 128 cells, the outer edge of the ring band will be narrowed (for example, 4 blocks = ⇒ 64 cells 24 ~ 64).\nWhen ≥ 8 blocks (128 cells), it is exactly the same as the default ring 24 ~ 128.",
+  "ui.4855e48a8f7a": "Simulation distance (chunks).\nDistance 4: mob shell 24..44 blocks (also clipped by simulated-chunk mask).\nDistance >=6: shell 24..128 blocks, and the target chunk must be within n-1 chunks taxicab distance.\nChunks inside 128 blocks may still be unsimulated; the actual area is an arc/chunk-mask combination.",
   "ui.4865609e48db": "Tip: enter the seed first; the wheel does not change numbers by default (enable in Settings); F11 toggles fullscreen",
   "ui.491a4473817c": "Usage: theme [light|dark|system]",
   "ui.491bd822f8b8": "Latest result set (%1)",
@@ -1170,7 +1170,7 @@
   "ui.afk_effective_area": "Effective area",
   "ui.afk_height_suffix": "height H=%1, effective area=%2",
   "ui.bedrock_river_helper_failed": "Bedrock river filter skipped: biome query helper failed",
-  "ui.bedrock_river_filtered": "Removed %1 result(s) under Bedrock river rules",
+  "ui.bedrock_river_filtered": "Removed %1 result(s) in Bedrock no-spawn biomes",
   "ui.bedrock_version_tip": "Bedrock biome generation version (used for river filtering)",
   "ui.bedrock_river_seed_required": "Bedrock river filtering needs a world seed; the seed is empty, so results were not filtered.",
   "ui.bedrock_version_legacy": "Legacy Bedrock layered generator; early Bedrock and Java algorithms differ, so the Java hash baseline does not apply",
@@ -1229,7 +1229,7 @@
   "ui.build_fingerprint": "Build fingerprint (SHA256): %1\n\nThe official release page publishes the same fingerprint. If it does not match, this is not an official build: do not run it or enter sensitive data, and re-download from the official repository.",
   "ui.confirm_range_line": "Search range: %1 × %2 chunks (%3 chunks total)\n",
   "ui.search_confirm_timing": "\n\nFitted time prediction (local samples): %1",
-  "ui.ring_sim_note": "Simulation distance %1 chunks (%2×16 blocks) ⇒ annulus [%2, %3] blocks",
+  "ui.ring_sim_note": "Simulation distance %1 chunks: shell [%2, %3] blocks (also clipped by chunk mask)",
   "ui.searchKind.pattern": "Pattern search",
   "ui.searchKind.farm": "Farm search",
   "ui.searchKind.patternTip": "Exact pattern-window matching for slime arrangements.",
@@ -1350,5 +1350,7 @@
   "ui.cache.clearFailed": "Failed to clear the v3 cache",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU: disabled; this run uses CPU.",
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU: enabled but unavailable (probe incomplete or driver unavailable); this run uses CPU.",
-  "ui.resourceMonitor.tip": "Live utilization: CPU / GPU / RAM, refreshed every second; GPU shows -- when unavailable."
+  "ui.resourceMonitor.tip": "Live utilization: CPU / GPU / RAM, refreshed every second; GPU shows -- when unavailable.",
+  "ui.result_bedrock_area_header": "Avg efficiency",
+  "ui.result_bedrock_area_tip": "Bedrock layered farm: average active area %1; layers %2 (valid %3 / active %4, sulfur layers %5). Ranking only; excludes caps/drops/collection."
 }

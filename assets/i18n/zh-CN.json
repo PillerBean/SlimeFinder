@@ -257,7 +257,7 @@
   "ui.46e1efeb268a": "地图",
   "ui.476bd74f4d20": "线程数 %1 超过物理核心数 %2：超线程收益有限，可能不会更快",
   "ui.479f490966ed": "启动时自动加载缓存",
-  "ui.4855e48a8f7a": "游戏「模拟距离」设置（区块）。刷怪只发生在模拟距离内，\n16×模拟距离 < 128 格时环带外沿会被收窄（例如 4 区块 = 64 格 ⇒ 环带 24~64）。\n≥8 区块（128 格）时与默认环带 24~128 完全一致。",
+  "ui.4855e48a8f7a": "游戏「模拟距离」设置（区块）。\n模拟距离 4：刷怪球壳 24~44 格（再受区块模拟 mask 限制）；\n模拟距离 ≥6：球壳 24~128 格，且目标区块须在玩家区块的曼哈顿 n-1 区块内。\n128 格内仍可能有没有被模拟的区块，实际刷怪区是圆弧与区块边界的组合。",
   "ui.4865609e48db": "提示：先填世界种子；数字框默认不吃滚轮（设置里可开）；F11 切换全屏",
   "ui.491a4473817c": "用法：theme [light|dark|system]",
   "ui.491bd822f8b8": "最近一次结果（%1 条）",
@@ -1170,7 +1170,7 @@
   "ui.afk_effective_area": "有效面积",
   "ui.afk_height_suffix": "高度 H=%1，有效面积=%2",
   "ui.bedrock_river_helper_failed": "Bedrock 河流过滤未执行：群系查询工具失败",
-  "ui.bedrock_river_filtered": "已按 Bedrock 河流规则移除 %1 条结果",
+  "ui.bedrock_river_filtered": "已按 Bedrock 不可刷群系规则移除 %1 条结果",
   "ui.bedrock_version_tip": "Bedrock 群系生成版本（用于河流过滤）",
   "ui.bedrock_river_seed_required": "Bedrock 河流过滤需要世界种子；当前种子为空，结果未过滤。",
   "ui.bedrock_version_legacy": "旧版 Bedrock 分层生成器；早期基岩版与 Java 算法不同，Java 哈希基准不适用",
@@ -1229,7 +1229,7 @@
   "ui.build_fingerprint": "构建指纹（SHA256）：%1\n\n官方发布页会公布相同指纹；若不一致，说明不是官方构建，请勿运行/输入敏感信息，并到官方仓库重新下载。",
   "ui.confirm_range_line": "搜索范围：%1 × %2 区块（共 %3 个区块）\n",
   "ui.search_confirm_timing": "\n\n拟合耗时预测（本机样本）：%1",
-  "ui.ring_sim_note": "模拟距离 %1 区块（%2×16 格）⇒ 环带 [%2, %3] 方块",
+  "ui.ring_sim_note": "模拟距离 %1 区块：球壳 [%2, %3] 格（另受区块 mask 限制）",
   "ui.searchKind.pattern": "图案搜索",
   "ui.searchKind.farm": "农场搜索",
   "ui.searchKind.patternTip": "按图案窗口精确匹配合法史莱姆组合。",
@@ -1350,5 +1350,7 @@
   "ui.cache.clearFailed": "清空 v3 缓存失败",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU：未启用，本次使用 CPU。",
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已启用但本次不可用（未完成检测或驱动不可用），本次使用 CPU。",
-  "ui.resourceMonitor.tip": "实时占用率：CPU / GPU / RAM，每秒刷新；GPU 无计数器或不可用时显示 --。"
+  "ui.resourceMonitor.tip": "实时占用率：CPU / GPU / RAM，每秒刷新；GPU 无计数器或不可用时显示 --。",
+  "ui.result_bedrock_area_header": "平均效率",
+  "ui.result_bedrock_area_tip": "Bedrock 多层农场：平均有效面积 %1；层数 %2（有效 %3 / 活跃 %4，硫黄层 %5）。仅用于排序，不含 cap/掉落/收集。"
 }

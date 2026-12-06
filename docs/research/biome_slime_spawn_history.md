@@ -14,7 +14,8 @@ MCPE-161245 证据；frozen_river 带 `frozen` tag，Wiki 明确写史莱姆可�
 ```text
 未发现群系 slime 权重表发生版本性变化。
 Java 版仍使用 Wiki 的 Spawn chance 表；
-Bedrock 版除河流/冻河等明确不生成群系外，权重统一为 1.0。
+Bedrock 版除 river 等明确不生成群系外，权重统一为 1.0；
+frozen_river 带 frozen tag，正式版数据与 Wiki 显示史莱姆区块可生成（2026-12 复核）。
 ```
 
 因此 `SpawnWeights.cpp` 的当前数据不需要按版本拆分权重表。
@@ -73,7 +74,7 @@ Bedrock 河流/冻河权重 0 已正确；
 
 ```text
 - 用 Bedrock Dedicated Server 实测 river / frozen_river
-- 确认过滤应使用地表 Y 还是刷怪层 Y
+- 过滤应使用农场层/刷怪层 Y（已改为 38；后续按 AFK 层细化）
 - 旧版本（<1.18）需要另一套群系库，当前未接入
 ```
 

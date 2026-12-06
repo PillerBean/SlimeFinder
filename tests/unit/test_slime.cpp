@@ -23,6 +23,7 @@
 #include "core/SearchTask.h"
 #include "core/AfkPlanner.h"
 #include "core/HeightRefiner.h"
+#include "core/BedrockFarm.h"
 #include "core/BiomeMap.h"
 #include "core/SpawnWeights.h"
 #include "core/SlimeEngine.h"
@@ -2208,6 +2209,17 @@ static void testBiomeMap()
         const int single = bm.biomeAt(-1024 + 32 * 4, -1024 + 32 * 4, 4);
         CHECK(ids[idx] == single, "批量采样与单点查询结果一致（坐标语义正确）");
 
+        // v3.16.x: farm-layer Y sampling must match point biomeAtY (3D biomes).
+        std::vector<int> idsY;
+        const bool yOk = bm.genAreaAtY(4, -1024, 39, -1024, 32, 32, idsY);
+        CHECK(yOk && idsY.size() == 32u * 32u, "farm-Y batch sampling works");
+        int yMismatch = 0;
+        for (int z = 0; z < 32; ++z)
+            for (int x = 0; x < 32; ++x)
+                if (idsY[static_cast<size_t>(z) * 32 + x] != bm.biomeAtY(-1024 + x * 4, 39, -1024 + z * 4, 4))
+                    ++yMismatch;
+        CHECK(yMismatch == 0, "farm-Y batch == biomeAtY at Y=39");
+
         // v3.5.12：大网格改按行带并行生成 → 抽样比对行带边界，确认无错位
         std::vector<int> big;
         const bool bigOk = bm.genArea(4, -4096, -4096, 128, 128, big);
@@ -2325,7 +2337,8 @@ static void testSpawnWeights()
     CHECK(slime::spawnWeight(1, slime::Platform::Bedrock) == 1.0, "基岩版：平原权重 1.0（各群系恒 100）");
     CHECK(slime::spawnWeight(7, slime::Platform::Bedrock) == 0.0,
           "基岩版：河流实际不刷史莱姆（无 monster 类别，MCPE-161245）");
-    CHECK(slime::spawnWeight(11, slime::Platform::Bedrock) == 0.0, "基岩版：冻河同样不刷（MCPE-161245）");
+    CHECK(slime::spawnWeight(11, slime::Platform::Bedrock) == 1.0,
+          "Bedrock: frozen river has frozen tag and allows slime chunks");
     CHECK(slime::spawnWeight(7, slime::Platform::Java) > 0.83, "Java 版：河流仍生成史莱姆");
     CHECK(slime::spawnWeight(15, slime::Platform::Bedrock) == 0.0, "基岩版：蘑菇岛 0（不在英文 Wiki 表内）");
     CHECK(slime::spawnWeight(174, slime::Platform::Bedrock) == 1.0, "基岩版：溶洞 1.0（英文 Wiki 100/1）");
@@ -2505,15 +2518,15 @@ static void testAfkPlannerChunkCoarseStride()
           { { -643, 544, 8332, 33 }, { 550, 161, 7958, 31 }, { 486, 191, 7708, 30 }, { 176, 392, 7479, 28 },
             { 566, 307, 7451, 29 }, { 551, 245, 7348, 29 }, { -784, -650, 7335, 28 }, { 548, 419, 7318, 30 } } },
         { "100x100 stride2 加权", 100, 2, 128, true,
-          { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { 539, 150, 7957, 32 },
-            { -224, 783, 7807, 32 }, { 527, 204, 7827, 32 }, { 492, 204, 7776, 31 }, { -689, 527, 7793, 31 } } },
+          { { -643, 534, 8736, 35 }, { 209, 407, 7705, 31 }, { -641, 560, 7791, 32 }, { -800, -679, 7748, 30 },
+            { 497, 427, 7577, 29 }, { 175, 392, 7470, 28 }, { 558, 303, 7435, 29 }, { 527, 399, 7472, 32 } } },
         // v3.15.5（单人农场精确性能研究）新增：覆盖 stride=1 稠密卷积分支与「多 z 带」流式粗扫。
         //   C1（占用阶段按线程直接分列带桶，替换旧的串行 stripChunks→buckets 合并）在 stride=1
         //   分支、以及跨带（每个 z 带独立重建每线程桶）都必须与优化前逐字段一致。
         //   期望值同样来自基线二进制（base 4f90baa 构建）的逐字段导出。
         { "100x100 stride1 加权（稠密分支）", 100, 1, 128, true,
-          { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { -672, 521, 8452, 33 },
-            { 539, 150, 7957, 32 }, { -256, 767, 7889, 33 }, { 534, 203, 7921, 31 }, { -224, 785, 7840, 32 } } },
+          { { -643, 534, 8736, 35 }, { 209, 407, 7705, 31 }, { -641, 560, 7791, 32 }, { -256, 796, 8979, 36 },
+            { -673, 521, 8437, 33 }, { -800, -679, 7748, 30 }, { -657, 579, 7635, 30 }, { 497, 427, 7577, 29 } } },
         { "3000x3000 stride8 无权重（2 个 z 带）", 3000, 8, 128, false,
           { { 4671, -13108, 10526, 41 }, { -8353, 5425, 10454, 42 }, { 17968, 13744, 10445, 44 },
             { 15438, 11103, 10170, 38 }, { -10416, -21804, 10074, 40 }, { -22971, 18231, 10047, 38 },
@@ -2556,7 +2569,7 @@ static void testAfkPlannerChunkCoarseStride()
             gw = c64x1 - c64x0 + 1;
             gh = c64z1 - c64z0 + 1;
             std::vector<int> ids;
-            if (gw > 0 && gh > 0 && biome.genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+            if (gw > 0 && gh > 0 && biome.genAreaAtY(gs, c64x0 * gs, 39, c64z0 * gs, gw, gh, ids)) {
                 wgrid.resize(ids.size());
                 for (size_t i = 0; i < ids.size(); ++i) wgrid[i] = static_cast<float>(spawnWeight(ids[i], Platform::Java));
             } else {
@@ -2688,7 +2701,7 @@ static void testAfkPlannerChunkCoarseStride()
                 gw = c64x1 - c64x0 + 1;
                 gh = c64z1 - c64z0 + 1;
                 std::vector<int> ids;
-                if (gw > 0 && gh > 0 && biome.genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+                if (gw > 0 && gh > 0 && biome.genAreaAtY(gs, c64x0 * gs, 39, c64z0 * gs, gw, gh, ids)) {
                     wgrid.resize(ids.size());
                     for (size_t i = 0; i < ids.size(); ++i)
                         wgrid[i] = static_cast<float>(spawnWeight(ids[i], Platform::Java));
@@ -3755,6 +3768,53 @@ static void testTimingBuiltinCombos()
     tm.clearSamples();
 }
 
+
+// v3.16.x: Bedrock layered farm model + simulated chunk mask + sulfur profile.
+static void testBedrockFarmModel()
+{
+    std::printf("\n[46] Bedrock layered farm model\n");
+    const auto v20 = slime::BedrockFarmAnalyzer::parseVersion("26.20");
+    const auto v30 = slime::BedrockFarmAnalyzer::parseVersion("26.30");
+    const auto v60 = slime::BedrockFarmAnalyzer::parseVersion("26.60");
+    const auto v117 = slime::BedrockFarmAnalyzer::parseVersion("1.17");
+    const auto v118 = slime::BedrockFarmAnalyzer::parseVersion("1.18");
+    CHECK(v20.valid && !v20.hasSulfurCube, "BedrockFarm: 26.20 is experimental/no sulfur cube");
+    CHECK(v30.valid && v30.hasSulfurCube, "BedrockFarm: 26.30 has sulfur cube");
+    CHECK(v60.valid && v60.hasSulfurCube && v60.hasNegativeY, "BedrockFarm: 26.60 modern layer range");
+    CHECK(v117.valid && !v117.hasNegativeY, "BedrockFarm: 1.17 has no negative Y");
+    CHECK(v118.valid && v118.hasNegativeY, "BedrockFarm: 1.18 has negative Y");
+    CHECK(slime::BedrockFarmAnalyzer::spawnRadiusForSimDistance(4) == 44, "BedrockFarm: sim4 radius 44");
+    CHECK(slime::BedrockFarmAnalyzer::spawnRadiusForSimDistance(8) == 128, "BedrockFarm: sim8 radius 128");
+    CHECK(slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 3, 2, 6), "BedrockFarm: sim6 Manhattan 5 allowed");
+    CHECK(!slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 3, 3, 6), "BedrockFarm: sim6 Manhattan 6 rejected");
+    CHECK(slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 20, 20, 0), "BedrockFarm: no simulation mask when unknown");
+
+    slime::BiomeMap biome;
+    CHECK(biome.init(slime::defaultJavaVersionId(), 0), "BedrockFarm: biome init");
+    const auto allSlime = [](int, int) { return true; };
+    slime::BedrockFarmOptions opt;
+    opt.centerX = 0;
+    opt.centerZ = 0;
+    opt.innerRadius = 24;
+    opt.outerRadius = 128;
+    opt.simDistance = 8;
+    opt.biomeVersionId = slime::defaultJavaVersionId();
+    opt.seed = 0;
+    opt.versionLabel = "26.60";
+    const auto r = slime::BedrockFarmAnalyzer::analyze(opt, biome, allSlime);
+    CHECK(r.valid, "BedrockFarm: layered analysis valid");
+    CHECK(r.layers == 26, "BedrockFarm: 1.18+ full stack has 26 layers");
+    CHECK(r.validLayers > 0 && r.activeLayers > 0, "BedrockFarm: valid/active layers");
+    CHECK(r.averageEfficiency > 0.0 && r.totalEfficiency >= r.averageEfficiency,
+          "BedrockFarm: average efficiency");
+    CHECK(r.afkY >= -64 && r.afkY <= 39, "BedrockFarm: AFK Y inside slime band");
+
+    opt.versionLabel = "1.17";
+    const auto rOld = slime::BedrockFarmAnalyzer::analyze(opt, biome, allSlime);
+    CHECK(rOld.valid && rOld.layers == 10, "BedrockFarm: 1.17 has 10 layers");
+    CHECK(rOld.afkY >= 0 && rOld.afkY <= 39, "BedrockFarm: old-version AFK Y inside band");
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -3782,6 +3842,7 @@ static int runUnitTests()
     if (wantGroup(33)) testStrictStats();
     if (wantGroup(34)) testSearchPlanMapping();
     if (wantGroup(38)) testHeightRefiner();
+    if (wantGroup(46)) testBedrockFarmModel();
     if (wantGroup(39)) testCachePrescanSeeds();
     if (wantGroup(40)) testPrescanSeedCache();
     if (wantGroup(41)) testTimingModel();
@@ -3866,7 +3927,7 @@ static int runRingBench(int argc, char** argv)
             const int c64z1 = b1z >= 0 ? b1z / gs : -((-b1z + gs - 1) / gs);
             gw = c64x1 - c64x0 + 1; gh = c64z1 - c64z0 + 1;
             std::vector<int> ids;
-            if (gw > 0 && gh > 0 && biome.genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+            if (gw > 0 && gh > 0 && biome.genAreaAtY(gs, c64x0 * gs, 39, c64z0 * gs, gw, gh, ids)) {
                 wgrid.resize(ids.size());
                 for (size_t i = 0; i < ids.size(); ++i) wgrid[i] = (float)spawnWeight(ids[i], Platform::Java);
             }

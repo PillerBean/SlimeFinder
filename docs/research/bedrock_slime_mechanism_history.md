@@ -706,7 +706,7 @@ A_y = slime chunk 且 B_y=1 的有效生成面积
 
 ##### B. 硫方怪（Sulfur Cube）
 
-Bedrock 26.20 是实验版本，26.30（2026-06-16，Chaos Cubed）正式进入常规玩法。
+Bedrock 26.20 是实验版本，26.30（2026-06-16，26.30 release）正式进入常规玩法。
 
 **正式版口径需要区分两个“monster”**：
 
@@ -950,6 +950,38 @@ p 的候选：
 ```
 
 这样“最佳挂机点”是**固定农场形状下的精确优化结果**，不再依赖固定 Y 或中心假设。
+
+### 10.8 本轮实现落点（3.16.x 开发）
+
+已落地的代码：
+
+```text
+src/core/BedrockFarm.h/.cpp
+  - parseVersion: 1.18 世界高度、26.30+ formal sulfur cube
+  - 26/10 层（4 格 pitch、3 格空气）
+  - 逐层 biomeAtY 允许性；1.18 前不误用 Java 3D 群系
+  - sulfur_caves 层 P=0.4（26.30+ 正式版）
+  - 24..R 球壳 ∩ 模拟区块 taxicab mask
+  - 固定 footprint 下枚举 AFK (x,z,y)，输出平均有效面积
+src/core/BiomeMap
+  - genAreaAtY / BiomeWeightGrid(..., blockY)
+src/core/AfkPlanner
+  - biomeSampleY（默认 39）
+src/core/HeightRefiner
+  - biomeSampleY；Java 环形的第二遍按最终平台层采样
+src/gui/mainwindow
+  - Bedrock 环形搜索最终按多层平均效率重排
+  - Java 多人农场权重采样改为实际平台层 Y=-63
+src/gui/services/BedrockRiverFilter
+  - 查询 Y=38；只排除 river / 正式 Bedrock 权重 0 的群系；保留 frozen_river
+```
+
+仍需后续调优：
+
+- AFK 点枚举目前是粗网格 + 局部细化，未做全局最优证明；
+- 模拟区块 mask 采用 taxicab n-1，尚未覆盖“边缘未完全包围区块”细节；
+- 硫方怪 P=0.4 是仅考虑史莱姆+硫方怪的权重比，其他怪物按题目假设忽略；
+- 1.18 前 Bedrock 群系仍未接入独立旧版基准。
 
 ## 11. 来源
 

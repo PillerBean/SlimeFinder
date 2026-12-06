@@ -1,4 +1,5 @@
 #include "gui/services/BedrockRiverFilter.h"
+#include "core/SpawnWeights.h"
 
 #include <QFileInfo>
 #include <QProcess>
@@ -27,7 +28,7 @@ BedrockRiverFilterResult BedrockRiverFilter::filter(std::vector<MatchResult>& re
     for (const auto& r : results) {
         const int cx = (r.minX + r.maxX) / 2;
         const int cz = (r.minZ + r.maxZ) / 2;
-        input += QByteArray::number(cx * 16 + 8) + ' ' + QByteArray::number(cz * 16 + 8) + " 63\n";
+        input += QByteArray::number(cx * 16 + 8) + ' ' + QByteArray::number(cz * 16 + 8) + " 38\n";
     }
     proc.write(input);
     proc.closeWriteChannel();
@@ -46,7 +47,11 @@ BedrockRiverFilterResult BedrockRiverFilter::filter(std::vector<MatchResult>& re
     for (size_t i = 0; i < results.size(); ++i) {
         const QStringList fields = lines[static_cast<int>(i)].split(QLatin1Char(' '));
         const QString name = fields.isEmpty() ? QString() : fields.back().trimmed();
-        if (name == QLatin1String("river") || name == QLatin1String("frozen_river"))
+        // v3.16.x: remove river and any biome whose formal Bedrock slime weight is 0
+        // (mushroom fields, deep dark, ...). frozen_river has the frozen tag and is kept.
+        const QString nameUtf8 = name;
+        const auto weight = spawnWeightForName(nameUtf8.toUtf8().constData()).bedrockWeight;
+        if (nameUtf8 == QLatin1String("river") || weight <= 0.0)
             ++out.removed;
         else
             kept.push_back(results[i]);

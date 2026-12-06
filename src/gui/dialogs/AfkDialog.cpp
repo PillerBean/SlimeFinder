@@ -2,6 +2,7 @@
 #include "i18n/UiText.h"
 #include "gui/dialogs/AfkDialog.h"
 #include "core/HeightRefiner.h"
+#include "core/BedrockFarm.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -150,21 +151,10 @@ void AfkDialog::recompute()
     const int radius = m_radius ? m_radius->value() : 128;
     const int topN = m_topN ? m_topN->value() : 5;
 
-    // v3.5.2（任务 3）：平台/版本 → 是否加权
+    // v3.16.x: both platforms need a 3D biome map; Bedrock uses Java parity for 1.18+.
     const int platform = m_platform ? m_platform->currentData().toInt() : 0;
     const int versionId = m_version ? m_version->currentData().toInt() : slime::defaultJavaVersionId();
-    m_weighted = false;
-    if (platform == 0 && m_biome.valid() == false) {
-        m_biome.init(versionId, m_ctx.seed);
-    } else if (platform == 0 && m_biome.valid()) {
-        static int initedVersion = -1;
-        static int64_t initedSeed = 0;
-        if (initedVersion != versionId || initedSeed != m_ctx.seed) {
-            m_biome.init(versionId, m_ctx.seed);
-        }
-        initedVersion = versionId;
-        initedSeed = m_ctx.seed;
-    }
+    m_biome.init(versionId, m_ctx.seed);
     m_weighted = (platform == 0 && m_biome.valid());
 
     // 范围保护：窗口过大时在中心收窄；加权模式窗口上限更小（planner 限 1024 方块）
@@ -193,37 +183,86 @@ void AfkDialog::recompute()
     const auto pred = makePredicate(m_ctx.version, m_ctx.seed);
     m_results = slime::AfkPlanner::plan(o, pred);
 
-    // v3.15.x：最终评分改为“高度可变的有效面积”，不再作为可选算法。
+    // v3.16.x: final scoring.
+    //   Java: height-aware single-layer ring model, biome sampled at the farm layer.
+    //   Bedrock: fixed footprint + full Y<40 stack average efficiency, with
+    //            simulated-chunk mask, per-layer 3D biome mask and sulfur-cube
+    //            weight competition (formal 26.30+).
     if (!m_results.empty()) {
         const slime::Version ver = (m_ctx.version == 1) ? slime::Version::Bedrock : slime::Version::Java;
         const slime::Platform plat = (platform == 1) ? slime::Platform::Bedrock : slime::Platform::Java;
-        slime::HeightRefiner refiner(ver, m_ctx.seed, versionId, plat, m_weighted);
-        if (refiner.valid()) {
-            const int baseY = slime::afkBaseYForVersion(versionId, platform == 1);
+        if (platform == 1 && m_biome.valid()) {
+            slime::BedrockFarmOptions fo;
+            fo.innerRadius = 24;
+            fo.outerRadius = radius;
+            fo.simDistance = m_ctx.simDistance;
+            fo.biomeVersionId = versionId;
+            fo.seed = m_ctx.seed;
+            fo.versionLabel = m_ctx.bedrockVersionLabel.toStdString();
             for (auto& c : m_results) {
-                const auto r = refiner.refine(c.x, c.z, 24, radius, 16);
-                if (!r.valid) continue;
-                c.hasHeight = true;
-                c.bestHeight = r.bestHeight;
-                c.heightBandLo = r.bandLo;
-                c.heightBandHi = r.bandHi;
-                c.effectiveArea = r.effectiveArea;
-                c.heightBlocks = r.coveredBlocks;
-                c.afkBaseY = baseY;
-                c.x = r.x;
-                c.z = r.z;
+                fo.centerX = c.x;
+                fo.centerZ = c.z;
+                const auto fr = slime::BedrockFarmAnalyzer::analyze(fo, m_biome, pred);
+                if (!fr.valid) continue;
+                c.bedrockLayered = true;
+                c.farmCenterX = c.x;
+                c.farmCenterZ = c.z;
+                c.x = fr.afkX;
+                c.z = fr.afkZ;
                 c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
                 c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                c.hasHeight = true;
+                c.afkBaseY = 0;
+                c.bestHeight = fr.afkY;
+                c.heightBandLo = c.heightBandHi = fr.afkY;
+                c.farmLayers = fr.layers;
+                c.farmValidLayers = fr.validLayers;
+                c.farmActiveLayers = fr.activeLayers;
+                c.farmSulfurLayers = fr.sulfurLayers;
+                c.farmAverageEfficiency = fr.averageEfficiency;
+                c.effectiveArea = fr.averageEfficiency;
+                c.coveredWeight = fr.averageEfficiency;
+                c.coveredBlocks = static_cast<int64_t>(std::llround(fr.averageEfficiency));
+                c.heightBlocks = c.coveredBlocks;
             }
-            // v3.15.x：中心被邻域精修移动后，旧的 2D 覆盖指标必须在新中心重算。
-            slime::AfkPlanner::measureStrictForCandidates(m_results, o, pred, versionId,
-                                                          m_ctx.seed, m_weighted);
             std::stable_sort(m_results.begin(), m_results.end(), [](const auto& a, const auto& b) {
-                if (a.hasHeight != b.hasHeight) return a.hasHeight;
-                if (std::abs(a.effectiveArea - b.effectiveArea) > 1e-9)
-                    return a.effectiveArea > b.effectiveArea;
-                return a.coveredWeight > b.coveredWeight;
+                if (a.bedrockLayered != b.bedrockLayered) return a.bedrockLayered;
+                return a.farmAverageEfficiency > b.farmAverageEfficiency;
             });
+        } else {
+            slime::HeightRefiner refiner(ver, m_ctx.seed, versionId, plat, m_weighted, 39);
+            if (refiner.valid()) {
+                const int baseY = slime::afkBaseYForVersion(versionId, platform == 1);
+                for (auto& c : m_results) {
+                    auto r = refiner.refine(c.x, c.z, 24, radius, 16);
+                    if (!r.valid) continue;
+                    if (platform != 1) {
+                        slime::HeightRefiner farmLayerRefiner(ver, m_ctx.seed, versionId, plat, m_weighted,
+                                                              baseY + r.bestHeight);
+                        const auto r2 = farmLayerRefiner.refine(c.x, c.z, 24, radius, 16);
+                        if (r2.valid) r = r2;
+                    }
+                    c.hasHeight = true;
+                    c.bestHeight = r.bestHeight;
+                    c.heightBandLo = r.bandLo;
+                    c.heightBandHi = r.bandHi;
+                    c.effectiveArea = r.effectiveArea;
+                    c.heightBlocks = r.coveredBlocks;
+                    c.afkBaseY = baseY;
+                    c.x = r.x;
+                    c.z = r.z;
+                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                }
+                slime::AfkPlanner::measureStrictForCandidates(m_results, o, pred, versionId,
+                                                              m_ctx.seed, m_weighted);
+                std::stable_sort(m_results.begin(), m_results.end(), [](const auto& a, const auto& b) {
+                    if (a.hasHeight != b.hasHeight) return a.hasHeight;
+                    if (std::abs(a.effectiveArea - b.effectiveArea) > 1e-9)
+                        return a.effectiveArea > b.effectiveArea;
+                    return a.coveredWeight > b.coveredWeight;
+                });
+            }
         }
     }
 
@@ -259,7 +298,7 @@ double AfkDialog::weightAtBlock(int blockX, int blockZ)
     static double lastVal = 1.0;
     const int64_t key = (static_cast<int64_t>(blockX >> 4) << 32) ^ static_cast<uint32_t>(blockZ >> 4);
     if (key == lastKey) return lastVal;
-    const int id = m_biome.biomeAt(blockX, blockZ, 16);
+    const int id = m_biome.biomeAtY(blockX, 39, blockZ, 16);
     lastVal = slime::spawnWeight(id, slime::Platform::Java);
     lastKey = key;
     return lastVal;

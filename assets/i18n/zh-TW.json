@@ -257,7 +257,7 @@
   "ui.46e1efeb268a": "地圖",
   "ui.476bd74f4d20": "執行緒數 %1 超過物理核心數 %2：超執行緒收益有限，可能不會更快",
   "ui.479f490966ed": "啟動時自動載入快取",
-  "ui.4855e48a8f7a": "遊戲「模擬距離」設定（區塊）。刷怪只發生在模擬距離內，\n16×模擬距離 < 128 格時環帶外沿會被收窄（例如 4 區塊 = 64 格 ⇒ 環帶 24~64）。\n≥8 區塊（128 格）時與預設環帶 24~128 完全一致。",
+  "ui.4855e48a8f7a": "遊戲「模擬距離」設定（區塊）。\n模擬距離 4：刷怪球殼 24~44 格（另受區塊模擬 mask 限制）；\n模擬距離 ≥6：球殼 24~128 格，且目標區塊須在玩家區塊的曼哈頓 n-1 區塊內。\n128 格內仍可能有未被模擬的區塊，實際刷怪區是圓弧與區塊邊界的組合。",
   "ui.4865609e48db": "提示：先填世界種子；數字框預設不吃滾輪（設定裡可開）；F11 切換全屏",
   "ui.491a4473817c": "用法：theme [light|dark|system]",
   "ui.491bd822f8b8": "最近一次結果（%1 條）",
@@ -1170,7 +1170,7 @@
   "ui.afk_effective_area": "有效面積",
   "ui.afk_height_suffix": "高度 H=%1，有效面積=%2",
   "ui.bedrock_river_helper_failed": "Bedrock 河流過濾未執行：群系查詢工具失敗",
-  "ui.bedrock_river_filtered": "已依 Bedrock 河流規則移除 %1 條結果",
+  "ui.bedrock_river_filtered": "已依 Bedrock 不可刷群系規則移除 %1 條結果",
   "ui.bedrock_version_tip": "Bedrock 群系生成版本（用於河流過濾）",
   "ui.bedrock_river_seed_required": "Bedrock 河流過濾需要世界種子；目前種子為空，結果未過濾。",
   "ui.bedrock_version_legacy": "舊版 Bedrock 分層生成器；早期基岩版與 Java 演算法不同，Java 雜湊基準不適用",
@@ -1229,7 +1229,7 @@
   "ui.build_fingerprint": "建置指紋（SHA256）：%1\n\n官方發佈頁會公佈相同指紋；若不一致，表示不是官方建置，請勿執行/輸入敏感資訊，並到官方倉庫重新下載。",
   "ui.confirm_range_line": "搜尋範圍：%1 × %2 區塊（共 %3 個區塊）\n",
   "ui.search_confirm_timing": "\n\n擬合耗時預測（本機樣本）：%1",
-  "ui.ring_sim_note": "模擬距離 %1 區塊（%2×16 格）⇒ 環帶 [%2, %3] 方塊",
+  "ui.ring_sim_note": "模擬距離 %1 區塊：球殼 [%2, %3] 格（另受區塊 mask 限制）",
   "ui.searchKind.pattern": "圖案搜尋",
   "ui.searchKind.farm": "農場搜尋",
   "ui.searchKind.patternTip": "依圖案視窗精確比對合法史萊姆組合。",
@@ -1350,5 +1350,7 @@
   "ui.cache.clearFailed": "清空 v3 快取失敗",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU：未啟用，本次使用 CPU。",
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已啟用但本次不可用（未完成偵測或驅動程式不可用），本次使用 CPU。",
-  "ui.resourceMonitor.tip": "即時使用率：CPU / GPU / RAM，每秒更新；GPU 無計數器或不可用時顯示 --。"
+  "ui.resourceMonitor.tip": "即時使用率：CPU / GPU / RAM，每秒更新；GPU 無計數器或不可用時顯示 --。",
+  "ui.result_bedrock_area_header": "平均效率",
+  "ui.result_bedrock_area_tip": "Bedrock 多層農場：平均有效面積 %1；層數 %2（有效 %3 / 活躍 %4，硫黃層 %5）。僅用於排序，不含 cap/掉落/收集。"
 }

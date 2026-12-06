@@ -22,6 +22,8 @@ public:
     struct Context {
         int version = 0;      // 0 = Java, 1 = Bedrock（与 slime::Version 对应）
         int64_t seed = 0;     // 仅 Java 使用
+        int simDistance = 8;  // v3.16.x: Bedrock simulation distance
+        QString bedrockVersionLabel = QStringLiteral("26.60"); // v3.16.x: Bedrock formal profile
         int minX = 0, maxX = 0, minZ = 0, maxZ = 0; // 候选范围（区块，含边界）
         QString source;       // 说明：范围从哪里来（当前结果 / 搜索范围）
     };
