@@ -7,6 +7,7 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QResizeEvent>
 #include <QWheelEvent>
 #include <algorithm>
@@ -1027,7 +1028,17 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
                           ? slime::ui::t("ui.38461719f80b").arg(m_layer.afkInnerRadius).arg(m_layer.afkRadius)
                           : QStringLiteral("R%1").arg(m_layer.afkRadius);
             }
-            p.drawText(ctr + QPointF(11, -11), tag);
+            // v3.15.5.1（用户反馈：纯色文字在部分群系背景上难辨）：白色描边 + 原色填充。
+            {
+                QPainterPath tagPath;
+                tagPath.addText(ctr + QPointF(11, -11), p.font(), tag);
+                p.save();
+                p.setPen(QPen(QColor(255, 255, 255, 235), 3.0, Qt::SolidLine,
+                              Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(ringCol);
+                p.drawPath(tagPath);
+                p.restore();
+            }
             if (outerGround > 0.5 && m_layer.showSlime) {
                 const int bound = static_cast<int>(std::ceil(outerGround)) + 16;
                 const int c0x = static_cast<int>((c.x - bound) / kChunk) - 1;

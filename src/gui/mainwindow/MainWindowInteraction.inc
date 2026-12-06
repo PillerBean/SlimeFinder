@@ -166,6 +166,18 @@ void MainWindow::addError(const QString& message)
 }
 
 // v3.3.4（任务书 2.1）：进度标签页的「已用时 / 预计剩余」刷新
+void MainWindow::updateResourceMonitor()
+{
+    if (!m_w || !m_w->resourceMonitor) return;
+    const slime::ResourceUsage usage = m_systemMetrics ? m_systemMetrics->sample() : slime::ResourceUsage{};
+    const auto pct = [](double v) {
+        return v >= 0.0 ? QStringLiteral("%1%").arg(QString::number(v, 'f', 0)) : QStringLiteral("--");
+    };
+    m_w->resourceMonitor->setText(
+        QStringLiteral("CPU %1 · GPU %2 · RAM %3").arg(pct(usage.cpuPercent), pct(usage.gpuPercent),
+                                                       pct(usage.ramPercent)));
+}
+
 void MainWindow::updateElapsedUi()
 {
     if (!m_w || !m_w->progressElapsed || !m_w->progressEta) return;

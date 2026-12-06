@@ -198,6 +198,7 @@ add_executable(SlimeFinder WIN32
     # E3.3.7.2：IncidentLog.cpp 已移入 slime_core（引擎侧性能事件也要写关键信息日志）
     src/utils/ThemeManager.cpp  # E3.3.6（任务书 4.7）：夜间模式三档（QSS + 注册表检测）
     src/utils/SoundPlayer.cpp   # E3.3.6（任务书 4.2）：搜索完成提示音（winmm，带音量）
+    src/platform/windows/SystemMetrics.cpp # 顶栏实时 CPU/GPU/RAM 占用率
     src/platform/windows/app.rc            # E3.3.3（任务书 2.1）：VERSIONINFO（属性→详细信息→文件版本）
                           # v3.3.9（任务书 5.1）：IDI_APPICON 程序图标（assets/appicon.ico）
 )
@@ -246,7 +247,7 @@ add_custom_command(TARGET SlimeFinder POST_BUILD
 target_link_libraries(slime_update_probe PRIVATE Qt6::Widgets)
 
 if(WIN32)
-    target_link_libraries(SlimeFinder PRIVATE dbghelp)
+    target_link_libraries(SlimeFinder PRIVATE dbghelp pdh)
     # E3.3.6（任务书 4.2）：提示音用 waveOut（winmm）；WIN32_LEAN_AND_MEAN 会隐藏 mmsystem.h，
     # 因此 SoundPlayer.cpp 显式包含它，链接库也必须显式声明。
     target_link_libraries(SlimeFinder PRIVATE winmm)

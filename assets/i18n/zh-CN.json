@@ -1351,5 +1351,6 @@
   "ui.cache.busy.clear": "搜索或缓存构建运行中，不能清空缓存。",
   "ui.cache.clearFailed": "清空 v3 缓存失败",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU：未启用，本次使用 CPU。",
-  "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已启用但本次不可用（未完成检测或驱动不可用），本次使用 CPU。"
+  "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已启用但本次不可用（未完成检测或驱动不可用），本次使用 CPU。",
+  "ui.resourceMonitor.tip": "实时占用率：CPU / GPU / RAM，每秒刷新；GPU 无计数器或不可用时显示 --。"
 }

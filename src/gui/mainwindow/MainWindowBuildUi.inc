@@ -271,6 +271,17 @@ void MainWindow::buildUi()
         connect(m_telemetryNotice, &QLabel::linkActivated, this, [this](const QString&) { showTelemetryDialog(); });
         topRightLay->addWidget(m_telemetryNotice, 0, Qt::AlignLeft | Qt::AlignVCenter);
         topRightLay->addStretch(1);
+        // v3.15.5.1：顶栏右侧实时占用率（CPU / GPU / RAM），1 秒刷新。
+        m_w->resourceMonitor = new QLabel(QStringLiteral("CPU --  GPU --  RAM --"), topRight);
+        m_w->resourceMonitor->setObjectName(QStringLiteral("resourceMonitor"));
+        m_w->resourceMonitor->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_w->resourceMonitor->setToolTip(slime::ui::t("ui.resourceMonitor.tip"));
+        m_w->resourceMonitor->setAccessibleName(slime::ui::t("ui.resourceMonitor.tip"));
+        QFont resourceFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        resourceFont.setPointSizeF((std::max)(7.0, resourceFont.pointSizeF() - 0.5));
+        m_w->resourceMonitor->setFont(resourceFont);
+        m_w->resourceMonitor->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        topRightLay->addWidget(m_w->resourceMonitor, 0, Qt::AlignRight | Qt::AlignVCenter);
         updateTelemetryNotice();
     }
 

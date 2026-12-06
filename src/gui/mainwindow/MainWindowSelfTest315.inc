@@ -2052,6 +2052,19 @@ int MainWindow::runSelfTest315()
     }
     m_uiQuiet = false;
     if (fail == 0) {
+        // v3.15.5.1：顶栏实时资源占用率
+        if (m_w->resourceMonitor) {
+            const QString rm = m_w->resourceMonitor->text();
+            check(rm.contains(QStringLiteral("CPU")) && rm.contains(QStringLiteral("GPU")) &&
+                      rm.contains(QStringLiteral("RAM")),
+                  "resource monitor topbar shows CPU/GPU/RAM");
+            check(m_resourceTimer && m_resourceTimer->isActive(), "resource monitor timer active");
+            std::printf("[UI315] resource-monitor: text='%s' timer_active=%d\n",
+                        rm.toUtf8().constData(), (m_resourceTimer && m_resourceTimer->isActive()) ? 1 : 0);
+        } else {
+            check(false, "resource monitor label exists");
+        }
+
         std::printf("[UI315] ALL PASS\n");
         return 0;
     }
