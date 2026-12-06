@@ -297,10 +297,14 @@ int MainWindow::runSelfTest315()
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
             check(m_mapJavaVersionId == versions[static_cast<size_t>(old118Idx)].id,
                   "版本门槛：选择 1.17.1 后地图版本 id 同步");
-            updateStartEnabled();
-            check(m_w->start && !m_w->start->isEnabled(), "版本门槛：Java<1.18 时开始按钮禁用");
-            check(m_w->start && m_w->start->toolTip().contains(QStringLiteral("1.18+")),
-                  "版本门槛：开始按钮 tooltip 说明需要 Java 1.18+");
+            check(m_w->shapeSquareRadio && !m_w->shapeSquareRadio->isEnabled(),
+                  "版本门槛：Java<1.18 时多人农场选项禁用");
+            check(m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked(),
+                  "版本门槛：Java<1.18 时自动回退单人农场");
+            check(m_w->start && m_w->start->isEnabled(),
+                  "版本门槛：旧版 Java 单人农场仍可开始");
+            check(m_w->shapeSquareRadio && m_w->shapeSquareRadio->toolTip().contains(QStringLiteral("1.18+")),
+                  "版本门槛：多人农场 tooltip 说明需要 Java 1.18+");
             const int streamLinesBeforeGate = m_progressStream ? m_progressStream->lineCount() : 0;
             const int progressBeforeGate = m_w->progress ? m_w->progress->value() : 0;
             runMultiFarmSearch();   // 入口应直接拒绝：不启动线程、不消耗预算
@@ -315,7 +319,8 @@ int MainWindow::runSelfTest315()
                   "版本门槛：拒绝路径不进入「准备搜索」状态");
             m_w->mapVersionCombo->setCurrentIndex(keepIdx);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-            updateStartEnabled();
+            check(m_w->shapeSquareRadio && m_w->shapeSquareRadio->isEnabled(),
+                  "版本门槛：恢复 1.18+ 后多人农场选项可用");
             check(m_w->start && m_w->start->isEnabled(), "版本门槛：恢复 1.18+ 后开始按钮可用");
             // 核心兜底：绕过 GUI 直接把低版本 id 传给核心，也必须拒绝（不启动工作）。
             {
@@ -355,10 +360,10 @@ int MainWindow::runSelfTest315()
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
             m_w->mapVersionCombo->setCurrentIndex(oldIdx);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-            m_w->shapeSquareRadio->setChecked(true);
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
-            check(m_w->start && !m_w->start->isEnabled(),
-                  "版本门槛：低版本切到多人农场后开始按钮仍禁用");
+            check(m_w->shapeSquareRadio && !m_w->shapeSquareRadio->isEnabled(),
+                  "版本门槛：低版本切到多人农场后选项禁用");
+            check(m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked(),
+                  "版本门槛：低版本切到多人农场后回退单人农场");
             m_w->mapVersionCombo->setCurrentIndex(keepIdx);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
             check(m_w->start && m_w->start->isEnabled(),
@@ -366,6 +371,18 @@ int MainWindow::runSelfTest315()
             std::printf("[UI315] version-gate: auto_update=1\n");
         }
     }
+    // v3.15.6.1：多人农场只在 Java 1.18+ 可选；基岩版自动禁用并回退单人农场
+    if (m_w->bedrockRadio && m_w->javaRadio && m_w->shapeSquareRadio && m_w->shapeRingRadio) {
+        m_w->bedrockRadio->setChecked(true);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+        check(!m_w->shapeSquareRadio->isEnabled(), "多人农场可选性：基岩版时禁用");
+        check(m_w->shapeRingRadio->isChecked(), "多人农场可选性：基岩版时回退单人农场");
+        m_w->javaRadio->setChecked(true);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+        check(m_w->shapeSquareRadio->isEnabled(), "多人农场可选性：Java 1.18+ 时恢复可选");
+        std::printf("[UI315] multi-farm-availability: bedrock_disabled=1 java_enabled=1\n");
+    }
+
     // v3.15.6.0：改种子清空旧结果状态（地图预览随 clearResultsForNewSearch 清除）
     if (m_w->seedEdit) {
         m_hasLastOutcome = true;
@@ -385,6 +402,8 @@ int MainWindow::runSelfTest315()
     if (m_w->minZ) m_w->minZ->setValue(-20);
     if (m_w->maxZ) m_w->maxZ->setValue(20);
     if (m_w->targetCount) m_w->targetCount->setValue(1);
+    // v3.15.6.1：小范围随机撒点可能刚好 0 覆盖；固定最低密度为 0，避免自检受随机性影响。
+    if (m_w->minCoverage) m_w->minCoverage->setValue(0.0);
     m_lastAfk.clear();
     runRingSearch();
     const bool ringOk = waitForRingSearchIdle(30000);

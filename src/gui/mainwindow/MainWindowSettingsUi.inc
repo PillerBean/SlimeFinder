@@ -925,6 +925,26 @@ void MainWindow::updateSearchShapeEnabled()
 {
     if (!m_w || !m_w->shapeRow) return;
     const bool pattern = isPatternSearch();
+    // v3.15.6.1：多人农场只在「Java 1.18+」可选；基岩版/旧版 Java 自动禁用并回退单人农场。
+    const bool javaPlatform = m_w->javaRadio && m_w->javaRadio->isChecked();
+    const bool multiAllowed = javaPlatform && slime::isJavaVersion118OrLater(m_mapJavaVersionId);
+    if (m_w->shapeSquareRadio && !pattern) {
+        const bool wasChecked = m_w->shapeSquareRadio->isChecked();
+        m_w->shapeSquareRadio->setEnabled(multiAllowed);
+        m_w->shapeSquareRadio->setToolTip(
+            multiAllowed ? slime::ui::t("ui.farmMode.multiTip")
+                         : (javaPlatform
+                                ? slime::ui::t("ui.multiFarm.onlyJava118")
+                                      .arg(QString::fromUtf8(
+                                          slime::BiomeMap::labelForVersionId(m_mapJavaVersionId)))
+                                : slime::ui::t("ui.multiFarm.onlyJava")));
+        if (!multiAllowed && wasChecked && isFarmSearch()) {
+            QSignalBlocker bs(m_w->shapeSquareRadio);
+            QSignalBlocker br(m_w->shapeRingRadio);
+            m_w->shapeSquareRadio->setChecked(false);
+            if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
+        }
+    }
     const bool multi = isMultiFarmMode();
     const bool single = isSingleFarmMode();
     const int uiMode = pattern ? 0 : (multi ? 2 : 1);
