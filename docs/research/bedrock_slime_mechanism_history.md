@@ -706,9 +706,27 @@ A_y = slime chunk 且 B_y=1 的有效生成面积
 
 ##### B. 硫方怪（Sulfur Cube）
 
-Bedrock 26.20 起加入硫黄洞穴和硫方怪，26.30 起正式进入常规玩法。
+Bedrock 26.20 是实验版本，26.30（2026-06-16，Chaos Cubed）正式进入常规玩法。
 
-在硫黄洞穴中，Bedrock 自然生成表同时有：
+**正式版口径需要区分两个“monster”**：
+
+- 26.30 起，硫方怪的实体 `type_family` 已不再包含 `monster`：
+  `["sulfur_cube", "animal", "mob"]`；
+- 但同一个实体仍有 `spawn_category: monster`；
+- `spawn_rules/sulfur_cube.json` 的 `population_control` 仍是 `monster`；
+- 因此它仍然走怪物生成规则、占用 monster 类名额，只是行为上是被动生物、
+  不再被部分以 `type_family=monster` 为条件的 AI 当作怪物；
+- 26.30 正式版还修了“硫方怪不能在和平难度生成”（MCPE-237716），
+  这正说明它的生成分类仍是 monster。
+
+截至正式版 26.60，行为包数据仍是：
+
+```text
+spawn_category = monster
+population_control = monster
+type_family = sulfur_cube, animal, mob
+```
+
 
 ```text
 Sulfur Cube：weight 150，群体 2~4，任意亮度
