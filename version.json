@@ -1,17 +1,17 @@
 {
-  "version": "3.13.18",
-  "tag": "v3.13.18",
-  "notes": "# SlimeFinder v3.13.18（正式版）\n\n> 自 v3.12.3 起程序只提示新版本，**不会自动下载或自动安装**；请手动下载 `Setup.exe`，\n> 核对同页 `SHA256SUMS-3.13.18.txt` 后安装。\n>\n> 本版为 **Latest 正式版**（非 Pre-release）。没有代码签名；部分杀毒软件可能误报，\n> 请只从官方 Releases 下载并核对 SHA256。\n\n## 本版重点\n\n### 搜索页 A/B/C 重排\n\n搜索页左参数列重组为三组，原则是「搜索方式只决定采样/复核策略，结果要求单独成组」：\n\n- **A 搜索方式**：环形显示四档扫描方式（撒点抽取 / 预筛精修 / 环带上界复核 / 暴力遍布）；\n  图案/正方形密度显示原「匹配方式」算法与参数。\n- **B 结果要求**：搜索范围、图案/密度模式与方案、区域形状、**最低密度 / 忽略阈值改为常显可调**\n  （此前藏在「自定义方案」高级项里，默认方案下看不到）；目标数量、达到即停、智能范围并入\n  「停止与数量」子组；环形内外半径从设置页迁移到此处（默认 24 / 128）。\n- **C 执行设置**：线程 / GPU（含高级项）/ RAM 预算只读摘要 / 缓存管理。\n- 新增「按群系权重排序（Java）」开关（默认勾选 = 与旧行为一致；仅 Java + 环形可编辑）。\n  取消后以纯方块数排序，Bedrock 始终为纯方块数口径。\n\n### 环形 / k3 预筛\n\n- 新增 `cachePrescanSeeds`：Bedrock 且本地缓存完整覆盖搜索区域时，可直接从缓存位图在 CPU 上\n  按行流式统计窗口密度生成预筛种子（确定性、免 GPU 依赖）。\n- 集成取舍按实测：生产参数下 GPU 预筛仍更快，因此**有 GPU 时仍走 GPU 预筛；GPU 不可用/失败时\n  自动用缓存预筛兜底**，两路都不可用才回退快速抽样。无 GPU 的 Bedrock 用户首次可以在\n  「预筛精修 / 环带上界复核」档拿到完整质量结果。\n- 对拍：无每带截断配置下 GPU 与缓存种子逐条一致；生产参数下仅「每带 topPerBand 边界 count 平局」\n  取舍不同；k3 最终最优候选一致。详见 `docs/planning/k3_cache_prescan.md`。\n\n### 耗时预测（本版新增）\n\n- 程序内置所有搜索组合的耗时函数结构：窗口（版本/模式/算法/CPU或GPU/线程/\n  环形（版本/扫描档/预筛来源）；无本地样本时直接用内置公式。\n- 每次成功搜索后记录本机样本（`timing_samples.tsv`，**只在本机、不上传**），\n  按设备隔离后用 constant/linear/log/quadratic/piecewise + K 折交叉验证自动选模；\n  验证结果：15 个真实组合预测误差全部 ≤10 秒（最大 6.43s）。\n- 普通搜索开始前、以及「确认搜索 / 大范围确认 / 整图确认 / 环形确认」弹窗都会给出预计耗时；\n  预测**不参与搜索调度、不改变结果**。设置 → 高级中可关闭自动拟合（默认开启）。\n\n### 界面与修复\n\n- 修复「整图确认」固定使用版本边界、导致弹窗范围/耗时与实际搜索范围不一致的问题；\n  现在确认弹窗使用当前搜索范围并显示 `X × Z` 实际尺寸。\n- 耗时预测不再因反馈级别被过滤而不显示；普通搜索与环形搜索都会在反馈/状态栏提示。\n- 缓存覆盖地图改为居中正方形，不再被宽度挤成扁长条，操作更稳定。\n- 修复匿名统计界面说明与实际发送字段不一致的问题：现在明确说明会发送 Java 种子、\n  搜索范围/起点、结果数量及前 5 条结果坐标；匿名统计仍默认关闭。\n- 搜索结果反馈、进度、取消与界面细节的若干修复（详见仓库提交历史）。\n\n## 验证\n\n```text\n源码审计：audit_corruption.py CLEAN（417 个文件）\n构建：干净全量 Release 构建\n单元：slime_tests --unit 全部通过\n参考：verify_against_reference.py 全部通过\nGUI：offscreen 自检 GPU 关 / 开均 exit 0\n打包：package_release 内含包自检、kernel 自检、内包 GUI/单测通过\n```\n\n## 兼容性\n\n- 结果语义、缓存格式与 3.13.17 兼容；旧 `config.json` 直接沿用（新增设置有默认值）。\n- 默认 GPU 仍关闭，需要用户主动勾选。\n- 环形内外半径现在在搜索页调整；`config.json` 中 `settings.ringInner/ringOuter` 字段与旧值兼容。\n\n## 已知限制\n\n- `CacheManager::lookup` 的 thread_local「上次命中 range」快查在 range 重叠时依赖访问顺序；\n  生产缓存不重叠，因此不受影响，后续单独修。\n- 本版没有代码签名；请只从官方 Releases 下载，并核对 `SHA256SUMS-3.13.18.txt`。",
+  "version": "3.15.6.1",
+  "tag": "v3.15.6.1",
+  "notes": "# SlimeFinder v3.15.6.1（正式版）\n\n> 本版为 **Latest 正式版**（非 Pre-release），是 3.13.18 之后的稳定版本。\n> 安装包无代码签名；请只从官方 Releases 下载并核对 SHA256。\n\n## 本版重点\n\n### 版本号规则\n\n- 版本号从历史三段 `X.Y.Z` 切换为四段 `a.b.c.d`：\n  - a：完全重构；\n  - b：新增大功能/移除大功能；\n  - c：大功能调整/新增小功能；\n  - d：修复/优化。\n- 一次只递增一个段，低位归零；用户决定是否变更版本，开发者决定具体段。\n- 当前版本：`3.15.6.1`（修复/优化，按 d 段递增；同时把累积的 3.15.6.0 测试内容转为正式版）。\n- 唯一来源为 `src/platform/windows/app.rc` 的 `APP_VERSION`，不再“去掉最后一段”。\n- CMake、main、MainWindow、NSIS、发布脚本、静态校验、README 三语已同步四段规则。\n\n### 顶栏实时占用率\n\n- 顶栏右侧新增 **CPU / GPU / RAM** 实时占用率，每秒刷新。\n- CPU：Windows `GetSystemTimes`；RAM：`GlobalMemoryStatusEx`；\n  GPU：Windows PDH `GPU Engine` 计数器汇总；无计数器时显示 `--`。\n- 实测单次采样约 0.9–1.0 ms，1 秒刷新，对搜索吞吐无可感知影响。\n\n### 地图标签\n\n- **取消地图上的候选文字标签显示**，以后不再显示（用户要求）；\n- 只保留圆环/圆盘覆盖范围与史莱姆区块高亮。\n\n### 耗时预测\n\n- 重构耗时预测的数据门控：\n  - 当前设备/配置**没有本地样本**时返回 `noLocalData`，不再显示内置模拟耗时；\n  - 仅有 1~4 条本地样本时，用内置公式做校准（明确标注 fallback-calibrated）；\n  - 样本足够时按本地样本拟合 constant/linear/log/quadratic/piecewise 模型；\n  - `timing_samples.tsv` 仍只存本机，不上传。\n- 环形搜索、开始搜索确认弹窗、初始 ETA 均遵守“无本地数据不显示模拟时间”。\n\n### 搜索页文案与结果列\n\n- 「覆盖率下限」改为「最低密度」；\n- 中/繁/英三语 tooltip 同步更新；\n- 结果列顺序调整为：\n  1. 排名\n  2. 折算面积\n  3. 覆盖率\n  4. 建议挂机坐标\n  5. 距离\n  6. 传送\n\n### 交互状态修正\n\n- 修复低版本 Java 下切到多人农场后开始按钮仍可点、点击后才变灰、切回高版本仍灰到平台切换才恢复的问题：\n  - 版本下拉、单人/多人农场切换统一重算开始按钮；\n  - 多人农场 Java 1.18+ 门槛在状态层与搜索入口同时生效。\n- 修复修改种子/平台后未清除上一次结果与地图预览：\n  - 种子变化、平台切换、游戏版本变化时清空旧结果、旧地图覆盖层与旧模拟状态。\n\n### 群系地图加载\n\n- 版本+种子未变化时复用现有 `BiomeMap` 与分块 tile 缓存，避免同一张图重复初始化/重复采样；\n- 多个相邻缺失 tile 合并为一次 `genArea` 批量生成，减少重复的 Generator/cache 建立；\n- 拖动/缩放已有 tile 缓存复用逻辑保持不变。\n\n## 验证\n\n```text\n全量构建：通过（FileVersion/ProductVersion=3.15.6.1）\naudit_corruption.py：CLEAN\ncheck_ui_text.py：通过\nslime_tests --unit：全部通过\nreference：91/91\nGUI offscreen：[UI315] ALL PASS\ndist 自检：ALL PASS\n```\n\n## 兼容性\n\n- 旧版本 tag/Release 保持三段格式，不追溯改名；\n- 新版本 tag/资产/notes 使用四段格式；\n- 更新器按点分段、缺段补 0，旧三段客户端可识别四段版本；\n- `version.json` / `version-beta.json` 在对应 Release 发布后才更新，当前未改。\n\n## 已知限制\n\n- 安装包无代码签名。\n- 内部诊断/日志固定简体中文。\n- 其余功能限制与 v3.15.5 相同。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.15.6.1-Setup.exe`\n- 大小：18,985,904 字节\n- SHA256：`29646F4EE75D6EC7482334F6267C7EBC17F27335445E84B249E80E8CD67C61D8`\n- 同页校验文件：`SHA256SUMS-3.15.6.1.txt`",
   "assets": [
     {
-      "name": "SlimeFinder-3.13.18-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.13.18/SlimeFinder-3.13.18-Setup.exe",
-      "size": 18158179
+      "name": "SlimeFinder-3.15.6.1-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.15.6.1/SlimeFinder-3.15.6.1-Setup.exe",
+      "size": 18989752
     },
     {
-      "name": "SHA256SUMS-3.13.18.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.13.18/SHA256SUMS-3.13.18.txt",
-      "size": 204
+      "name": "SHA256SUMS-3.15.6.1.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.15.6.1/SHA256SUMS-3.15.6.1.txt",
+      "size": 206
     }
   ]
 }
