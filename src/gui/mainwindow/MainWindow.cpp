@@ -32,6 +32,7 @@
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFont>
+#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
@@ -879,6 +880,7 @@ struct MainWindow::Widgets {
     QLabel* progressElapsed = nullptr;  // v3.3.4：已用时（状态栏）
     QLabel* progressEta = nullptr;      // v3.3.4：预计剩余（状态栏）
     QLabel* progressPercent = nullptr;  // v3.3.5 Bug 7：进度百分比
+    QLabel* resourceMonitor = nullptr; // v3.15.5.1：顶栏实时 CPU/GPU/RAM 占用率
 
     QPushButton* copyBtn = nullptr;
     QPushButton* afkBtn = nullptr;   // v3.5.2（任务 1）：结果头「挂机点」入口
@@ -978,6 +980,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_elapsedTimer = new QTimer(this);
     m_elapsedTimer->setInterval(200);
     connect(m_elapsedTimer, &QTimer::timeout, this, &MainWindow::updateElapsedUi);
+
+    // v3.15.5.1：顶栏 CPU/GPU/RAM 占用率（1 秒刷新）
+    m_systemMetrics = std::make_unique<SystemMetrics>();
+    m_resourceTimer = new QTimer(this);
+    m_resourceTimer->setInterval(1000);
+    connect(m_resourceTimer, &QTimer::timeout, this, &MainWindow::updateResourceMonitor);
+    m_resourceTimer->start();
+    updateResourceMonitor();
 
     // v3.3.6（任务书 调整 3）：进度流水追加定时器（500ms，仅在搜索中生效）
     m_streamTimer = new QTimer(this);

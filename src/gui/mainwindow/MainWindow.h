@@ -43,6 +43,7 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 #include "cache/CacheStore.h"
 #include "core/MultiFarmPlanner.h"
 #include "core/MultiFarmPredictor.h"   // v3.15.2（sim-upper）：模拟上界 V1 纯计算模型
+#include "platform/windows/SystemMetrics.h" // v3.15.5.1：顶栏 CPU/GPU/RAM 采样
 #include "core/SearchTask.h"
 #include "core/SlimeEngine.h"
 #include "core/TimingModel.h"   // v3.15.x：本机耗时函数拟合
@@ -173,6 +174,7 @@ private slots:
     void keyPressEvent(QKeyEvent* ev) override;                 // v3.5.1：Esc = 取消进行中的任务
 
     void updateElapsedUi();     // v3.3.4：进度行/状态栏（已用时 / 预计剩余）
+    void updateResourceMonitor(); // v3.15.5.1：顶栏 CPU/GPU/RAM 占用率
     // ---- v3.3.6（任务书）----
     void appendProgressStreamLine(); // 调整 3：每 0.5 秒向「进度」分类追加一条流水
     void selectBottomCategory(int index); // 调整 2：底部左侧竖排导航切换
@@ -561,6 +563,8 @@ private:
     ProgressStreamPanel* m_progressStream = nullptr;
     CommandTerminal* m_terminal = nullptr;
     QTimer* m_elapsedTimer = nullptr; // 进度行/状态栏的已用时刷新（200ms）
+    QTimer* m_resourceTimer = nullptr; // v3.15.5.1：顶栏资源占用率刷新（1s）
+    std::unique_ptr<SystemMetrics> m_systemMetrics;
     QTimer* m_streamTimer = nullptr;  // v3.3.6：进度流水追加定时器（500ms，仅搜索中）
     QLabel* m_statusSep = nullptr;    // v3.3.7.2（1.3）：状态栏临时消息与永久控件之间的分隔符
     double m_etaSec = 0.0;            // 最近一次进度回调给出的预计剩余秒数

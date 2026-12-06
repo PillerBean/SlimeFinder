@@ -1351,5 +1351,6 @@
   "ui.cache.busy.clear": "搜尋或快取建置執行中，不能清空快取。",
   "ui.cache.clearFailed": "清空 v3 快取失敗",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU：未啟用，本次使用 CPU。",
-  "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已啟用但本次不可用（未完成偵測或驅動程式不可用），本次使用 CPU。"
+  "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已啟用但本次不可用（未完成偵測或驅動程式不可用），本次使用 CPU。",
+  "ui.resourceMonitor.tip": "即時使用率：CPU / GPU / RAM，每秒更新；GPU 無計數器或不可用時顯示 --。"
 }
