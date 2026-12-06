@@ -335,10 +335,96 @@ v26_x
    - 完整版本化 Bedrock 刷怪规则 = 新大功能，建议 `3.16.0.0`；
    - 只修河流/高度/显示 = 修复，`3.15.6.2` 或 `3.15.7.0` 视范围。
 
-## 10. 来源
+## 10. 追加复核：层高概率与三维群系（2026-12-06）
+
+### 10.1 Bedrock 没有“Y 越低，刷怪概率越高”
+
+这一点已核实为 **真**：
+
+- 中文 Minecraft Wiki「生物生成」的 **Bedrock 版**明确写的是：
+  在区块内随机 X/Z 后，**从世界最高处向下遍历**；第一个通过空气检测的方块算地表生成，
+  之后继续向下遍历，对其他合适方块尝试洞穴生成，直到世界底部；
+- 这是“逐个可生成表面尝试”，没有 Java 版那种“生成点高度在 `[minY, 最高方块]`
+  区间随机，最高方块越低、每一层被选中的概率越大”的深度权重；
+- Bedrock 的 `slime.json` 也没有按 Y 加概率的字段，仅有 `Y<40` 这类高度过滤
+  （实际主要是引擎硬编码）。
+
+结论：
+
+```text
+Bedrock 低 Y 不会获得额外刷怪概率。
+低 Y 只可能因为洞穴/可生成表面更多而间接增加尝试机会；
+对于固定的一层农场，没有“越深越好”。
+```
+
+因此当前 Bedrock 环形搜索把基准 Y 取为 -63，并在 H=0 时建议
+平台层 Y=-63，是**由旧模型继承来的错误建议**。
+
+实测证据（当前构建，Bedrock 环形探针）：
+
+```text
+[PROBE] RESULT rank=1 ... hasHeight=1 H=0 ...
+[环形] 建议挂机高度：... 基准Y=-63 ...
+```
+
+H=0 时建议绝对 Y=-63，属于世界最底层附近；这既没有概率收益，也会增加
+挖空/洞穴怪/基岩附近施工成本。
+
+### 10.2 Bedrock 建议挂机高度应改成固定安全层
+
+Bedrock 1.18 前后都满足“史莱姆生成位置 Y<40”，因此推荐层应取
+**刷怪带上沿附近**，而不是世界底部：
+
+```text
+平台顶面（玩家站立/刷怪地板）建议：Y=38
+实体/史莱姆生成位置：Y=39（<40，合法）
+```
+
+若 UI 的“建议挂机 Y”按玩家脚部/平台层解释，需要明确标注：
+
+- 平台顶面 = 38；
+- 玩家脚部/刷怪位置 = 39；
+- 不应再使用 -63。
+
+1.18 前（世界最低 0）和 1.18+（最低 -64）都可以用这一层；
+版本差异只在世界最低层/旧世界混合区块，不影响“选上沿”的结论。
+
+> 如果未来要给“深层洞穴农场”做效率模型，可以另算可生成表面数量；
+> 但那是“洞穴表面数量”模型，不是“低 Y 概率加成”。
+
+### 10.3 三维群系：Java 同样存在，当前实现确实没有按农场高度采样
+
+Java 1.18+ 也是三维群系（地下洞穴群系与地表不同）。当前代码审计：
+
+| 位置 | 当前采样 | 是否农场高度 |
+|---|---|---|
+| `HeightRefiner::refine()` (`src/core/HeightRefiner.cpp`) | `m_biome.biomeAt(wx, wz)` → 默认地表 Y≈63 | **否** |
+| `BiomeWeightGrid::weightAt()` (`src/core/BiomeMap.cpp`) | `m_map->biomeAt(...)` → 地表 | **否** |
+| `AfkDialog::weightAtBlock()` | `m_biome.biomeAt(...)` → 地表 | **否** |
+| Java 多人农场 `MainWindowMultiFarm.inc` | `biomeAtY(bx, weightY=39, bz, 1)` | **否**：农场目标层是 Y0=-63，采样却在 Y=39 |
+| Bedrock 河流过滤 `BedrockRiverFilter.cpp` | 固定 `y=63` | **否**：应使用候选刷怪/农场层 |
+
+其中 Java 多人农场最需要复核：代码注释明确“窗口得分 raw 口径不变，
+群系权重仍在旧刷怪层 Y=39 采样”，但 1.18+ 的 Y=39 与 Y=-63 可能属于
+不同三维群系（例如地下洞穴/深暗之域），会直接影响权重和排序。
+
+### 10.4 修正原则
+
+1. Bedrock 环形建议高度改为上沿固定层（平台顶 38 / 生成 39），不再用 baseY+H 下探；
+2. 所有群系权重/河流过滤使用 **实际农场层 Y**：
+   - Java 多人农场：目标平台层 Y0（当前 -63）；
+   - Java 单人环形：最终平台层 `baseY + bestHeight`（需要两遍计算，或固定为约定的农场层）；
+   - Bedrock：版本 profile 决定的刷怪/平台层（建议 38/39）；
+3. `biomeAtY(..., y, ..., 1)` 的 Y 必须与 `spawnWeight` 的使用层一致；
+4. 修改后需重跑 Java/ Bedrock 环形探针、参考对拍、GUI 自检，确认排序/阈值变化
+   是有意为之，而不是破坏旧口径。
+
+## 11. 来源
 
 - [Minecraft Wiki: Slime](https://minecraft.wiki/w/Slime)
 - [Minecraft Wiki: Mob spawning](https://minecraft.wiki/w/Mob_spawning)
+- [中文 Minecraft Wiki: 生物生成（Bedrock 从高到低遍历、无深度概率）](https://zh.minecraft.wiki/w/%E7%94%9F%E7%89%A9%E7%94%9F%E6%88%90)
+- [Java 多人农场固定平台层 Y=-63（本项目 3.15.5 文档）](../3.15.5/afk_min_player_coverage.md)
 - [Minecraft Wiki: Simulation distance](https://minecraft.wiki/w/Simulation_distance)
 - [Minecraft Wiki: Frozen River](https://minecraft.wiki/w/Frozen_River)
 - [Minecraft Wiki: River](https://minecraft.wiki/w/River)
