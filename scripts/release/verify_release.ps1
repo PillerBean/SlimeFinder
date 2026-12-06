@@ -17,7 +17,7 @@
 # strict-pattern-only. Parked experimental GPU sources in src/gpu/experimental/ are not built.
 #
 # Usage (from the SlimeFinder directory, or pass -Repo):
-#   pwsh -File scripts\release\verify_release.ps1 -Zip dist\SlimeFinder-3.10.12.11-win64.zip
+#   pwsh -File scripts\release\verify_release.ps1 -Zip dist\SlimeFinder-<version>-win64.zip
 #   powershell -ExecutionPolicy Bypass -File scripts\release\verify_release.ps1 -SkipClean -SkipBench
 #
 # Notes:

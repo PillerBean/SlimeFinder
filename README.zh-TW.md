@@ -27,7 +27,7 @@ Minecraft **Java / 基岩版史萊姆區塊查詢工具**：原生 **C++20 + Qt 
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.13.18**；最新測試版：**v3.15.5**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 目前正式版：**v3.13.18**；最新測試版：**v3.15.5**（Pre-release）；**v3.15.5.1 開發中（未發布）**。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
 
 ## 功能
 
@@ -85,7 +85,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源（目前為三段 `X.Y.Z`，例如 `3.15.5`）；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `3.15.5.1`）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；
@@ -106,6 +106,7 @@ build\slime_tests.exe --unit
 
 - [Wiki（快速開始 / 功能 / GPU / 更新 / FAQ）](https://github.com/PillerBean/SlimeFinder/wiki)
 - [版本索引（依版本號排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)
+- [版本號規則](docs/versioning.md)
 - [使用者手冊](docs/user_manual.md)
 - [建置與封裝](docs/build_instructions.md)
 - [GitHub 發佈指南](docs/GITHUB_PUBLISH_GUIDE.md)

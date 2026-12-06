@@ -1,5 +1,8 @@
 # 3.15.5 稳定版发布清单审计（README / 版本元数据 / 已知限制 / 文档要求）
 
+> **版本规则已迁移到四段式 `a.b.c.d`**，本文件中的 `X.Y.Z` / `3.15.5` / `3.15.5.0`
+> 为 3.15.5 历史审计记录；当前和以后发布以 [`docs/versioning.md`](../../versioning.md) 为准。
+
 > 审计基线：`compat-audit-3155` @ `cd5aae7`（3.15.5 开发分支起点）。
 > 本任务**只做审计、补文档与静态校验**：不修改发布版本号、不改 `version.json` / `version-beta.json`、
 > 不打 tag、不打包、不发布。稳定版发布动作由发布负责人在合并后按 `docs/release_process_decision.md` 执行。
