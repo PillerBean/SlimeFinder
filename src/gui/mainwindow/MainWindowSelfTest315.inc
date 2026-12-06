@@ -279,6 +279,66 @@ int MainWindow::runSelfTest315()
         updateStartEnabled();
     }
 
+    // v3.15.5（AFK 最小玩家数覆盖）：Java 1.18+ 版本门槛 —— 搜索入口直接拒绝（不启动线程、
+    // 不消耗时间预算），开始按钮禁用且 tooltip 说明原因；切回 1.18+ 后恢复可用。
+    if (m_w->mapVersionCombo) {
+        int old118Idx = -1;
+        int new118Idx = -1;
+        const auto& versions = slime::javaVersionOptions();
+        for (size_t i = 0; i < versions.size(); ++i) {
+            const QString label = QString::fromUtf8(versions[i].label);
+            if (label == QLatin1String("1.17.1")) old118Idx = static_cast<int>(i);
+            else if (label == QLatin1String("1.18.2")) new118Idx = static_cast<int>(i);
+        }
+        check(old118Idx >= 0 && new118Idx >= 0, "版本门槛：版本表包含 1.17.1 / 1.18.2");
+        if (old118Idx >= 0) {
+            const int keepIdx = m_w->mapVersionCombo->currentIndex();
+            m_w->mapVersionCombo->setCurrentIndex(old118Idx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            check(m_mapJavaVersionId == versions[static_cast<size_t>(old118Idx)].id,
+                  "版本门槛：选择 1.17.1 后地图版本 id 同步");
+            updateStartEnabled();
+            check(m_w->start && !m_w->start->isEnabled(), "版本门槛：Java<1.18 时开始按钮禁用");
+            check(m_w->start && m_w->start->toolTip().contains(QStringLiteral("1.18+")),
+                  "版本门槛：开始按钮 tooltip 说明需要 Java 1.18+");
+            const int streamLinesBeforeGate = m_progressStream ? m_progressStream->lineCount() : 0;
+            const int progressBeforeGate = m_w->progress ? m_w->progress->value() : 0;
+            runMultiFarmSearch();   // 入口应直接拒绝：不启动线程、不消耗预算
+            check(!m_multiFarmSearching, "版本门槛：Java<1.18 时搜索入口直接拒绝");
+            check(!m_multiThread.joinable(), "版本门槛：拒绝路径不启动后台线程");
+            check(!m_progressStream || m_progressStream->lineCount() == streamLinesBeforeGate,
+                  "版本门槛：拒绝路径不写过程流水（未开始消耗预算）");
+            check(!m_w->progress || m_w->progress->value() == progressBeforeGate,
+                  "版本门槛：拒绝路径不推进进度条");
+            check(m_w->progressInfo && m_w->progressInfo->text() !=
+                                           slime::ui::t("ui.multiFarm.preparing"),
+                  "版本门槛：拒绝路径不进入「准备搜索」状态");
+            m_w->mapVersionCombo->setCurrentIndex(keepIdx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            updateStartEnabled();
+            check(m_w->start && m_w->start->isEnabled(), "版本门槛：恢复 1.18+ 后开始按钮可用");
+            // 核心兜底：绕过 GUI 直接把低版本 id 传给核心，也必须拒绝（不启动工作）。
+            {
+                slime::MultiFarmOptions bad;
+                bad.version = slime::Version::Java;
+                bad.javaVersionId = versions[static_cast<size_t>(old118Idx)].id;
+                bad.seed = 12345;
+                bad.centerX = 0;
+                bad.centerZ = 0;
+                bad.searchHalf = 256;
+                bad.scatterHalf = 64;
+                bad.portalCount = 2;
+                bad.timeBudgetMs = 0;
+                bad.isSlimeChunk = [](int, int) { return true; };
+                bad.chunkWeight = [](int, int) { return 1.0; };
+                const slime::MultiFarmResult gate = slime::planMultiFarm(bad);
+                check(!gate.ok, "版本门槛：核心兜底拒绝 Java<1.18（不消耗预算）");
+                check(gate.error.find("1.18+") != std::string::npos,
+                      "版本门槛：核心错误信息说明需要 Java 1.18+");
+            }
+        }
+    }
+
     // 4.5) 单人农场（原环形搜索）仍可用
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();
@@ -364,13 +424,22 @@ int MainWindow::runSelfTest315()
         check(report.contains(QStringLiteral("地狱格")) && report.contains(QStringLiteral("方块")),
               "多人：结果文本标注地狱格/方块单位");
         check(report.contains(QStringLiteral("K：2")), "多人：结果文本包含收集所用地狱门数 K");
-        // v3.15.2（AFK 口径）：Java 刷怪层 y<40，挂机点默认 Y=39（允许空中平台）。
-        check(report.contains(QStringLiteral("Y=39")), "多人：结果文本标注工具人刷怪层 Y=39");
+        // v3.15.5（AFK 最小玩家数覆盖，Java 1.18+ 锁定几何）：
+        // 农场平台层（目标格所在层）Y=-63（世界最低层 -64 + 1）；全部假人固定 Y=-38（Δ=25>24）。
+        check(report.contains(QStringLiteral("Y=-63")), "多人：结果文本标注刷怪平台层 Y=-63");
+        check(report.contains(QStringLiteral("Y=-38")), "多人：结果文本标注假人固定高度 Y=-38");
+        check(report.contains(QStringLiteral("完整覆盖")) || report.contains(QStringLiteral("覆盖：")),
+              "多人：结果文本标注完整覆盖/覆盖统计");
         {
-            bool toolsAtSpawnY = true;
+            bool toolsAtFixedY = true;
             for (const auto& t : plan.tools)
-                if (t.y != 39) toolsAtSpawnY = false;
-            check(toolsAtSpawnY, "多人：挂机点 Y 输出为 39（Java y<40）");
+                if (t.y != -38) toolsAtFixedY = false;
+            check(toolsAtFixedY, "多人：假人 Y 固定为 -38（平台上方 25 格）");
+            check(plan.coverage.platformY == -63 && plan.coverage.toolY == -38,
+                  "多人：核心返回平台层 Y=-63 / 假人 Y=-38");
+            check(plan.coverage.complete, "多人：锁定几何下完整覆盖达成");
+            check(plan.coverage.uncoveredBlocks == 0 && plan.coverage.suppressedBlocks == 0,
+                  "多人：未覆盖目标格=0 且 24 禁刷违规=0");
         }
         if (m_map) {
             const auto overlay = m_map->multiFarmOverlay();
@@ -950,6 +1019,126 @@ int MainWindow::runSelfTest315()
         const auto keepGpuScan = m_gpuScan;
         const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
 
+        // (a0) v3.15.5（升级兼容审计）：3.13.18 旧 config.json 的读取 / 默认值 / 清理写回。
+        //   旧键表取自 tag v3.13.18 的 writeConfigFile（含 3.15.0 已删除的密度算法块、
+        //   已删除的 autoCheckGpuAtStartup / gpuResultSelfOptimize / ringInner / ringOuter）。
+        //   这里用真实 loadAppSettings()/writeConfigFile() 验证兼容契约，结束后还原用户配置。
+        {
+            const auto readCfgText = [&cfgPath]() {
+                std::string text;
+                std::ifstream in(cfgPath);
+                if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                return text;
+            };
+            // 3.13.18 形态配置（故意包含：密度算法块、已删除键、未转义风格的旧字段、未知键、
+            // window/gpuBench/terminal 块；cache.maxSizeMB 与 settings.cacheMaxMB 双写）。
+            const char* legacy31318 = R"json({
+  "version": "v3.13.18",
+  "search": { "seed": "12345", "targetCount": 3 },
+  "cache": { "maxSizeMB": 10240 },
+  "gpu": { "enabled": true },
+  "log": { "mode": "brief" },
+  "algorithm": { "mode": "layered", "layerBlock": 32, "layerRatio": 1.0, "sampleStep": 8, "sampleExact": false },
+  "terminal": { "history": ["help", "setting"] },
+  "settings": {
+    "wheelAdjust": true, "rememberWindow": true, "autoRestart": false,
+    "defaultAlgorithm": "layered", "defaultThreads": 4, "defaultTargetCount": 3,
+    "defaultPreset": "near", "defaultGpu": true, "defaultStopAtTarget": true,
+    "autoLoadCache": false, "cacheDir": "D:\\SlimeCache", "cacheMaxMB": 10240,
+    "logAtStartup": true, "logLevel": 1, "logSubDir": "logs", "logKeepDays": 7,
+    "logAutoScroll": true, "logMaxLines": 10000, "showGpuReminder": true,
+    "largeRangeWarnChunks": 100000000, "theme": "dark", "language": "en",
+    "mapVersion": 0, "fullscreenMode": "borderless", "soundOnComplete": false,
+    "soundVolume": 70, "crashDump": true, "debugMode": false, "timingFitEnabled": true,
+    "cpuLimitPercent": 80, "gpuLimitPercent": 90, "gpuPatternStream": true,
+    "gpuResultSelfOptimize": false, "memLimitMB": 2048, "allowHomogeneousResults": true,
+    "autoCheckGpuAtStartup": true, "updateReminderDays": 30, "rateUnit": 1,
+    "ringInner": 32, "ringOuter": 160, "ringCoarseStep": 4, "ringStatBands": 4
+  },
+  "gpuBench": { "cpuRate": 123.0, "gpuRate": 456.0, "device": "TestGPU", "cores": 9999 },
+  "window": { "w": 1280, "h": 860, "x": 100, "y": 50 },
+  "unknownFutureBlock": { "foo": 1 }
+})json";
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                out << legacy31318;
+            }
+            loadAppSettings();
+            check(m_settings.cacheMaxMB == 10240,
+                  "旧config：settings.cacheMaxMB 原值保留（不退回新默认 5120）");
+            check(m_settings.language == QStringLiteral("en") && m_settings.theme == QStringLiteral("dark"),
+                  "旧config：language/theme 原值保留");
+            check(m_settings.defaultPreset == QStringLiteral("near") &&
+                      m_settings.defaultThreads == 4 && m_settings.defaultTargetCount == 3,
+                  "旧config：defaultPreset/defaultThreads/defaultTargetCount 原值保留");
+            check(m_settings.cpuLimitPercent == 80 && m_settings.gpuLimitPercent == 90 &&
+                      m_settings.memLimitMB == 2048 && m_settings.allowHomogeneousResults,
+                  "旧config：资源限制/同质化设置原值保留");
+            check(m_settings.autoLoadCache == false && m_settings.updateReminderDays == 30 &&
+                      m_settings.rateUnit == 1 && m_settings.ringCoarseStep == 4,
+                  "旧config：autoLoadCache/updateReminderDays/rateUnit/ringCoarseStep 原值保留");
+            check(m_settings.cacheDir == QStringLiteral("D:\\SlimeCache"),
+                  "旧config：cacheDir 反斜杠路径读取正确（转义还原）");
+            // 已删除的 ringInner/ringOuter 不再生效；Bedrock 模拟距离用新默认 8。
+            check(m_settings.bedrockSimulationDistance == 8,
+                  "旧config：已删除 ringInner/ringOuter 忽略，bedrockSimulationDistance 用默认 8");
+            // 3.15.5 一次性迁移：无 mapVersionSchema 且 mapVersion=0 ⇒ 最新内置 Java 版本。
+            check(m_mapJavaVersionId == slime::defaultJavaVersionId(),
+                  "旧config：mapVersion=0 且无 schema ⇒ 一次性迁移到最新内置 Java 版本");
+            check(gpuEnabledFromConfig(),
+                  "旧config：gpu.enabled=true 仍被识别（升级不会强制关闭用户显式启用）");
+
+            // 写回：旧键清理 + 新键补全 + 合法 JSON。
+            writeConfigFile(true, keepHistory);
+            const std::string text = readCfgText();
+            QJsonParseError perr{};
+            const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(text), &perr);
+            check(perr.error == QJsonParseError::NoError && doc.isObject(),
+                  "旧config：清理写回后仍是合法 JSON（QJsonDocument 可解析）");
+            const QJsonObject root = doc.object();
+            const QJsonObject st = root.value(QStringLiteral("settings")).toObject();
+            check(root.value(QStringLiteral("version")).toString() == QLatin1String(kAppVersion),
+                  "旧config：写回版本 = 当前构建版本");
+            check(st.value(QStringLiteral("mapVersionSchema")).toInt() == 2,
+                  "旧config：写回补全 settings.mapVersionSchema=2（迁移一次性生效）");
+            check(st.value(QStringLiteral("bedrockSimulationDistance")).toInt() == 8,
+                  "旧config：写回补全 settings.bedrockSimulationDistance=8");
+            check(st.value(QStringLiteral("language")).toString() == QStringLiteral("en") &&
+                      st.value(QStringLiteral("rateUnit")).toInt() == 1 &&
+                      root.value(QStringLiteral("cache")).toObject()
+                              .value(QStringLiteral("maxSizeMB")).toInt() == 10240,
+                  "旧config：写回保留 language/rateUnit/cache.maxSizeMB");
+            const bool legacyGone =
+                text.find("algorithm") == std::string::npos &&
+                text.find("defaultAlgorithm") == std::string::npos &&
+                text.find("gpuResultSelfOptimize") == std::string::npos &&
+                text.find("autoCheckGpuAtStartup") == std::string::npos &&
+                text.find("ringInner") == std::string::npos &&
+                text.find("ringOuter") == std::string::npos;
+            check(legacyGone, "旧config：密度算法/已删除键写回时被清理");
+            check(text.find("unknownFutureBlock") == std::string::npos,
+                  "旧config：未知块不被保留（整文件重写的既有契约）");
+            check(text.find("multiFarm") == std::string::npos,
+                  "旧config：多人农场键仍不写 config.json（从未持久化）");
+
+            // 极老配置（只有 cache.maxSizeMB，没有 settings 块）⇒ 缺键全部回退默认。
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                out << "{ \"cache\": { \"maxSizeMB\": 10240 }, \"gpu\": { \"enabled\": false } }\n";
+            }
+            loadAppSettings();
+            check(m_settings.cacheMaxMB == 10240 &&
+                      m_settings.language == QStringLiteral("zh") && m_settings.defaultThreads == 0,
+                  "旧config：仅 cache/gpu 的极老配置缺键回退默认（language=zh 等）");
+
+            // 还原用户 config 并把内存设置重新载入（后续用例依赖真实设置）。
+            {
+                std::ofstream out(cfgPath, std::ios::trunc);
+                if (!savedConfig.empty()) out << savedConfig;
+            }
+            loadAppSettings();
+        }
+
         // (a) gpu.enabled=false + 旧 settings.autoCheckGpuAtStartup=true（向后兼容：旧键被忽略）
         //     ⇒ 未启用，且启动不探测；状态必须显示「未启用」而不是旧的「未检测」。
         {
@@ -1251,6 +1440,36 @@ int MainWindow::runSelfTest315()
         std::fprintf(stderr, "[UI315] gpu-on multi: requested=%d used=%d calls=%d\n",
                      m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
                      fake->calls.load() - callsBeforeMultiOn);
+        // v3.15.5（fast-gpu）：快速全图档也必须注入 GPU，并由核心按数据规模决定是否实际使用；
+        // 假适配器所有能力返回 false ⇒ 必须如实回退 CPU 并给出原因（不能伪造 gpuUsed）。
+        if (m_w->multiMode) m_w->multiMode->setCurrentIndex(1);   // 快速全图档
+        m_multiPlans.clear();
+        const int callsBeforeFastOn = fake->calls.load();
+        runMultiFarmSearch();
+        bool fastOnDone = false;
+        for (int waited = 0; waited < 90000; waited += 25) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (!m_multiFarmSearching) { fastOnDone = true; break; }
+            QThread::msleep(10);
+        }
+        check(fastOnDone, "GPU开启：快速全图档搜索完成");
+        check(m_lastMultiGpuRequested && m_lastMultiGpuTierFast,
+              "GPU开启：快速全图档注入 GpuScan（gpuRequested=1, tier=fast）");
+        check(fake->calls.load() > callsBeforeFastOn, "GPU开启：快速全图档确实尝试调用 GPU");
+        check(!m_lastMultiGpuUsed && !m_lastMultiGpuScoreUsed,
+              "GPU开启：假适配器失败时快速全图档不伪造 gpuUsed/gpuScoreUsed");
+        check(!m_lastMultiGpuSkipReason.isEmpty(), "GPU开启：快速全图档 GPU 回退原因非空（不静默）");
+        {
+            const QString fastReport = m_w->resultView ? m_w->resultView->toPlainText() : QString();
+            check(fastReport.contains(QStringLiteral("GPU：")),
+                  "GPU开启：快速全图档结果文本含 GPU 行");
+        }
+        std::fprintf(stderr,
+                     "[UI315] gpu-on fast: requested=%d used=%d score=%d calls=%d reason='%s'\n",
+                     m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                     m_lastMultiGpuScoreUsed ? 1 : 0, fake->calls.load() - callsBeforeFastOn,
+                     m_lastMultiGpuSkipReason.toUtf8().constData());
+        if (m_w->multiMode) m_w->multiMode->setCurrentIndex(0);   // 还原精确档
         if (m_w->strictRadio) m_w->strictRadio->setChecked(true);
         updateSearchShapeEnabled();
         const int callsBeforeWindowOn = fake->calls.load();
@@ -1955,8 +2174,9 @@ int MainWindow::runMultiFarmProbe()
     }
     // v3.15.3（用户反馈：GPU 已启用但多人农场没用上）：GPU 使用字段 + 探针断言。
     //   * 精确档 + GPU 可用：gpuUsed/gpuScoreUsed 必须为 true（否则 UI_OK=0）；
+    //   * 快速档 + GPU 可用：gpuRequested 必须为 true，且「实际使用」或「明确回退原因」至少一个；
     //   * GPU 不可用：SKIP（不因无 GPU 机器失败）；
-    //   * 快速全图档：N/A（按设计 CPU 评分；结果文本必须明确说明）。
+    //   * GPU 未启用：不得请求/使用 GPU，且结果文本明确说明本次走 CPU。
     {
         // v3.15.4：用**主开关真实状态**判定期望（SLIME_MULTI_GPU=2 会先探测再取消勾选，
         //   此时必须按「已关闭」断言：不请求 GPU + 结果文本写 CPU）。
@@ -1981,12 +2201,28 @@ int MainWindow::runMultiFarmProbe()
         } else if (gpuWanted && exactTier) {
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=SKIP (GPU adapter unavailable)\n");
         } else if (m_lastMultiGpuTierFast && gpuWanted) {
-            // 快速全图档按设计 CPU 评分：结果文本必须明确说明，不能让人误以为 GPU 失效。
+            // v3.15.5（fast-gpu）：快速全图档也有真实 GPU 路径（中等范围窗口得分表 / 全图局部瓦片）。
+            //   GPU 可用：必须请求 GPU，且「实际使用」或「明确回退原因」二者必居其一（不静默、不伪造）；
+            //   结果文本必须含 GPU 行。
             const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
-            const bool disclosed = report.contains(QStringLiteral("CPU 评分"));
-            uiOk = uiOk && disclosed;
-            std::fprintf(stderr, "[MULTIPROBE] gpu_assert=N/A tier=fast cpu_scoring_disclosed=%d\n",
-                         disclosed ? 1 : 0);
+            const bool disclosed = report.contains(QStringLiteral("GPU："));
+            if (m_gpuAvailable) {
+                const bool truthful = m_lastMultiGpuRequested &&
+                                      (m_lastMultiGpuUsed || m_lastMultiGpuScoreUsed ||
+                                       !m_lastMultiGpuSkipReason.isEmpty());
+                uiOk = uiOk && disclosed && truthful;
+                std::fprintf(stderr,
+                             "[MULTIPROBE] gpu_assert=%s tier=fast requested=%d used=%d score=%d "
+                             "fallback_reason=%d\n",
+                             (disclosed && truthful) ? "PASS" : "FAIL",
+                             m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
+                             m_lastMultiGpuScoreUsed ? 1 : 0,
+                             m_lastMultiGpuSkipReason.isEmpty() ? 0 : 1);
+            } else {
+                uiOk = uiOk && disclosed;
+                std::fprintf(stderr,
+                             "[MULTIPROBE] gpu_assert=SKIP tier=fast (GPU adapter unavailable)\n");
+            }
         } else if (!multiGpuEnabledAtStart) {
             // v3.15.4（GPU 开关审计）：主开关关闭时，多人农场必须完全不请求/不使用 GPU，
             //   且结果文本明确说明本次走 CPU（不能静默）。

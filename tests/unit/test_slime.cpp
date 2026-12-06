@@ -1314,9 +1314,37 @@ static void testCacheV2Format()
         CHECK(after.entryCount() == n0 && after.ranges().size() == r0, "失败后旧文件内容未被破坏");
         std::filesystem::remove_all(fresh, ec);
     }
+    // ---- ④ v3.15.5（升级兼容审计）：损坏/未知版本的单文件缓存必须给出可诊断错误（不静默）----
+    {
+        const auto writeHead = [&dir](const char* name, uint32_t magic, uint32_t ver) {
+            const auto p = dir / name;
+            std::ofstream out(p, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(&magic), 4);
+            out.write(reinterpret_cast<const char*>(&ver), 4);
+            return p;
+        };
+        // 坏魔数：外部/损坏文件不能伪装成有效缓存。
+        const auto badMagic = writeHead("bad_magic.slimecache", 0xDEADBEEFU, 2);
+        CacheManager cmMagic;
+        std::string eMagic;
+        CHECK(!cmMagic.loadFile(badMagic, true, eMagic) && eMagic.find("魔数") != std::string::npos,
+              "坏魔数缓存：加载失败并提示魔数错误（可诊断、不静默）");
+        // 未来版本号：升级/回滚遇到未知格式必须给出「版本不受支持」。
+        const auto badVer = writeHead("bad_ver.slimecache", 0x534C4D45U, 99);
+        CacheManager cmVer;
+        std::string eVer;
+        CHECK(!cmVer.loadFile(badVer, true, eVer) && eVer.find("版本 99") != std::string::npos,
+              "未知版本缓存：加载失败并提示具体版本号（可诊断）");
+        // 截断文件头：不能读到一半就当成功。
+        const auto truncated = writeHead("truncated.slimecache", 0x534C4D45U, 2);
+        CacheManager cmTrunc;
+        std::string eTrunc;
+        CHECK(!cmTrunc.loadFile(truncated, true, eTrunc) && !eTrunc.empty(),
+              "截断缓存：加载失败并给出错误文案（不静默）");
+    }
+
     std::filesystem::remove_all(dir, ec);
 }
-
 // ===================== v3.3.8（任务 3+5 第 3 步：把缓存位图直接当 grid 用） =====================
 // 验收：整区命中缓存位图时，**填充阶段整段跳过**（不再逐区块判定），且结果与不跳过时逐位一致。
 // ===================== v3.3.8（任务 4：缓存优先 + 命中即停） =====================
@@ -2072,6 +2100,25 @@ static void testBiomeMap()
     CHECK(ok, "Java 最新版群系生成器可初始化");
     CHECK(std::string(slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId())) == "26.3",
           "默认 Java 群系版本 = 26.3（2026 新命名）");
+    // v3.15.5：Java 1.18+ 判定（多人农场 AFK 最小玩家数覆盖的版本门槛）。
+    {
+        auto idByLabel = [](const char* label) {
+            for (const auto& v : slime::javaVersionOptions())
+                if (std::string(v.label) == label) return v.id;
+            return -1;
+        };
+        CHECK(slime::isJavaVersion118OrLater(slime::defaultJavaVersionId()),
+              "版本门槛：默认正式版满足 Java 1.18+");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.18.2")), "版本门槛：1.18.2 通过");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.19.2")), "版本门槛：1.19.2 通过");
+        CHECK(slime::isJavaVersion118OrLater(idByLabel("1.21.1")), "版本门槛：1.21.1 通过");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.17.1")), "版本门槛：1.17.1 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.16.5")), "版本门槛：1.16.5 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("1.12.2")), "版本门槛：1.12.2 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(idByLabel("Beta 1.8")), "版本门槛：Beta 1.8 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(-1), "版本门槛：未知 id 拒绝");
+        CHECK(!slime::isJavaVersion118OrLater(9999), "版本门槛：越界 id 拒绝");
+    }
     {
         const auto& opts = slime::javaVersionOptions();
         bool has262 = false, has261 = false, has2111 = false, has1214 = false;
@@ -2386,9 +2433,51 @@ static void testAfkPlannerLargeArea()
 //   卷积路径），期望值是优化前基线二进制逐字段导出的结果（推导与全量差分见
 //   docs/research/3.15.4/cpu_single_farm_perf.md）。同时用 measureExact 交叉校验：
 //   每个候选的内核精修覆盖格数必须等于逐格统计值。
+// v3.15.5（单人农场 CPU 精确性能研究）：Java 整行判定的三条实现互相校验。
+//   fastjava::scanRowJava（AVX2 16-lane）→ fillSlimeRowJavaWords 的 64 位打包位 =
+//   isSlimeChunkJava 逐区块判定 = fillSlimeRowJava 的 0/1 字节；并且尾字超出 n 的位必须为 0。
+//   覆盖 n = 1/7/15/16/17/31/32/33/63/64/65/100/1025（跨 1024 分批边界）、负/大坐标、多组种子。
+static void testSlimeRowWordParity()
+{
+    std::printf("\n[45] Java 整行判定：64 位打包 == 逐区块 == 0/1 字节（含尾字/分批/大坐标）\n");
+    const int64_t seeds[] = { 0LL, 1LL, 12345LL, -8180004378910677489LL, 9223372036854775807LL };
+    const int lens[] = { 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 1025 };
+    const int origins[][2] = { { 0, 0 }, { -1000000000, 1234567 }, { 1000000000, -7654321 }, { -17, 0 } };
+    int bad = 0;
+    long long checked = 0;
+    for (int64_t seed : seeds) {
+        for (const auto& o : origins) {
+            for (int n : lens) {
+                const int cx0 = o[0];
+                const int cz = o[1];
+                std::vector<uint8_t> bytes(static_cast<size_t>(n), 0xEE);
+                std::vector<uint64_t> words(static_cast<size_t>((n + 63) / 64), ~0ULL);
+                SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, bytes.data());
+                SlimeEngine::fillSlimeRowJavaWords(seed, cz, cx0, n, words.data());
+                for (int i = 0; i < n; ++i) {
+                    const bool want = SlimeEngine::isSlimeChunkJava(seed, cx0 + i, cz);
+                    const bool gotByte = bytes[static_cast<size_t>(i)] != 0;
+                    const bool gotBit =
+                        ((words[static_cast<size_t>(i >> 6)] >> (i & 63)) & 1ULL) != 0;
+                    if (gotByte != want || gotBit != want) ++bad;
+                    ++checked;
+                }
+                // 尾字高位：超出 n 的位必须为 0（打包版契约）
+                for (int i = n; i < static_cast<int>(words.size()) * 64; ++i) {
+                    if (((words[static_cast<size_t>(i >> 6)] >> (i & 63)) & 1ULL) != 0) ++bad;
+                }
+            }
+        }
+    }
+    std::printf("      校验 %lld 个区块判定（%zu 种子 × %zu 坐标 × %zu 长度）\n", checked,
+                sizeof(seeds) / sizeof(seeds[0]), sizeof(origins) / sizeof(origins[0]),
+                sizeof(lens) / sizeof(lens[0]));
+    CHECK(bad == 0, "整行判定三种实现逐区块一致 + 尾字高位为 0");
+}
+
 static void testAfkPlannerChunkCoarseStride()
 {
-    std::printf("\n[44] 环形粗扫卷积对齐偏移（scanStride 2/3/4/5）\n");
+    std::printf("\n[44] 环形粗扫卷积对齐偏移 / 稠密分支 / 多 z 带（scanStride 1/2/3/4/5/8）\n");
     struct Expected {
         int x, z;
         long long blocks;
@@ -2418,6 +2507,17 @@ static void testAfkPlannerChunkCoarseStride()
         { "100x100 stride2 加权", 100, 2, 128, true,
           { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { 539, 150, 7957, 32 },
             { -224, 783, 7807, 32 }, { 527, 204, 7827, 32 }, { 492, 204, 7776, 31 }, { -689, 527, 7793, 31 } } },
+        // v3.15.5（单人农场精确性能研究）新增：覆盖 stride=1 稠密卷积分支与「多 z 带」流式粗扫。
+        //   C1（占用阶段按线程直接分列带桶，替换旧的串行 stripChunks→buckets 合并）在 stride=1
+        //   分支、以及跨带（每个 z 带独立重建每线程桶）都必须与优化前逐字段一致。
+        //   期望值同样来自基线二进制（base 4f90baa 构建）的逐字段导出。
+        { "100x100 stride1 加权（稠密分支）", 100, 1, 128, true,
+          { { -257, 796, 8988, 36 }, { -644, 532, 8755, 36 }, { -289, 799, 8350, 34 }, { -672, 521, 8452, 33 },
+            { 539, 150, 7957, 32 }, { -256, 767, 7889, 33 }, { 534, 203, 7921, 31 }, { -224, 785, 7840, 32 } } },
+        { "3000x3000 stride8 无权重（2 个 z 带）", 3000, 8, 128, false,
+          { { 4671, -13108, 10526, 41 }, { -8353, 5425, 10454, 42 }, { 17968, 13744, 10445, 44 },
+            { 15438, 11103, 10170, 38 }, { -10416, -21804, 10074, 40 }, { -22971, 18231, 10047, 38 },
+            { 10047, 18113, 10036, 41 }, { 9543, -10422, 9902, 39 } } },
     };
     const slime::Version v = slime::Version::Java;
     const int64_t seed = 12345;
@@ -2476,6 +2576,25 @@ static void testAfkPlannerChunkCoarseStride()
             };
         }
         const auto got = AfkPlanner::plan(o, pred);
+        // v3.15.5：并行分桶（占用阶段按线程直接生成列带桶）后必须保持完全确定性 ——
+        //   同一次调用同参数连跑两次，全部候选的所有字段必须逐位一致（不允许线程调度影响结果）。
+        const auto gotAgain = AfkPlanner::plan(o, pred);
+        int determinismBad = 0;
+        if (got.size() != gotAgain.size()) {
+            determinismBad = 1;
+        } else {
+            for (size_t i = 0; i < got.size(); ++i) {
+                const AfkCandidate& a = got[i];
+                const AfkCandidate& b = gotAgain[i];
+                if (a.x != b.x || a.z != b.z || a.coveredBlocks != b.coveredBlocks ||
+                    a.coveredChunks != b.coveredChunks || a.coveragePercent != b.coveragePercent ||
+                    a.coveredWeight != b.coveredWeight || a.avgWeight != b.avgWeight ||
+                    a.centroidX != b.centroidX || a.centroidZ != b.centroidZ || a.centerDist != b.centerDist ||
+                    a.chunkX != b.chunkX || a.chunkZ != b.chunkZ || a.onChunkCorner != b.onChunkCorner) {
+                    ++determinismBad;
+                }
+            }
+        }
         std::printf("      %s：返回 %zu 个（期望 %zu 个）\n", c.name, got.size(), c.expected.size());
         CHECK(got.size() == c.expected.size(), "粗扫：返回数量与基线一致");
         const size_t n = (std::min)(got.size(), c.expected.size());
@@ -2494,6 +2613,144 @@ static void testAfkPlannerChunkCoarseStride()
         }
         CHECK(fieldBad == 0, "粗扫：候选位置/覆盖/区块数/排序与基线逐字段一致");
         CHECK(coverBad == 0, "粗扫：内核精修覆盖格数 == 逐格统计（独立实现交叉校验）");
+        CHECK(determinismBad == 0, "粗扫：并行分桶后结果完全确定（两次调用逐字段一致）");
+    }
+    // ------------------------------------------------------------------
+    // v3.15.5（单人农场 CPU 精确性能研究）：三套「整行判定数据来源」逐字段平行校验。
+    //   同一参数分别用 ①64 位打包字回调 ②0/1 字节回调 ③纯逐区块谓词 跑 plan()，结果必须完全相同
+    //   （包括候选位置/覆盖/区块数/覆盖率/重心/中心距/加权覆盖/排序）。额外覆盖：
+    //   stride > 127（对齐余数不随条目携带的回退路径）、R=192、minCoverage=0（过滤关闭）、
+    //   候选密集（seedCandidates 种子模式 → refineChunk 的整行建窗路径）。
+    // ------------------------------------------------------------------
+    const auto sameCands = [](const std::vector<AfkCandidate>& a, const std::vector<AfkCandidate>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const AfkCandidate& x = a[i];
+            const AfkCandidate& y = b[i];
+            if (x.x != y.x || x.z != y.z || x.coveredBlocks != y.coveredBlocks ||
+                x.coveredChunks != y.coveredChunks || x.coveragePercent != y.coveragePercent ||
+                x.coveredWeight != y.coveredWeight || x.avgWeight != y.avgWeight ||
+                x.centroidX != y.centroidX || x.centroidZ != y.centroidZ || x.centerDist != y.centerDist ||
+                x.chunkX != y.chunkX || x.chunkZ != y.chunkZ || x.onChunkCorner != y.onChunkCorner) {
+                return false;
+            }
+        }
+        return true;
+    };
+    struct XCase {
+        const char* name;
+        int span;
+        int stride;
+        int radius;
+        bool weighted;
+        int seeds;
+        double minCoverage;
+        bool predicateToo;
+    };
+    const std::vector<XCase> xcases = {
+        { "40x40 stride4 加权（三来源）", 40, 4, 128, true, 0, 0.05, true },
+        { "64x64 stride129 无权重（回退路径，三来源）", 64, 129, 128, false, 0, 0.05, true },
+        { "400x400 stride200 加权（回退路径）", 400, 200, 128, true, 0, 0.05, false },
+        { "100x100 stride3 R=192 加权", 100, 3, 192, true, 0, 0.05, false },
+        { "100x100 stride1 无权重 minCoverage=0", 100, 1, 128, false, 0, 0.0, false },
+        { "200x200 候选密集 400 种子", 200, 0, 128, true, 400, 0.05, false },
+    };
+    for (const XCase& c : xcases) {
+        const int pad = (c.radius + 15) / 16 + 2;
+        const int minX = -(c.span / 2), maxX = minX + c.span - 1;
+        const int minZ = minX, maxZ = minX + c.span - 1;
+        AfkPlanOptions base;
+        base.area = Rect{ minX, maxX, minZ, maxZ };
+        base.radius = c.radius;
+        base.innerRadius = 24;
+        base.topN = 8;
+        base.minSeparation = 24;
+        base.coarseStep = 4;
+        base.maxWindowBlocks = 2048;
+        base.minCoverage = c.minCoverage;
+        if (c.stride > 0) {
+            base.forceCoarse = true;
+            base.scanStride = c.stride;
+        }
+        // 加权档：与基准同口径的 1:gridScale 群系权重网格
+        std::vector<float> wgrid;
+        int c64x0 = 0, c64z0 = 0, gw = 0, gh = 0, gs = 0;
+        if (c.weighted) {
+            gs = AfkPlanner::rankingGridScale(c.span);
+            BiomeMap biome;
+            if (biome.init(defaultJavaVersionId(), seed)) {
+                const int b0x = (minX - pad) * 16, b0z = (minZ - pad) * 16;
+                const int b1x = (maxX + pad) * 16, b1z = (maxZ + pad) * 16;
+                c64x0 = b0x >= 0 ? b0x / gs : -((-b0x + gs - 1) / gs);
+                c64z0 = b0z >= 0 ? b0z / gs : -((-b0z + gs - 1) / gs);
+                const int c64x1 = b1x >= 0 ? b1x / gs : -((-b1x + gs - 1) / gs);
+                const int c64z1 = b1z >= 0 ? b1z / gs : -((-b1z + gs - 1) / gs);
+                gw = c64x1 - c64x0 + 1;
+                gh = c64z1 - c64z0 + 1;
+                std::vector<int> ids;
+                if (gw > 0 && gh > 0 && biome.genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+                    wgrid.resize(ids.size());
+                    for (size_t i = 0; i < ids.size(); ++i)
+                        wgrid[i] = static_cast<float>(spawnWeight(ids[i], Platform::Java));
+                } else {
+                    gw = 0;
+                }
+            }
+        }
+        if (c.weighted) {
+            const int gsc = gs;
+            base.weightAt = [c64x0, c64z0, gw, gh, wgrid, gsc](int bx, int bz) -> double {
+                const int cx = bx >= 0 ? bx / gsc : -((-bx + gsc - 1) / gsc);
+                const int cz = bz >= 0 ? bz / gsc : -((-bz + gsc - 1) / gsc);
+                const int ix = cx - c64x0, iz = cz - c64z0;
+                if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
+                return static_cast<double>(wgrid[static_cast<size_t>(iz) * gw + ix]);
+            };
+        }
+        // 候选密集档：区域内均匀抽样的史莱姆区块当预筛种子（复刻 GUI/bench 生产路径）
+        std::vector<std::pair<int, int>> seeds;
+        if (c.seeds > 0) {
+            std::vector<std::pair<int, int>> slimeChunks;
+            for (int cz = minZ; cz <= maxZ; ++cz)
+                for (int cx = minX; cx <= maxX; ++cx)
+                    if (SlimeEngine::isSlimeChunkJava(seed, cx, cz)) slimeChunks.emplace_back(cx, cz);
+            const int take = (std::min)(c.seeds, static_cast<int>(slimeChunks.size()));
+            const size_t step = (std::max)(size_t(1), slimeChunks.size() / static_cast<size_t>(take));
+            for (int i = 0; i < take; ++i)
+                seeds.emplace_back(slimeChunks[(std::min)(slimeChunks.size() - 1, static_cast<size_t>(i) * step)]);
+        }
+        const auto makeOpts = [&base, &seeds](int mode) {
+            AfkPlanOptions o = base;
+            if (!seeds.empty()) o.seedCandidates = seeds;
+            if (mode == 1) {   // 打包字回调
+                o.rowSlimeWords = [](int cz, int cx0, int n, uint64_t* outWords) {
+                    SlimeEngine::fillSlimeRowJavaWords(seed, cz, cx0, n, outWords);
+                };
+            } else if (mode == 2) {   // 0/1 字节回调
+                o.rowSlime = [](int cz, int cx0, int n, uint8_t* out) {
+                    SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out);
+                };
+            }
+            return o;
+        };
+        const auto pred = [seed](int cx, int cz) {
+            return SlimeEngine::isSlimeChunk(slime::Version::Java, seed, cx, cz);
+        };
+        const AfkPlanOptions wordsOpt = makeOpts(1);
+        const AfkPlanOptions bytesOpt = makeOpts(2);
+        const auto cWords = AfkPlanner::plan(wordsOpt, pred);
+        const auto cBytes = AfkPlanner::plan(bytesOpt, pred);
+        bool ok = sameCands(cWords, cBytes);
+        int nPred = 0;
+        if (c.predicateToo) {
+            const AfkPlanOptions predOpt = makeOpts(0);
+            const auto cPred = AfkPlanner::plan(predOpt, pred);
+            ok = ok && sameCands(cWords, cPred);
+            nPred = static_cast<int>(cPred.size());
+        }
+        std::printf("      %s：字 %zu / 字节 %zu%s\n", c.name, cWords.size(), cBytes.size(),
+                    c.predicateToo ? (std::string(" / 谓词 ") + std::to_string(nPred)).c_str() : "");
+        CHECK(ok, "三来源（打包字/字节/谓词）plan 输出逐字段一致");
     }
 }
 
@@ -3526,6 +3783,7 @@ static int runUnitTests()
     if (wantGroup(42)) testTimingModelSelection();
     if (wantGroup(43)) testTimingBuiltinCombos();
     if (wantGroup(44)) testAfkPlannerChunkCoarseStride();
+    if (wantGroup(45)) testSlimeRowWordParity();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;
@@ -3632,6 +3890,10 @@ static int runRingBench(int argc, char** argv)
     o.minCoverage = 0.05;
     o.weightAt = w64;
     o.rowSlime = [seed](int cz, int cx0, int n, uint8_t* out) { SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out); };
+    // v3.15.5（单人农场 CPU 精确性能研究）：64 位打包整行判定（AVX2 16-lane），与生产 GUI 同口径。
+    o.rowSlimeWords = [seed](int cz, int cx0, int n, uint64_t* outWords) {
+        SlimeEngine::fillSlimeRowJavaWords(seed, cz, cx0, n, outWords);
+    };
     o.forceCoarse = std::getenv("SLIME_RING_FORCE_COARSE") != nullptr;
     // v3.15.4（CPU 规划性能研究）：额外的基准维度（只影响基准进程，不改变生产默认值）。
     //   SLIME_RING_TOPN=N    候选目标数（默认 8；精确性比对时可放大以覆盖更多精修结果）
@@ -3665,8 +3927,27 @@ static int runRingBench(int argc, char** argv)
         }
     }
     const auto t2 = now();
+    // v3.15.5（单人农场 CPU 精确性能研究）：可选重复测量 —— SLIME_RING_REPS=N 时在同一进程内
+    //   连续跑 N 次 plan（第 0 次为冷启动，其余为静态缓存已热的稳定态），每次输出 ASCII 行
+    //   RESULT ring span=... rep=... plan_ms=...，便于同机交错 A/B 取中位数。默认行为不变。
+    int benchReps = 1;
+    if (const char* rp = std::getenv("SLIME_RING_REPS")) {
+        const int v = std::atoi(rp);
+        if (v > 0) benchReps = (std::min)(v, 500);
+    }
     auto cands = AfkPlanner::plan(o, pred);
-    const double tPlan = ms(t2, now());
+    double tPlan = ms(t2, now());
+    if (benchReps > 1) {
+        std::printf("RESULT ring span=%d rep=0 plan_ms=%.3f\n", span, tPlan);
+        for (int rep = 1; rep < benchReps; ++rep) {
+            const auto tr = now();
+            auto again = AfkPlanner::plan(o, pred);
+            const double tRep = ms(tr, now());
+            std::printf("RESULT ring span=%d rep=%d plan_ms=%.3f\n", span, rep, tRep);
+            cands.swap(again);
+        }
+        tPlan = ms(t2, now());
+    }
     std::printf("  [3] AfkPlanner::plan：%.1f ms，候选 %zu\n", tPlan, cands.size());
     // 精确性比对：在严格统计覆写覆盖字段之前，留下规划器原始输出。
     const std::vector<AfkCandidate> planCands = cands;

@@ -432,6 +432,13 @@ public:
     //   行基座只算一次、循环体内没有 std::function 间接调用，规划器的占用图快数倍。
     static void fillSlimeRowJava(int64_t worldSeed, int cz, int cx0, int n, uint8_t* out) noexcept;
 
+    // v3.15.5（单人农场 CPU 精确性能研究）：整行批量判定的 64 位打包版本。
+    //   outWords[w] 的 bit i = isSlimeChunkJava(seed, cx0 + w*64 + i, cz)；尾字高位清零。
+    //   AVX2 可用时复用 fastjava 16-lane 内核（与标量逐位一致），一次 16 区块；
+    //   不可用时逐区块标量填充，结果相同。调用方只需 words = ceil(n/64) 个 64 位字。
+    static void fillSlimeRowJavaWords(int64_t worldSeed, int cz, int cx0, int n,
+                                      uint64_t* outWords) noexcept;
+
     // ---- 主入口：执行一次完整搜索 ----
     // cancel：取消标志（外部置 true 后尽快退出，不保存部分结果）
     // progress：进度回调，可为空

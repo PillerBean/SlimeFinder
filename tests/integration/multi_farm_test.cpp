@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <string>
 
 using namespace slime;
 
@@ -30,7 +31,6 @@ static MultiFarmOptions baseOptions()
     o.scatterHalf = 64;
     o.portalCount = 2;
     o.timeBudgetMs = 200;
-    o.toolY = -63;
     o.isSlimeChunk = [](int, int) { return true; };
     o.chunkWeight = [](int, int) { return 1.0; };
     return o;
@@ -199,20 +199,22 @@ int main()
             check(std::abs(p.score - 65536.0) < 1e-6, "single window double score");
             check(p.smallMaxX >= p.smallMinX && p.smallMaxZ >= p.smallMinZ, "small rect valid");
             check(!p.tools.empty(), "single window tools present");
-            // v3.15.2：挂机点 Y 自动取 Java 史莱姆刷怪带内安全高度（默认 39）。
-            check(p.toolY == 39 && p.spawnPlaneY == 39, "single window auto tool Y=39");
-            check(p.spawnPlaneY >= -64 && p.spawnPlaneY <= 39, "single window spawn plane in band");
-            bool allY39 = true;
-            for (const auto& t : p.tools) allY39 = allY39 && t.y == 39;
-            check(allY39, "single window every tool Y=39");
-            // 挂机点后处理后的有效覆盖：恒等式与上界。
-            check(p.effectiveScoreScaled > 0, "single window effective score positive");
-            check(p.effectiveScoreScaled <= p.scoreScaled, "single window effective <= raw");
-            check(p.effectiveScoreScaled + p.suppressedScoreScaled +
-                          p.unactivatedScoreScaled ==
-                      p.scoreScaled,
-                  "single window coverage invariant");
-            check(p.coverageExact, "single window coverage exact");
+            // v3.15.5（AFK 最小玩家数覆盖）：Java 1.18+ 锁定几何 —— 平台层 Y=-63、假人固定 Y=-38。
+            check(p.coverage.platformY == kMultiFarmJava118PlatformY &&
+                      p.coverage.toolY == kMultiFarmFixedToolY,
+                  "single window locked geometry (-63/-38)");
+            bool allFixedY = true;
+            for (const auto& t : p.tools) allFixedY = allFixedY && t.y == kMultiFarmFixedToolY;
+            check(allFixedY, "single window every tool Y=-38");
+            // 窗口得分（raw）仍是旧口径：必须等于目标格加权和 / plan.scoreScaled。
+            check(p.coverage.rawScoreScaled == p.scoreScaled, "single window raw equals plan score");
+            check(p.coverage.complete, "single window complete coverage");
+            check(p.coverage.uncoveredBlocks == 0, "single window uncovered blocks = 0");
+            check(p.coverage.suppressedBlocks == 0, "single window no spawn-proof violations");
+            check(p.coverage.effectiveScoreScaled == p.scoreScaled,
+                  "single window effective == raw (delta 25 > 24)");
+            check(p.coverage.consistent(), "single window coverage invariant");
+            check(p.coverage.exact, "single window coverage exact");
             bool sameScore = true;
             for (const auto& b : r.best) sameScore = sameScore && b.scoreScaled == p.scoreScaled;
             check(sameScore, "all tied plans have exactly the same score");
@@ -493,16 +495,23 @@ int main()
         check(r.complete, "fast mode completes unlimited search");
         check(plansWellFormed(r, 2, 1024), "fast mode plan well formed");
         check(r.best.front().scoreScaled > 0, "fast mode positive score");
-        // v3.15.2：快速档同样使用自动挂机 Y 与有效覆盖模型。
+        // v3.15.5：快速档同样使用核心锁定几何（平台 -63 / 假人 -38）与完整覆盖模型。
         const auto& fp = r.best.front();
-        check(fp.toolY == 39 && fp.spawnPlaneY == 39, "fast mode auto tool Y=39");
+        check(fp.coverage.platformY == kMultiFarmJava118PlatformY &&
+                  fp.coverage.toolY == kMultiFarmFixedToolY,
+              "fast mode locked geometry (-63/-38)");
         check(!fp.tools.empty(), "fast mode tools present");
-        bool fastAllY39 = true;
-        for (const auto& t : fp.tools) fastAllY39 = fastAllY39 && t.y == 39;
-        check(fastAllY39, "fast mode every tool Y=39");
-        check(fp.effectiveScoreScaled > 0 && fp.effectiveScoreScaled <= fp.scoreScaled,
+        bool fastAllFixedY = true;
+        for (const auto& t : fp.tools) fastAllFixedY = fastAllFixedY && t.y == kMultiFarmFixedToolY;
+        check(fastAllFixedY, "fast mode every tool Y=-38");
+        check(fp.coverage.effectiveScoreScaled > 0 &&
+                  fp.coverage.effectiveScoreScaled <= fp.scoreScaled,
               "fast mode effective coverage bounded");
-        // v3.15.3：快速全图档按设计 CPU 评分 —— 即使传入 GPU 也如实报告 requested/未使用。
+        check(fp.coverage.uncoveredBlocks + fp.coverage.effectiveBlocks ==
+                  fp.coverage.rawBlocks,
+              "fast mode coverage split sums");
+        // v3.15.5 fast-gpu: fast full-map now has a real GPU path; with no GPU injected
+        // flags must stay false; with MockGpu the bounded range must use GPU and match CPU scores.
         check(!r.gpuRequested && !r.gpuUsed && !r.gpuScoreUsed, "fast mode CPU-only flags");
         {
             MockGpu fastGpu;
@@ -510,13 +519,22 @@ int main()
             fastGpuOpts.portalCount = 1;
             fastGpuOpts.searchHalf = 128;
             fastGpuOpts.scatterHalf = 32;
+            const MultiFarmResult rc = planMultiFarm(fastGpuOpts);   // 同配置纯 CPU 基线
             fastGpuOpts.gpu = &fastGpu;
             const MultiFarmResult rg = planMultiFarm(fastGpuOpts);
             check(rg.ok && !rg.best.empty(), "fast tier with GPU adapter plan ok");
-            check(rg.gpuRequested && !rg.gpuUsed && !rg.gpuScoreUsed,
-                  "fast tier records GPU requested but stays CPU-only");
+            check(rg.gpuRequested, "fast tier records GPU requested");
+            check(rg.gpuUsed && rg.gpuScoreUsed,
+                  "fast tier uses GPU bitmap + window score table when injected");
+            check(rg.gpuBitmapCells > 0 && rg.gpuScoreCandidates > 0,
+                  "fast tier GPU diagnostics recorded");
+            check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty(),
+                  "fast tier GPU no skip reason when used");
+            check(rc.ok && !rc.best.empty() &&
+                      rg.best.front().scoreScaled == rc.best.front().scoreScaled,
+                  "fast tier GPU score equals CPU score");
         }
-        check(fp.effectiveScoreScaled + fp.suppressedScoreScaled + fp.unactivatedScoreScaled ==
+        check(fp.coverage.effectiveScoreScaled + fp.coverage.uncoveredScoreScaled ==
                   fp.scoreScaled,
               "fast mode coverage invariant");
     }
@@ -562,32 +580,34 @@ int main()
               "fast tier best score not above exhaustive");
     }
 
-    // 18) v3.15.2：挂机 Y 可配置（autoToolY=false 保留旧的手动语义），并自动钳制到刷怪带。
+    // 18) v3.15.5：假人 Y 固定为平台上方 25 格（Y=-38），无手动 Y 配置；工具全部同高且几何锁定。
     {
         MultiFarmOptions o = baseOptions();
-        o.autoToolY = false;
-        o.toolY = -63;
         o.portalCount = 1;
         o.searchHalf = 64;
         o.scatterHalf = 16;
         o.timeBudgetMs = 0;
         o.threads = 1;
         const MultiFarmResult r = planMultiFarm(o);
-        check(r.ok && !r.best.empty(), "manual tool Y plan");
+        check(r.ok && !r.best.empty(), "fixed tool Y plan");
         if (r.ok && !r.best.empty()) {
             const auto& p = r.best.front();
-            check(p.toolY == -63 && p.spawnPlaneY == -63, "manual tool Y kept (-63)");
-            bool allManual = true;
-            for (const auto& t : p.tools) allManual = allManual && t.y == -63;
-            check(allManual, "manual every tool Y=-63");
-            check(p.effectiveScoreScaled + p.suppressedScoreScaled + p.unactivatedScoreScaled ==
+            check(p.coverage.platformY == kMultiFarmJava118PlatformY &&
+                      p.coverage.toolY == kMultiFarmFixedToolY,
+                  "fixed geometry platform -63 / tool -38");
+            bool allFixedY = true;
+            for (const auto& t : p.tools) allFixedY = allFixedY && t.y == kMultiFarmFixedToolY;
+            check(allFixedY, "every tool Y=-38");
+            check(p.coverage.effectiveScoreScaled + p.coverage.uncoveredScoreScaled ==
                       p.scoreScaled,
-                  "manual coverage invariant");
-            check(!p.tools.empty(), "manual tools present");
+                  "fixed geometry coverage invariant");
+            check(p.coverage.suppressedBlocks == 0,
+                  "delta=25 keeps platform plane free of spawn-proof violations");
+            check(!p.tools.empty(), "fixed tool Y tools present");
         }
     }
 
-    // 19) v3.15.2：稠密全史莱姆窗口下 24 格禁刷球必然造成损失，必须被精确计入有效覆盖。
+    // 19) v3.15.5：稠密全史莱姆窗口在锁定几何（Δ=25）下没有禁刷违规，必须做到完整覆盖。
     {
         MultiFarmOptions o = baseOptions();
         o.portalCount = 1;
@@ -596,22 +616,19 @@ int main()
         o.timeBudgetMs = 0;
         o.threads = 1;
         const MultiFarmResult r = planMultiFarm(o);
-        check(r.ok && !r.best.empty(), "dense suppression plan");
+        check(r.ok && !r.best.empty(), "dense coverage plan");
         if (r.ok && !r.best.empty()) {
             const auto& p = r.best.front();
-            check(!p.tools.empty(), "dense suppression tools present");
-            check(p.suppressedScoreScaled > 0, "dense suppression accounted (>0)");
-            check(p.effectiveScoreScaled < p.scoreScaled, "dense effective < raw");
-            check(p.effectiveScoreScaled > 0, "dense effective > 0");
-            check(p.effectiveScoreScaled + p.suppressedScoreScaled +
-                          p.unactivatedScoreScaled ==
-                      p.scoreScaled,
-                  "dense coverage invariant");
-            check(p.toolY == 39 && p.spawnPlaneY == 39, "dense auto Y=39");
+            check(!p.tools.empty(), "dense coverage tools present");
+            check(p.coverage.suppressedScoreScaled == 0, "dense no suppression loss (delta=25)");
+            check(p.coverage.effectiveScoreScaled == p.scoreScaled, "dense effective == raw");
+            check(p.coverage.uncoveredScoreScaled == 0, "dense uncovered score 0");
+            check(p.coverage.complete, "dense complete coverage");
+            check(p.coverage.consistent(), "dense coverage invariant");
         }
     }
 
-    // 20) v3.15.2：多挂机点同时存在；任一方案都至少保留一个合法挂机点列表（非取消/非零权重时）。
+    // 20) v3.15.5：多假人同时存在；全部固定 Y=-38、位置互不重复，且完整覆盖。
     {
         MultiFarmOptions o = baseOptions();
         o.portalCount = 4;
@@ -624,9 +641,9 @@ int main()
         if (r.ok && !r.best.empty()) {
             const auto& p = r.best.front();
             check(!p.tools.empty(), "multi-tool tools non-empty");
-            bool inBand = true;
-            for (const auto& t : p.tools) inBand = inBand && t.y == 39;
-            check(inBand, "multi-tool all Y inside spawn band");
+            bool allFixedY = true;
+            for (const auto& t : p.tools) allFixedY = allFixedY && t.y == kMultiFarmFixedToolY;
+            check(allFixedY, "multi-tool all Y=-38");
             // 挂机点之间没有完全重复的位置（确定性 + 唯一性）。
             bool distinct = true;
             for (size_t i = 0; i < p.tools.size() && distinct; ++i)
@@ -636,8 +653,36 @@ int main()
                         break;
                     }
             check(distinct, "multi-tool positions distinct");
-            check(p.effectiveScoreScaled > 0, "multi-tool effective positive");
+            check(p.coverage.effectiveScoreScaled > 0, "multi-tool effective positive");
+            check(p.coverage.complete, "multi-tool complete coverage");
         }
+    }
+
+    // 20b) v3.15.5：Java 1.18+ 版本门槛（GUI 入口之外的核心兜底）。
+    {
+        MultiFarmOptions o = baseOptions();
+        o.portalCount = 1;
+        o.searchHalf = 64;
+        o.scatterHalf = 16;
+        o.timeBudgetMs = 50;
+        o.javaVersionId = 5;   // 1.18.2（javaVersionOptions 的 id）
+        const MultiFarmResult ok = planMultiFarm(o);
+        check(ok.ok, "java 1.18.2 accepted by version gate");
+        o.javaVersionId = 6;   // 1.17.1：低于 1.18 ⇒ 必须拒绝
+        const MultiFarmResult bad = planMultiFarm(o);
+        check(!bad.ok, "java 1.17.1 rejected by version gate");
+        check(bad.error.find("1.18+") != std::string::npos, "version gate error mentions 1.18+");
+        check(bad.elapsedMs >= 0, "version gate reject has timing");
+        // 快速全图档同样在入口拒绝（不同档位不能绕过门槛）。
+        o.mode = MultiFarmSearchMode::FastFullMap;
+        o.timeBudgetMs = 0;
+        const MultiFarmResult badFast = planMultiFarm(o);
+        check(!badFast.ok, "fast tier java 1.17.1 rejected by version gate");
+        // 未知 id / Beta 标签：按不支持处理。
+        o.mode = MultiFarmSearchMode::Exhaustive;
+        o.javaVersionId = 25;  // Beta 1.8
+        const MultiFarmResult beta = planMultiFarm(o);
+        check(!beta.ok, "beta version rejected by version gate");
     }
 
     // 21) v3.15.2（sim-upper）：精确档逐评估位置得分统计（Welford）有效、有界、均值合理。

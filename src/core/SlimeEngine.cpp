@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <sstream>
 #include <iomanip>
+#include <cstring>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -1201,6 +1202,42 @@ void SlimeEngine::fillSlimeRowJava(int64_t worldSeed, int cz, int cx0, int n, ui
 {
     if (!out || n <= 0) return;
     const uint64_t rowBase = javaRowBase(worldSeed, static_cast<int32_t>(cz));
+    // v3.15.5（单人农场 CPU 精确性能研究）：AVX2 可用时复用 fastjava 16-lane 内核，
+    //   一次 16 区块；命中掩码再用 8-bit 展开表写成 0/1 字节。与下方标量实现逐位一致
+    //   （同一 javaRowBase/javaSlimeFromTail 语义，fastjava 已有全量对拍与参考实现回归）。
+    if (fastjava::available()) {
+        // 8 bit → 8 字节展开表：table[b] 的第 i 个字节 = (b>>i)&1（小端写内存即按位序）。
+        static const std::array<uint64_t, 256> kExpand = [] {
+            std::array<uint64_t, 256> t{};
+            for (int b = 0; b < 256; ++b) {
+                uint64_t v = 0;
+                for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>((b >> i) & 1) << (8 * i);
+                t[static_cast<size_t>(b)] = v;
+            }
+            return t;
+        }();
+        uint64_t words[16];   // 1024 区块 / 批
+        int done = 0;
+        const int32_t bx0 = static_cast<int32_t>(cx0);
+        while (done < n) {
+            const int m = (std::min)(1024, n - done);
+            fastjava::scanRowJava(rowBase, bx0 + done, m, words);
+            const int nw = (m + 63) / 64;
+            for (int w = 0; w < nw; ++w) {
+                const uint64_t x = words[w];
+                uint8_t* dst = out + done + w * 64;
+                const int cnt = (std::min)(64, m - w * 64);
+                int k = 0;
+                for (; k + 8 <= cnt; k += 8) {
+                    const uint64_t e = kExpand[static_cast<size_t>((x >> k) & 0xFFu)];
+                    std::memcpy(dst + k, &e, sizeof(e));
+                }
+                for (; k < cnt; ++k) dst[k] = static_cast<uint8_t>((x >> k) & 1u);
+            }
+            done += m;
+        }
+        return;
+    }
     int i = 0;
     for (; i + 4 <= n; i += 4) {
         out[i + 0] = javaSlimeFromTail(rowBase, javaXTail(static_cast<int32_t>(cx0 + i + 0))) ? 1 : 0;
@@ -1210,6 +1247,38 @@ void SlimeEngine::fillSlimeRowJava(int64_t worldSeed, int cz, int cx0, int n, ui
     }
     for (; i < n; ++i)
         out[i] = javaSlimeFromTail(rowBase, javaXTail(static_cast<int32_t>(cx0 + i))) ? 1 : 0;
+}
+
+// v3.15.5（单人农场 CPU 精确性能研究）：整行 64 位打包判定。
+//   AVX2 路径把行长度向上取整到 16 的倍数再计算（多出的尾部区块只用于让 SIMD lane 齐整，
+//   计算后按 n 掩掉），避免「尾块退回逐区块标量」在环形小窗口（17/25 区块）里的开销。
+void SlimeEngine::fillSlimeRowJavaWords(int64_t worldSeed, int cz, int cx0, int n, uint64_t* outWords) noexcept
+{
+    if (!outWords || n <= 0) return;
+    const uint64_t rowBase = javaRowBase(worldSeed, static_cast<int32_t>(cz));
+    const int nw = (n + 63) / 64;
+    if (fastjava::available()) {
+        const int nRounded = (n + 15) & ~15;   // 16 的倍数（纯 AVX2 lane；≤ n+15）
+        int done = 0;
+        const int32_t bx0 = static_cast<int32_t>(cx0);
+        while (done < nRounded) {
+            const int m = (std::min)(1024, nRounded - done);
+            fastjava::scanRowJava(rowBase, bx0 + done, m, outWords + done / 64);
+            done += m;
+        }
+        // 尾字：清掉 [n, nw*64) 的位（nRounded ≤ n+15，最多影响最后一个字）。
+        const int tailBits = n & 63;
+        if (tailBits != 0) outWords[nw - 1] &= (1ULL << tailBits) - 1ULL;
+        return;
+    }
+    for (int w = 0; w < nw; ++w) {
+        uint64_t acc = 0;
+        const int base = w * 64;
+        const int cnt = (std::min)(64, n - base);
+        for (int i = 0; i < cnt; ++i)
+            if (javaSlimeFromTail(rowBase, javaXTail(static_cast<int32_t>(cx0 + base + i)))) acc |= 1ULL << i;
+        outWords[w] = acc;
+    }
 }
 
 // v3.10.10.1：基岩版整行批量判定 —— 与正常扫描同一 AVX2 批量内核（kBedrockBatch=64/@32 lane），

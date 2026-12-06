@@ -362,10 +362,15 @@ void MainWindow::runRingSearch()
         return slime::SlimeEngine::isSlimeChunk(v, seed, cx, cz);
     };
     // v3.5.15：Java 版给规划器一个「整行批量判定」回调（行基座只算一次，占用图快数倍）
-    if (!bedrock)
+    // v3.15.5：同时给 64 位打包版本（AVX2 16-lane；占用图/精修窗口按字遍历命中位）。
+    if (!bedrock) {
         o.rowSlime = [seed](int cz, int cx0, int n, uint8_t* out) {
             slime::SlimeEngine::fillSlimeRowJava(seed, cz, cx0, n, out);
         };
+        o.rowSlimeWords = [seed](int cz, int cx0, int n, uint64_t* outWords) {
+            slime::SlimeEngine::fillSlimeRowJavaWords(seed, cz, cx0, n, outWords);
+        };
+    }
     // v3.15.x：群系权重可关（仅 Java 环形）。默认勾选 = 与旧行为完全一致；
     //   关闭后不建群系图、不设 weightAt，排序/统计退化为纯方块数口径（Bedrock 始终如此）。
     const slime::Platform weightPlatform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
@@ -1491,6 +1496,12 @@ void MainWindow::updateStartEnabled()
     if (multiFarm) {
         if (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
             why = slime::ui::t("ui.multiFarm.onlyJava");
+        } else if (!slime::isJavaVersion118OrLater(m_mapJavaVersionId)) {
+            // v3.15.5（AFK 最小玩家数覆盖）：仅 Java 1.18+（世界最低层 -64）；
+            // 更早版本在入口禁用开始按钮并说明原因（不启动线程、不消耗预算）。
+            why = slime::ui::t("ui.multiFarm.onlyJava118")
+                      .arg(QString::fromUtf8(
+                          slime::BiomeMap::labelForVersionId(m_mapJavaVersionId)));
         } else if (seedText.isEmpty() || !seedOk) {
             why = slime::ui::t("ui.multiFarm.seedRequired");
         } else if (!m_w->multiSearchHalf || !m_w->multiScatterHalf ||

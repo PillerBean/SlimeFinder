@@ -239,7 +239,7 @@ constexpr int kMaxCards = 2000; // 结果卡片上限（复制结果仍包含全
 // v3.6.6（用户反馈「匹配数/列表数/展示数不一致」）：三者统一使用同一个展示上限，
 //   避免「统计行说显示前 2000 条、表格只画 500 行」这类互相矛盾的数字。
 constexpr int kResultDisplayCap = 500;
-constexpr const char* kAppVersion = "v3.15.4";
+constexpr const char* kAppVersion = "v3.15.5";
 // v3.4.8（用户要求：缓存构建独立成导航条一项）：左导航/页面栈的一一对应表
 //   索引 = 页面索引 = 导航项索引；值 = 图标种类（0 搜索 / 1 缓存构建 / 2 设置）
 constexpr int kNavCount = 3; // v3.10.12.13：移除更新历史，导航 3 项
@@ -539,8 +539,12 @@ double cfgDouble(const std::filesystem::path& path, const std::string& key, doub
 bool cfgBool(const std::filesystem::path& path, const std::string& key, bool def)
 {
     bool found = false;
-    const std::string v = cfgRawValue(path, key, &found);
+    std::string v = cfgRawValue(path, key, &found);
     if (!found) return def;
+    // v3.15.5（升级兼容审计）：非引号值的扫描在 `}`/`,`/换行处收尾，但 JSON 允许值后带空白。
+    //   部分编辑器/格式化工具会写成 `"enabled": true }`，旧实现按原样比较 ⇒ 布尔值被误判为
+    //   缺省（用户显式关闭/启用被静默丢弃）。这里按 JSON 语义去掉尾部空格/制表符再解析。
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
     if (v == "true" || v == "1") return true;
     if (v == "false" || v == "0") return false;
     return def;
@@ -807,7 +811,7 @@ struct MainWindow::Widgets {
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
     QLabel* multiEstimate = nullptr;   // v3.15.0：多人农场全图预计耗时
-    // v3.15.4（sim-upper）：多人农场「模拟上界」分组（非严格数学上界，明确未标定）。
+    // v3.15.5（sim-upper）：多人农场「模拟上界」分组（非严格数学上界，明确未标定）。
     QGroupBox* multiSimGroup = nullptr;      // 「模拟上界（模拟 · 未标定）」分组
     QDoubleSpinBox* multiSimQ = nullptr;     // 模拟上界存在概率 q（%，默认 5.00）
     QLabel* multiSimUpper = nullptr;         // 模拟上界：<score or —>
@@ -907,7 +911,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_cache = std::make_unique<CacheManager>();
     m_cacheDir = appDirPath() / "cache";
     m_cacheStore = std::make_unique<slime::cache::CacheStore>(m_cacheDir);
-    // v3.15.4（设置开关审计）：「启动时自动加载缓存」开关此前完全未生效，这里按配置决定是否
+    // v3.15.5（设置开关审计）：「启动时自动加载缓存」开关此前完全未生效，这里按配置决定是否
     //   读取缓存索引（关闭时保持空索引，用户导入/下载缓存仍会触发 reloadV3CacheAfterImport）。
     loadCacheStoreAtStartup();
     m_telemetry = std::make_unique<slime::gui::TelemetryClient>();
@@ -928,7 +932,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         const std::filesystem::path langCfg = appDirPath() / kConfigFileName;
         // v3.11.2：GUI 自检固定用中文构建界面，避免用户配置英文时结构断言假失败；
         //   三种语言包由 scripts/check_ui_text.py 与人工截图回归覆盖。
-        // v3.15.4（i18n 回归）：自检默认中文；需要英文/繁体走查时设置
+        // v3.15.5（i18n 回归）：自检默认中文；需要英文/繁体走查时设置
         //   SLIME_SELFTEST_LANG=en / zh-TW（仅影响自检模式），配合 SLIME_UI315_SHOT_DIR 抓图。
         //   自检断言文案本身按中文写死，因此非中文自检只用于布局/截图人工复核，不要求 ALL PASS。
         const bool selftestMode = qEnvironmentVariableIsSet("SLIME_SELFTEST");
@@ -1241,7 +1245,7 @@ std::filesystem::path MainWindow::appDirPath() const
 #include "MainWindowConfig.inc"
 void MainWindow::startGpuBenchmark()
 {
-    // v3.15.4（GPU 开关审计）：主开关关闭时绝不启动 GPU 基准（旧实现只要上次探测过就允许）。
+    // v3.15.5（GPU 开关审计）：主开关关闭时绝不启动 GPU 基准（旧实现只要上次探测过就允许）。
     if (!gpuAccelerationEnabled()) return;
     if (!m_gpuScan || !m_gpuAvailable) return;
     if (m_gpuBenchCpuRate > 0.0 && m_gpuBenchGpuRate > 0.0) return; // 已有结果
@@ -1332,7 +1336,7 @@ void MainWindow::startGpuBenchmark()
 // 不再解交叉点、不给出「哪个更快」的结论，也提示用户自行实测决定。
 void MainWindow::updateGpuBenchmarkUi()
 {
-    // v3.15.4（GPU 开关审计）：GPU 主开关关闭时不得把状态文本改回「可用（已启用）」。
+    // v3.15.5（GPU 开关审计）：GPU 主开关关闭时不得把状态文本改回「可用（已启用）」。
     if (gpuAccelerationEnabled() && m_w->gpuStatus && m_gpuAvailable) {
         m_w->gpuStatus->setText(slime::ui::t("ui.c0ba81d5e5b8"));
         m_w->gpuStatus->setToolTip(m_gpuBenchText);
