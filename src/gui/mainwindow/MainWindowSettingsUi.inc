@@ -547,7 +547,7 @@ void MainWindow::activateResultRow(int row)
         focusAfkCandidate(original);
         return;
     }
-    const auto* coord = table->item(row, 1);
+    const auto* coord = table->item(row, 3);
     if (m_map) m_map->setFocusedResult(original);
     if (!coord) return;
     const int bx = coord->data(Qt::UserRole + 1).toInt();
@@ -597,16 +597,16 @@ void MainWindow::fillResultTable()
     //   否则新结果里会有一行莫名其妙被高亮（颜色看起来「恢复不了」的另一个来源）。
     if (m_activeResultOriginal >= shown) m_activeResultOriginal = -1;
     const bool ring = !m_lastAfk.empty();
-    t->setColumnHidden(4, !ring);   // 环形模式才显示「有效格 · 总权重」
+    t->setColumnHidden(1, !ring);   // 折算面积（仅环形）
     // v3.15.0：正方形密度列已随密度引擎删除；仅环形模式第 3 列显示「覆盖率」。
-    t->setColumnHidden(3, !ring);
+    t->setColumnHidden(2, !ring);   // 覆盖率（仅环形）
     // v3.15.x：表头随模式切换（环形 = 建议挂机坐标 / 折算面积；其它 = 窗口坐标）。
-    if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
+    if (QTableWidgetItem* hdr = t->horizontalHeaderItem(3)) {
         hdr->setText(ring ? slime::ui::t("ui.result_afk_coord_header")
                           : slime::ui::t("ui.result_coord_header"));
         hdr->setToolTip(slime::ui::t("ui.result_afk_coord_tip"));
     }
-    if (QTableWidgetItem* hdr = t->horizontalHeaderItem(4)) {
+    if (QTableWidgetItem* hdr = t->horizontalHeaderItem(1)) {
         hdr->setText(slime::ui::t("ui.result_area_header"));
         hdr->setToolTip(slime::ui::t("ui.result_area_tip"));
     }
@@ -615,7 +615,7 @@ void MainWindow::fillResultTable()
     // v3.15.x（UI 优化）：列宽不再写死，灌完数据后按实际文本宽度重算（见函数末尾）。
     {
         const int vw = t->viewport() ? t->viewport()->width() : 0;
-        t->setColumnHidden(2, vw > 0 && vw < 260);   // 极窄窗口先折叠距离
+        t->setColumnHidden(4, vw > 0 && vw < 260);   // 极窄窗口先折叠距离
         t->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         t->horizontalHeader()->setMinimumSectionSize(36);
         t->horizontalHeader()->setStretchLastSection(false);
@@ -643,25 +643,25 @@ void MainWindow::fillResultTable()
         auto* it0 = new QTableWidgetItem();
         it0->setData(Qt::DisplayRole, i + 1);
         it0->setData(Qt::UserRole, i);
-        auto* it1 = new ResultCoordItem(hasY ? QStringLiteral("%1 / %2 / %3").arg(blockX).arg(blockY).arg(blockZ)
-                                              : QStringLiteral("%1 / %2").arg(blockX).arg(blockZ));
-        it1->x = blockX;
-        it1->y = hasY ? blockY : 0;
-        it1->z = blockZ;
-        it1->hasY = hasY;
-        it1->setData(Qt::UserRole + 1, blockX);
-        it1->setData(Qt::UserRole + 2, hasY ? blockY : 0);
-        it1->setData(Qt::UserRole + 3, blockZ);
-        it1->setData(Qt::UserRole + 4, hasY);
-        it1->setToolTip(slime::ui::t("ui.result_afk_coord_tip"));
-        auto* it2 = new QTableWidgetItem();
-        it2->setData(Qt::DisplayRole, dist);
-        auto* it3 = new QTableWidgetItem();
-        it3->setData(Qt::DisplayRole, value);
+        auto* itCoord = new ResultCoordItem(hasY ? QStringLiteral("%1 / %2 / %3").arg(blockX).arg(blockY).arg(blockZ)
+                                                 : QStringLiteral("%1 / %2").arg(blockX).arg(blockZ));
+        itCoord->x = blockX;
+        itCoord->y = hasY ? blockY : 0;
+        itCoord->z = blockZ;
+        itCoord->hasY = hasY;
+        itCoord->setData(Qt::UserRole + 1, blockX);
+        itCoord->setData(Qt::UserRole + 2, hasY ? blockY : 0);
+        itCoord->setData(Qt::UserRole + 3, blockZ);
+        itCoord->setData(Qt::UserRole + 4, hasY);
+        itCoord->setToolTip(slime::ui::t("ui.result_afk_coord_tip"));
+        auto* itCoverage = new QTableWidgetItem();
+        itCoverage->setData(Qt::DisplayRole, value);
+        auto* itDistance = new QTableWidgetItem();
+        itDistance->setData(Qt::DisplayRole, dist);
         t->setItem(i, 0, it0);
-        t->setItem(i, 1, it1);
-        t->setItem(i, 2, it2);
-        t->setItem(i, 3, it3);
+        t->setItem(i, 3, itCoord);
+        t->setItem(i, 2, itCoverage);
+        t->setItem(i, 4, itDistance);
         if (afk != nullptr) {
             // v3.15.x（社区口径）：环形结果第 4 列显示“折算面积” = **固定高度 2D 环带加权**
             //   （社区工具同口径）。高度精修只用于建议挂机 Y/参考面积，不参与质量排序。
@@ -680,7 +680,7 @@ void MainWindow::fillResultTable()
                                       .arg(static_cast<qlonglong>(afk->coveredBlocks))
                                       .arg(afk->coveredWeight, 0, 'f', 0));
             it4->setData(Qt::UserRole + 1, areaValue);
-            t->setItem(i, 4, it4);
+            t->setItem(i, 1, it4);
         }
         // v3.14.1：移除「定位/跳转」按钮列，点击行即可跳转。
         auto* copyTp = new QPushButton(slime::ui::t("ui.copy_tp_command"), t);
@@ -695,7 +695,7 @@ void MainWindow::fillResultTable()
                 if (table->cellWidget(rr, 5) == copyTp) { row = rr; break; }
             }
             if (row < 0) return;
-            const auto* coord = table->item(row, 1);
+            const auto* coord = table->item(row, 3);
             if (!coord) return;
             const int bx = coord->data(Qt::UserRole + 1).toInt();
             const int bz = coord->data(Qt::UserRole + 3).toInt();
@@ -729,7 +729,7 @@ void MainWindow::fillResultTable()
                     const QTableWidgetItem* it = t->item(r, c);
                     if (!it) continue;
                     // 数值列按委托的 1 位小数显示宽度计算，避免「9.2」被「9.2195…」撑宽。
-                    const QString text = (c == 2 || c == 3 || c == 4)
+                    const QString text = (c == 1 || c == 2 || c == 4)
                                              ? QString::number(it->data(Qt::DisplayRole).toDouble(), 'f', 1)
                                              : it->data(Qt::DisplayRole).toString();
                     w = (std::max)(w, fm.horizontalAdvance(text) + 16);
@@ -737,8 +737,8 @@ void MainWindow::fillResultTable()
             }
             widths[c] = w;
         }
-        static const int kMinW[6] = { 36, 96, 48, 56, 64, 56 };
-        static const int kMaxW[6] = { 64, 260, 110, 110, 140, 120 };
+        static const int kMinW[6] = { 36, 64, 48, 96, 48, 56 };
+        static const int kMaxW[6] = { 64, 160, 110, 260, 110, 120 };
         int total = 0;
         for (int c = 0; c < t->columnCount(); ++c) {
             if (t->isColumnHidden(c)) continue;
@@ -747,7 +747,7 @@ void MainWindow::fillResultTable()
         }
         if (vw > total && !t->isColumnHidden(1)) {
             // 最多吸收 160px，剩余空间留在表尾，保持数据列紧凑。
-            widths[1] += (std::min)(vw - total, 160);
+            widths[3] += (std::min)(vw - total, 160);
         }
         for (int c = 0; c < t->columnCount(); ++c) {
             if (t->isColumnHidden(c)) continue;

@@ -1925,6 +1925,24 @@ int MainWindow::runSelfTest315()
         QTableWidget* tb = m_w->resultTable;
         check(tb && tb->rowCount() == 6, "结果列表：合成结果行数正确");
         if (tb && tb->rowCount() > 0) {
+            // v3.15.6.0：结果列顺序 排名/折算面积/覆盖率/建议挂机坐标/距离/传送
+            {
+                const QStringList expected = {
+                    slime::ui::t("ui.db669ff2ab99"),
+                    slime::ui::t("ui.result_area_header"),
+                    slime::ui::t("ui.f90554a29e42"),
+                    slime::ui::t("ui.result_afk_coord_header"),
+                    slime::ui::t("ui.b3480678b68e"),
+                    slime::ui::t("ui.tp_command_header")};
+                bool orderOk = tb->columnCount() == expected.size();
+                for (int c = 0; orderOk && c < expected.size(); ++c) {
+                    const auto* hdr = tb->horizontalHeaderItem(c);
+                    orderOk = hdr && hdr->text() == expected.at(c);
+                }
+                check(orderOk, "result columns order rank/area/coverage/coord/distance/tp");
+                std::printf("[UI315] result-columns: order_ok=%d count=%d\n", orderOk ? 1 : 0,
+                            tb->columnCount());
+            }
             check(tb->rowHeight(0) <= 28, "结果列表：行高紧凑（≤28px）");
             check(!tb->horizontalHeader()->stretchLastSection(), "结果列表：末列不再拉伸吃满宽度");
             bool fitsAll = true;
@@ -1939,7 +1957,7 @@ int MainWindow::runSelfTest315()
                     const QTableWidgetItem* it = tb->item(r, c);
                     if (!it) continue;
                     const QString text =
-                        (c == 2 || c == 3 || c == 4)
+                        (c == 1 || c == 2 || c == 4)
                             ? QString::number(it->data(Qt::DisplayRole).toDouble(), 'f', 1)
                             : it->data(Qt::DisplayRole).toString();
                     if (vfm.horizontalAdvance(text) + 6 > tb->columnWidth(c)) fitsAll = false;

@@ -1254,20 +1254,22 @@ void MainWindow::buildUi()
         // v3.14.1：移除「跳转」按钮列，点击行即可跳转；
         //   列序：# / 建议坐标 / 距离 / 密度(仅密度/环形) / 有效格·总权重(仅环形) / 传送。
         tb->setHorizontalHeaderLabels({ slime::ui::t("ui.db669ff2ab99"),
+                                        slime::ui::t("ui.result_area_header"),
+                                        slime::ui::t("ui.f90554a29e42"),
                                         slime::ui::t("ui.result_afk_coord_header"),
-                                        slime::ui::t("ui.b3480678b68e"), slime::ui::t("ui.f90554a29e42"),
-                                        slime::ui::t("ui.3592ccaf66db"),
+                                        slime::ui::t("ui.b3480678b68e"),
                                         slime::ui::t("ui.tp_command_header") });
         // v3.15.x（结果列表紧凑化）：列宽/行高不再写死。初始值只是占位，
         //   fillResultTable() 会按实际数据与字号重新计算列宽，
         //   行高由字号驱动（单行 + 少量留白），避免默认 30px 行与固定列宽造成截断/过大间隙。
         tb->setColumnWidth(0, 44);
-        tb->setColumnWidth(1, 150);
-        tb->setColumnWidth(2, 70);
-        tb->setColumnWidth(3, 80);
-        tb->setColumnWidth(4, 96);
+        tb->setColumnWidth(1, 96);
+        tb->setColumnWidth(2, 80);
+        tb->setColumnWidth(3, 150);
+        tb->setColumnWidth(4, 70);
         tb->setColumnWidth(5, 64);
-        tb->setColumnHidden(4, true);   // 仅环形模式显示「有效格 · 总权重」
+        tb->setColumnHidden(1, true);   // 仅环形模式显示折算面积
+        tb->setColumnHidden(2, true);   // 仅环形模式显示覆盖率
         tb->verticalHeader()->setVisible(false);
         tb->verticalHeader()->setDefaultSectionSize(24);
         tb->verticalHeader()->setMinimumSectionSize(20);
@@ -1288,8 +1290,8 @@ void MainWindow::buildUi()
             static ResultItemDelegate resultPlain(false);
             static ResultItemDelegate resultOneDecimal(true);
             tb->setItemDelegate(&resultPlain);
+            tb->setItemDelegateForColumn(1, &resultOneDecimal);
             tb->setItemDelegateForColumn(2, &resultOneDecimal);
-            tb->setItemDelegateForColumn(3, &resultOneDecimal);
             tb->setItemDelegateForColumn(4, &resultOneDecimal);
         }
         resLay->addWidget(tb, 1);

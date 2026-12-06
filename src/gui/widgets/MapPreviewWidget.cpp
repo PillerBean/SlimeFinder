@@ -1033,10 +1033,14 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
                 QPainterPath tagPath;
                 tagPath.addText(ctr + QPointF(11, -11), p.font(), tag);
                 p.save();
-                // 内黑外白、细描边、无圆角：保证在群系色块上字形仍清晰。
+                // 内黑外白、细描边、无圆角：先画白色外描边，再用黑色填充覆盖内侧，
+                // 保证黑色字形完整可见，只留下约 1px 白色外缘。
+                p.setBrush(Qt::NoBrush);
                 p.setPen(QPen(QColor(255, 255, 255, 235), 2.0, Qt::SolidLine,
                               Qt::FlatCap, Qt::MiterJoin));
-                p.setBrush(QColor(0, 0, 0, 235));
+                p.drawPath(tagPath);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(0, 0, 0, 255));
                 p.drawPath(tagPath);
                 p.restore();
             }
