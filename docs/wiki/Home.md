@@ -36,7 +36,7 @@ Minecraft Java / 基岩版**史莱姆区块查找工具**，原生 **C++20 + Qt 
 - 测试版 / 历史版本：<https://github.com/PillerBean/SlimeFinder/releases>
   （带 `Pre-release` 标记的是测试版；历史版本为二进制归档）
 - **当前正式版：v3.13.18** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.13.18)
-- **最新测试版：v3.15.5** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.5)
+- **最新测试版：v3.15.6.0** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.15.6.0)
 - **v3.12.3 已撤回正式版资格**：缓存并发/保存缺陷，请升级并重新构建缓存。
 
 每个版本的 Assets 里只需要下载：
