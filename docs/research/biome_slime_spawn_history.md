@@ -1,6 +1,11 @@
-﻿# 史莱姆群系刷怪率历史检查
+# 史莱姆群系刷怪率历史检查
 
-日期：2026-11-28
+日期：2026-11-28  
+后续复核：2026-12-06  
+复核记录：本文的“Bedrock 河流/冻河都不生成”口径过宽。普通 river 有
+MCPE-161245 证据；frozen_river 带 `frozen` tag，Wiki 明确写史莱姆可在其区块生成，
+当前工具可能误删冻河。详见
+[`bedrock_slime_mechanism_history.md`](bedrock_slime_mechanism_history.md)。
 
 ## 结论
 

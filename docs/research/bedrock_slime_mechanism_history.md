@@ -1,0 +1,360 @@
+# 基岩版史莱姆刷怪机制版本史（研究）
+
+日期：2026-12-06  
+状态：**机制研究阶段，尚未改代码/尚未定版本号**  
+适用对象：SlimeFinder 的 Bedrock 搜索、河流过滤、建议挂机高度、环形农场几何
+
+## 0. 结论先行
+
+### 0.1 史莱姆区块坐标本身没有发现版本性变化
+
+目前可查资料中，Bedrock 的 **slime chunk 判定公式**始终是：
+
+```text
+seed = (uint32_t(chunkX) * 0x1F1F1F1F) ^ uint32_t(chunkZ)
+MT19937(seed) 第一次输出 % 10 == 0
+```
+
+它只依赖区块坐标，不依赖世界种子，也不以游戏版本为输入。
+
+- 该公式来自 @protolambda / @jocopa3 的逆向工程，2017 年的
+  [slime-finder-pe](https://github.com/depressed-pho/slime-finder-pe) 已在使用；
+- 当前 [Minecraft Wiki: Slime](https://minecraft.wiki/w/Slime) 仍描述同一算法；
+- 未在 Wiki 历史、Mojira、版本 changelog 中找到“Bedrock slime chunk
+  公式在 1.18/1.19/1.20 发生变化”的记录。
+
+**因此不能把当前实现简单改成“按版本换公式”。真正变的是“区块内能不能刷、刷在
+什么高度、什么群系、离玩家多远”。**
+
+### 0.2 当前实现已经发现的版本性问题
+
+| 问题 | 现状 | 研究结论 |
+|---|---|---|
+| Bedrock 建议挂机基准高度 | `afkBaseYForVersion()` 对 Bedrock 恒返回 `-63` | **1.18 之前世界最低层是 0，基准应为 1**；1.18+ 才是 -63 |
+| 河流过滤 | `BedrockRiverFilter` 同时删除 `river` 和 `frozen_river` | `river` 无 `monster` tag，确认不刷史莱姆；`frozen_river` 有 `frozen` tag，Wiki 明确写史莱姆可在其区块生成。**当前很可能误删冻河** |
+| 河流过滤的 Y | 固定用 `y=63` 查询群系 | 1.18+ 是三维群系；应查询“候选刷怪层/挂机层”的群系，而不是地表 Y=63 |
+| 旧版世界高度 | Bedrock 搜索的结果展示/基准 Y 没有按版本分档 | 1.18 前后必须分档；旧存档升级后还会出现新旧区块混合 |
+| 环形农场外半径 | 默认按 128 格处理 | Bedrock 旧版/不同模拟距离的刷怪半径不同，不能用 Java 的 128 直接倒推 |
+| 旧版刷怪 bug 窗口 | 未提示 | 1.11.1~1.11.2、1.12.0~1.16.0 有“史莱姆区块不刷”级别的问题；1.16.100 才修复 |
+
+## 1. 当前版本（26.52 基线）机制
+
+B 站视频 [《为什么基岩版的刷怪机制那么抽象？》BV1sMxH6qEAV](https://www.bilibili.com/video/BV1sMxH6qEAV)
+讲的是 **26.52 当前机制**，不是历史版本：
+
+- 刷怪分“地表”与“洞穴”两类，分别有独立名额；
+- 每个区块每 tick 有 `11/2000` 概率尝试刷怪；
+- 先在随机 X/Z 从上往下找可生成方块，第一次算地表，之后算洞穴；
+- 有全局怪物上限、分类上限、密度上限；
+- 史莱姆区块在地下 `Y < 40`，忽略亮度；
+- 沼泽地表 `Y=51~69`，亮度 ≤7，受月相影响。
+
+视频参考的 1.16.40 文章 [《【MCBE】生成机制讲解（1.16.40）》cv12809481](https://www.bilibili.com/read/cv12809481)
+还明确写了 1.16.40 的生成半径是 **玩家周围 24~54 格球壳**。这说明：
+
+```text
+“当前 26.52 的模拟距离 4/6+ 刷怪范围”
+≠ “1.16.40 的 24~54 格”
+≠ “1.18.12 实测的 24~128 格”
+```
+
+这些不能互相倒推。
+
+## 2. 版本边界时间线
+
+以下按“对搜索/农场有影响”的时间点列出。置信度：
+**A** = 官方 changelog / Wiki 明确；**B** = Mojira 已确认或社区重复实测；**C** = 仅有单点报告/推断，需 BDS 复测。
+
+### 2.1 区块算法与高度
+
+| 版本 | 变化 | 对 SlimeFinder 的影响 | 置信度 |
+|---|---|---|---|
+| Bedrock 早期 | slime chunk 逆向公式已存在 | 坐标列表全版本共用，不按版本换公式 | A/B |
+| < 1.18.0 | 世界高度 0~255（旧世界） | 史莱姆区块可用 Y 为 **0~39**；推荐基准 Y=1 | A |
+| 1.18.0（2021-11-30） | Caves & Cliffs Part II：世界高度 -64~319；三维群系；旧区块升级 | 史莱姆区块可用 Y 扩展到 **-64~39**；基准 Y=-63；旧存档会出现新旧区块混合 | A |
+| 1.19.0 | 红树林沼泽加入 | 红树林沼泽是合法史莱姆生成群系；不影响区块公式 | A |
+| 1.21.0 | 成群生成位置从方块西北角改为方块中心（MCPE-99315） | 不改变区块判定；只影响落点/农场收集坐标 | A |
+| 26.50 / 26.52 | 26.50 changelog 未列史莱姆刷怪规则变化 | 当前 26.x 可沿用“Y<40 + 群系 tag”模型 | A |
+
+### 2.2 刷怪规则 / bug 窗口
+
+| 版本 | 变化/问题 | 对搜索的影响 | 置信度 |
+|---|---|---|---|
+| 1.11.1~1.11.2 | [MCPE-46274](https://bugs.mojang.com/browse/MCPE/issues/MCPE-46274)：史莱姆区块不刷史莱姆；1.11.3 恢复 | 旧版本结果不可靠 | B |
+| 1.12.0~1.16.0 | [MCPE-49303](https://bugs.mojang.com/browse/MCPE/issues/MCPE-49303)：史莱姆区块/沼泽不刷或挖开后停刷；1.16.100 修复 | **1.12~1.16.0 不能按当前规则承诺** | B |
+| 1.16.201 | Wiki：平坦世界地表不再刷史莱姆 | 超平坦世界需要单独规则；普通世界不适用 | A |
+| 1.17.0~1.19.9 | [MCPE-119396](https://bugs.mojang.com/browse/MCPE/issues/MCPE-119396)：1.18 前创建的平坦世界不再刷史莱姆；1.19.10 修复 | 旧平坦世界需版本判断 | A |
+| 1.19.10.20 Preview | 新 `slime.json` 修复 MCPE-153502，但引入多个错误：[MCPE-156411](https://bugs.mojang.com/browse/MCPE/issues/MCPE-156411) | Preview 限定，正式版前已修 | A |
+| 1.19.10.23 | 修复 MCPE-156411；最终 1.19.10 含此修复 | 1.19.10 正式版恢复“区块/沼泽都可刷” | A |
+| 1.19.81~1.20.14 | [MCPE-170073](https://bugs.mojang.com/browse/MCPE/issues/MCPE-170073) / [BDS-18310](https://bugs.mojang.com/browse/BDS/issues/BDS-18310)：沼泽只在实际亮度 0 刷；1.20.15 玩家复测恢复 1~7 | **沼泽地表规则有回归窗口**；无官方 changelog 条目，标 B/C | B/C |
+| 1.20.50 | [MCPE-102197](https://bugs.mojang.com/browse/MCPE/issues/MCPE-102197) 修复：模拟距离 ≥6 时，距离 6 区块的怪也能刷 | 只影响环形农场外半径，不影响区块坐标 | A |
+
+### 2.3 当前正式规则（1.20.50+ / 26.x）
+
+```text
+史莱姆区块（所有版本共有）：
+  区块公式命中
+  + 维度 = 主世界
+  + 生成 Y < 40（1.18 前 0~39，1.18+ -64~39）
+  + 空间足够（大型史莱姆 2.08^3，实际按 3x3x3 空间检查）
+  + 忽略亮度、天气
+  + 群系必须是以下 tag 之一：
+      monster / swamp / mangrove_swamp / frozen
+  + 排除 river（无 monster tag；MCPE-161245）
+
+沼泽地表（与区块无关的另一条路径）：
+  + swamp / mangrove_swamp
+  + Y=51~69
+  + 亮度 ≤7
+  + 月相概率 + 50% 额外判定
+  + 1.19.81~1.20.14 有“只有亮度 0 才刷”的回归（B/C）
+```
+
+## 3. 群系过滤：当前实现的具体错误
+
+### 3.1 `river` vs `frozen_river`
+
+Mojira [MCPE-161245](https://bugs.mojang.com/browse/MCPE/issues/MCPE-161245) 的核心结论：
+
+- Bedrock 的 `river` 群系从来没有 `monster` tag；
+- 1.18 后河流变大，玩家更容易遇到“河边农场不刷怪”；
+- 如果史莱姆区块落在 `river` 群系，**任何 Y 都不刷史莱姆**；
+- 该 issue 至今 Open/Confirmed。
+
+但 [Frozen River](https://minecraft.wiki/w/Frozen_River) 页面明确写：
+
+> In Bedrock Edition, ... as well as drowned underwater and slimes on slime chunks.
+
+其 Bedrock spawn table 也列出 Slime（仅史莱姆区块）。原因是 Frozen River 带有
+`frozen` tag，而当前 `slime.json` 的 `biome_filter` 包含：
+
+> 注意：普通 River 的 Wiki Bedrock spawn table 也列了 Slime，但
+> [MCPE-161245](https://bugs.mojang.com/browse/MCPE/issues/MCPE-161245)
+> 是 Confirmed 的“river 区块任何 Y 都不刷”。Wiki 表格和实际引擎在这里有冲突，
+> 所以河流过滤不能只按 Wiki 表格实现，必须以 BDS 实测为准；当前先把
+> “river 不刷、frozen_river 可能可刷”作为待验证假设。
+
+
+```json
+{"test": "has_biome_tag", "operator": "==", "value": "frozen"}
+```
+
+**结论：当前 `BedrockRiverFilter` 同时过滤 `river` 和 `frozen_river`，很可能误删
+冻河史莱姆区块。** 需要 BDS 复测，但这是目前证据最强的代码缺陷。
+
+### 3.2 过滤 Y 坐标
+
+当前 `BedrockRiverFilter.cpp`：
+
+```cpp
+input += ... " 63\n";   // 固定在 y=63 查询
+```
+
+1.18+ 是三维群系；`Y=63` 是地表群系，不是史莱姆区块实际生成层的群系。
+例如地表为河流、地下为滴水石洞穴时，按 Y=63 查会把整个区块误删。
+
+建议：
+
+```text
+候选刷怪层 Y 由版本 profile 决定：
+  <1.18: 用 y=30 或候选平台层（0~39）
+  1.18+: 用候选平台层（-64~39）
+```
+
+但 Mojira 又报告“river 区块任何 Y 都不刷”，说明 Bedrock 的群系过滤可能仍按
+2D/区块级群系处理。**这是必须实测的分歧点。**
+
+### 3.3 其他群系
+
+当前 `slime.json` 的 `biome_filter`：
+
+```text
+monster / swamp / mangrove_swamp / frozen
+```
+
+因此以下群系不满足条件（理论）：
+
+- `river`（无 monster tag）
+- `mushroom_fields`（无 monster tag）
+- `deep_dark`（无 monster tag；需逐版本确认）
+- 其他无 monster/frozen/swamp tag 的群系
+
+当前工具只过滤河流，未做完整群系过滤。版本化时建议把“群系 tag 是否满足”
+作为独立步骤，而不是只维护 river 特例。
+
+## 4. 旧版世界高度与建议挂机高度
+
+当前代码：
+
+```cpp
+int afkBaseYForVersion(int javaVersionId, bool bedrock) {
+    if (bedrock) return -63;          // 所有 Bedrock 版本
+    ...
+}
+```
+
+这是典型的“用最新机制倒推旧版”。正确模型：
+
+| Bedrock 版本 | 世界最低层 | 史莱姆区块可刷 Y | 推荐基准 Y |
+|---|---:|---:|---:|
+| < 1.18.0 | 0 | 0~39 | **1** |
+| >= 1.18.0 | -64 | -64~39 | **-63** |
+
+注意：
+
+- 1.18 前创建、1.18 后升级的旧世界：旧区块基岩层仍在 0，新区块才到 -64；
+  这是“混合世界”，不能只按版本判断某一个区块的地下最低层。
+- 当前结果展示中的 `spawnY` 还有一处硬编码：Bedrock 固定为 1；与
+  `afkBaseYForVersion()` 的 -63 不一致，应统一到版本 profile。
+
+## 5. 环形农场半径：也不能用 128 倒推
+
+Bedrock 的刷怪距离由 **模拟距离** 和 **版本** 共同决定：
+
+| 场景 | 刷怪范围 | 来源 |
+|---|---|---|
+| 1.16.40 旧机制 | 玩家周围约 24~54 格球壳 | B 站 1.16.40 文章（B/C） |
+| 1.18+ 模拟距离 4 | 24~44 格 | Wiki: Simulation distance（A） |
+| 1.18+ 模拟距离 ≥6（1.20.50 前） | 24~128 格，但存在 6 区块边界 bug | MCPE-102197（A） |
+| 1.18+ 模拟距离 ≥6（1.20.50 后） | 24~128 格且 ≤n-1 区块曼哈顿距离 | Wiki + MCPE-102197（A） |
+| 1.20.50 起 | 修复“模拟距离 6 时第 6 区块不刷” | MCPE-102197（A） |
+
+所以 Bedrock 的环形农场外半径不能一律 128：
+
+```text
+< 1.18: 约 54（待实测）
+>= 1.18 且模拟距离 4: 44
+>= 1.18 且模拟距离 >=6: 128
+```
+
+当前工具使用“内 24 / 外 128”必须至少：
+
+- 在 Bedrock 旧版提示风险；
+- 或增加“模拟距离”选项；
+- 或在结果中同时给出“可刷半径”与“推荐半径”。
+
+## 6. 刷怪上限 / 名额：不是区块判定，但影响农场建议
+
+Bedrock 当前（26.x）有：
+
+- 全局怪物上限 200；
+- 地表/洞穴分开的 population control 名额；
+- 特定生物密度上限（density cap）；
+- 史莱姆区块刷出的史莱姆算“洞穴”类别（按生成位置/方式）。
+
+这些不改变“某个区块是不是史莱姆区块”，但会决定：
+
+- 一个区块农场实际效率；
+- 环形农场是否需要清洞穴/点亮；
+- 多农场之间是否会抢名额。
+
+当前 SlimeFinder 只做区块搜索与几何加权，没有建模这些上限；研究阶段先标注为
+**农场效率因素，不进入区块判定**。
+
+## 7. 版本化实现建议
+
+### 7.1 不要改区块公式
+
+保留：
+
+```text
+bedrock_is_slime(cx, cz) = MT19937((cx * 0x1F1F1F1F) ^ cz).first % 10 == 0
+```
+
+增加的是 **profile**：
+
+```cpp
+struct BedrockSpawnProfile {
+    bool worldHasNegativeY;       // >=1.18
+    int worldMinY;                // 0 / -64
+    int slimeChunkYMaxExclusive;  // 40
+    int swampYMin, swampYMax;     // 51 / 69
+    bool riverAllowed;            // false
+    bool frozenRiverAllowed;      // true（待实测）
+    bool hasMangroveSwamp;        // >=1.19
+    bool flatWorldGroundSlimes;   // 1.16.201 后 false；1.19.10 修旧图
+    bool swampLightBug;           // 1.19.81~1.20.14（B/C）
+    bool spawnCenterAtBlockCenter;// >=1.21
+    int spawnRadiusMin;           // 24
+    int spawnRadiusMax;           // 44 / 128 / 54
+};
+```
+
+### 7.2 版本分桶（先按可验证边界）
+
+```text
+legacy_pre_1_11_3       (区块 bug 窗口)
+legacy_1_11_3_to_1_16_0 (MCPE-49303 窗口)
+v1_16_100_plus
+v1_18_0_plus            (负 Y + 三维群系)
+v1_19_0_plus            (红树林)
+v1_19_10_plus           (新 slime spawn rules 修复)
+v1_19_81_to_1_20_14     (沼泽亮度回归，B/C)
+v1_20_15_plus
+v1_20_50_plus           (模拟距离 6 区块边界修复)
+v1_21_0_plus            (生成点方块中心)
+v26_x
+```
+
+### 7.3 接入点
+
+1. `HeightRefiner::afkBaseYForVersion()`：增加 Bedrock version 参数；
+2. `BedrockRiverFilter`：
+   - 只过滤 `river`，保留 `frozen_river`（待 BDS 确认）；
+   - 查询 Y 改为候选刷怪层；
+3. `MainWindowRingMap`：
+   - Bedrock 环形农场外半径按版本/模拟距离；
+   - 结果行显示对应版本的基准 Y；
+4. 搜索页 Bedrock 版本下拉：
+   - 现有版本选择已存在，但此前只用于河流过滤/多人农场群系；
+   - 新版本应把它作为 Bedrock 刷怪 profile 的唯一来源。
+
+## 8. 尚需实测的开放问题
+
+按优先级：
+
+1. **frozen_river 是否真的能刷史莱姆区块**（当前工具误删？）
+2. **river 区块在 1.18+ 地下三维群系中是否真的“任何 Y 都不刷”**（影响过滤 Y）
+3. **1.19.10 正式版是否完全修复 Y=40/41、沼泽 Y=70/71 的 off-by-one**
+4. **1.19.81~1.20.14 沼泽亮度回归的准确修复版本**（1.20.15 只是玩家复测）
+5. **1.18 前 Bedrock 刷怪半径是固定 54 还是随模拟距离变化**
+6. **旧世界升级后混合区块的最低层与史莱姆可刷 Y**
+7. 1.16.100 前各版本的实际 slime 刷怪是否可用（bug 窗口）
+
+这些不应靠“最新版推导”，应在 BDS/旧客户端上做矩阵实测，或至少用旧版行为包 +
+官方 bug 修复版本作为证据。
+
+## 9. 建议的下一步
+
+1. 先按本文建立 **BedrockMechanicsProfile** 纯函数与单元测试（不改区块公式）；
+2. 修正已确认的两个硬错误：
+   - Bedrock <1.18 的 `baseY=1`；
+   - `frozen_river` 不再无条件过滤（先做成可配置/待实测）；
+3. 用 BDS/旧版客户端补 8 个开放问题的实测；
+4. 再决定版本号：
+   - 完整版本化 Bedrock 刷怪规则 = 新大功能，建议 `3.16.0.0`；
+   - 只修河流/高度/显示 = 修复，`3.15.6.2` 或 `3.15.7.0` 视范围。
+
+## 10. 来源
+
+- [Minecraft Wiki: Slime](https://minecraft.wiki/w/Slime)
+- [Minecraft Wiki: Mob spawning](https://minecraft.wiki/w/Mob_spawning)
+- [Minecraft Wiki: Simulation distance](https://minecraft.wiki/w/Simulation_distance)
+- [Minecraft Wiki: Frozen River](https://minecraft.wiki/w/Frozen_River)
+- [Minecraft Wiki: River](https://minecraft.wiki/w/River)
+- [Minecraft Wiki: Bedrock Edition 1.18.0](https://minecraft.wiki/w/Bedrock_Edition_1.18.0)
+- [Minecraft Wiki: Bedrock Edition 1.19.10](https://minecraft.wiki/w/Bedrock_Edition_1.19.10)
+- [Minecraft Wiki: Bedrock Edition 1.20.15](https://minecraft.wiki/w/Bedrock_Edition_1.20.15)
+- [Mojira MCPE-161245（river / 史莱姆区块）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-161245)
+- [Mojira MCPE-153502（failed slime spawn attempts）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-153502)
+- [Mojira MCPE-156411（new slime spawn rules）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-156411)
+- [Mojira MCPE-119396（flat worlds）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-119396)
+- [Mojira MCPE-46274（1.11.1 slime chunks broken）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-46274)
+- [Mojira MCPE-49303（1.12~1.16 slime chunks/swamps）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-49303)
+- [Mojira MCPE-170073 / BDS-18310（swamp light regression）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-170073)
+- [Mojira MCPE-102197（simulation distance 6 spawn）](https://bugs.mojang.com/browse/MCPE/issues/MCPE-102197)
+- [Minecraft Feedback: 1.19.10.23 changelog](https://feedback.minecraft.net/hc/en-us/articles/6944215774349-Minecraft-Beta-Preview-1-19-10-23)
+- [B 站：基岩版刷怪机制实测（26.52）BV1sMxH6qEAV](https://www.bilibili.com/video/BV1sMxH6qEAV)
+- [B 站专栏：MCBE 生成机制讲解（1.16.40）cv12809481](https://www.bilibili.com/read/cv12809481)
+- [slime-finder-pe（旧版逆向实现）](https://github.com/depressed-pho/slime-finder-pe)
+- [Mojang/bedrock-samples（原版 spawn_rules/slime.json）](https://github.com/Mojang/bedrock-samples)
