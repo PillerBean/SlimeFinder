@@ -1207,8 +1207,6 @@
   "ui.result_coord_header": "坐标 X/Z",
   "ui.result_afk_coord_tip": "建议挂机坐标 = 高度模型（H=0..24，块级群系权重，±16 格邻域）精修后的中心与建议 Y（基岩层 + H）；「密度 / 有效格」列仍按原规划中心统计。候选超过 64 个时仅前 64 个计算建议坐标。",
   "ui.afk_focus_status_y": "已选中第 %1 个候选（%2, %3, %4）：有效 %5 格 / 权重 %6 / %7 区块",
-  "ui.afk_footprint_ring": "Y=%1（H=%2）地面环带 r=%3~%4",
-  "ui.afk_footprint_disc": "Y=%1（H=%2）地面圆盘 r≤%3",
   "ui.search_content_group": "搜索内容",
   "ui.ring_scatter_note": "撒点抽取：本次随机撒点 %1 个（种子 %2）",
   "ui.homogeneous_short_notice": "同质化关闭：仅找到 %1 种不同的有效格数量（目标 %2）；可在「结果要求」勾选「允许同质量重复」后按目标数量返回。",
