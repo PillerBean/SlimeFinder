@@ -2508,8 +2508,9 @@ int MainWindow::runRingProbe()
     }
     if (m_w->targetCount) m_w->targetCount->setValue(target);
     if (m_w->minCoverage) m_w->minCoverage->setValue(0.0);
-    if (m_w->simDistance) m_w->simDistance->setValue(8);
-    m_settings.bedrockSimulationDistance = 8;
+    const int probeSim = envInt("SLIME_PROBE_SIM", 8);
+    if (m_w->simDistance) m_w->simDistance->setValue(std::clamp(probeSim, 4, 12));
+    m_settings.bedrockSimulationDistance = std::clamp(probeSim, 4, 12);
     // v3.15.4（GPU 开关探针）：SLIME_RING_GPU 控制 GPU 主开关状态：
     //   0=保持/切到关闭（不探测）；1=开启并探测（默认，兼容旧行为）；
     //   2=先开启并探测，再取消勾选（复现/回归「关闭后仍使用 GPU」的审计场景）。

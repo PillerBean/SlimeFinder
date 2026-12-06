@@ -35,13 +35,13 @@ constexpr int kMultiOverworldBlocksPerNetherBlock = 8;
 constexpr int64_t kMultiMsPerHour = 3600LL * 1000LL;
 
 // v3.15.5（AFK 最小玩家数覆盖，Java 1.18+ 锁定几何）：
-//   * 窗口得分（raw）口径不变：群系权重仍在旧刷怪层 Y=39 采样（与 3.15.2 逐位一致，
+//   * 窗口得分（raw）口径不变：群系权重改为在实际平台层 Y=-63 采样（1.18+ 三维群系），
 //     搜索/同分/剪枝语义不受本轮影响）；核心只对已接受方案做假人覆盖后处理。
 //   * AFK 覆盖几何由核心锁定：平台层 Y0 = 世界最低层 -64 + 1 = -63（目标格所在层），
 //     全部假人固定 Y = -38（平台上方 25 格；Δ=25 > 24 格禁刷球半径 ⇒ 平台层无禁刷内孔，
 //     128 球与平台层的交是半径 sqrt(128²-25²)≈125.536 的实心圆盘）。
 //   * 版本前提：仅 Java 1.18+；更早版本在搜索入口直接拒绝（不启动线程、不消耗预算）。
-constexpr int kMultiFarmWeightY = 39;
+constexpr int kMultiFarmWeightY = -63;
 
 int multiFarmWeightY()
 {
@@ -479,7 +479,7 @@ void MainWindow::runMultiFarmSearch()
     const int workerThreads =
         (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
     const int mapVersionId = m_mapJavaVersionId;
-    // v3.15.5（AFK 最小玩家数覆盖）：窗口得分 raw 口径不变 —— 群系权重仍在旧刷怪层 Y=39
+    // v3.15.5（AFK 最小玩家数覆盖）：窗口得分 raw 口径不变 —— 群系权重在平台层 Y=-63
     // 采样；假人覆盖由核心按锁定几何（平台 -63 / 假人 -38）后处理，不影响窗口得分。
     const int weightY = multiFarmWeightY();
 
@@ -588,7 +588,7 @@ void MainWindow::runMultiFarmSearch()
         opt.isSlimeChunk = [seed](int cx, int cz) {
             return slime::SlimeEngine::isSlimeChunkJava(seed, cx, cz);
         };
-        // v3.15.5：窗口得分 raw 口径不变 —— 群系权重仍在旧刷怪层 Y=39 采样。
+        // v3.16.x：三维群系必须按实际平台层 Y=-63 采样，不能用地表/旧刷怪层 39。
         opt.chunkWeight = [biome, weightY](int cx, int cz) -> double {
             const int bx = cx * 16 + 8;
             const int bz = cz * 16 + 8;

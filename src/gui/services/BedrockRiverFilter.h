@@ -14,7 +14,7 @@ struct BedrockRiverFilterResult {
     QString error;
 };
 
-// Filters Bedrock results whose chunk is in river/frozen_river.
+// Filters Bedrock results whose chunk biome cannot spawn slimes (river/no-monster biomes).
 // The biome query is performed by an isolated helper executable.
 class BedrockRiverFilter {
 public:

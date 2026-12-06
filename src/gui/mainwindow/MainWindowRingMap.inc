@@ -28,6 +28,7 @@ struct MainWindow::RingSearchResult {
     int requestedTopN = 1;
     bool allowHomogeneousResults = false;
     int simDistance = 0;
+    std::string bedrockVersionLabel;   // v3.16.x: Bedrock released-version profile label
     bool autoPrescan = false;
     bool bedrock = false;
     bool useBiomeWeight = true;   // v3.15.x：Java 环形是否按群系权重（默认开 = 旧行为）
@@ -257,7 +258,8 @@ void MainWindow::runRingSearch()
     int kRingOuter = 128;
     if (ringBedrock) {
         const int simChunks = m_w->simDistance ? std::clamp(m_w->simDistance->value(), 4, 12) : 8;
-        kRingOuter = (std::max)(kRingInner + 8, simChunks * 16);
+        // v3.16.x：模拟距离 4 -> 24~44；>=6 -> 24~128（区块 taxicab mask 由分层模型处理）
+        kRingOuter = (simChunks <= 4) ? 44 : 128;
     }
     slime::AfkPlanOptions o;
     o.area = slime::Rect{ minX, maxX, minZ, maxZ };
@@ -440,7 +442,7 @@ void MainWindow::runRingSearch()
                               s_wgrid.w == gw && s_wgrid.h == gh;
         if (cacheHit) {
             wgrid = s_wgrid.data;
-        } else if (gw > 0 && gh > 0 && biome->genArea(gs, c64x0 * gs, c64z0 * gs, gw, gh, ids)) {
+        } else if (gw > 0 && gh > 0 && biome->genAreaAtY(gs, c64x0 * gs, 39, c64z0 * gs, gw, gh, ids)) {
             wgrid.resize(ids.size());
             for (size_t i = 0; i < ids.size(); ++i)
                 wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], weightPlatform));
@@ -501,6 +503,10 @@ void MainWindow::runRingSearch()
     state->scatterSamples = o.scatterSamples;
     state->scatterSeed = o.scatterSeed;
     state->simDistance = m_w->simDistance ? m_w->simDistance->value() : 0;
+    state->bedrockVersionLabel = (m_w->bedrockVersionCombo
+                                      ? m_w->bedrockVersionCombo->currentData().toString()
+                                      : QStringLiteral("26.60"))
+                                     .toStdString();
     state->autoPrescan = autoPrescan;
     state->k3Used = k3Mode;
     state->bedrock = bedrock;
@@ -705,7 +711,7 @@ void MainWindow::runRingSearch()
                         const bool seedBiomeOk = state->useBiomeWeight && seedBiome.init(biomeVersionForStats, seed);
                         auto seedWeight = [&seedBiome, seedBiomeOk, weightPlatform](int bx, int bz) -> double {
                             if (!seedBiomeOk) return 1.0;
-                            return slime::spawnWeight(seedBiome.biomeAt(bx, bz), weightPlatform);
+                            return slime::spawnWeight(seedBiome.biomeAtY(bx, 39, bz, 4), weightPlatform);
                         };
                         std::vector<std::pair<double, std::pair<int, int>>> ranked;
                         ranked.reserve(seeds.size());
@@ -725,7 +731,7 @@ void MainWindow::runRingSearch()
                             const slime::Platform platform =
                                 bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
                             const bool useBiome = state->useBiomeWeight;
-                            slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome);
+                            slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome, 39);
                             if (seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                                 state->heightSeedCands.reserve(static_cast<size_t>(blockTop));
@@ -884,7 +890,7 @@ void MainWindow::runRingSearch()
             const auto th = std::chrono::steady_clock::now();
             const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
             const bool useBiome = state->useBiomeWeight;
-            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome);
+            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome, 39);
             if (refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                 const int inner = (std::max)(0, o.innerRadius);
@@ -900,8 +906,14 @@ void MainWindow::runRingSearch()
                     }
                     // v3.15.x（社区口径）：质量指标是“固定高度 2D 加权”，因此高度精修
                     //   只在该 2D 中心上求最佳 H（邻域=0，不移动中心，避免改变 2D 口径数值）。
-                    const auto r = refiner.refine(c.x, c.z, inner, outer, 0);
+                    auto r = refiner.refine(c.x, c.z, inner, outer, 0);
                     if (!r.valid) continue;
+                    if (!bedrock) {
+                        slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
+                                                              useBiome, baseY + r.bestHeight);
+                        const auto r2 = farmLayerRefiner.refine(c.x, c.z, inner, outer, 0);
+                        if (r2.valid) r = r2;
+                    }
                     c.hasHeight = true;
                     c.bestHeight = r.bestHeight;
                     c.heightBandLo = r.bandLo;
@@ -940,6 +952,62 @@ void MainWindow::runRingSearch()
 
         // v3.5.16（用户反馈）：plan() 里用的是近似覆盖率，严格重算后的覆盖率可能低于阈值。
         //   这里按严格值再筛一遍，并按「目标数量」截断 —— 保证结果覆盖率一定 >= 设定的最小覆盖率。
+        // v3.16.x（Bedrock 多层农场）：固定农场 footprint，逐层 24~128 ∩ 模拟区块，
+        //   三维群系允许性 + 硫黄洞穴 0.4 权重竞争，按 26/10 层平均效率重排。
+        if (bedrock && !cands.empty()) {
+            const int simChunks = std::clamp(state->simDistance > 0 ? state->simDistance : 8, 4, 12);
+            slime::BiomeMap farmBiome;
+            if (farmBiome.init(biomeVersionForStats, seed)) {
+                const auto bt = std::chrono::steady_clock::now();
+                slime::BedrockFarmOptions fo;
+                fo.innerRadius = (std::max)(0, o.innerRadius);
+                fo.outerRadius = (std::max)(fo.innerRadius + 1, state->ringOuter);
+                fo.simDistance = simChunks;
+                fo.biomeVersionId = biomeVersionForStats;
+                fo.seed = seed;
+                fo.versionLabel = state->bedrockVersionLabel;
+                size_t layered = 0;
+                for (auto& c : cands) {
+                    if (cancelRequested()) break;
+                    fo.centerX = c.x;
+                    fo.centerZ = c.z;
+                    const auto fr = slime::BedrockFarmAnalyzer::analyze(fo, farmBiome, pred);
+                    if (!fr.valid) continue;
+                    c.bedrockLayered = true;
+                    c.farmCenterX = c.x;
+                    c.farmCenterZ = c.z;
+                    c.x = fr.afkX;
+                    c.z = fr.afkZ;
+                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                    c.hasHeight = true;
+                    c.afkBaseY = 0;
+                    c.bestHeight = fr.afkY;
+                    c.heightBandLo = c.heightBandHi = fr.afkY;
+                    c.farmLayers = fr.layers;
+                    c.farmValidLayers = fr.validLayers;
+                    c.farmActiveLayers = fr.activeLayers;
+                    c.farmSulfurLayers = fr.sulfurLayers;
+                    c.farmAverageEfficiency = fr.averageEfficiency;
+                    c.effectiveArea = fr.averageEfficiency;
+                    c.coveredWeight = fr.averageEfficiency;
+                    c.coveredBlocks = static_cast<int64_t>(std::llround(fr.averageEfficiency));
+                    c.heightBlocks = c.coveredBlocks;
+                    ++layered;
+                }
+                std::stable_sort(cands.begin(), cands.end(),
+                                 [](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
+                                     return a.farmAverageEfficiency > b.farmAverageEfficiency;
+                                 });
+                const double ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - bt).count();
+                std::fprintf(stderr,
+                             "[环形] Bedrock 多层模型：%zu/%zu 个候选，层数/平均面积=%.1f/%.1f，耗时 %.1f ms\n",
+                             layered, cands.size(),
+                             cands.empty() ? 0.0 : static_cast<double>(cands.front().farmLayers),
+                             cands.empty() ? 0.0 : cands.front().farmAverageEfficiency, ms);
+            }
+        }
         if (o.minCoverage > 0.0) {
             const size_t before = cands.size();
             cands.erase(std::remove_if(cands.begin(), cands.end(),
@@ -1290,7 +1358,10 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         if (m_map && !m_map->isVisible()) toggleMapPanel();   // v3.6.2：按内容可见性判断
     }
     // v3.5.8：统计口径 —— 按「世界倒数第二层」的 y 统计可生成格数（洞穴更新前 y≥1，之后 y≥-63）
-    const int spawnY = (result->version == slime::Version::Java && m_mapJavaVersionId >= 5) ? -63 : 1;
+    const int spawnY = (result->version == slime::Version::Bedrock && !m_lastAfk.empty() &&
+                        m_lastAfk.front().bedrockLayered)
+                           ? m_lastAfk.front().bestHeight
+                           : ((result->version == slime::Version::Java && m_mapJavaVersionId >= 5) ? -63 : 1);
     // v3.5.15：把「界面刷新」也计时 —— 用户感知的等待 = 计算 + 结果列表 + 地图图层重建
     const double uiMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - result->started).count() -
@@ -1441,7 +1512,7 @@ void MainWindow::updateSimDistanceNote()
         return;
     }
     const int simChunks = std::clamp(m_w->simDistance->value(), 4, 12);
-    const int outer = (std::max)(32, simChunks * 16);
+    const int outer = simChunks <= 4 ? 44 : 128;
     m_w->simDistanceNote->setText(slime::ui::t("ui.ring_sim_note").arg(simChunks).arg(24).arg(outer));
 }
 
@@ -1595,7 +1666,7 @@ void MainWindow::focusAfkCandidate(int index)
     // 让「地面覆盖范围」整体落在视口内（留 18% 余量）；带高度时外半径 = sqrt(R² − H²)。
     const double outer = (std::max)(1, m_lastRingOuter > 0 ? m_lastRingOuter : 128);
     double groundOuter = outer;
-    if (cd.hasHeight) {
+    if (cd.hasHeight && !cd.bedrockLayered) {
         const double H = static_cast<double>(cd.bestHeight);
         groundOuter = std::sqrt((std::max)(0.0, outer * outer - H * H));
     }
@@ -1606,7 +1677,7 @@ void MainWindow::focusAfkCandidate(int index)
     m_map->setFocusedAfk(index);
     m_map->refreshNow();
     if (cd.hasHeight) {
-        const int absY = cd.afkBaseY + cd.bestHeight;
+        const int absY = cd.bedrockLayered ? cd.bestHeight : (cd.afkBaseY + cd.bestHeight);
         setStatus(slime::ui::tr(slime::ui::t("ui.afk_focus_status_y"))
                       .arg(index + 1)
                       .arg(cd.x)
@@ -1701,6 +1772,10 @@ void MainWindow::showAfkDialog()
 {
     AfkDialog::Context ctx;
     ctx.version = (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) ? 1 : 0;
+    ctx.simDistance = m_w->simDistance ? std::clamp(m_w->simDistance->value(), 4, 12) : 8;
+    ctx.bedrockVersionLabel = m_w->bedrockVersionCombo
+                                  ? m_w->bedrockVersionCombo->currentData().toString()
+                                  : QStringLiteral("26.60");
     const slime::Version afkVersion =
         ctx.version == 1 ? slime::Version::Bedrock : slime::Version::Java;
     int64_t parsedSeed = 0;

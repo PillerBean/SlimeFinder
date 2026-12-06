@@ -102,7 +102,7 @@ const Row kRows[] = {
     { "ice_spikes", 100, 540, false, "", false, false },
     // ---- 100/541（18.48%）----
     // 基岩版：河流/冻河从未加入 monster 生成类别（MCPE-161245；中文 Wiki 明确“仅基岩版除外”）
-    { "frozen_river", 100, 541, false, "基岩版河流无 monster 类别（MCPE-161245）⇒实际不刷", false, true },
+    { "frozen_river", 100, 541, false, "Bedrock: frozen tag allows slime chunks; river is excluded", false, false },
     // ---- 100/545（18.35%）----
     { "frozen_ocean", 100, 545, false, "", false, false },
     { "deep_frozen_ocean", 100, 545, false, "", false, false },
