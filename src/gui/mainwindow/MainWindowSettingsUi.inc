@@ -990,6 +990,8 @@ void MainWindow::updateSearchShapeEnabled()
         setStatus(slime::ui::tr(slime::ui::t("ui.9e6da9fa6c38")));
     }
     updateAdvancedVisibility();
+    // v3.15.6.0：单人/多人农场切换、版本变化后统一重算开始按钮状态。
+    updateStartEnabled();
 }
 
 // v3.16.x：搜索大类 / 农场子模式

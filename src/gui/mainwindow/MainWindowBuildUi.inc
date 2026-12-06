@@ -1513,12 +1513,22 @@ void MainWindow::buildUi()
     // ---- 连接 ----
     // v3.6.5：条件变化时刷新「开始搜索」可用状态
     if (m_w->seedEdit)
-        connect(m_w->seedEdit, &QLineEdit::textChanged, this, [this](const QString&) { updateStartEnabled(); });
+        connect(m_w->seedEdit, &QLineEdit::textChanged, this, [this](const QString&) {
+            // v3.15.6.0：改种子后旧结果/地图预览不再属于当前输入。
+            if (m_hasLastOutcome) clearResultsForNewSearch();
+            updateStartEnabled();
+        });
     if (m_w->javaRadio)
-        connect(m_w->javaRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
+        connect(m_w->javaRadio, &QRadioButton::toggled, this, [this](bool) {
+            if (m_hasLastOutcome) clearResultsForNewSearch();
+            updateStartEnabled();
+        });
     if (m_w->strictRadio)
         connect(m_w->strictRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
-    connect(m_w->bedrockRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
+    connect(m_w->bedrockRadio, &QRadioButton::toggled, this, [this](bool) {
+        if (m_hasLastOutcome) clearResultsForNewSearch();
+        updateStartEnabled();
+    });
     if (m_w->farmRadio)
         connect(m_w->farmRadio, &QRadioButton::toggled, this, [this](bool) { updateStartEnabled(); });
     if (m_w->targetCount)
@@ -1547,8 +1557,11 @@ void MainWindow::buildUi()
             m_mapJavaVersionId = m_w->mapVersionCombo->currentData().toInt();
             m_ringBiome.reset();
             m_ringBiomeVersion = -1;
+            // v3.15.6.0：版本变化后旧结果/地图预览失效，并重新评估开始按钮（多人农场仅 1.18+）。
+            if (m_hasLastOutcome) clearResultsForNewSearch();
             updateMapFromForm();
             saveMapVersionToConfig();
+            updateStartEnabled();
         });
     }
     // v3.5.18：内嵌图案编辑器 —— 画布变化直接写回 m_pattern 并刷新提示

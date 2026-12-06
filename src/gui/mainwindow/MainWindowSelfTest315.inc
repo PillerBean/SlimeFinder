@@ -339,6 +339,43 @@ int MainWindow::runSelfTest315()
         }
     }
 
+    // v3.15.6.0：低版本 + 单人/多人切换时的开始按钮状态（用户回归）
+    if (m_w->mapVersionCombo && m_w->shapeRingRadio && m_w->shapeSquareRadio) {
+        int oldIdx = -1;
+        const auto& versions = slime::javaVersionOptions();
+        for (size_t i = 0; i < versions.size(); ++i) {
+            if (QString::fromUtf8(versions[i].label) == QLatin1String("1.17.1")) {
+                oldIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (oldIdx >= 0) {
+            const int keepIdx = m_w->mapVersionCombo->currentIndex();
+            m_w->shapeRingRadio->setChecked(true);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            m_w->mapVersionCombo->setCurrentIndex(oldIdx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            m_w->shapeSquareRadio->setChecked(true);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            check(m_w->start && !m_w->start->isEnabled(),
+                  "版本门槛：低版本切到多人农场后开始按钮仍禁用");
+            m_w->mapVersionCombo->setCurrentIndex(keepIdx);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            check(m_w->start && m_w->start->isEnabled(),
+                  "版本门槛：多人农场切回 1.18+ 后开始按钮自动恢复");
+            std::printf("[UI315] version-gate: auto_update=1\n");
+        }
+    }
+    // v3.15.6.0：改种子清空旧结果状态（地图预览随 clearResultsForNewSearch 清除）
+    if (m_w->seedEdit) {
+        m_hasLastOutcome = true;
+        m_w->seedEdit->setText(QStringLiteral("987654321"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+        check(!m_hasLastOutcome, "输入变化：改种子后旧结果已清除");
+        m_w->seedEdit->setText(QStringLiteral("12345"));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+    }
+
     // 4.5) 单人农场（原环形搜索）仍可用
     if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);
     updateSearchShapeEnabled();

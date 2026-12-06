@@ -124,6 +124,12 @@ int MapPreviewWidget::afkIndexAt(const QPoint& px) const
 
 bool MapPreviewWidget::setBiomeSource(int versionId, int64_t seed)
 {
+    // v3.15.6.0：版本+种子未变化时复用现有群系源与分块缓存。
+    // 此前每次 updateMapFromForm 都重建 BiomeMap 并清空 tile，导致同一张图重复采样。
+    if (m_biome && m_biome->valid() && m_biomeVersionId == versionId && m_biomeSeed == seed) {
+        m_layer.biomeAvailable = true;
+        return true;
+    }
     m_biome = std::make_unique<slime::BiomeMap>();
     m_biomeVersionId = versionId;
     m_biomeSeed = seed;
@@ -539,75 +545,124 @@ void MapPreviewWidget::invalidateBiomeCache()
 void MapPreviewWidget::ensureBiomeImage()
 {
     if (!m_layer.showBiome || !m_layer.biomeAvailable || !m_biome || !m_biome->valid()) return;
-    // v3.6.15（用户反馈：拖动卡顿 / 不要预加载周围）：
-    //   拖动过程中**不生成任何新分块** —— 只画已经缓存过的块，
-    //   松手后再补当前视口缺的块。这样既不会边拖边算（卡顿），也不会顺手把周围一圈采出来。
+    // 拖动过程中不生成新分块；松手后再补齐视口。
     if (m_dragging) return;
     const int detail = effectiveBiomeScale();
     if (detail <= 0) return;
-    if (m_tileDetail != detail) {          // 精度切换 ⇒ 旧块不再可用
+    if (m_tileDetail != detail) {
         m_tiles.clear();
         m_tileDetail = detail;
     }
 
-    // 视口覆盖的块范围（各向外多取 1 块，拖动时更顺）
     const QRectF vis = visibleBlockRect();
     const int tileBlocks = kTileCells * detail;
-    // 用 floorDiv 处理负坐标
     const auto floorDiv = [](int a, int b) { return (a >= 0) ? (a / b) : -(((-a) + b - 1) / b); };
-    // v3.6.15：只取「视图真正覆盖到的块」，不再向四周预取一块
     const int tx0 = floorDiv(static_cast<int>(std::floor(vis.left())), tileBlocks);
     const int tx1 = floorDiv(static_cast<int>(std::ceil(vis.right()) - 1), tileBlocks);
     const int tz0 = floorDiv(static_cast<int>(std::floor(vis.top())), tileBlocks);
     const int tz1 = floorDiv(static_cast<int>(std::ceil(vis.bottom()) - 1), tileBlocks);
 
-    QElapsedTimer t;
-    t.start();
-    int generated = 0;
+    struct MissingTile {
+        int tx = 0;
+        int tz = 0;
+    };
+    std::vector<MissingTile> missing;
     for (int tz = tz0; tz <= tz1; ++tz) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             const quint64 key = tileKey(detail, tx, tz);
             auto it = m_tiles.find(key);
             if (it != m_tiles.end()) {
-                it->stamp = ++m_tileClock;   // 触碰 = 最近使用
-                continue;
+                it->stamp = ++m_tileClock;
+            } else {
+                missing.push_back({ tx, tz });
             }
-            const int blockX0 = tx * tileBlocks;
-            const int blockZ0 = tz * tileBlocks;
+        }
+    }
+    if (missing.empty()) return;
+
+    const auto makeTile = [&](int tx, int tz, const std::vector<int>& ids, int stride,
+                              int offsetX, int offsetZ) {
+        const int blockX0 = tx * tileBlocks;
+        const int blockZ0 = tz * tileBlocks;
+        BiomeTile tile;
+        tile.img = QImage(kTileCells, kTileCells, QImage::Format_RGB32);
+        for (int z = 0; z < kTileCells; ++z) {
+            auto* line = reinterpret_cast<QRgb*>(tile.img.scanLine(z));
+            const int srcRow = (offsetZ + z) * stride + offsetX;
+            for (int x = 0; x < kTileCells; ++x) {
+                const uint32_t rgb = slime::BiomeMap::colorFor(ids[static_cast<size_t>(srcRow + x)]);
+                // 底图降低饱和度，让绿色史莱姆区块更显眼。
+                int r = static_cast<int>((rgb >> 16) & 0xFF), g = static_cast<int>((rgb >> 8) & 0xFF),
+                    b = static_cast<int>(rgb & 0xFF);
+                const int gray = (r * 30 + g * 59 + b * 11) / 100;
+                r = r * 82 / 100 + gray * 18 / 100;
+                g = g * 82 / 100 + gray * 18 / 100;
+                b = b * 82 / 100 + gray * 18 / 100;
+                line[x] = qRgb(r, g, b);
+            }
+        }
+        tile.x0 = blockX0;
+        tile.z0 = blockZ0;
+        tile.stamp = ++m_tileClock;
+        m_tiles.insert(tileKey(detail, tx, tz), tile);
+    };
+
+    QElapsedTimer t;
+    t.start();
+    int generated = 0;
+    qint64 sampledCells = 0;
+    bool batchDone = false;
+    // 首次打开/大范围切图时，多个相邻 tile 合并成一次 genArea：
+    //   1.18+ 的 genBiomes 按行带并行，批量区域可显著减少 Generator/cache 的重复建立。
+    //   只在不产生过多“已缓存 tile 重算”时启用；平移单块时仍走单块路径。
+    if (missing.size() > 1) {
+        int minTx = missing.front().tx, maxTx = minTx;
+        int minTz = missing.front().tz, maxTz = minTz;
+        for (const auto& m : missing) {
+            minTx = (std::min)(minTx, m.tx);
+            maxTx = (std::max)(maxTx, m.tx);
+            minTz = (std::min)(minTz, m.tz);
+            maxTz = (std::max)(maxTz, m.tz);
+        }
+        const qint64 tilesX = static_cast<qint64>(maxTx - minTx + 1);
+        const qint64 tilesZ = static_cast<qint64>(maxTz - minTz + 1);
+        const qint64 bboxCells = tilesX * tilesZ * kTileCells * kTileCells;
+        const qint64 missingCells = static_cast<qint64>(missing.size()) * kTileCells * kTileCells;
+        // 额外重算不超过 missing 面积的一倍，且区域不超过约 1024 万格，避免异常大视图卡顿。
+        if (bboxCells <= missingCells * 2 && bboxCells <= 1024LL * 1024 * 16) {
+            const int wCells = static_cast<int>(tilesX) * kTileCells;
+            const int hCells = static_cast<int>(tilesZ) * kTileCells;
             std::vector<int> ids;
-            if (!m_biome->genArea(detail, blockX0, blockZ0, kTileCells, kTileCells, ids)) continue;
-            BiomeTile tile;
-            tile.img = QImage(kTileCells, kTileCells, QImage::Format_RGB32);
-            for (int z = 0; z < kTileCells; ++z) {
-                auto* line = reinterpret_cast<QRgb*>(tile.img.scanLine(z));
-                for (int x = 0; x < kTileCells; ++x) {
-                    const uint32_t rgb = slime::BiomeMap::colorFor(ids[static_cast<size_t>(z) * kTileCells + x]);
-                    // 底图略降饱和，让绿色史莱姆区块更跳
-                    int r = static_cast<int>((rgb >> 16) & 0xFF), g = static_cast<int>((rgb >> 8) & 0xFF),
-                        b = static_cast<int>(rgb & 0xFF);
-                    const int gray = (r * 30 + g * 59 + b * 11) / 100;
-                    r = r * 82 / 100 + gray * 18 / 100;
-                    g = g * 82 / 100 + gray * 18 / 100;
-                    b = b * 82 / 100 + gray * 18 / 100;
-                    line[x] = qRgb(r, g, b);
+            if (m_biome->genArea(detail, minTx * tileBlocks, minTz * tileBlocks, wCells, hCells, ids)) {
+                for (const auto& m : missing) {
+                    makeTile(m.tx, m.tz, ids, wCells, (m.tx - minTx) * kTileCells,
+                             (m.tz - minTz) * kTileCells);
+                    ++generated;
+                    ++m_mapTilesBuilt;
                 }
+                sampledCells = bboxCells;
+                batchDone = true;
             }
-            tile.x0 = blockX0;
-            tile.z0 = blockZ0;
-            tile.stamp = ++m_tileClock;
-            m_tiles.insert(key, tile);
+        }
+    }
+    if (!batchDone) {
+        for (const auto& m : missing) {
+            std::vector<int> ids;
+            if (!m_biome->genArea(detail, m.tx * tileBlocks, m.tz * tileBlocks, kTileCells, kTileCells, ids))
+                continue;
+            makeTile(m.tx, m.tz, ids, kTileCells, 0, 0);
             ++generated;
             ++m_mapTilesBuilt;
         }
+        sampledCells = static_cast<qint64>(generated) * kTileCells * kTileCells;
     }
     if (generated > 0) {
         m_lastSampleMs = t.nsecsElapsed() / 1e6;
-        m_lastSampleCells = generated * kTileCells * kTileCells;
+        m_lastSampleCells = static_cast<int>(sampledCells);
         ++m_sampleCount;
-        std::fprintf(stderr, "[地图] 群系分块：新采 %d 块（共缓存 %d 块，%dx%d 格/块）= %.1f ms\n", generated,
-                     m_tiles.size(), kTileCells, kTileCells, m_lastSampleMs);
+        std::fprintf(stderr, "[地图] 群系分块：新采 %d 块（共缓存 %d 块，%dx%d 格/块）= %.1f ms\n",
+                     generated, m_tiles.size(), kTileCells, kTileCells, m_lastSampleMs);
     }
-    // 预算淘汰（最久未用）
     if (m_tiles.size() > kTileBudget) {
         QList<quint64> keys = m_tiles.keys();
         std::sort(keys.begin(), keys.end(), [this](quint64 a, quint64 b) {
