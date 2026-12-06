@@ -3512,11 +3512,12 @@ static void testTimingModel()
     CHECK(pred2.seconds < pred.seconds, "耗时模型：预测随扫描量单调递增");
     slime::TimingContext other = q;
     other.deviceKey = slime::TimingModel::deviceKeyForTest(2);
-    CHECK(tm.predict(other).fromDefault, "耗时模型：不同设备不串用样本");
+    const auto otherPred = tm.predict(other);
+    CHECK(!otherPred.ok && otherPred.noLocalData, "耗时模型：不同设备无本地样本不预测");
     tm.clearSamples();
     CHECK(tm.sampleCount() == 0, "耗时模型：可清除本地样本");
     const auto fallback = tm.predict(q);
-    CHECK(fallback.ok && fallback.fromDefault, "耗时模型：无样本时回落到内置粗估");
+    CHECK(!fallback.ok && fallback.noLocalData, "耗时模型：无本地样本时不显示模拟耗时");
     // 文件往返
     const auto path = (std::filesystem::temp_directory_path() / "slimefinder_timing_samples_test.tsv");
     std::error_code ec;
@@ -3711,12 +3712,14 @@ static void testTimingBuiltinCombos()
                       0.45, 0.5, "环形快速档" });
     for (const auto& cc : cases) {
         const auto p = tm.predict(cc.ctx);
-        const double err = std::abs(p.seconds - cc.expect);
-        std::printf("      %s：pred=%.2f expect=%.2f err=%.2f model=%s level=%d\n", cc.name, p.seconds,
-                    cc.expect, err, p.modelName.c_str(), p.groupLevel);
-        CHECK(p.ok && p.fromDefault, std::string("内置组合：") + cc.name + " 无样本时可用");
+        const double builtin = slime::TimingModel::builtinEstimateSeconds(cc.ctx);
+        const double err = std::abs(builtin - cc.expect);
+        std::printf("      %s：builtin=%.2f expect=%.2f err=%.2f predict_ok=%d no_data=%d\n",
+                    cc.name, builtin, cc.expect, err, p.ok ? 1 : 0, p.noLocalData ? 1 : 0);
+        CHECK(!p.ok && p.noLocalData, std::string("内置组合：") + cc.name + " 无本地样本不显示预测");
         CHECK(err <= cc.tol, std::string("内置组合：") + cc.name + " 标定值误差在容差内");
-        CHECK(!p.formula.empty() && p.formula.find("T = ") == 0,
+        const std::string formula = slime::TimingModel::builtinFormulaText(cc.ctx);
+        CHECK(!formula.empty() && formula.find("T = ") == 0,
               std::string("内置组合：") + cc.name + " 给出显式计算公式");
     }
     // 结构覆盖：所有 版本×GPU来源×线程 组合都必须给出有限正值预测。
@@ -3727,8 +3730,9 @@ static void testTimingBuiltinCombos()
                 const auto ctx = makeCtx(slime::TimingKind::Window, ver, gpu, gpu != 0,
                                          thr, 0, 1000000000LL);
                 const auto p = tm.predict(ctx);
-                CHECK(p.ok && std::isfinite(p.seconds) && p.seconds > 0.0,
-                      "内置组合：窗口组合结构完整（版本/GPU/线程）");
+                const double builtin = slime::TimingModel::builtinEstimateSeconds(ctx);
+                CHECK(!p.ok && p.noLocalData && std::isfinite(builtin) && builtin > 0.0,
+                      "内置组合：窗口组合无本地数据不预测，公式结构完整");
                 ++combos;
             }
         }
@@ -3740,8 +3744,9 @@ static void testTimingBuiltinCombos()
                 const auto ctx = makeCtx(slime::TimingKind::Ring, ver, src, src == 1, 1, variant,
                                          10000000000LL);
                 const auto p = tm.predict(ctx);
-                CHECK(p.ok && std::isfinite(p.seconds) && p.seconds > 0.0,
-                      "内置组合：环形组合结构完整（档位/来源/版本）");
+                const double builtin = slime::TimingModel::builtinEstimateSeconds(ctx);
+                CHECK(!p.ok && p.noLocalData && std::isfinite(builtin) && builtin > 0.0,
+                      "内置组合：环形组合无本地数据不预测，公式结构完整");
                 ++combos;
             }
         }

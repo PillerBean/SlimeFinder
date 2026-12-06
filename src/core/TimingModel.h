@@ -2,7 +2,8 @@
 //
 // 目标：用使用者本机的历史搜索样本，自动拟合「扫描量 -> 总耗时」函数，并给出置信区间。
 // 不使用任何预定义固定公式作为主路径：模型在 constant/linear/log/quadratic/piecewise 中
-// 用交叉验证选优；样本不足时回落到内置粗估表（并明确标记 fromDefault）。
+// 用交叉验证选优；无本地样本时返回 ok=false/noLocalData，不显示模拟耗时；
+// 仅有 1~4 条本地样本时用内置粗估做校准（fromDefault 仅表示该校准路径）。
 // 数据只存本机（timing_samples.tsv），不上传。
 #pragma once
 
@@ -50,9 +51,10 @@ struct TimingSample {
 };
 
 struct TimingPrediction {
-    bool ok = false;
+    bool ok = false;            // false = 无本地样本/无匹配分组，不应显示模拟耗时
+    bool noLocalData = false;   // true = 当前设备/配置没有可用本地样本
     bool hasInterval = false;
-    bool fromDefault = false;   // true = 样本不足，使用内置粗估表
+    bool fromDefault = false;   // true = 样本不足，使用内置粗估表做校准（仅在有本地样本时）
     double seconds = 0.0;
     double lowSec = 0.0;
     double highSec = 0.0;
@@ -92,6 +94,8 @@ public:
     static std::string contextKey(const TimingContext& ctx);
     // 内置组合公式文本（供日志/自检；同一 ctx 与 predict 的内置回退一致）。
     static std::string builtinFormulaText(const TimingContext& ctx);
+    // 仅用于诊断/测试：内置粗估的秒数（正常 UI 无本地样本时不再展示它）。
+    static double builtinEstimateSeconds(const TimingContext& ctx);
     static std::string deviceKeyForTest(int variant);
 
 private:

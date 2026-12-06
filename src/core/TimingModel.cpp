@@ -439,6 +439,11 @@ std::string TimingModel::builtinFormulaText(const TimingContext& ctx)
     return builtinFormulaTextFor(ctx);
 }
 
+double TimingModel::builtinEstimateSeconds(const TimingContext& ctx)
+{
+    return builtinSeconds(builtinFormula(ctx), ctx);
+}
+
 std::string TimingModel::contextKey(const TimingContext& c)
 {
     std::ostringstream os;
@@ -679,18 +684,19 @@ TimingPrediction TimingModel::predict(const TimingContext& ctx) const
         }
     }
 
-    const BuiltinFormula builtin = builtinFormula(ctx);
-    const double builtinBase = builtinSeconds(builtin, ctx);
-    if (groupLevel < 0 || group.size() < 3) {
-        out.ok = true;
-        out.fromDefault = true;
+    // 结构修正：先判定“有没有本地数据/匹配分组”。没有本地样本时不再返回内置模拟耗时；
+    //   builtin 公式仅作为“有 1~4 条本地样本”时的校准基线。
+    if (deviceSamples.empty() || groupLevel < 0 || group.empty()) {
+        out.ok = false;
+        out.noLocalData = true;
+        out.fromDefault = false;
         out.sampleCount = static_cast<int>(group.size());
-        out.modelName = "fallback";
-        out.formula = builtinFormulaTextFor(ctx);
+        out.modelName = "no-data";
         out.groupLevel = -1;
-        out.seconds = builtinBase;
         return out;
     }
+    const BuiltinFormula builtin = builtinFormula(ctx);
+    const double builtinBase = builtinSeconds(builtin, ctx);
     if (group.size() < static_cast<size_t>(kMinModelSamples)) {
         // v3.15.x：3~4 条样本不足以选曲线，但也不该取"常数中位数"（扫描量跨度大时误差极大）。
         //   用内置速率公式 + 本组样本的中位缩放比校准，样本够多后再切换真实模型。

@@ -1013,37 +1013,7 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
             p.setPen(QPen(QColor(255, 255, 255), 2.0));
             p.drawEllipse(ctr, 4.6, 4.6);
             p.setBrush(Qt::NoBrush);
-            // 标签 + 地面覆盖范围内史莱姆区块描边高亮
-            p.setPen(QPen(ringCol, 1));
-            QString tag;
-            if (hasHeight) {
-                const int absY = c.afkBaseY + c.bestHeight;
-                const int rIn = static_cast<int>(std::lround(innerGround));
-                const int rOut = static_cast<int>(std::lround(outerGround));
-                tag = (innerGround > 0.5)
-                          ? slime::ui::t("ui.afk_footprint_ring").arg(absY).arg(c.bestHeight).arg(rIn).arg(rOut)
-                          : slime::ui::t("ui.afk_footprint_disc").arg(absY).arg(c.bestHeight).arg(rOut);
-            } else {
-                tag = m_layer.afkInnerRadius > 0
-                          ? slime::ui::t("ui.38461719f80b").arg(m_layer.afkInnerRadius).arg(m_layer.afkRadius)
-                          : QStringLiteral("R%1").arg(m_layer.afkRadius);
-            }
-            // v3.15.5.1（用户反馈：纯色文字在部分群系背景上难辨）：白色描边 + 原色填充。
-            {
-                QPainterPath tagPath;
-                tagPath.addText(ctr + QPointF(11, -11), p.font(), tag);
-                p.save();
-                // 内黑外白、细描边、无圆角：先画白色外描边，再用黑色填充覆盖内侧，
-                // 保证黑色字形完整可见，只留下约 1px 白色外缘。
-                p.setBrush(Qt::NoBrush);
-                p.setPen(QPen(QColor(255, 255, 255, 235), 2.0, Qt::SolidLine,
-                              Qt::FlatCap, Qt::MiterJoin));
-                p.drawPath(tagPath);
-                p.setPen(Qt::NoPen);
-                p.setBrush(QColor(0, 0, 0, 255));
-                p.drawPath(tagPath);
-                p.restore();
-            }
+            // v3.15.6.0（用户要求）：不再在地图上绘制候选文字标签（只保留圆环/圆盘与区块高亮）。
             if (outerGround > 0.5 && m_layer.showSlime) {
                 const int bound = static_cast<int>(std::ceil(outerGround)) + 16;
                 const int c0x = static_cast<int>((c.x - bound) / kChunk) - 1;

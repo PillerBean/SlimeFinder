@@ -1207,8 +1207,6 @@
   "ui.result_coord_header": "座標 X/Z",
   "ui.result_afk_coord_tip": "建議掛機座標 = 高度模型（H=0..24，方塊級群系權重，±16 格鄰域）精修後的中心與建議 Y（基岩層 + H）；「密度 / 有效格」欄仍按原規劃中心統計。候選超過 64 個時僅前 64 個計算建議座標。",
   "ui.afk_focus_status_y": "已選中第 %1 個候選（%2, %3, %4）：有效 %5 格 / 權重 %6 / %7 區塊",
-  "ui.afk_footprint_ring": "Y=%1（H=%2）地面環帶 r=%3~%4",
-  "ui.afk_footprint_disc": "Y=%1（H=%2）地面圓盤 r≤%3",
   "ui.search_content_group": "搜尋內容",
   "ui.ring_scatter_note": "撒點抽取：本次隨機撒點 %1 個（種子 %2）",
   "ui.homogeneous_short_notice": "同質化關閉：僅找到 %1 種不同的有效格數量（目標 %2）；可在「結果要求」勾選「允許同品質重複」後按目標數量返回。",
