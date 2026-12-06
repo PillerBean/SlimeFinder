@@ -277,7 +277,7 @@ def main():
         m = re.search(r'#define\s+APP_VERSION\s+"([0-9.]+)"', texts[p_rc]) or \
             re.search(r'FILEVERSION\s+([0-9,]+)', texts[p_rc])
         if m:
-            expected = m.group(1).replace(",", ".").rsplit(".", 1)[0]
+            expected = m.group(1).replace(",", ".")
     if not expected:
         findings.append(("const", "src/app.rc", 0, "cannot detect the version this tree builds"))
 
@@ -313,7 +313,7 @@ def main():
                       "docs/build_instructions.md", "docs/user_manual.md",
                       "docs/architecture.md", "scripts/release/package_release.ps1",
                       "scripts/release/verify_release.ps1", "packaging/windows/install.nsi"]
-    zip_re = re.compile(r"SlimeFinder-([0-9]+\.[0-9]+\.[0-9]+)-win64\.zip")
+    zip_re = re.compile(r"SlimeFinder-([0-9]+(?:\.[0-9]+)+)-win64\.zip")
     drift = collections.Counter()
     for rel in current_facing:
         text = texts.get(REPO / rel)
@@ -328,7 +328,7 @@ def main():
     # version constants inside the sources must equal the version this tree builds
     # (v3.3.6 found MainWindow.cpp still declaring kAppVersion = "v3.3.5" while
     # main.cpp / app.rc had already moved to 3.3.6 - a silent release-version drift)
-    ver_re = re.compile(r'(kAppVersion|kVersion|setApplicationVersion)\s*[=(]\s*[^")\n]*"(v?[0-9]+\.[0-9]+\.[0-9]+)"')
+    ver_re = re.compile(r'(kAppVersion|kVersion|setApplicationVersion)\s*[=(]\s*[^")\n]*"(v?[0-9]+(?:\.[0-9]+)+)"')
     src_drift = 0
     for p, text in texts.items():
         rel = p.relative_to(REPO).as_posix()

@@ -8,8 +8,8 @@
 #      i18n/help assets, per-language default configs) or forbidden runtime leftovers,
 #   4) optional Setup.exe sanity (name / size / version info).
 #
-# Version source of truth: "#define APP_VERSION" in src/platform/windows/app.rc (4-part, e.g.
-# "3.15.5.0" => release version 3.15.5), matching scripts/qa/audit_corruption.py.
+# Version source of truth: "#define APP_VERSION" in src/platform/windows/app.rc
+# (four-part release a.b.c.d, e.g. "3.15.5.1"), matching scripts/qa/audit_corruption.py.
 #
 # Usage (from the SlimeFinder directory, or pass -Repo):
 #   pwsh -File scripts\release\verify_package_content.ps1
@@ -90,8 +90,11 @@ if ([string]::IsNullOrWhiteSpace($appVersion4)) {
     exit 1
 }
 $parts = $appVersion4.Split('.')
+if ($parts.Count -ne 4) {
+    Fail "version" "app.rc APP_VERSION" "expected four-part a.b.c.d, got $appVersion4"
+    exit 1
+}
 $expected = $appVersion4
-if ($parts.Count -ge 3) { $expected = "$($parts[0]).$($parts[1]).$($parts[2])" }
 if (-not [string]::IsNullOrWhiteSpace($Version) -and $Version -ne $expected) {
     Fail "version" "-Version argument" "-Version=$Version does not match app.rc APP_VERSION $appVersion4 (expected $expected)"
 }
@@ -214,7 +217,7 @@ if (-not (Test-Path $notesPath)) {
 # StringFileInfo. They are not covered by audit_corruption.py; keep them aligned with APP_VERSION.
 $fixedMatch = [regex]::Match($rcText, 'FILEVERSION\s+([0-9]+),([0-9]+),([0-9]+),([0-9]+)')
 $prodMatch = [regex]::Match($rcText, 'PRODUCTVERSION\s+([0-9]+),([0-9]+),([0-9]+),([0-9]+)')
-$wantFixed = "$($parts[0]),$($parts[1]),$($parts[2]),0"
+$wantFixed = "$($parts[0]),$($parts[1]),$($parts[2]),$($parts[3])"
 if (-not $fixedMatch.Success -or -not $prodMatch.Success) {
     Warn "version" "app.rc fixed version fields" "FILEVERSION/PRODUCTVERSION not found"
 } else {

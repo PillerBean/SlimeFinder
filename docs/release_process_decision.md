@@ -1,5 +1,7 @@
 # GitHub 发布流程决策（强制遵守）
 
+> 版本号规则见 [`docs/versioning.md`](versioning.md)：四段式 `a.b.c.d`；本文件中的 `X.Y.Z.W` 占位符按此替换。
+
 > 决策日期：2026-11-10
 > 适用范围：从 v3.10.12.11 起的所有 SlimeFinder 源码 / Release / Wiki 发布
 > 状态：**强制规范**；本文件优先级高于 `GITHUB_PUBLISH_GUIDE.md` 中的旧流程描述。
@@ -72,8 +74,8 @@ git push origin main
 ### 4. 打 tag + 上传 Release
 
 ```bat
-gh release create vX.Y.Z dist/SlimeFinder-X.Y.Z-Setup.exe dist/SHA256SUMS-X.Y.Z.txt \
-  --target <刚推送的源码 SHA> --prerelease --title "..." --notes-file docs/release_notes/vX.Y.Z.md
+gh release create vX.Y.Z.W dist/SlimeFinder-X.Y.Z.W-Setup.exe dist/SHA256SUMS-X.Y.Z.W.txt \
+  --target <刚推送的源码 SHA> --prerelease --title "..." --notes-file docs/release_notes/vX.Y.Z.W.md
 ```
 
 规则：
@@ -81,16 +83,16 @@ gh release create vX.Y.Z dist/SlimeFinder-X.Y.Z-Setup.exe dist/SHA256SUMS-X.Y.Z.
 - 源码 push 成功后才建 tag/Release；
 - 测试版必须 `--prerelease`；
 - Release 资产只允许：
-  - `SlimeFinder-X.Y.Z-Setup.exe`
-  - `SHA256SUMS-X.Y.Z.txt`
+  - `SlimeFinder-X.Y.Z.W-Setup.exe`
+  - `SHA256SUMS-X.Y.Z.W.txt`
 - 不再上传便携 zip（历史 Release 保持原样）；
 - 上传后核对资产大小与 SHA256。
 
 ### 5. 发布后生成更新清单
 
 ```bat
-py -3 scripts/release/gen_version_manifest.py --channel beta  --version X.Y.Z --notes-file ...
-py -3 scripts/release/gen_version_manifest.py --channel stable --version X.Y.Z --notes-file ...
+py -3 scripts/release/gen_version_manifest.py --channel beta  --version X.Y.Z.W --notes-file ...
+py -3 scripts/release/gen_version_manifest.py --channel stable --version X.Y.Z.W --notes-file ...
 ```
 
 - **先有 Release 资产，再推送清单**（避免清单指向 404 资产）；
