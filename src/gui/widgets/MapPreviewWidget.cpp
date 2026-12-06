@@ -1033,9 +1033,10 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
                 QPainterPath tagPath;
                 tagPath.addText(ctr + QPointF(11, -11), p.font(), tag);
                 p.save();
-                p.setPen(QPen(QColor(255, 255, 255, 235), 3.0, Qt::SolidLine,
-                              Qt::RoundCap, Qt::RoundJoin));
-                p.setBrush(ringCol);
+                // 内黑外白、细描边、无圆角：保证在群系色块上字形仍清晰。
+                p.setPen(QPen(QColor(255, 255, 255, 235), 2.0, Qt::SolidLine,
+                              Qt::FlatCap, Qt::MiterJoin));
+                p.setBrush(QColor(0, 0, 0, 235));
                 p.drawPath(tagPath);
                 p.restore();
             }
