@@ -193,6 +193,27 @@ int64_t compareRect(GpuSession& gpu, int version, int64_t seed, int minX, int mi
     return mism;
 }
 
+// v3.16.x: 打包字扫描（引擎主路径）单独基准。
+void benchJavaWords(GpuSession& gpu, int64_t seed, int minX, int minZ, int w, int h)
+{
+    const int64_t n = static_cast<int64_t>(w) * h;
+    std::vector<uint64_t> out;
+    if (!gpu.scanJavaWords(seed, minX, minZ, w, h, out, nullptr)) {
+        std::printf("[JWORDS] GPU words scan failed\n");
+        return;
+    }
+    double best = 1e9;
+    for (int rep = 0; rep < 12; ++rep) {
+        const double t0 = nowMs();
+        if (!gpu.scanJavaWords(seed, minX, minZ, w, h, out, nullptr)) return;
+        const double dt = nowMs() - t0;
+        if (dt < best) best = dt;
+    }
+    std::printf("[JWORDS] Java words %dx%d = %lld: %.2f ms -> %.2f M chunks/s (words=%zu)\n",
+                w, h, static_cast<long long>(n), best, static_cast<double>(n) / best / 1000.0,
+                out.size());
+}
+
 void benchAndReport(GpuSession& gpu, const char* label, int version, int64_t seed,
                     int minX, int minZ, int w, int h, int cpuThreads)
 {
@@ -320,6 +341,8 @@ int main(int argc, char** argv)
     std::printf("\n--- 性能基准 ---\n");
     // Java 大矩形：268M 区块
     benchAndReport(gpu, "Java", 0, 12345LL, -8192, -8192, 16384, 16384, cpuThreads);
+    benchJavaWords(gpu, 12345LL, -2048, -2048, 4096, 4096);
+    if (longBench) benchJavaWords(gpu, 12345LL, -8192, -8192, 16384, 16384);
     // 计划验收项：1000x1000 小范围（另计，标注含回读）
     benchAndReport(gpu, "Java-1M", 0, 12345LL, 0, 0, 1000, 1000, cpuThreads);
     // Bedrock
@@ -446,6 +469,16 @@ int main(int argc, char** argv)
         compareEngine("Bedrock tiny 9x9", slime::Version::Bedrock, 0, -4, -4, 9, 9);
         compareEngine("Java 图案 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
         compareEngine("Java 图案 512x512 rotate", slime::Version::Java, 42, -256, -256, 512, 512, false);
+        // v3.16.x: 关闭图案流式，强制走 GPU 位图扫描，验证任意宽度/任意起点的字瓦片集成。
+        _putenv_s("SLIME_GPU_PATTERN", "0");
+        compareEngine("Java bitmap 777x333", slime::Version::Java, 42, -12345, 6789, 777, 333);
+        compareEngine("Java bitmap 2x2", slime::Version::Java, 42, -12345, 6789, 2, 2);
+        compareEngine("Java bitmap 65x3", slime::Version::Java, 42, -12345, 6789, 65, 3);
+        compareEngine("Java bitmap 37x19", slime::Version::Java, 42, -123, 456, 37, 19);
+        compareEngine("Java bitmap 4097x513", slime::Version::Java, 42, -12345, 6789, 4097, 513);
+        compareEngine("Java bitmap 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
+        compareEngine("Bedrock bitmap 777x333", slime::Version::Bedrock, 0, -333, 777, 777, 333);
+        _putenv_s("SLIME_GPU_PATTERN", "1");
         compareEngine("基岩图案 4096x4096", slime::Version::Bedrock, 0, -2048, -2048, 4096, 4096);
         if (longBench) {
             compareEngine("基岩图案 8192x8192", slime::Version::Bedrock, 0, -4096, -4096, 8192, 8192);

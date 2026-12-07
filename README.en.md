@@ -34,7 +34,8 @@ Results match the verified reference implementation bit-for-bit.
   large searches stay within a bounded memory budget.
 - **🎮 Broad GPU support + fast large-ring search**
   OpenCL acceleration on AMD / NVIDIA / Intel GPUs, automatic detection and CPU fallback.
-  Ring-search sampling runs on the GPU: measured roughly 10–17× faster in common ranges.
+  Ring-search sampling runs on the GPU: measured roughly 10–17× faster in common ranges;
+  engine bitmap scans now use packed-word tiles, making large Java scans about 3× faster.
 - **🗺️ More than coordinates**  
   Map preview, ring coverage, recommended AFK height, distance/coverage/area ranking, and one-click `/tp`.
 - **🧱 Java and Bedrock handled separately**  

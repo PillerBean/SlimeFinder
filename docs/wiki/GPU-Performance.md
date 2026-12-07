@@ -50,6 +50,18 @@ strict_ms  =      5.5
 GPU 采样打分本身约 54 ms/400k 中心；结果候选、覆盖与折算面积逐项一致。
 详见 `docs/optimization/3.16.0/gpu_ring_sampling.md`。
 
+## 3.16.x Java/Bedrock 打包字瓦片扫描
+
+3.16.x 起，引擎 GPU 位图扫描不再要求瓦片 64 对齐，统一走打包字路径并做移位集成：
+
+| 用例 | 旧字节瓦片 | 新字瓦片 |
+|---|---:|---:|
+| Java 8192² GPU 扫描 | 20.9 ms | **6.3 ms** |
+| Java 8192² 总耗时 | 24.3 ms | **9.4 ms** |
+| Java 4097×513 GPU 扫描 | 2.0 ms | **0.6 ms** |
+
+结果逐位一致。详见 `docs/research/3.16.1/gpu_java_word_tiles.md`。
+
 ## CPU 参考
 
 | 路径 | 本机耗时 | 说明 |

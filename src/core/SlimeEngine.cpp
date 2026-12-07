@@ -969,29 +969,34 @@ static int runGpuScanStage(const SearchOptions& opt,
     //   仅当瓦片在行内按 64 对齐、且宽度是 64 的整数倍时可用；否则该瓦片回退字节路径。
     // v3.7.4：Java / 基岩都走打包字内核；但**缓存路径必须走字节路径**，
     //   因为逐行集成里包含「缓存覆盖段回读」与 collectNew 的记账，打包字快路径会绕过它们。
-    const bool wordsCapable = !useCache && !collectNew;
-    const auto tileAlignOk = [&](const GpuTile& t) {
-        return wordsCapable && (t.xs % 64 == 0) && (t.tw % 64 == 0);
-    };
-    // 把打包字瓦片按行 OR 进位图（瓦片起点按 64 对齐 ⇒ 字下标直接相加）
+    // SLIME_GPU_NO_WORDS=1：诊断用，强制旧字节瓦片路径做 A/B。
+    const bool wordsCapable = !useCache && !collectNew &&
+                              !(std::getenv("SLIME_GPU_NO_WORDS") && std::string(std::getenv("SLIME_GPU_NO_WORDS")) == "1");
+    // v3.16.x：不再要求瓦片 64 对齐；按起始偏移把字瓦片移位 OR 进位图。
     const auto integrateTileWords = [&](const GpuTile& t, const std::vector<uint64_t>& w) {
         const int64_t wpr = (t.tw + 63) / 64;
-        const int64_t dst0 = t.xs >> 6;
+        const int64_t baseWord = t.xs >> 6;
+        const int off = static_cast<int>(t.xs & 63);
+        const uint64_t tailMask = (t.tw & 63) ? ((1ULL << (t.tw & 63)) - 1ULL) : ~0ULL;
         for (int64_t rz = 0; rz < t.tz; ++rz) {
             const uint64_t* src = w.data() + rz * wpr;
-            uint64_t* dst = grid.rowBits(z0 + t.zA + rz) + dst0;
-#if defined(_M_X64) || defined(_M_IX86) || defined(__SSE2__)
-            // v3.7.4：按 128 位批量 OR（位图是内存带宽瓶颈，标量写法每字一次读改写）
-            int64_t k = 0;
-            for (; k + 2 <= wpr; k += 2) {
-                const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + k));
-                const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + k));
-                _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + k), _mm_or_si128(a, b));
+            uint64_t* dst = grid.rowBits(z0 + t.zA + rz) + baseWord;
+            if (off == 0) {
+                for (int64_t k = 0; k < wpr; ++k) {
+                    uint64_t v = src[k];
+                    if (k == wpr - 1) v &= tailMask;
+                    dst[k] |= v;
+                }
+            } else {
+                const int rshift = 64 - off;
+                for (int64_t k = 0; k < wpr; ++k) {
+                    uint64_t v = src[k];
+                    if (k == wpr - 1) v &= tailMask;
+                    dst[k] |= v << off;
+                    if (baseWord + k + 1 < grid.wordsPerRow())
+                        dst[k + 1] |= v >> rshift;
+                }
             }
-            for (; k < wpr; ++k) dst[k] |= src[k];
-#else
-            for (int64_t k = 0; k < wpr; ++k) dst[k] |= src[k];
-#endif
         }
     };
 
@@ -1008,7 +1013,7 @@ static int runGpuScanStage(const SearchOptions& opt,
         const auto runScan = [&](const GpuTile& t, std::vector<uint8_t>& b, std::vector<uint64_t>& w,
                                  bool& usedWords, std::string& err) -> bool {
             usedWords = false;
-            if (tileAlignOk(t)) {
+            if (wordsCapable) {
                 if (opt.gpuScan->scanRectWords(opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs),
                                                static_cast<int>(z0 + t.zA), static_cast<int>(t.tw),
                                                static_cast<int>(t.tz), w, &err)) {
@@ -1083,7 +1088,7 @@ static int runGpuScanStage(const SearchOptions& opt,
         const auto tScanStart = std::chrono::steady_clock::now();
         const unsigned long long tScan0 = kScanProfileOn ? __rdtsc() : 0ULL;
         bool usedWords = false;
-        if (tileAlignOk(t)) {
+        if (wordsCapable) {
             if (opt.gpuScan->scanRectWords(opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs),
                                            static_cast<int>(z0 + t.zA), static_cast<int>(t.tw),
                                            static_cast<int>(t.tz), seqWords, &err)) {
