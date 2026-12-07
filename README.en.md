@@ -4,19 +4,78 @@
 [![downloads](https://img.shields.io/github/downloads/PillerBean/SlimeFinder/total?label=downloads)](https://github.com/PillerBean/SlimeFinder/releases)
 [![license](https://img.shields.io/github/license/PillerBean/SlimeFinder?label=license)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-informational)](https://github.com/PillerBean/SlimeFinder/releases)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)](https://github.com/PillerBean/SlimeFinder)
+[![OpenCL](https://img.shields.io/badge/GPU-OpenCL-2F7D32)](https://github.com/PillerBean/SlimeFinder/wiki/GPU-Performance)
 
 > 🌐 **Language:** [简体中文](README.md) · [繁體中文](README.zh-TW.md) · **English**
 >
 > 🤖 This page is an **AI translation** of the Simplified Chinese README. Feedback on translation
 > quality is welcome via [Issues](https://github.com/PillerBean/SlimeFinder/issues).
 
-A slime chunk finder for Minecraft **Java / Bedrock Edition**, built natively with **C++20 + Qt 6**,
-with optional GPU acceleration and support for very large search ranges.
+**From "where do slimes spawn in this seed?" to "how should the farm be built, where should I AFK,
+and how do multiple players combine" — SlimeFinder covers almost every slime-chunk need in one native app.**
+
+A slime chunk finder and farm planner for Minecraft **Java / Bedrock Edition**, built natively with
+**C++20 + Qt 6**: **optional GPU acceleration, very large searches, pattern matching, single/multi-farm
+planning, 3D biomes, and versioned Bedrock spawning mechanics.**
 Results match the verified reference implementation bit-for-bit.
 
-[Download](#downloads) · **[📦 Version index (sorted by version number)](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [Features](#features) · [FAQ](#faq) · [Issue tracker](https://github.com/PillerBean/SlimeFinder/issues)
+[Download](#downloads) · **[📦 Version index](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [Features](#features) · [FAQ](#faq) · [Issue tracker](https://github.com/PillerBean/SlimeFinder/issues)
 
 ![SlimeFinder UI](docs/images/screenshot.png)
+
+## Why SlimeFinder
+
+- **🧭 One app for almost every slime-chunk need**  
+  Find chunks, measure density, match patterns, plan a single farm, optimize multi-farm portals,
+  inspect the map, and copy teleport commands — one tool instead of several.
+- **⚡ Engineered for speed**  
+  Native C++20, AVX2 batch checks, OpenMP, chunked search, reusable caches, prescan and K3 pruning;
+  large searches stay within a bounded memory budget.
+- **🎮 Broad GPU support**  
+  OpenCL acceleration on AMD / NVIDIA / Intel GPUs, automatic detection and CPU fallback.
+- **🗺️ More than coordinates**  
+  Map preview, ring coverage, recommended AFK height, distance/coverage/area ranking, and one-click `/tp`.
+- **🧱 Java and Bedrock handled separately**  
+  Each platform keeps its own detection, biomes, farm rules, and version differences.
+- **🛡️ Verifiable results**  
+  Strict paths are cross-checked against independent references; self-tests cover GUI, kernel, K3,
+  reference scans, and package contents.
+
+## Bedrock mechanics update (v3.16)
+
+- **Versioned layered farms**: 1.18+ 26 layers, pre-1.18 10 layers, 3 air blocks per layer;
+- **Best AFK point**: enumerate AFK points for a fixed farm footprint, intersect the 24-block no-spawn
+  sphere, 128-block spawn shell, and simulated-chunk mask;
+- **Per-layer 3D biomes**: exclude non-spawn layers (mushroom fields, deep dark, river, …), keep
+  `frozen_river` per release data;
+- **Sulfur-cave competition**: formal 26.30+ uses slime/sulfur-cube weights (P=0.4);
+- **Average-efficiency ranking**: no single best-height/fixed-Y; rank by the mean over all layers.
+
+## Features
+
+### Search and verification
+
+- Java / Bedrock slime-chunk checks, strict paths verified against reference implementations;
+- **Pattern search**: 2×2, border, single cell, custom patterns with rotation matching;
+- **Density search**: threshold, best N, early stop, smart range, layered/sampled modes;
+- **Very large ranges**: Java world-border scale; Bedrock chunked searching;
+- **Result validation**: coverage, chunk count, weighted area, reference scan cross-checks.
+
+### Farm planning
+
+- **Single farm**: ring coverage planning with recommended AFK point, effective area and teleport coordinates;
+- **Multi farm**: joint portal optimization with full coverage, minimum bots and time budget;
+- **Bedrock farm**: layer-average efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
+- **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
+
+### Map, cache and UX
+
+- Map preview, biome coloring, ring/result overlays;
+- Reusable historical caches for repeated large searches;
+- Live CPU/GPU/RAM monitor in the top bar;
+- Simplified Chinese / Traditional Chinese / English;
+- Optional anonymous telemetry (off by default).
 
 ## Downloads
 
@@ -28,13 +87,7 @@ Results match the verified reference implementation bit-for-bit.
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.15.6.1**; latest test: **v3.15.6.0** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
-
-## Features
-
-- **Java / Bedrock** slime chunk detection; strict pattern/scan paths are cross-checked against the reference implementation
-- **Pattern search**: custom patterns (2×2, border, single cell, …) with rotation matching
-- **Farm search**: single-farm AFK ring coverage planning; multi-farm joint optimization for multiple portals
+- Current stable: **v3.15.6.1**; latest test: **v3.16.0.0** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
 
 ## Quick start
 
@@ -89,7 +142,7 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current dev version `3.15.6.1`); see [docs/versioning.md](docs/versioning.md);
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current dev version `3.16.0.0`); see [docs/versioning.md](docs/versioning.md);
   run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;

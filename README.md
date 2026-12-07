@@ -4,18 +4,76 @@
 [![downloads](https://img.shields.io/github/downloads/PillerBean/SlimeFinder/total?label=downloads)](https://github.com/PillerBean/SlimeFinder/releases)
 [![license](https://img.shields.io/github/license/PillerBean/SlimeFinder?label=license)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-informational)](https://github.com/PillerBean/SlimeFinder/releases)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)](https://github.com/PillerBean/SlimeFinder)
+[![OpenCL](https://img.shields.io/badge/GPU-OpenCL-2F7D32)](https://github.com/PillerBean/SlimeFinder/wiki/GPU-Performance)
 
 > 🌐 **语言 / Language：** **简体中文** · [繁體中文](README.zh-TW.md) · [English](README.en.md)
 >
 > 🤖 翻译说明：繁體中文与 English 页面为 **AI 翻译**（简体中文为原文），翻译问题欢迎
 > [反馈](https://github.com/PillerBean/SlimeFinder/issues)。
 
-Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 6**，支持 GPU 加速与超大范围搜索。
+**从「这个种子哪里刷史莱姆」到「农场怎么摆、挂机点在哪、多人怎么联合」——  
+SlimeFinder 用一个原生程序覆盖几乎所有史莱姆区块相关需求。**
+
+Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原生 **C++20 + Qt 6**，
+支持 **GPU 加速、超大范围搜索、图案匹配、单人/多人农场规划、三维群系与版本化基岩版刷怪机制**。  
 判定结果与已验证的参考实现逐位一致。
 
-[下载](#下载) · **[📦 版本索引（按版本号排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常见问题](#常见问题) · [问题反馈](https://github.com/PillerBean/SlimeFinder/issues)
+[下载](#下载) · **[📦 版本索引](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常见问题](#常见问题) · [问题反馈](https://github.com/PillerBean/SlimeFinder/issues)
 
 ![SlimeFinder 界面](docs/images/screenshot.png)
+
+## 为什么选择 SlimeFinder
+
+- **🧭 一个程序覆盖绝大多数需求**  
+  查区块、查密度、匹配图案、规划单人农场、优化多人农场、看地图、复制传送命令——
+  大多数情况下不需要再开多个工具来回对照。
+- **⚡ 极致性能**  
+  C++20 原生实现，AVX2 批量判定、OpenMP 多线程、分块搜索、历史缓存复用、
+  预筛与 K3 上界剪枝；大范围搜索也不会把内存吃满。
+- **🎮 GPU 广兼容**  
+  OpenCL 加速支持 AMD / NVIDIA / Intel 显卡；自动探测、失败自动回退 CPU，
+  没有独显也能完整使用。
+- **🗺️ 结果不只是坐标**  
+  地图预览、环带覆盖、建议挂机高度、距离/覆盖率/折算面积排序，
+  以及一键 `/tp` 传送命令，直接拿去用。
+- **🧱 Java 与基岩版分开处理**  
+  两个平台各自维护判定、群系、农场与版本差异，不把一版的机制硬套到另一版。
+- **🛡️ 结果可验证**  
+  严格路径与独立参考实现对拍；自检覆盖 GUI、内核、K3、参考扫描和安装包内容。
+
+## 基岩版机制更新（v3.16）
+
+- **版本化多层农场**：1.18+ 26 层、1.18 前 10 层，每层 3 格空气极限堆叠；
+- **最佳挂机点**：固定农场形状下枚举 AFK 点，计算 24 格禁刷球、128 格刷怪球壳与模拟区块 mask 的交集；
+- **逐层三维群系**：蘑菇岛/深暗/河流等不可刷层排除，`frozen_river` 按正式版数据保留；
+- **硫黄洞穴竞争**：正式版 26.30+ 按史莱姆/硫方怪权重折算（P=0.4）；
+- **平均效率排序**：不再用单层最佳高度或固定 Y，改为所有层平均效率。
+
+## 功能
+
+### 查找与验证
+
+- **Java / 基岩版**史莱姆区块逐位判定，严格路径与参考实现对拍；
+- **图案搜索**：2×2、边框、单格、自定义图案，支持旋转匹配；
+- **密度搜索**：阈值匹配、最优 N 个、提前停止、智能范围、分层/采样；
+- **超大范围**：Java 世界边界级范围，基岩版按精度上限分块搜索；
+- **结果校验**：覆盖率、区块数、加权面积、参考扫描交叉验证。
+
+### 农场规划
+
+- **单人农场**：环形覆盖规划，输出建议挂机点、有效面积与传送坐标；
+- **多人农场**：多传送门联合优化，完整覆盖、最少假人、时间预算；
+- **基岩版农场**：多层平均效率、模拟区块限制、三维群系与硫黄洞穴竞争；
+- **高度推荐**：Java 按实际农场层采样 3D 群系，基岩版按版本化 Y 范围计算。
+
+### 地图、缓存与体验
+
+- 地图预览、群系上色、环带/结果覆盖层；
+- 历史判定缓存复用，大范围重复搜索更快；
+- 顶栏 CPU/GPU/RAM 实时占用；
+- 简体中文 / 繁體中文 / English；
+- 可选匿名统计（默认关闭）。
 
 ## 下载
 
@@ -27,13 +85,7 @@ Minecraft **Java / 基岩版史莱姆区块查找工具**：原生 **C++20 + Qt 
 - 平台：Windows 10 1809+ / 11 x64；
 - **仅提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；便携 zip 已停发，旧 zip 见历史 Release；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或安装；请手动下载 Setup 并核对 SHA256；
-- 当前正式版：**v3.15.6.1**；最新测试版：**v3.15.6.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
-
-## 功能
-
-- **Java / 基岩版**史莱姆区块判定；严格图案/扫描经参考实现交叉验证
-- **图案搜索**：自定义图案（2×2、边框、单格等）与旋转匹配
-- **农场搜索**：单人农场 AFK 环形覆盖规划；多人农场多传送门联合优化
+- 当前正式版：**v3.15.6.1**；最新测试版：**v3.16.0.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
 
 ## 快速开始
 
@@ -81,7 +133,7 @@ build\slime_tests.exe --unit
 
 ## 版本与发布规则
 
-- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 `3.15.6.1`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
+- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 `3.16.0.0`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
   发布前运行 `scripts/release/verify_package_content.ps1` 校验各版本字面量一致；
 - **正式发布**：Release 不勾 `Pre-release` ⇒ 成为 Latest（作为手动下载入口，不再自动更新）；
 - **测试发布**：勾选 `Pre-release` ⇒ 不会成为 Latest；

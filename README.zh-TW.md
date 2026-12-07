@@ -4,18 +4,76 @@
 [![downloads](https://img.shields.io/github/downloads/PillerBean/SlimeFinder/total?label=downloads)](https://github.com/PillerBean/SlimeFinder/releases)
 [![license](https://img.shields.io/github/license/PillerBean/SlimeFinder?label=license)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-informational)](https://github.com/PillerBean/SlimeFinder/releases)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)](https://github.com/PillerBean/SlimeFinder)
+[![OpenCL](https://img.shields.io/badge/GPU-OpenCL-2F7D32)](https://github.com/PillerBean/SlimeFinder/wiki/GPU-Performance)
 
 > 🌐 **語言：** [简体中文](README.md) · **繁體中文** · [English](README.en.md)
 >
 > 🤖 本頁為簡體中文 README 的 **AI 翻譯**，翻譯品質問題歡迎透過
 > [Issues](https://github.com/PillerBean/SlimeFinder/issues) 回饋。
 
-Minecraft **Java / 基岩版史萊姆區塊查詢工具**：原生 **C++20 + Qt 6**，支援 GPU 加速與超大範圍搜尋。
+**從「這個種子哪裡刷史萊姆」到「農場怎麼擺、掛機點在哪、多人怎麼聯合」——  
+SlimeFinder 用一個原生程式覆蓋幾乎所有史萊姆區塊相關需求。**
+
+Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原生 **C++20 + Qt 6**，
+支援 **GPU 加速、超大範圍搜尋、圖案匹配、單人/多人農場規劃、三維群系與版本化基岩版刷怪機制**。  
 判定結果與已驗證的參考實作逐位一致。
 
-[下載](#下載) · **[📦 版本索引（依版本號排序）](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常見問題](#常見問題) · [問題回饋](https://github.com/PillerBean/SlimeFinder/issues)
+[下載](#下載) · **[📦 版本索引](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常見問題](#常見問題) · [問題回饋](https://github.com/PillerBean/SlimeFinder/issues)
 
 ![SlimeFinder 介面](docs/images/screenshot.png)
+
+## 為什麼選擇 SlimeFinder
+
+- **🧭 一個程式覆蓋絕大多數需求**  
+  查區塊、查密度、匹配圖案、規劃單人農場、最佳化多人農場、看地圖、複製傳送指令——
+  大多數情況不需要再開多個工具來回對照。
+- **⚡ 極致效能**  
+  C++20 原生實作，AVX2 批次判定、OpenMP 多執行緒、分塊搜尋、歷史快取重用、
+  預篩與 K3 上界剪枝；大範圍搜尋也不會把記憶體吃滿。
+- **🎮 GPU 廣相容**  
+  OpenCL 加速支援 AMD / NVIDIA / Intel 顯示卡；自動偵測、失敗自動回退 CPU，
+  沒有獨立顯示卡也能完整使用。
+- **🗺️ 結果不只是座標**  
+  地圖預覽、環帶覆蓋、建議掛機高度、距離/覆蓋率/折算面積排序，
+  以及一鍵 `/tp` 傳送指令，直接拿去用。
+- **🧱 Java 與基岩版分開處理**  
+  兩個平台各自維護判定、群系、農場與版本差異，不把一版的機制硬套到另一版。
+- **🛡️ 結果可驗證**  
+  嚴格路徑與獨立參考實作對拍；自檢涵蓋 GUI、核心、K3、參考掃描與安裝包內容。
+
+## 基岩版機制更新（v3.16）
+
+- **版本化多層農場**：1.18+ 26 層、1.18 前 10 層，每層 3 格空氣極限堆疊；
+- **最佳掛機點**：固定農場形狀下枚舉 AFK 點，計算 24 格禁刷球、128 格刷怪球殼與模擬區塊 mask 的交集；
+- **逐層三維群系**：蘑菇島/深暗/河流等不可刷層排除，`frozen_river` 按正式版資料保留；
+- **硫黃洞穴競爭**：正式版 26.30+ 按史萊姆/硫方怪權重折算（P=0.4）；
+- **平均效率排序**：不再用單層最佳高度或固定 Y，改為所有層平均效率。
+
+## 功能
+
+### 查詢與驗證
+
+- **Java / 基岩版**史萊姆區塊逐位判定，嚴格路徑與參考實作對拍；
+- **圖案搜尋**：2×2、邊框、單格、自訂圖案，支援旋轉匹配；
+- **密度搜尋**：閾值匹配、最佳 N 個、提前停止、智慧範圍、分層/取樣；
+- **超大範圍**：Java 世界邊界級範圍，基岩版按精度上限分塊搜尋；
+- **結果校驗**：覆蓋率、區塊數、加權面積、參考掃描交叉驗證。
+
+### 農場規劃
+
+- **單人農場**：環形覆蓋規劃，輸出建議掛機點、有效面積與傳送座標；
+- **多人農場**：多傳送門聯合最佳化，完整覆蓋、最少假人、時間預算；
+- **基岩版農場**：多層平均效率、模擬區塊限制、三維群系與硫黃洞穴競爭；
+- **高度推薦**：Java 按實際農場層取樣 3D 群系，基岩版按版本化 Y 範圍計算。
+
+### 地圖、快取與體驗
+
+- 地圖預覽、群系上色、環帶/結果覆蓋層；
+- 歷史判定快取重用，大範圍重複搜尋更快；
+- 頂欄 CPU/GPU/RAM 即時佔用；
+- 簡體中文 / 繁體中文 / English；
+- 可選匿名統計（預設關閉）。
 
 ## 下載
 
@@ -27,13 +85,7 @@ Minecraft **Java / 基岩版史萊姆區塊查詢工具**：原生 **C++20 + Qt 
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.15.6.1**；最新測試版：**v3.15.6.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
-
-## 功能
-
-- **Java / 基岩版**史萊姆區塊判定；嚴格圖案/掃描經參考實作交叉驗證
-- **圖案搜尋**：自訂圖案（2×2、邊框、單格等）與旋轉匹配
-- **農場搜尋**：單人農場 AFK 環形覆蓋規劃；多人農場多傳送門聯合最佳化
+- 目前正式版：**v3.15.6.1**；最新測試版：**v3.16.0.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
 
 ## 快速開始
 
@@ -85,7 +137,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `3.15.6.1`）；詳見 [docs/versioning.md](docs/versioning.md)；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `3.16.0.0`）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；
