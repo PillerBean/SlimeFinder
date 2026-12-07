@@ -1223,3 +1223,29 @@ __kernel void window_scores(__global const ulong* slimeWords,
     }
     out[id] = total;
 }
+
+// v3.16.x: 任意采样中心的环形覆盖分数（GPU 直接判定，不依赖整区域位图）。
+// centers: x,z 交错；kernel: (2k+1)^2 行主序权重；out: count 个覆盖分数。
+__kernel void sample_ring_scores(int version, long worldSeed, __global const int* centers,
+                                 __global const int* kern, int k, int kk,
+                                 __global int* out, int count)
+{
+    int idx = (int)get_global_id(0);
+    if (idx >= count) return;
+    const int cx = centers[idx * 2];
+    const int cz = centers[idx * 2 + 1];
+    int score = 0;
+    for (int dj = -k; dj <= k; ++dj) {
+        const int krow = (dj + k) * kk;
+        const int z = cz + dj;
+        for (int di = -k; di <= k; ++di) {
+            const int w = kern[krow + di + k];
+            if (w == 0) continue;
+            const int x = cx + di;
+            const int hit = (version == 0) ? java_is_slime(worldSeed, x, z)
+                                           : bedrock_is_slime_fast(x, z);
+            if (hit) score += w;
+        }
+    }
+    out[idx] = score;
+}

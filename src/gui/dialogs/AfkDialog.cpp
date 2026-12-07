@@ -177,6 +177,8 @@ void AfkDialog::recompute()
     o.topN = topN;
     o.minSeparation = 24;
     o.coarseStep = 4;
+    o.version = (platform == 1) ? slime::Version::Bedrock : slime::Version::Java;
+    o.worldSeed = m_ctx.seed;
     if (m_weighted) {
         o.weightAt = [this](int bx, int bz) { return weightAtBlock(bx, bz); };
     }

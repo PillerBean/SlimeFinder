@@ -186,6 +186,8 @@ void MapDialog::computeAfk()
     o.minSeparation = 24;
     o.coarseStep = 4;
     const slime::Version v = (m_ctx.version == 1) ? slime::Version::Bedrock : slime::Version::Java;
+    o.version = v;
+    o.worldSeed = m_ctx.seed;
     const auto pred = [v, seed = m_ctx.seed](int cx, int cz) {
         return slime::SlimeEngine::isSlimeChunk(v, seed, cx, cz);
     };

@@ -66,10 +66,29 @@ struct WindowScoreParams {
     int windowHalf = 128;
 };
 
+// v3.16.x: 直接按任意采样中心计算环形覆盖分数（不建整张位图，支持超大范围）。
+struct SampleRingRequest {
+    Version version = Version::Java;
+    int64_t worldSeed = 0;
+    const int32_t* centers = nullptr; // x,z 交错，count*2 个 int
+    int count = 0;
+    int k = 0;                        // 核半径（区块）
+    int kk = 0;                       // 2k+1
+    const int32_t* kernel = nullptr;  // kk*kk；kernSum 行主序
+};
+
 class GpuScan {
 public:
     virtual ~GpuScan() = default;
     virtual bool available() const noexcept = 0;
+
+    // v3.16.x：任意采样中心批量算环形覆盖分数；默认不支持 → 调用方回退。
+    virtual bool sampleRingScores(const struct SampleRingRequest& req, std::vector<int32_t>& out,
+                                  std::string* err) const
+    {
+        (void)req; (void)out; (void)err;
+        return false;
+    }
 
     // v3.7.6：批量计算候选中心的环带覆盖（结果写入 out，尺寸 nx*nz，行主序）。
     // 默认不支持（返回 false）⇒ 调用方回退 CPU 路径。

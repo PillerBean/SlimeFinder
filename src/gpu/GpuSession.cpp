@@ -166,6 +166,7 @@ struct GpuSession::Impl {
     cl_kernel kDensityStream = nullptr; // v3.8.1
     cl_kernel kDensityStreamH1 = nullptr; // v3.14.0-H1（SLIME_RING_H1=1；可选增强）
     cl_kernel kPatternStream = nullptr; // v3.8.4
+    cl_kernel kSampleRing = nullptr;    // v3.16.x
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
@@ -184,6 +185,7 @@ GpuSession::~GpuSession()
     if (m_impl->kDensityStream) m_impl->api.pfnReleaseKernel(m_impl->kDensityStream);
     if (m_impl->kDensityStreamH1) m_impl->api.pfnReleaseKernel(m_impl->kDensityStreamH1);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
+    if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
@@ -438,6 +440,8 @@ bool GpuSession::buildProgram(std::string* err)
     if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
+    m_impl->kSampleRing = m_impl->api.pfnCreateKernel(m_impl->program, "sample_ring_scores", &rc);
+    if (rc != CL_SUCCESS) m_impl->kSampleRing = nullptr;
     m_impl->kWindowScores = m_impl->api.pfnCreateKernel(m_impl->program, "window_scores", &rc);
     if (rc != CL_SUCCESS) m_impl->kWindowScores = nullptr;
 
@@ -1561,6 +1565,67 @@ bool GpuSession::windowScores(const uint64_t* slimeWords, int wpr, const int64_t
     if (!ok) {
         out.clear();
         if (err) *err = "GPU 窗口得分执行失败";
+        return false;
+    }
+    return true;
+}
+
+bool GpuSession::sampleRingScores(bool bedrock, int64_t worldSeed, const int32_t* centers, int count,
+                                  int k, int kk, const int32_t* kernel, std::vector<int32_t>& out,
+                                  std::string* err)
+{
+    out.clear();
+    if (!m_ready || !m_impl || !m_impl->kSampleRing) {
+        if (err) *err = "GPU 采样内核不可用";
+        return false;
+    }
+    if (!centers || count <= 0 || k < 0 || kk != 2 * k + 1 || !kernel) {
+        if (err) *err = "GPU 采样参数非法";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    const size_t centerBytes = static_cast<size_t>(count) * 2 * sizeof(cl_int);
+    const size_t kernelBytes = static_cast<size_t>(kk) * static_cast<size_t>(kk) * sizeof(cl_int);
+    const size_t outBytes = static_cast<size_t>(count) * sizeof(cl_int);
+    cl_mem dCenters = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                  centerBytes, const_cast<int32_t*>(centers), &rc);
+    cl_mem dKernel = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                 kernelBytes, const_cast<int32_t*>(kernel), &rc);
+    cl_mem dOut = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outBytes, nullptr, &rc);
+    if (!dCenters || !dKernel || !dOut) {
+        if (dCenters) m_impl->api.pfnReleaseMemObject(dCenters);
+        if (dKernel) m_impl->api.pfnReleaseMemObject(dKernel);
+        if (dOut) m_impl->api.pfnReleaseMemObject(dOut);
+        if (err) *err = "GPU 采样缓冲分配失败";
+        return false;
+    }
+    const int version = bedrock ? 1 : 0;
+    const cl_long seed64 = static_cast<cl_long>(worldSeed);
+    cl_int ok = CL_SUCCESS;
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 0, sizeof(version), &version);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 1, sizeof(seed64), &seed64);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 2, sizeof(cl_mem), &dCenters);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 3, sizeof(cl_mem), &dKernel);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 4, sizeof(k), &k);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 5, sizeof(kk), &kk);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 6, sizeof(cl_mem), &dOut);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRing, 7, sizeof(count), &count);
+    const size_t global = static_cast<size_t>(count);
+    if (ok == CL_SUCCESS)
+        ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, m_impl->kSampleRing, 1, nullptr, &global,
+                                                 nullptr, 0, nullptr, nullptr);
+    if (ok == CL_SUCCESS) {
+        out.resize(static_cast<size_t>(count));
+        ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOut, CL_TRUE, 0, outBytes, out.data(), 0,
+                                              nullptr, nullptr);
+    }
+    m_impl->api.pfnReleaseMemObject(dCenters);
+    m_impl->api.pfnReleaseMemObject(dKernel);
+    m_impl->api.pfnReleaseMemObject(dOut);
+    if (ok != CL_SUCCESS) {
+        out.clear();
+        if (err) *err = std::string("GPU 采样执行失败: ") + clErrorText(ok);
         return false;
     }
     return true;

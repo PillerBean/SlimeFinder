@@ -326,10 +326,15 @@ void MainWindow::runRingSearch()
         long long samples = (std::max)(512LL, cells / 2);
         samples = (std::min)(samples, 400000LL);
         samples = (std::min)(samples, cells);
-        const uint64_t seed =
+        uint64_t seed =
             static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) *
                 0x9E3779B97F4A7C15ULL ^
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this));
+        if (const char* ss = std::getenv("SLIME_RING_SCATTER_SEED")) {
+            char* endp = nullptr;
+            const unsigned long long v = std::strtoull(ss, &endp, 10);
+            if (endp != ss) seed = static_cast<uint64_t>(v);   // 诊断/GPU-CPU A/B 可复现
+        }
         o.scatterSamples = static_cast<int>(samples);
         o.scatterSeed = seed;
         std::fprintf(stderr, "[环形] 撒点抽取：随机撒点 %d 个（种子 %llu，范围 %lld 区块）\n",
@@ -342,6 +347,8 @@ void MainWindow::runRingSearch()
         return;
     }
     const slime::Version v = bedrock ? slime::Version::Bedrock : slime::Version::Java;
+    o.version = v;
+    o.worldSeed = seed;
     // v3.15.x: Bedrock 且缓存完整覆盖本区域时，环形/k3 的 predicate 直接读缓存。
     std::shared_ptr<slime::CacheManager> ringCache;
     if (bedrock && m_w->useCache && m_w->useCache->isChecked() && m_cacheStore) {
@@ -1717,6 +1724,8 @@ void MainWindow::computeAfkForMap()
         setStatus(slime::ui::tr(slime::ui::t("ui.5344ca1e9e8b")));
         return;
     }
+    o.version = v;
+    o.worldSeed = seed;
     const auto pred = [v, seed](int cx, int cz) { return slime::SlimeEngine::isSlimeChunk(v, seed, cx, cz); };
     const auto res = slime::AfkPlanner::plan(o, pred);
     m_map->setAfkCandidates(res);

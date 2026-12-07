@@ -104,6 +104,11 @@ public:
                          int nz, int firstX, int firstZ, int innerRadius, int outerRadius,
                          std::vector<int>& out, std::string* err);
 
+    // v3.16.x: 任意采样中心的环形覆盖分数（GPU 直接判定，无整区域位图）。
+    bool sampleRingScores(bool bedrock, int64_t worldSeed, const int32_t* centers, int count,
+                          int k, int kk, const int32_t* kernel, std::vector<int32_t>& out,
+                          std::string* err);
+
     bool scanBedrock(int minX, int minZ, int w, int h,
                      std::vector<uint8_t>& out, std::string* err = nullptr);
 

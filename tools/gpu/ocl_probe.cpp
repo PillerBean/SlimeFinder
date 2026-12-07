@@ -337,6 +337,60 @@ int main(int argc, char** argv)
             std::printf("[FAIL] 引擎 GPU 提供者创建失败: %s\n", aerr.c_str());
             return 1;
         }
+        // v3.16.x: 任意采样中心的 GPU 环形覆盖分数，与 CPU 逐点判定对比。
+        {
+            const int k = 9, kk = 2 * k + 1;
+            std::vector<int32_t> kern(static_cast<size_t>(kk) * kk);
+            for (int dj = -k; dj <= k; ++dj) {
+                for (int di = -k; di <= k; ++di) {
+                    const int d2 = di * di + dj * dj;
+                    kern[static_cast<size_t>(dj + k) * kk + (di + k)] =
+                        d2 <= k * k ? (k * k - d2) + 1 : 0;
+                }
+            }
+            for (int version = 0; version < 2; ++version) {
+                const slime::Version v = version ? slime::Version::Bedrock : slime::Version::Java;
+                std::vector<int32_t> centers;
+                const int count = 2000;
+                centers.reserve(static_cast<size_t>(count) * 2);
+                for (int i = 0; i < count; ++i) {
+                    centers.push_back(-1500 + (i * 37) % 3000);
+                    centers.push_back(-1500 + (i * 91) % 3000);
+                }
+                slime::SampleRingRequest req;
+                req.version = v;
+                req.worldSeed = 42;
+                req.centers = centers.data();
+                req.count = count;
+                req.k = k;
+                req.kk = kk;
+                req.kernel = kern.data();
+                std::vector<int32_t> gpuScores;
+                std::string err;
+                const bool ok = engineGpu->sampleRingScores(req, gpuScores, &err);
+                int mismatch = ok ? 0 : 1;
+                if (ok) {
+                    for (int i = 0; i < count; ++i) {
+                        int32_t cpuScore = 0;
+                        const int cx = centers[static_cast<size_t>(i) * 2];
+                        const int cz = centers[static_cast<size_t>(i) * 2 + 1];
+                        for (int dj = -k; dj <= k; ++dj)
+                            for (int di = -k; di <= k; ++di) {
+                                const int32_t w =
+                                    kern[static_cast<size_t>(dj + k) * kk + (di + k)];
+                                if (w && SlimeEngine::isSlimeChunk(v, 42, cx + di, cz + dj))
+                                    cpuScore += w;
+                            }
+                        if (gpuScores[static_cast<size_t>(i)] != cpuScore) ++mismatch;
+                    }
+                }
+                std::printf("[SAMPLE] %s: %s (mismatch=%d%s%s)\n",
+                            version ? "Bedrock" : "Java", mismatch == 0 ? "PASS" : "FAIL", mismatch,
+                            ok ? "" : ", err=", ok ? "" : err.c_str());
+                if (mismatch != 0) ++failCount;
+            }
+        }
+
         const auto runOnce2 = [&](const slime::SearchOptions& o) {
             slime::SearchOutcome so;
             std::atomic<bool> c{ false };
@@ -392,11 +446,11 @@ int main(int argc, char** argv)
         compareEngine("Bedrock tiny 9x9", slime::Version::Bedrock, 0, -4, -4, 9, 9);
         compareEngine("Java 图案 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
         compareEngine("Java 图案 512x512 rotate", slime::Version::Java, 42, -256, -256, 512, 512, false);
-        _putenv_s("SLIME_GPU_PATTERN", "0");
         compareEngine("基岩图案 4096x4096", slime::Version::Bedrock, 0, -2048, -2048, 4096, 4096);
         if (longBench) {
             compareEngine("基岩图案 8192x8192", slime::Version::Bedrock, 0, -4096, -4096, 8192, 8192);
         }
+        _putenv_s("SLIME_GPU_PATTERN", "0");
     }
 
     std::printf("\n=== 结果: %s (失败 %d 项) ===\n", failCount == 0 ? "PASS" : "FAIL", failCount);

@@ -787,7 +787,10 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
 
 std::vector<AfkCandidate> AfkPlanner::planForSeed(const AfkPlanOptions& opt, Version version, int64_t worldSeed)
 {
-    return plan(opt, [version, worldSeed](int cx, int cz) {
+    AfkPlanOptions o = opt;
+    o.version = version;
+    o.worldSeed = worldSeed;
+    return plan(o, [version, worldSeed](int cx, int cz) {
         return SlimeEngine::isSlimeChunk(version, worldSeed, cx, cz);
     });
 }
@@ -1183,7 +1186,45 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     // v3.5.17：超大范围（>2 亿区块）走「等距抽样」—— 每个样本直接算 (2k+1)^2 区块窗口的核分，
     //   不铺占用图 ⇒ 内存与耗时都有界；随后仍走同一套 1 格核精修 + 抛光。精确模式（scanStride=1）不抽样。
     // v3.5.29：抽样阈值降到 2000 万区块 —— 再大时命中表会到 GB 级（内存有界优先）
+    // v3.16.x: GPU 直接按采样中心算覆盖分数；不建整图，天然支持超大范围。
+    const auto gpuScoreCenters = [&](const std::vector<std::pair<int, int>>& centers,
+                                     std::vector<Hit>& all) -> bool {
+        if (opt.gpuScan == nullptr || centers.empty() || opt.cache != nullptr) return false;
+        std::vector<int32_t> flat;
+        flat.reserve(centers.size() * 2);
+        for (const auto& c : centers) {
+            flat.push_back(c.first);
+            flat.push_back(c.second);
+        }
+        slime::SampleRingRequest req;
+        req.version = opt.version;
+        req.worldSeed = opt.worldSeed;
+        req.centers = flat.data();
+        req.count = static_cast<int>(centers.size());
+        req.k = k;
+        req.kk = kk;
+        req.kernel = kernSum.data();
+        std::vector<int32_t> scores;
+        std::string gerr;
+        const auto gt0 = std::chrono::steady_clock::now();
+        if (!opt.gpuScan->sampleRingScores(req, scores, &gerr) ||
+            scores.size() != centers.size()) {
+            std::fprintf(stderr, "[环形] GPU 采样打分失败，回退 CPU：%s\n", gerr.c_str());
+            return false;
+        }
+        all.reserve(centers.size());
+        for (size_t i = 0; i < centers.size(); ++i) {
+            if (scores[i] > 0)
+                all.push_back(Hit{ scores[i], centers[i].first, centers[i].second });
+        }
+        std::fprintf(stderr, "[环形] GPU 采样打分：%zu 个中心，命中 %zu，%.1f ms\n", centers.size(),
+                     all.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gt0).count());
+        return true;
+    };
+
     const bool useSampling = (opt.scanStride != 1) && (totalCells > 20LL * 1000 * 1000);
+
     if (useSampling) {
         const long long target = 400000;   // 目标样本数
         int ss = 1;
@@ -1192,6 +1233,15 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         std::fprintf(stderr, "[环形] 超大范围抽样：%dx%d 区块，样本 %dx%d（步长 %d）\n", spanX, spanZ, nx, nz, ss);
         std::vector<Hit> all;
         all.reserve(static_cast<size_t>(nx) * nz);
+        std::vector<std::pair<int, int>> sampleCenters;
+        sampleCenters.reserve(static_cast<size_t>(nx) * static_cast<size_t>(nz));
+        for (int j = 0; j < nz; ++j) {
+            const int cz = az0 + j * ss;
+            for (int i = 0; i < nx; ++i) sampleCenters.emplace_back(ax0 + i * ss, cz);
+        }
+        if (gpuScoreCenters(sampleCenters, all)) {
+            // GPU 已完成全部采样打分
+        } else
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nThreads)
         for (int j = 0; j < nz; ++j) {
             if (cancel && cancel->load(std::memory_order_relaxed)) continue;
@@ -1251,6 +1301,9 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         if (cancelRequested(cancel)) return none;
         std::vector<Hit> all;
         all.reserve(centers.size());
+        if (gpuScoreCenters(centers, all)) {
+            // GPU 已完成全部采样打分
+        } else
 #pragma omp parallel
         {
             std::vector<Hit> local;

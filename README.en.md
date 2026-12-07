@@ -32,8 +32,9 @@ Results match the verified reference implementation bit-for-bit.
 - **⚡ Engineered for speed**  
   Native C++20, AVX2 batch checks, OpenMP, chunked search, reusable caches, prescan and K3 pruning;
   large searches stay within a bounded memory budget.
-- **🎮 Broad GPU support**  
+- **🎮 Broad GPU support + fast large-ring search**
   OpenCL acceleration on AMD / NVIDIA / Intel GPUs, automatic detection and CPU fallback.
+  Ring-search sampling runs on the GPU: measured roughly 10–17× faster in common ranges.
 - **🗺️ More than coordinates**  
   Map preview, ring coverage, recommended AFK height, distance/coverage/area ranking, and one-click `/tp`.
 - **🧱 Java and Bedrock handled separately**  

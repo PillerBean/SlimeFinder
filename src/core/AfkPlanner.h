@@ -65,6 +65,8 @@ struct AfkPlanOptions {
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
     int innerRadius = 0;        // v3.5.8 内半径：过近不刷（环形模式由 UI 传 24；0 = 整圆）
     Platform platform = Platform::Java; // v3.14.1：群系权重表平台（Java/Bedrock 差异）
+    Version version = Version::Java;  // v3.16.x: predicate platform for direct GPU sampling
+    int64_t worldSeed = 0;            // v3.16.x: Java seed for direct GPU sampling; Bedrock ignored
     int biomeSampleY = 39;      // v3.16.x: fixed farm-layer Y for 3D biome weighting
     double minCoverage = 0.0;    // v3.5.8 最小覆盖率（环带内覆盖率 0~1），低于此值的候选被过滤
     int topN = 5;               // 返回前 N 个

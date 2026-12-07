@@ -285,6 +285,17 @@ public:
                                           req.outerRadius, out, err);
     }
 
+    bool sampleRingScores(const slime::SampleRingRequest& req, std::vector<int32_t>& out,
+                          std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->sampleRingScores(req.version == slime::Version::Bedrock, req.worldSeed,
+                                           req.centers, req.count, req.k, req.kk, req.kernel, out, err);
+    }
+
     bool scanRectWords(slime::Version version, int64_t worldSeed, int minX, int minZ, int w, int h,
                        std::vector<uint64_t>& out, std::string* err) const override
     {
