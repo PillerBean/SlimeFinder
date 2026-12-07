@@ -114,8 +114,7 @@ See [docs/privacy.md](docs/privacy.md) for details.
 
 - **Antivirus false positive**: the binary is not code-signed; some antivirus products may flag it.
   Download only from this repository's Releases and verify `SHA256SUMS`; add an exclusion if needed.
-- **GPU does not help**: update your GPU driver; for small ranges or few hits the fixed GPU overhead dominates
-  and CPU may be faster.
+- **GPU does not help / force GPU**: update your GPU driver. Once GPU acceleration is enabled and the GPU is available, the app uses GPU even when a small range would be slower; it only falls back to CPU when the GPU is unavailable or the kernel fails. Disable GPU manually if you prefer speed.
 - **Update check fails**: automatic mode tries speed-tested mirrors; if it still fails, use
   "Open the cloud download page (fallback)".
 - **Old versions**: Releases keeps historical binary archives; source code for old versions is not kept.

@@ -85,7 +85,7 @@ struct AfkPlanOptions {
     int statBands = 4;
     // v3.15.x：可选缓存句柄；仅当调用方确认覆盖时由 predicate 使用。
     const CacheManager* cache = nullptr;
-    // v3.7.6：可选 GPU 覆盖计算（为空 / 不可用 / 区域太小 / 加权模式 ⇒ 走 CPU）
+    // v3.16.x：可选 GPU 覆盖计算（为空 / 不可用 / 失败 ⇒ 走 CPU；不再因区域小自动跳过；加权模式暂不支持 GPU）
     const class GpuScan* gpuScan = nullptr;
     // v3.10.12.11：正方形窗口预筛得到的种子（区块坐标）。非空时跳过粗扫/抽样，直接精修这些种子。
     std::vector<std::pair<int, int>> seedCandidates;

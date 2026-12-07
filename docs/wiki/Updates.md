@@ -4,6 +4,13 @@
 
 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 3.16.0.0）；正式版 / 测试版不靠版本号区分。规则见 [版本号规则](https://github.com/PillerBean/SlimeFinder/blob/main/docs/versioning.md)。
 
+## GPU 策略（v3.16.x 起）
+
+- 勾选「启用 GPU 加速」且 GPU 可用时，引擎不再按范围大小或预期速度自动切 CPU；
+- 即使小范围/命中很少时 GPU 更慢，也会强制走 GPU；
+- 只有 GPU 不可用、驱动/内核失败、缓存复用或构建模式等无法使用 GPU 的场景才回退 CPU；
+- 想优先速度时，请手动关闭 GPU。
+
 ## 更新方式（v3.12.3 起）
 
 **只提示新版本，不自动下载、不自动安装。**

@@ -770,7 +770,7 @@ inline bool noPruneEnv() noexcept
 }
 
 // ============================ v3.2.0 GPU 扫描阶段 ============================
-// 单瓦片字节预算 / 最小启用块数（调参用环境变量 SLIME_GPU_TILE_BYTES / SLIME_GPU_MIN_CHUNKS）
+// 单瓦片字节预算（调参用环境变量 SLIME_GPU_TILE_BYTES）
 inline int64_t gpuTileBytesEnv() noexcept
 {
     const char* v = std::getenv("SLIME_GPU_TILE_BYTES");
@@ -781,28 +781,8 @@ inline int64_t gpuTileBytesEnv() noexcept
     }
     return 1LL << 28; // 默认 256MB/瓦片
 }
-// v3.8.0（流程优化 P3）：按版本给不同的 GPU 启用门槛 —— 实测交叉点差得很远：
-//   Java：GPU 固定开销 ~0.4 ms、峰值 247 亿区块/秒，CPU 12 线程 57 亿 ⇒ 约 3000 万区块才划算；
-//   基岩：CPU 每区块要 396 次乘法（12 线程仅 2.45 亿），GPU 16~17 亿 ⇒ 十几万区块就划算。
-//   低于门槛自动走 CPU（不再出现「小范围开 GPU 反而慢」）。
-inline int64_t gpuMinChunksDefault(Version v) noexcept
-{
-    return v == Version::Java ? (30LL << 20) : (96LL << 10);
-}
 
-inline int64_t gpuMinChunksEnv(Version v) noexcept
-{
-    const char* e = std::getenv("SLIME_GPU_MIN_CHUNKS");
-    if (e) {
-        char* end = nullptr;
-        const long long x = std::strtoll(e, &end, 10);
-        if (end != e && x >= 1 && x <= (1LL << 40)) return static_cast<int64_t>(x);
-    }
-    return gpuMinChunksDefault(v);
-}
-
-// v3.13.2：AMD 显卡的密度 GPU 路径在小范围也明显快于 CPU（实测 1024² 约 2 倍），
-//   因此 AMD 的 Java 密度门槛单独降到 1M；其他厂商保持历史门槛，避免低端 GPU 回退。
+// 图案 GPU 流式目前只验证过 AMD（gfx 系列）；NVIDIA/Intel 保留 CPU 正确性保护。
 bool isAmdDevice(const GpuScan* gpu)
 {
     if (!gpu) return false;
@@ -812,20 +792,6 @@ bool isAmdDevice(const GpuScan* gpu)
     return dn.find("amd") != std::string::npos ||
            dn.find("advanced micro devices") != std::string::npos ||
            dn.find("gfx") != std::string::npos;
-}
-
-int64_t gpuMinChunksForDevice(const SearchOptions& opt) noexcept
-{
-    int64_t n = gpuMinChunksEnv(opt.version);
-    if (isAmdDevice(opt.gpuScan)) {
-        // v3.13.3：AMD 的密度 GPU 在小范围也已经更快。
-        //   Java 64K / Bedrock 16K 是实测仍明显获益的保守门槛；
-        //   更小范围保持 CPU，避免 GPU 固定开销反超。
-        const int64_t amdMin = opt.version == Version::Java ? (int64_t{ 64 } << 10)
-                                                            : (int64_t{ 16 } << 10);
-        n = (std::min)(n, amdMin);
-    }
-    return n;
 }
 
 // GPU 判定扫描阶段（单线程驱动；由经典路径在 grid 分配后调用）。
@@ -881,10 +847,6 @@ static int runGpuScanStage(const SearchOptions& opt,
     }
     if (!opt.gpuScan->available()) {
         errOut = "GPU 不可用（available=false）";
-        return 0;
-    }
-    if (totalChunks < gpuMinChunksForDevice(opt)) {
-        errOut = "区域过小（低于启用阈值）";
         return 0;
     }
     if (W > (1LL << 31) || H > (1LL << 31)) { // 与 validate 一致，双保险
@@ -1342,7 +1304,8 @@ void SlimeEngine::run(const SearchOptions& optIn,
     double cpu = 0.0, ws0 = 0.0;
     sampler.sample(&cpu, &ws0); // 建立基线（首次调用不产生数值）
     // ---- v3.8.6（流程优化）：严格图案的 GPU 流式匹配（顶层，整区一次调用）----
-    //   仅当显式开启（SLIME_GPU_PATTERN=1）、非缓存/非构建、区域够大时启用；任何失败回退 CPU。
+    //   仅当次级开关开启（SLIME_GPU_PATTERN=1）、GPU 可用、非缓存/非构建时启用；
+    //   不再按区域大小或方向锁定自动回退 CPU，失败才回退。
     {
         const auto tPat0 = std::chrono::steady_clock::now();
         const auto patMs = [&tPat0]() {
@@ -1356,16 +1319,11 @@ void SlimeEngine::run(const SearchOptions& optIn,
         // v3.13.0：图案 GPU 流式目前只验证过 AMD（gfx 系列）。
         //   NVIDIA/Intel 默认仍走 CPU，避免未验证驱动上的正确性/性能回退。
         const bool amdPatternGpu = isAmdDevice(opt.gpuScan);
-        // v3.13.1：图案 GPU 流式的固定开销约 0.3 ms，Java CPU 图案匹配在很小范围也要
-        //   ~1.3 ms（12 线程开销）；实测 128²/256² 已经收益。图案路径单独使用低门槛，
-        //   密度路径仍沿用原来的 GPU 门槛。
-        const int64_t patternGpuMinChunks = (std::min)(gpuMinChunksEnv(opt.version), int64_t{ 1 } << 14);
+        // v3.16.x: 次级开关开启且 GPU 可用时不再按区域大小或方向锁定自动回退 CPU；
+        // 无论旋转/小范围是否更慢都尝试 GPU 图案流式。仅 AMD 保留硬件验证保护。
         if (const char* patGpu = std::getenv("SLIME_GPU_PATTERN")) {
-            // v3.10.12.3：仅单变体（方向锁定）走 GPU 图案流式 —— 旋转模式实测 1043 ms(CPU) vs
-            //   2260 ms(GPU)：4 个变体 × 流式调用 + 跨变体去重反而更慢，直接回退 CPU。
-            if (*patGpu == '1' && amdPatternGpu && opt.directionLocked && !opt.useCache &&
-                !opt.buildMode && opt.gpuScan && opt.gpuScan->available() &&
-                totalChunksP >= patternGpuMinChunks) {
+            if (*patGpu == '1' && amdPatternGpu && !opt.useCache &&
+                !opt.buildMode && opt.gpuScan && opt.gpuScan->available()) {
                 std::vector<VariantMasks> gpuVariants;
                 gpuVariants.push_back(makeVariant(opt.pattern));
                 if (!opt.directionLocked) {
@@ -1689,13 +1647,10 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     std::string gpuStageErr;
     // v3.8.0：缓存构建模式一律走 CPU —— 构建要逐区块位图去重后写缓存，GPU 扫描阶段
     //   不产出 newCacheChunks（实测多段构建会「扫了 1.4 亿区块却一条缓存都没写」）。
-    // v3.10.10.2：图案模式（GPU 图案流式默认关）在中小区域用 GPU 扫描反而更慢
-    //   （20k²：110 vs 89 ms；40k² 基本持平；100k² 起 GPU 明显占优 2125 vs 2711 ms）。
-    //   因此图案模式仅在区域 ≥ 3e9 区块时启用 GPU 扫描；密度模式不受影响。
-    const bool patternGpuScanOk = totalChunks >= 3000000000LL;
+    // v3.16.x: GPU 主开关开启且 GPU 可用时，不再按区域大小/是否更快自动切 CPU。
+    // 是否真正执行仍由 GPU 可用性、缓存复用和构建模式保护决定。
     std::vector<uint8_t> gpuCompletedRows;
-    if (!bitmapReused && !opt.buildMode && opt.gpuScan && opt.gpuScan->available() && patternGpuScanOk &&
-        totalChunks >= gpuMinChunksForDevice(opt)) {
+    if (!bitmapReused && !opt.buildMode && opt.gpuScan && opt.gpuScan->available()) {
         gpuStage = runGpuScanStage(opt, cancel, scanEm, grid, threadNew[0], gpuCompletedRows, gpuStageErr);
         if (gpuStage == 0 && std::getenv("SLIME_DEBUG")) {
             std::fprintf(stderr, "[engine] GPU 扫描不可用，回退 CPU：%s\n", gpuStageErr.c_str());
@@ -3441,7 +3396,8 @@ HitEstimate SlimeEngine::estimateHits(const SearchOptions& opt, int maxSamples) 
                 for (int c = 0; c < opt.pattern.cols(); ++c) {
                     const CellState st = opt.pattern.at(r, c);
                     if (st == CellState::Ignore) continue;
-                    const bool slime = isSlimeChunk(opt.version, opt.worldSeed, ax + c, az + r);
+                    const bool slime = isSlimeChunk(opt.version, opt.worldSeed,
+                                                   static_cast<int>(ax + c), static_cast<int>(az + r));
                     if ((st == CellState::Green && !slime) || (st == CellState::White && slime)) {
                         hit = false;
                         break;

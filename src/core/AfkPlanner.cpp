@@ -639,13 +639,13 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         (opt.innerRadius > 0) ? makeDiskRowsR2(static_cast<int64_t>(opt.innerRadius) * opt.innerRadius - 1)
                               : DiskRows{};
     const DiskRows* coarseInnerPtr = (opt.innerRadius > 0 && coarseInnerRows.valid()) ? &coarseInnerRows : nullptr;
-    // v3.7.6：中心数够多且非加权时，先尝试 GPU 批量算覆盖（结果与 CPU 逐项一致）；
-    //   GPU 不可用 / 失败 / 数据规模太小 ⇒ 保持原有 CPU 路径（不替代 CPU 计算）。
+    // v3.16.x: GPU 主开关开启时，非加权环形粗扫不再看中心数量/预期速度；
+    //   只要 GPU 可用就尝试 GPU，失败/不可用才回退 CPU。
     bool coarseDoneByGpu = false;
     const int64_t anchorCols = static_cast<int64_t>(bx1 - bx0) / step + 1;
     const int64_t anchorRows = static_cast<int64_t>(bz1 - bz0) / step + 1;
     const int64_t anchorCount = anchorCols * anchorRows;
-    if (!weighted && opt.gpuScan != nullptr && anchorCount >= 20000) {
+    if (!weighted && opt.gpuScan != nullptr) {
         slime::AnnulusCoverageRequest req;
         req.pref2d = occ.sum.data();   // 直接用已建好的二维前缀和（省掉一次 O(w*h) 预处理）
         req.w = w;

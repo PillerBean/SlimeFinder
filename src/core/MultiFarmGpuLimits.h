@@ -41,8 +41,8 @@ constexpr int64_t kScoreCandidateHardCap = 32LL * 1024 * 1024;
 // - 快速档「全局栅格模式」（中等范围，全局栅格可行）里，单窗口候选评分的 CPU 前缀和
 //   是纯并行计算；GPU 用 window_scores 内核一次算出整张 8 格点阵窗口得分表后，
 //   该阶段变成 O(1) 查表 —— 实测 8192 方块范围 420 万候选仅 ~26 ms（167M 候选/秒）。
-//   表本身 8 B/候选，必须限制主机内存；且建表是一次同步 GPU 调用，预算很小时会超预算，
-//   因此用「保守吞吐估计 ≤ 构建预算额度」门控（只影响是否启用 GPU，不影响结果）。
+//   表本身 8 B/候选，必须限制主机内存；v3.16.x 起不再用「预估耗时 ≤ 预算」门控，
+//   只要显存/候选容量允许就优先 GPU（即使更慢），容量不足才回退。
 // - 快速档「局部栅格模式」（全图/超大范围）：GPU 只能替换串行回调里的史莱姆位图部分；
 //   单位置稠密栅格（约 32×32 区块）一次 GPU 扫描固定开销 ~130~180 µs，而 CPU 位图
 //   回调只要几 µs —— 逐位置预取没有收益。真正可行的是「稠密批次局部瓦片」：把同批
@@ -65,7 +65,7 @@ inline bool fastGpuTileWorthwhile(int64_t bboxCells, int64_t sumCells)
     return bboxCells > 0 && sumCells > 0 && bboxCells * 4 <= sumCells * 3;
 }
 
-// 保守建表耗时估计（微秒），用于预算门控；只影响「是否启用 GPU」，不影响结果。
+// 保守建表耗时估计（微秒），仅用于诊断/说明；v3.16.x 起不再作为自动切 CPU 的门控。
 inline int64_t fastGpuScoreTableEstUs(int64_t candidates)
 {
     using namespace multifarm_gpu_limits;

@@ -39,7 +39,8 @@
 // - 全局栅格模式：GPU window_scores 一次算完整张 8 格点阵窗口得分表（候选评分查表）；
 // - 局部栅格模式：同批重叠位置聚成 GPU 稠密瓦片（位图 + 权重按瓦片去重），位置栅格从瓦片复用；
 // - 两条路径都是整数运算，与 CPU 逐位一致；GPU 只改变速度，不改变采样/归并顺序/质量口径；
-// - GPU 未启用/不可用/数据放不下/预算门控拒绝时回退 CPU，并在结果里如实记录原因。
+// - GPU 未启用/不可用/数据放不下（显存容量）时回退 CPU，并在结果里如实记录原因；
+//   v3.16.x 起不再按“预估构建耗时/预算”自动改用 CPU（即使 GPU 更慢也优先 GPU）。
 
 #include "core/MultiFarmFastPlanner.h"
 
@@ -1906,13 +1907,6 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     int64_t progressDenom = (std::max)(wp.progressDenominator, int64_t(1));
 
     // ---------------------------------------------------------------- 1.5) GPU 路径规划
-    // 预算额度（与 planFastWork 内全局栅格构建额度同口径）：GPU 建表是一次同步调用，
-    // 用保守吞吐模型估计耗时，超过额度则本预算不启用（只影响是否用 GPU，不影响结果）。
-    const int64_t gpuBudgetUs =
-        opts.timeBudgetMs > 0 ? opts.timeBudgetMs * 1000 : kFastQualityBudgetMs * 1000;
-    const int64_t gpuBuildAllowanceUs = opts.timeBudgetMs > 0
-                                            ? (std::max)(gpuBudgetUs * 3 / 10, int64_t(60000))
-                                            : kGlobalGridMaxBuildUs;
     // GPU 窗口得分表候选范围（8 格点阵；与候选中心定义一致）。
     const int scoreNxMin = ceilDiv(static_cast<int64_t>(opts.centerX) - opts.searchHalf, 8);
     const int scoreNxMax = floorDiv(static_cast<int64_t>(opts.centerX) + opts.searchHalf, 8);
@@ -1935,15 +1929,11 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             } else {
                 const int64_t tableLimit =
                     fastGpuScoreTableCandidateLimit(opts.gpu->globalMemBytes(), wp.gridCells);
-                const int64_t estUs = fastGpuScoreTableEstUs(scoreCandidateCount);
+                // v3.16.x: GPU enabled => no CPU fallback based on estimated build time.
                 if (scoreCandidateCount > tableLimit) {
                     gpuRt.scoreSkipReason =
                         "window-score candidates " + std::to_string(scoreCandidateCount) +
                         " exceed fast-tier GPU table limit " + std::to_string(tableLimit);
-                } else if (estUs > gpuBuildAllowanceUs) {
-                    gpuRt.scoreSkipReason =
-                        "estimated GPU score-table build " + std::to_string(estUs) +
-                        "us exceeds build allowance " + std::to_string(gpuBuildAllowanceUs) + "us";
                 } else {
                     globalGpuTableWanted = true;
                 }

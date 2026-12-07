@@ -294,8 +294,8 @@ void MainWindow::runRingSearch()
         }
     }
     o.statBands = std::clamp(m_settings.ringStatBands, 1, 16);
-    // v3.7.6：环形覆盖可交给 GPU（失败/太小/加权会自动走 CPU）
-    // v3.15.4（GPU 开关审计）：是否注入 GPU 必须看**主开关实时状态**（gpuScanForNewRun），
+    // v3.7.6：环形覆盖可交给 GPU；v3.16.x 起 GPU 启用时不再因区域小自动跳过，失败/加权才走 CPU。
+    // v3.15.4（GPU 开关审计）：是否注入 GPU 必须看**主开关实时状态**（gpuScanForNewRun）；
     //   不能只看 m_gpuScan/m_gpuAvailable（那是上次检测结果）——旧实现导致「先勾选探测成功、
     //   再取消勾选」后环形搜索仍把 GpuScan 传给预筛/覆盖计算，GPU 继续工作。
     {

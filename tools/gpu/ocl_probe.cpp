@@ -346,7 +346,7 @@ int main(int argc, char** argv)
             return so;
         };
         const auto compareEngine = [&](const char* label, slime::Version version, int64_t seed,
-                                       int x, int z, int w, int h) {
+                                       int x, int z, int w, int h, bool lockDir = true) {
             slime::SearchOptions base;
             base.version = version;
             base.worldSeed = seed;
@@ -355,7 +355,7 @@ int main(int argc, char** argv)
             base.pattern = slime::Pattern(2, 2);
             for (int r = 0; r < 2; ++r)
                 for (int c = 0; c < 2; ++c) base.pattern.set(r, c, slime::CellState::Green);
-            base.directionLocked = true;
+            base.directionLocked = lockDir;
             base.targetCount = 50; // UI 现实口径（最近 N 个结果）
             base.threads = 0; // CPU 参照用全部核心（GPU 最优对照）
             slime::SearchOptions g = base;
@@ -377,12 +377,22 @@ int main(int argc, char** argv)
                 }
             }
             std::printf("[ENGINE] %s: CPU 扫描 %8.1f ms/总 %8.1f ms | GPU 扫描 %8.1f ms/总 %8.1f ms"
-                        " | 结果 %zu 一致=%s\n",
+                        " | 结果 %zu 一致=%s | gpuScan=%d gpuMatch=%d\n",
                         label, rc.stats.scanMs, rc.stats.totalMs, rg.stats.scanMs, rg.stats.totalMs,
-                        rg.results.size(), eq ? "是" : "否");
+                        rg.results.size(), eq ? "是" : "否", rg.gpuScanUsed ? 1 : 0,
+                        rg.gpuMatchUsed ? 1 : 0);
             if (!eq) ++failCount;
         };
+        _putenv_s("SLIME_GPU_PATTERN", "0");   // 小范围纯 GPU 判定扫描（不启用图案流式）
+        compareEngine("Java tiny 9x9 scan", slime::Version::Java, 42, -4, -4, 9, 9, false);
+        compareEngine("Bedrock tiny 9x9 scan", slime::Version::Bedrock, 0, -4, -4, 9, 9, false);
+        _putenv_s("SLIME_GPU_PATTERN", "1");   // v3.16.x: GPU 图案流式旋转/小范围也必须走 GPU
+        compareEngine("Java tiny 9x9 locked", slime::Version::Java, 42, -4, -4, 9, 9);
+        compareEngine("Java tiny 9x9 rotate", slime::Version::Java, 42, -4, -4, 9, 9, false);
+        compareEngine("Bedrock tiny 9x9", slime::Version::Bedrock, 0, -4, -4, 9, 9);
         compareEngine("Java 图案 8192x8192", slime::Version::Java, 42, -4096, -4096, 8192, 8192);
+        compareEngine("Java 图案 512x512 rotate", slime::Version::Java, 42, -256, -256, 512, 512, false);
+        _putenv_s("SLIME_GPU_PATTERN", "0");
         compareEngine("基岩图案 4096x4096", slime::Version::Bedrock, 0, -2048, -2048, 4096, 4096);
         if (longBench) {
             compareEngine("基岩图案 8192x8192", slime::Version::Bedrock, 0, -4096, -4096, 8192, 8192);
