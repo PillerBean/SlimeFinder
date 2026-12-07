@@ -1,16 +1,16 @@
 {
-  "version": "3.16.0.0",
-  "tag": "v3.16.0.0",
-  "notes": "# SlimeFinder v3.16.0.0（测试版）\n\n> 本版为**基岩版/Java 刷怪机制大修**测试版，尚未进入正式版通道。\n> 安装包无代码签名；请只从官方 Releases 下载并核对 SHA256。\n\n## 本版重点\n\n### 1. 基岩版：版本化刷怪机制\n\n- 新增 `BedrockFarmAnalyzer`：\n  - 1.18+ 从 Y=-64 到 Y=36 堆叠，共 26 层；\n  - 1.18 前从 Y=0 到 Y=36，共 10 层；\n  - 每层 3 格空气 + 1 格地板，4 格层高，极限利用 Y<40；\n- 固定农场 footprint 下枚举最佳 AFK 点：\n  - 24 格禁刷球；\n  - 24~R 刷怪球壳；\n  - 与“模拟区块 taxicab mask”求交，不再把 128 格内未模拟区块算进来；\n  - 模拟距离 4：外沿 44；模拟距离 ≥6：外沿 128；\n- 逐层三维群系判定：\n  - 蘑菇岛/深暗/河流等正式 Bedrock 权重为 0 的层移除；\n  - `frozen_river` 改为保留；\n  - 1.18 前不误用 Java 3D 群系；\n- 正式版 26.30+ 硫黄洞穴层计入硫方怪竞争：\n  - 史莱姆权 100 / 硫方怪权 150，P=0.4；\n  - 26.20 实验版不启用；\n- 候选点排序改为“所有层平均效率”，不再使用单层最佳 H 或固定挂机 Y。\n\n### 2. Java：三维群系采样\n\n- 多人农场群系权重从旧 Y=39 改为实际平台层 **Y=-63**；\n- 单人环形增加第二遍：按最终平台层 `baseY + H` 重新采样 3D 群系；\n- 新增 `BiomeMap::genAreaAtY()` 与 `BiomeWeightGrid` 指定 Y 支持。\n\n### 3. 河流/不可刷群系\n\n- Bedrock 河流过滤查询 Y 从 63 改为 38；\n- 过滤规则从“只删 river/frozen_river”改为：\n  - 删除 `river`；\n  - 删除正式 Bedrock 权重为 0 的群系；\n  - 保留 `frozen_river`。\n\n### 4. 性能\n\n- Bedrock 单人农场搜索新增多层模型后处理约 **85 ms/次**；\n- 实测总搜索耗时平均增加约 **0.4%~1%**；\n- 范围 200 约 +0.96%，范围 400 约 +0.38%；\n- 没有数量级拖累。\n\n## 验证\n\n```text\n全量构建：通过（FileVersion/ProductVersion=3.16.0.0）\nslime_tests --unit：全部通过\n多人农场全部测试：通过\nkernel：通过\nreference：91/91\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nrun_all_tests -SkipGui：全部回归通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版使用四段版本号 `3.16.0.0`；\n- `version.json` 未改；`version-beta.json` 指向本测试版。\n\n## 已知限制\n\n- 安装包无代码签名，Windows SmartScreen/杀软可能提示。\n- 仅 Windows 10 1809+ / Windows 11 x64。\n- 基岩版 1.18 前的群系未接入独立旧版基准；旧版基岩版只按 slime chunk 与版本化 Y 范围计算。\n- 固定农场最佳 AFK 点采用粗网格 + 局部细化，不承诺全局数学最优。\n- 模拟区块 mask 采用 taxicab `n-1` 区块近似，未单独处理“边缘未完全包围”区块。\n- 硫方怪折算按“仅史莱姆 + 硫方怪”权重 100:150；其他怪物按本轮假设忽略。\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.0.0-Setup.exe`\n- 大小：19,001,389 字节\n- SHA256：`AC897C14E7D19CEC6731B2F72B92C00485DD29CA5B0B69D69D1C816C050A30D9`\n- 同页校验文件：`SHA256SUMS-3.16.0.0.txt`",
+  "version": "3.16.0.1",
+  "tag": "v3.16.0.1",
+  "notes": "# SlimeFinder v3.16.0.1（测试版）\n\n> 本版为 **GPU 环形成绩采样提速** 测试版：不改变判定、候选、覆盖面积与排序质量。\n\n## 本版重点\n\n### 1. 环形成绩采样 GPU 化\n\n大范围单人农场环形搜索的「撒点抽取 / 等距抽样」路径，原先在 CPU 上逐点计算：\n\n- 400,000 个采样中心；\n- 每个中心 361 个区块窗口；\n- 约 1.44 亿次 MT/LCG 判定。\n\n本版新增 GPU 内核 `sample_ring_scores`：\n\n- 采样中心与环带核权重上传 GPU；\n- GPU 内直接跑 Java / 基岩版判定；\n- 只回传覆盖分数，不构建整区域位图；\n- 超大范围也无需位图内存；\n- GPU 不可用/失败时回退 CPU，缓存语义不变。\n\n### 2. 实测收益\n\n同一采样种子、同一搜索参数（基岩版，模拟距离 8，mode=0）：\n\n| 范围 | GPU off | GPU on | 加速 |\n|---|---:|---:|---:|\n| 1024 区块 | 17.3 s | **1.21 s** | 14.3× |\n| 4096 区块 | 15.25 s | **1.10 s** | 13.9× |\n| 32768 区块 | 14.92 s | **0.88 s** | 17.0× |\n\n400k 采样中心的 GPU 打分约 **54 ms**。\n\n### 3. 质量验证\n\n同采样种子下 GPU/CPU 逐项一致：\n\n```text\n1024 : (-3682,-1836) 覆盖 6519\n4096 : (-48047,-20640) 覆盖 7360\n32768: (520704,342608) 覆盖 6300\n```\n\n新增 `sample_ring_scores` 内核一致性测试：\n\n```text\nJava    2000 中心：GPU vs CPU mismatch=0\nBedrock 2000 中心：GPU vs CPU mismatch=0\n```\n\n### 4. 其他\n\n- 新增 `SLIME_RING_SCATTER_SEED` 环境变量，用于复现固定随机采样种子的 GPU/CPU A/B；\n- `AfkPlanOptions` 新增 `version/worldSeed`，供 GPU 直算使用；\n- 缓存命中/GPU 不可用时保持原 CPU 路径。\n\n## 验证\n\n```text\nclean 构建：通过（FileVersion/ProductVersion=3.16.0.1）\nslime_tests --unit：全部通过\n多人农场全部测试：通过\nkernel：通过\nK3 对拍：全部通过\nreference：91/91\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nslime_ocl_probe：PASS（含 Java/Bedrock 采样内核一致性）\nrun_all_tests -SkipGui：全部回归通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.0.1`，Pre-release；\n- `version.json` 不改；`version-beta.json` 指向本测试版。\n\n## 已知限制\n\n- GPU 采样为同步调用，极大范围仍受 GPU 单次执行时间限制；\n- 采样中心与核权重仍在 CPU 生成；\n- 加权环形粗扫仍走 CPU；\n- 图案 GPU 流式仍仅 AMD 验证，NVIDIA/Intel 保留 CPU 保护；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.0.1-Setup.exe`\n- 大小：19,009,824 字节\n- SHA256：`5DD96C35EACA07EE43819FEA7DBF5E28711BDD5AF93EAE272E1C2CF942D5C163`\n- 同页校验文件：`SHA256SUMS-3.16.0.1.txt`",
   "assets": [
     {
-      "name": "SlimeFinder-3.16.0.0-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.0/SlimeFinder-3.16.0.0-Setup.exe",
-      "size": 19001389
+      "name": "SlimeFinder-3.16.0.1-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.1/SlimeFinder-3.16.0.1-Setup.exe",
+      "size": 19009824
     },
     {
-      "name": "SHA256SUMS-3.16.0.0.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.0/SHA256SUMS-3.16.0.0.txt",
+      "name": "SHA256SUMS-3.16.0.1.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.1/SHA256SUMS-3.16.0.1.txt",
       "size": 206
     }
   ]
