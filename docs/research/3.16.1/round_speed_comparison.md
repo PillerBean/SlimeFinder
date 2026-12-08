@@ -88,3 +88,21 @@ Bedrock 4000 seeds hash=eb2442d35b6ff445, 9406.5 ms
 | host rare 预计算 | +6.4–7.4 ms，当前 e2e 主要瓶颈 |
 
 限制：未接入生产分派；2×15 覆盖矩形与生产 4096 行分带不匹配；未做单内核 18 行 ring 融合；4000 种子全图门禁未跑。
+
+## 6. H1 相位生产分派（第二轮；默认关闭，未合并）
+
+隔离分支 `h1-phase-kernel` 新增：`SLIME_RING_H1_PHASE=1` 时 `scanWindowCounts` 走相位
+路径（语义与旧 H1 一致），`prescanSeeds` 按 2P×15P 小片扫描并复现逐带 topPerBand，
+避免 4096 行分带的 15× 浪费。AMD RX 6750 GRE 实测：
+
+| 项 | 结果 |
+|---|---:|
+| half=131072 4000 seeds hash | 旧路径/相位路径均 `4fa6f4d964112ec7` |
+| half=1875000 4000 seeds hash | 旧路径/相位路径均 `6ae1aa59d4b05309` |
+| half=1875000 e2e | 旧 101205.4 ms → 相位 **57452.8 ms（1.76×）** |
+| 语义门禁（多重集/hist/mode1/keepTop/earlyStop/截断/回退） | 18/18 PASS |
+| half=131072 强制相位 | 1678.6 ms vs 旧 556.0 ms（eff 13%，默认门禁回退，不启用） |
+
+默认仍关闭：无 `SLIME_RING_H1_PHASE` 时行为与旧路径完全一致。剩余：单内核 18 行
+ring 融合（全图预计 ~2.3×）、全图 rare 预计算缓存、NVIDIA/Intel A/B、产品默认启用。
+详见 `h1_phase_streaming_prototype.md` §9。

@@ -1,11 +1,21 @@
 # H1 相位复用 Streaming 内核立项计划
 
 > 状态：方案/门禁文档。
-> **2026-12-08 更新**：已按本计划第 1–3 步做隔离原型（分支 `h1-phase-kernel`）：
-> `dens_h1_phase_fill/stage`（2 x 相位 × 15 z 带、256 步长锚点网格、272×270 bitmap、
-> 阶段 A/B、rare 由 host `JavaRare` 注入），完成 30 平面 bitmap 逐位/命中多重集/fallback
-> 门禁与 AMD fill 基准；**生产分派、单内核 18 行 ring 融合、全图 rare 预计算、
-> 4000 种子 SHA256 门禁仍未完成**，详见 `h1_phase_streaming_prototype.md`。
+> **2026-12-08 更新（第一轮）**：已按本计划第 1–3 步做隔离原型（分支
+> `h1-phase-kernel`）：`dens_h1_phase_fill/stage`（2 x 相位 × 15 z 带、256 步长锚点
+> 网格、272×270 bitmap、阶段 A/B、rare 由 host `JavaRare` 注入），完成 30 平面
+> bitmap 逐位/命中多重集/fallback 门禁与 AMD fill 基准（见
+> `h1_phase_streaming_prototype.md` §1–§7）。
+> **2026-12-08 更新（第二轮：生产分派接入）**：`SLIME_RING_H1_PHASE=1` 时
+> `scanWindowCounts` 可选择相位路径（`h1PhaseScanCounts`：hist/outTotal/maxHits/
+> mode0-1/start2x-z/cutoffD2/keepTop/outTruncated 语义一致，2P×15P group 小批派发），
+> `GpuScanAdapter::prescanSeeds` 在覆盖几何高效时按 2P×15P 小片扫描并复现逐带
+> topPerBand，避免 4096 行分带的 15× 浪费；hash 门禁：half=131072 旧/相位路径均
+> `4fa6f4d964112ec7`，half=1875000 旧/相位路径均 `6ae1aa59d4b05309`，全图 e2e
+> 57.45 s vs 旧 101.04 s（**1.76×**）。仍未完成：单内核 18 行 ring 融合（当前
+> fill/stage 两内核经全局 bitmap 中转）、全图 rare 预计算缓存（当前每小片一次）、
+> NVIDIA/Intel A/B、GUI/产品默认启用（仍默认关闭）。详见
+> `h1_phase_streaming_prototype.md` §9。
 > 思路来源：li_zi_O_o / SlimeFinder，commit `5dda64d`，
 > `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/`。
 > 无顶层 LICENSE；只借鉴思路，不复制代码。

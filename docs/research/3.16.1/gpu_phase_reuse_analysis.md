@@ -17,6 +17,14 @@
 > 30 平面 bitmap 逐位对拍（vs CPU + 旧内核）、rare 修正门禁、命中多重集对拍与 AMD
 > 基准：fill 约 400–463 G plane-chunk/s（fill 约 4.4×），两内核 e2e 约 1.58×；
 > host rare 预计算与生产分带调度仍未接入，详见 `h1_phase_streaming_prototype.md`。
+>
+> **2026-12-08 更新（第二轮：生产分派 + 全图门禁，仍未合并/默认关闭）**：
+> `SLIME_RING_H1_PHASE=1` 时 `scanWindowCounts` 可选择相位路径（`h1PhaseScanCounts`，
+> hist/outTotal/maxHits/mode0-1/start2x-z/cutoffD2/keepTop/outTruncated 语义一致），
+> `GpuScanAdapter::prescanSeeds` 按 2P×15P 小片扫描并复现逐带 topPerBand（避免 4096 行
+> 分带的 15× 浪费）；4000 seeds hash 门禁通过：half=131072 `4fa6f4d964112ec7`、
+> half=1875000 `6ae1aa59d4b05309`（旧/相位路径一致），全图 e2e **57.45 s vs 旧
+> 101.21 s（1.76×）**；默认仍关闭，单内核 ring 融合/厂商 A/B 未做。
 
 
 

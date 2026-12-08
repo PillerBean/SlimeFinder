@@ -1,10 +1,18 @@
 # H1 相位复用 Streaming 内核原型 `dens_h1_phase_fill/stage`（隔离分支验证）
-> 2026-12-08 已合并主分支：commit `0351610`（`feat(gpu): add H1 phase-streaming fill/stage prototype (default off)`）。默认关闭，尚未接入生产分派。
+> 2026-12-08 已合并主分支：commit `0351610`（`feat(gpu): add H1 phase-streaming fill/stage prototype (default off)`）。
 >
+> **第二轮（2026-12-08，仍未合并）**：已接入生产分派 —— `SLIME_RING_H1_PHASE=1` 时
+> `scanWindowCounts` 可选择相位路径（`h1PhaseScanCounts` 包装；hist/outTotal/maxHits/
+> mode0-1/start2x-z/cutoffD2/keepTop/outTruncated 语义一致），`GpuScanAdapter::prescanSeeds`
+> 在覆盖几何高效时按 2P×15P 小片扫描并复现逐带 topPerBand，避免 4096 行分带的 15× 浪费。
+> 全图 hash 门禁通过：half=1875000 旧/相位路径均 `6ae1aa59d4b05309`，
+> **e2e 57.45 s vs 旧 101.21 s（1.76×）**；half=131072 均 `4fa6f4d964112ec7`。
+> 默认仍关闭（无 env 完全走旧路径）。详见 §9。
 
-> 状态：**隔离原型（分支 `h1-phase-kernel`，从主分支 HEAD `03dad79` clone），默认关闭，
-> 未接入生产默认路径**。日期：2026-12-08；环境：AMD RX 6750 GRE 10GB（gfx1031，
-> OpenCL 2.0 AMD-APP 3652.0），MSVC Release / Ninja。
+> 状态：**隔离原型（分支 `h1-phase-kernel`），默认关闭，未接入产品默认路径**。
+> 日期：2026-12-08；环境：AMD RX 6750 GRE 10GB（gfx1031，OpenCL 2.0 AMD-APP 3652.0），
+> MSVC Release / Ninja。仍未完成：单内核 18 行 ring 融合、全图 rare 预计算缓存、
+> NVIDIA/Intel A/B、产品默认启用。
 > 思路来源：li_zi_O_o / SlimeFinder，commit `5dda64d`（`benchmarks/algorithm-optimizations.en.md` §3、
 > `SlimeCpuBitmap.h`、`cuda_x2_z15/`）。**只借鉴思路，独立实现，不复制第三方代码/PTX/表格**。
 > 相位数学与独立原型见 `gpu_phase_reuse_analysis.md`、`gpu_phase_words_prototype.md` 与
@@ -43,10 +51,14 @@
     按旧 H1 fill 占 82.8% 估算，**fill 本身约 4.0–5.1×**。
   - host rare 预计算（逐平面 `findJavaRareHits`）在本例约 **+6.4–7.4 ms**，是当前 e2e 的
     主要瓶颈；生产必须全局预计算/摊销（见 §6）。
-- 未完成（**不谎称完成**）：未接入 `scanWindowCounts` 生产分派（2×15 几何与生产 4096 行
-  分带的 z 带利用率只有 ~2/30，直接接入会浪费 15×）；未做 4000 种子 SHA256 全图门禁；
-  未做 NVIDIA/Intel A/B；未做单内核 18 行 ring 融合（当前为 fill/stage 两内核，
-  bitmap 经全局内存中转，多付约 2×18.6 MB 带宽 + 一次回读）。
+- **第二轮生产分派（默认关闭，`SLIME_RING_H1_PHASE=1`）**：`scanWindowCounts` 相位分支
+  + `GpuScanAdapter::prescanSeeds` 按 2P×15P 小片扫描已接入；语义门禁 18 项全 PASS，
+  half=131072/1875000 的 4000 seeds hash 与旧路径一致，全图 e2e
+  **57.45 s vs 旧 101.21 s（1.76×）**。详见 §9。
+- 仍未完成（**不谎称完成**）：单内核 18 行 ring 融合（当前 fill/stage 两内核经全局
+  bitmap 中转，全图约多付 11 s 带宽；融合后预计再提升到 ~2.3×）；全图 rare 预计算
+  缓存（当前每小片一次，全图约 6 s）；NVIDIA/Intel A/B；产品默认启用（仍默认关闭）；
+  `RING_HALF=500000` hash 未跑。
 
 ## 2. 覆盖几何（显式、可验证）
 
@@ -213,13 +225,11 @@ fill 对旧 H1 fill 的估算加速：旧 e2e 1.55–1.60 ms × 82.8% ≈ 1.28�
 
 ## 6. 已知限制 / 下一步
 
-1. **未接入生产分派**：2 x 相位 × 15 z 带的覆盖矩形是 `2P × 15P`（≈262,144 × 1,966,080
-   区块）。生产 `prescanSeeds` 按 `bandRows≈4096` 分带调用，2×15 几何下一次只需
-   `2/30` 个 tile，直接接入会浪费 ~15×。可行路径：
-   (a) 对“整图/足够高”的搜索一次性派发（覆盖矩形利用率 ~91%）；
-   (b) 增加 **x 相位优先**变体（例如 30 个 x 相位 × 1 z 带，覆盖 `30P × P`），
-       正好匹配生产分带扫描（x 方向整图、z 方向 ~4096 行），fill 摊薄同样是 30 平面。
-   本原型只实现了计划指定的 2×15 几何与 1×1 诊断变体。
+1. **生产分派已接入，但启用条件严格（默认关闭）**：`SLIME_RING_H1_PHASE=1` 时按
+   2P×15P group 覆盖；覆盖效率低于 `SLIME_H1_PHASE_MIN_EFF`（默认 0.5）或命中超上限
+   会回退旧 H1。生产 4096 行分带在 2×15 几何下 eff≈0.03–0.13，必须靠 adapter 的
+   2P×15P 小片扫描（且要满足命中 < maxHits）才能吃到收益；`prescanHits`（H2 研究路径）
+   仍走逐带旧路径。未做 x 相位优先变体（30 x 相位 × 1 z 带），该变体可能更适合窄带扫描。
 2. **未做单内核 18 行 ring 融合**：计划中的设计是 fill 与阶段 A/B 在同一内核内
    用 LDS ring 流式衔接；本原型拆成 fill / stage 两个内核（bitmap 经全局内存中转，
    多付约 2×18.6 MB 带宽）。按实测拆分估算，融合后 e2e 约
@@ -228,10 +238,9 @@ fill 对旧 H1 fill 的估算加速：旧 e2e 1.55–1.60 ms × 82.8% ≈ 1.28�
 3. **host rare 预计算成本**：逐批逐平面 `findJavaRareHits` 为 `O(30 × zRows)`，
    64 groups 约 7 ms；生产需按搜索范围全局预计算一次 + 分块稀疏注入（可 OpenMP
    按 z 行并行），否则会吃掉 fill 收益（本原型已单独测量并标注）。
-4. **4000 种子 SHA256 全图门禁未跑**：受上述生产分派缺口影响（当前几何下全图
-   分带派发会浪费 15×），且 4000 种子 × 全图在原型内不可行。已完成的门禁是
-   group 级 bitmap 逐位（2 group × 30 平面）、命中多重集（2 个阈值）、
-   nBand=1 变体逐位、以及 512 seed 的缩小版 bitmap 哈希门禁（见 §1/§4）。
+4. **4000 种子全图 hash 门禁已通过（第二轮）**：half=131072 `4fa6f4d964112ec7`、
+   half=1875000 `6ae1aa59d4b05309`，旧路径与相位路径一致；`RING_HALF=500000` 未跑。
+   早期缩小版门禁（group bitmap 逐位/命中多重集/512 seed 哈希）仍见 §1/§4。
 5. **厂商**：只测了 AMD gfx1031；NVIDIA/Intel 未做 A/B（计划要求各厂商 ≥2× 才启用）。
 6. **nBand 固定 1/15**（编译期展开），bitmap 272×270 与 256 步长固定；尾 word/边缘
    通过 anchor 过滤处理，不支持的几何一律返回 false 回退。
@@ -251,10 +260,27 @@ cmd /c "scripts\build\configure.cmd"
 cmd /c "scripts\build\build.cmd"
 # 默认关闭自检（不改变行为；直接退出 0）
 .\build\slime_h1_phase_probe.exe
-# 启用原型：bitmap/rare/命中多重集/fallback/基准
+# 启用原型：bitmap/rare/命中多重集/fallback/基准 + 生产分派语义门禁（§8，18 项）
 $env:SLIME_RING_H1_PHASE = "1"
 $env:SLIME_H1_PHASE_TIMING = "1"     # 可选：内核拆分
 .\build\slime_h1_phase_probe.exe
+
+# 生产 prescanSeeds 种子哈希门禁（与 ocl_probe SLIME_PRESCAN_BENCH 同口径；4000 seeds）
+$env:SLIME_PRESCAN_HALF = "131072"   # 期望 4fa6f4d964112ec7（旧/相位路径一致）
+Remove-Item Env:\SLIME_RING_H1_PHASE          # 旧路径基线
+.\build\slime_h1_phase_probe.exe --prescan-hash
+$env:SLIME_RING_H1_PHASE = "1"                # 默认门禁（half=131072 eff 13% -> 回退旧 H1）
+.\build\slime_h1_phase_probe.exe --prescan-hash
+$env:SLIME_H1_PHASE_MIN_EFF = "0"             # 强制相位（hash 仍须一致；会更慢，用于验证）
+.\build\slime_h1_phase_probe.exe --prescan-hash
+Remove-Item Env:\SLIME_H1_PHASE_MIN_EFF
+
+# 全图：期望 6ae1aa59d4b05309；相位路径 ~57 s vs 旧 ~101 s（AMD RX 6750 GRE）
+$env:SLIME_PRESCAN_HALF = "1875000"
+Remove-Item Env:\SLIME_RING_H1_PHASE
+.\build\slime_h1_phase_probe.exe --prescan-hash     # 旧路径基线
+$env:SLIME_RING_H1_PHASE = "1"
+.\build\slime_h1_phase_probe.exe --prescan-hash     # 相位生产分派
 ```
 
 ## 8. 来源与许可
@@ -264,3 +290,118 @@ $env:SLIME_H1_PHASE_TIMING = "1"     # 可选：内核拆分
 **只借鉴思路、独立实现**，未复制其源代码/PTX/表格。相位数学的独立推导与 Python
 验证见 `gpu_phase_reuse_analysis.md`、`gpu_phase_words_prototype.md` 与
 `C:\Temp\phase_reuse\`。
+
+## 9. 第二轮：生产分派接入 + 全图门禁
+
+### 9.1 实现
+
+**GpuSession 层（`scanWindowCounts` 语义包装）**
+
+- 新增 `GpuSession::h1PhaseScanCounts(...)`（`src/gpu/GpuSession.h/.cpp`）：输入锚点区域
+  `[axMin,axMax]×[azMin,azMax]`（窗口左上角），输出 `H1PhaseScanResult`
+  （`hits/total/truncated/hist[1024]/bucketShift/fillEfficiency/filledTiles/neededTiles`）。
+  语义与 `scanWindowCounts` 通用路径一致：
+  - `hist` 1024 桶距离直方图（`bucketShift` 与旧路径同一公式）；
+  - `total` 为发射总数（可 > `maxHits`；此时只回传前 `maxHits` 条并置 `truncated`，
+    `err` 与旧路径相同的 `GPU hit cap exceeded; quality-truncated`）；
+  - `mode 0/1`（mode1 只发射 `d2 <= cutoffD2`，total 也只计这些）、
+    `start2x/start2z/cutoffD2` 距离口径不变；
+  - 不满足几何/参数/int32 边界时返回 false（调用方回退）。
+- `scanWindowCounts` 在早停分支之前插入相位分派：条件为
+  `!earlyStop && !bedrock && windowSize==15 && SLIME_RING_H1_PHASE=1` 且内核可用、
+  2P×15P group 覆盖效率 `>= SLIME_H1_PHASE_MIN_EFF`（默认 0.5）。满足时调用
+  `h1PhaseScanCounts` 并按其结果组装输出（`outTotal/outTruncated/err`、
+  `keepTop` 用与旧路径相同的 `(d2, rank)` 口径 partial_sort）；否则回退旧
+  `density_stream_h1`。每进程打印一次选择结果（stderr）。
+- 覆盖效率定义为 `需要 tile 数 / 实际填充 tile 数`（tile=256 步长，每 x 覆盖块
+  最多 512 个 gi×2 相位，每 z 覆盖块最多 512 个 gj×15 带）：
+  `eff = tilesX*tilesZ / (Σ_x块 neededGi × Σ_z块 neededGj × 30)`。
+  生产 4096 行分带在 2P×15P 几何下 eff≈0.03–0.13 ⇒ 默认门禁拒绝（避免 15× 浪费），
+  整图（3.75M 区块高）eff≈0.93 ⇒ 允许。
+- 小批派发：默认每批 ≤256 group（`SLIME_H1_PHASE_BATCH` 可调），bitmap 缓冲复用
+  （≤74.6 MB），绝不一次分配全图 bitmap；host rare 预计算在整个调用内做一次
+  （`findJavaRareHits` 覆盖区域+14 halo），再按批过滤成
+  `(group, plane, rowWords, bitmask)` 注入 stage 内核 LDS（不改变 fill 位图语义）。
+
+**GpuScanAdapter 层（prescanSeeds 分派）**
+
+- `SLIME_RING_H1_PHASE=1` 且 Java/g=15 且整区域覆盖效率 ≥ 门禁时，
+  `prescanSeeds` 不再按 4096 行分带，而是按 **2P 锚点宽 × 15P 锚点高**的小片循环调用
+  `scanWindowCounts`（每片全图约 2.7M 命中 < maxHits 8M），把每片命中按原 `bandRows`
+  分区，并在**有界缓冲**内维护每带 topPerBand（count 降序、x 升序、z 升序），
+  最后照旧做全局排序/最小间隔过滤 —— 候选集合与次序和逐带旧循环一致。
+- 任一分片失败或超上限 → 整体回退逐带旧 H1 循环；取消/错误语义不变。
+- 为什么切片而不是整图一次：全图一次相位扫描命中约 75M > maxHits 8M，会被
+  truncated 并回退（实测 48s 白跑 + 101s 旧路径 = 149s）；切片后每片命中有界、
+  覆盖效率≈100%。
+
+### 9.2 验证（全部 PASS）
+
+**语义门禁（`slime_h1_phase_probe` 新增 §8，18 项全 PASS）**
+
+| 项 | 内容 | 结果 |
+|---|---|---|
+| 8.1 | 高区域（1024×15P）命中多重集 + total，相位 vs 旧 H1 | 258,983/258,983 一致 |
+| 8.1b | 相位 `hist[1024]` vs 由 mode0 命中重算桶 | 逐桶一致 |
+| 8.2 | mode=1 + `cutoffD2` 子集/total | 50/50 一致 |
+| 8.3 | `keepTop=100` + 非零 `startX/startZ` 的最近命中序列 | 100/100 逐条一致 |
+| 8.4 | earlyStop（target=10）env 开关 | 序列/total 一致（相位不接管 early-stop） |
+| 8.5 | 窄带（65536×4096，eff=0.033）显式返回 false + 回退旧 H1 | 结果一致、err=覆盖效率不足 |
+| 8.6 | `maxHits=1000` 截断：回传 1000 条、`outTruncated=true`、err 含 hit cap | 与旧路径一致 |
+
+**生产 prescanSeeds 种子哈希门禁**（`slime_h1_phase_probe --prescan-hash`，
+seed=42、window=15、coverage=0.20、bandRows=4096、topPerBand=512、maxSeeds=4000、
+minSep=16；与 `ocl_probe` 的 `SLIME_PRESCAN_BENCH=1` 完全同口径；
+原始输出见 `h1_phase_dispatch_output.txt`）：
+
+| 配置 | 旧路径（env off） | env on 默认门禁 | env on 强制相位（`MIN_EFF=0`） |
+|---|---|---|---|
+| half=131072 | `4fa6f4d964112ec7`（556.0 ms） | `4fa6f4d964112ec7`（553.2 ms，eff 13% 回退） | `4fa6f4d964112ec7`（1678.6 ms，慢 3.0×） |
+| half=1875000（全图） | `6ae1aa59d4b05309`（101205.4 ms） | `6ae1aa59d4b05309`（**57452.8 ms**） | —（默认门禁即走相位，eff 93.4%） |
+
+- 全图 4000 seeds hash 与旧路径一致；默认门禁下真正走了相位分派。
+- `RING_HALF=500000` 未跑（时间预算）；half=131072 与 half=1875000 两个已知 hash 均已核对。
+- 默认行为：无 `SLIME_RING_H1_PHASE` 时完全走旧路径（half=131072 与 hash 基准均验证）。
+
+### 9.3 性能（生产 e2e，AMD RX 6750 GRE）
+
+| 配置 | 旧 H1 | 相位生产分派 | 加速 |
+|---|---:|---:|---:|
+| half=131072（262144² 区块） | 556.0 ms | ——（eff 13% < 0.5，门禁回退；强制则 1678.6 ms，慢 3.0×） | 回退 |
+| half=1875000（全图 4000 seeds） | 101205.4 ms | **57452.8 ms** | **1.76×** |
+
+全图相位路径归因（`SLIME_H1_PHASE_TIMING` 实测）：
+
+- 一次整区域相位扫描（229.8M tile、1.69e13 plane-chunk 判定）**48.03 s**
+  （351.4 M plane-chunk/s，含 stage）；
+- 切片版总 57.45 s ≈ 48.0 s 计算 + ~9.4 s 附加：每片 host rare 预计算
+  （30 片 × ~0.2 s ≈ 6 s）、每片命中回读/装配、以及最后一片边界
+  （eff=0.454 < 0.5）回退旧 H1 ≈2 s。
+- fill 内核裸速率 430–499 G plane-chunk/s（§4），stage 约 0.19 µs/tile。
+- **常见误区**：half=131072 时强制相位路径更慢（3.0×）——因为 2P×15P 覆盖中 15 个
+  z 带只有 2 个落进 262144 区块高（eff 13%），这也是默认 `MIN_EFF=0.5` 门禁的意义。
+- 下一步若做**单内核 18 行 ring 融合**（去掉 2×bitmap 全局中转，全图约省 11 s）
+  并把 rare 预计算按搜索范围缓存（省 ~6 s），全图预计可到 ~40–45 s（约 2.3×）。
+
+### 9.4 开关
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `SLIME_RING_H1_PHASE=1` | 关 | 启用相位生产分派（`scanWindowCounts` + `prescanSeeds`） |
+| `SLIME_H1_PHASE_MIN_EFF` | 0.5 | 覆盖效率门禁（低于则回退旧 H1；设 0 可强制 A/B） |
+| `SLIME_H1_PHASE_BATCH` | 256 | 每批 group 数（bitmap 缓冲上界 256×30×2430×4 ≈ 74.6 MB） |
+| `SLIME_H1_PHASE_TIMING=1` | 关 | 打印相位分派 region/eff/groups/batches/rare 耗时 |
+| `SLIME_H1_PHASE_NO_RARE=1` | 关 | 诊断：跳过 rare 注入（仅探针） |
+| `SLIME_H1_PHASE_DISPATCH=1` | 关 | 打印每调用分派选择/回退原因 |
+| `SLIME_PRESCAN_HALF` | 131072 | `--prescan-hash` 的区域半宽 |
+
+### 9.5 第二轮改动文件
+
+| 文件 | 内容 |
+|---|---|
+| `src/gpu/GpuSession.h` | `H1PhaseScanResult`、`h1PhaseScanCounts`、`h1PhaseEnvEnabled/MinEfficiency/CoverageEfficiency` |
+| `src/gpu/GpuSession.cpp` | 相位分派实现（覆盖计划/效率门禁/小批 group/rare 预计算+注入/hist/keepTop 语义）；`scanWindowCounts` 早分支 |
+| `src/gpu/GpuScanAdapter.cpp` | `prescanSeeds` 的 2P×15P 切片相位路径 + 逐带 topPerBand 有界复现 + 回退 |
+| `tools/gpu/h1_phase_probe.cpp` | `--prescan-hash` 模式；§8 生产分派语义门禁 8.1–8.6 |
+| `docs/research/3.16.1/h1_phase_dispatch_output.txt` | 本文件所有 hash/门禁原始输出 |
+

@@ -121,52 +121,146 @@ public:
         double thr = std::clamp(p.minCoverage, 0.0, 1.0);
         const uint32_t maxHits = 8000000u;
         const int bandRows = (std::max)(64, p.bandRows);
-        for (int64_t az0 = azMin; az0 <= azMax; az0 += bandRows) {
-            if (cancel.load(std::memory_order_relaxed)) {
-                if (err) *err = "已取消";
-                return false;
-            }
-            const int64_t az1 = (std::min)(azMax, az0 + bandRows - 1);
-            const int h = static_cast<int>(az1 - az0 + g);
-            std::vector<slimegpu::GpuSession::WindowCountHit> hits;
-            bool ok = false;
-            for (int attempt = 0; attempt < 4 && !ok; ++attempt) {
-                const int thrCount = static_cast<int>(std::ceil(thr * static_cast<double>(g) * g - 1e-9));
-                std::string bandErr;
-                uint32_t total = 0;
-                ok = m_session->scanWindowCounts(p.worldSeed, p.version == slime::Version::Bedrock, g,
-                                                   (std::max)(1, thrCount), w, h,
-                                                   static_cast<int>(axMin), static_cast<int>(axMax),
-                                                   static_cast<int>(az0), static_cast<int>(az1), maxHits,
-                                                   0, 0, cancel, hits, &bandErr, &total,
-                                                   false, 0, 0);
-                if (!ok && bandErr.find("上限") != std::string::npos) {
-                    thr = (std::min)(0.60, thr + 0.02);
-                    continue;
+        // v3.16.x 相位路径（SLIME_RING_H1_PHASE=1，默认关闭）：Java/g=15 且 2P×15P group
+        //   覆盖几何足够高效时，按 2P（x）× 15P（z）对齐的小区域分片扫描（避免全图一次
+        //   回传命中超过 maxHits，也避免按 4096 行分带浪费），然后 host 侧按原 bandRows
+        //   复现逐带 topPerBand 选择 —— 候选集合/次序与逐带循环完全一致。
+        //   任一分片不可用/超上限则整体回退逐带旧 H1 循环。
+        bool phaseDone = false;
+        if (p.version == slime::Version::Java && g == 15 &&
+            slimegpu::GpuSession::h1PhaseEnvEnabled()) {
+            const double phaseEff = slimegpu::GpuSession::h1PhaseCoverageEfficiency(
+                static_cast<int>(axMin), static_cast<int>(axMax), static_cast<int>(azMin),
+                static_cast<int>(azMax));
+            if (phaseEff >= slimegpu::GpuSession::h1PhaseMinEfficiency()) {
+                // 每带只保留 topPerBand（及其 2 倍缓冲）；分片内命中数 = 2P×15P×阈值密度，
+                // 生产阈值（0.20）约 2.7M < maxHits(8M)。
+                const size_t top = static_cast<size_t>((std::max)(1, p.topPerBand));
+                const int64_t bandCount = (azMax - azMin) / bandRows + 1;
+                std::vector<std::vector<slimegpu::GpuSession::WindowCountHit>> perBand(
+                    static_cast<size_t>(bandCount));
+                const auto bandCmp = [](const auto& a, const auto& b) {
+                    if (a.count != b.count) return a.count > b.count;
+                    if (a.x != b.x) return a.x < b.x;
+                    return a.z < b.z;
+                };
+                const auto addBandHit = [&](int64_t bi, const slimegpu::GpuSession::WindowCountHit& hh) {
+                    if (bi < 0 || bi >= bandCount) return;
+                    auto& bv = perBand[static_cast<size_t>(bi)];
+                    bv.push_back(hh);
+                    if (bv.size() >= 2 * top) {
+                        std::partial_sort(bv.begin(), bv.begin() + static_cast<long>(top), bv.end(),
+                                          bandCmp);
+                        bv.resize(top);
+                    }
+                };
+                const int64_t xSlab = 2LL * 131072;        // 2P 个锚点（= 1024 tile）
+                const int64_t zSlab = 15LL * 131072;       // 15P 个锚点（= 7680 tile）
+                bool phaseFailed = false;
+                for (int64_t z0 = azMin; z0 <= azMax && !phaseFailed; z0 += zSlab) {
+                    const int64_t z1 = (std::min)(azMax, z0 + zSlab - 1);
+                    for (int64_t x0 = axMin; x0 <= axMax && !phaseFailed; x0 += xSlab) {
+                        if (cancel.load(std::memory_order_relaxed)) {
+                            if (err) *err = "已取消";
+                            return false;
+                        }
+                        const int64_t x1 = (std::min)(axMax, x0 + xSlab - 1);
+                        const int64_t slabW = x1 - x0 + g;
+                        const int64_t slabH = z1 - z0 + g;
+                        if (slabW <= 0 || slabH <= 0 || slabW > 2147483647LL || slabH > 2147483647LL) {
+                            phaseFailed = true;
+                            break;
+                        }
+                        std::vector<slimegpu::GpuSession::WindowCountHit> hits;
+                        std::string slabErr;
+                        uint32_t total = 0;
+                        bool truncated = false;
+                        const int thrCount = (std::max)(
+                            1, static_cast<int>(std::ceil(thr * static_cast<double>(g) * g - 1e-9)));
+                        const bool ok = m_session->scanWindowCounts(
+                            p.worldSeed, false, g, thrCount, static_cast<int>(slabW),
+                            static_cast<int>(slabH), static_cast<int>(x0), static_cast<int>(x1),
+                            static_cast<int>(z0), static_cast<int>(z1), maxHits, 0, 0, cancel, hits,
+                            &slabErr, &total, false, 0, 0, &truncated);
+                        if (cancel.load(std::memory_order_relaxed)) {
+                            if (err) *err = "已取消";
+                            return false;
+                        }
+                        if (!ok || truncated) {
+                            phaseFailed = true;
+                            break;
+                        }
+                        for (const auto& hh : hits) {
+                            addBandHit((static_cast<int64_t>(hh.z) - azMin) / bandRows, hh);
+                        }
+                    }
                 }
-                if (!ok) {
-                    if (err) *err = bandErr.empty() ? "GPU 密度预筛失败" : bandErr;
+                if (!phaseFailed) {
+                    for (auto& bandHits : perBand) {
+                        if (bandHits.empty()) continue;
+                        const size_t keep = (std::min)(bandHits.size(), top);
+                        std::partial_sort(bandHits.begin(), bandHits.begin() + static_cast<long>(keep),
+                                          bandHits.end(), bandCmp);
+                        for (size_t i = 0; i < keep; ++i) {
+                            cands.push_back(Cand{ static_cast<int>(bandHits[i].count),
+                                                  static_cast<int>(bandHits[i].x + g / 2),
+                                                  static_cast<int>(bandHits[i].z + g / 2) });
+                        }
+                    }
+                    phaseDone = true;
+                }
+            }
+        }
+        if (!phaseDone) {
+            for (int64_t az0 = azMin; az0 <= azMax; az0 += bandRows) {
+                if (cancel.load(std::memory_order_relaxed)) {
+                    if (err) *err = "已取消";
                     return false;
                 }
-            }
-            if (!ok) {
-                if (err) *err = "GPU 密度预筛命中过多，已跳过该带";
-                continue;
-            }
-            if (hits.empty()) continue;
-            const size_t keep = (std::min)(hits.size(), static_cast<size_t>((std::max)(1, p.topPerBand)));
-            // 与 CPU cachePrescanSeeds（count 降序、cx 升序、cz 升序）保持相同的确定性次序。
-            // 仅比较 count 会在 topPerBand 边界出现平局时随机取舍，导致同一输入多次运行种子集不稳定。
-            std::partial_sort(hits.begin(), hits.begin() + static_cast<long>(keep), hits.end(),
-                              [](const auto& a, const auto& b) {
-                                  if (a.count != b.count) return a.count > b.count;
-                                  if (a.x != b.x) return a.x < b.x;
-                                  return a.z < b.z;
-                              });
-            for (size_t i = 0; i < keep; ++i) {
-                cands.push_back(Cand{ static_cast<int>(hits[i].count),
-                                      static_cast<int>(hits[i].x + g / 2),
-                                      static_cast<int>(hits[i].z + g / 2) });
+                const int64_t az1 = (std::min)(azMax, az0 + bandRows - 1);
+                const int h = static_cast<int>(az1 - az0 + g);
+                std::vector<slimegpu::GpuSession::WindowCountHit> hits;
+                bool ok = false;
+                for (int attempt = 0; attempt < 4 && !ok; ++attempt) {
+                    const int thrCount =
+                        static_cast<int>(std::ceil(thr * static_cast<double>(g) * g - 1e-9));
+                    std::string bandErr;
+                    uint32_t total = 0;
+                    ok = m_session->scanWindowCounts(p.worldSeed, p.version == slime::Version::Bedrock, g,
+                                                     (std::max)(1, thrCount), w, h,
+                                                     static_cast<int>(axMin), static_cast<int>(axMax),
+                                                     static_cast<int>(az0), static_cast<int>(az1), maxHits,
+                                                     0, 0, cancel, hits, &bandErr, &total,
+                                                     false, 0, 0);
+                    if (!ok && bandErr.find("上限") != std::string::npos) {
+                        thr = (std::min)(0.60, thr + 0.02);
+                        continue;
+                    }
+                    if (!ok) {
+                        if (err) *err = bandErr.empty() ? "GPU 密度预筛失败" : bandErr;
+                        return false;
+                    }
+                }
+                if (!ok) {
+                    if (err) *err = "GPU 密度预筛命中过多，已跳过该带";
+                    continue;
+                }
+                if (hits.empty()) continue;
+                const size_t keep =
+                    (std::min)(hits.size(), static_cast<size_t>((std::max)(1, p.topPerBand)));
+                // 与 CPU cachePrescanSeeds（count 降序、cx 升序、cz 升序）保持相同的确定性次序。
+                // 仅比较 count 会在 topPerBand 边界出现平局时随机取舍，导致同一输入多次运行种子集不稳定。
+                std::partial_sort(hits.begin(), hits.begin() + static_cast<long>(keep), hits.end(),
+                                  [](const auto& a, const auto& b) {
+                                      if (a.count != b.count) return a.count > b.count;
+                                      if (a.x != b.x) return a.x < b.x;
+                                      return a.z < b.z;
+                                  });
+                for (size_t i = 0; i < keep; ++i) {
+                    cands.push_back(Cand{ static_cast<int>(hits[i].count),
+                                          static_cast<int>(hits[i].x + g / 2),
+                                          static_cast<int>(hits[i].z + g / 2) });
+                }
             }
         }
         if (cands.empty()) {

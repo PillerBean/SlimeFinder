@@ -18,6 +18,7 @@
 //       本探针 rare 门禁会自行开关该变量，不需要外部设置）。
 #include "core/JavaRare.h"
 #include "core/SlimeEngine.h"
+#include "gpu/GpuScanAdapter.h"
 #include "gpu/GpuSession.h"
 
 #include <algorithm>
@@ -241,9 +242,69 @@ double timeCall(const std::function<bool()>& fn, int reps)
 
 } // namespace
 
-int main()
+// 生产 prescanSeeds 种子哈希（与 tools/gpu/ocl_probe.cpp benchPrescan 完全相同口径）。
+//   用于 RING_HALF=131072 / 1875000 的 hash 门禁（旧路径与相位路径对比）。
+void benchPrescanHash(slime::GpuScan* gpu, int64_t half)
 {
+    slime::PrescanParams pp;
+    pp.version = slime::Version::Java;
+    pp.worldSeed = 42;
+    pp.minX = static_cast<int>(-half);
+    pp.maxX = static_cast<int>(half);
+    pp.minZ = static_cast<int>(-half);
+    pp.maxZ = static_cast<int>(half);
+    pp.windowSize = 15;
+    pp.minCoverage = 0.20;
+    pp.bandRows = 4096;
+    pp.topPerBand = 512;
+    pp.maxSeeds = 4000;
+    pp.minSeparation = 16;
+    std::atomic<bool> cancel{ false };
+    std::vector<slime::PrescanSeed> seeds;
+    std::string err;
+    const auto t0 = Clock::now();
+    const bool ok = gpu->prescanSeeds(pp, cancel, seeds, &err);
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    uint64_t hash = 1469598103934665603ULL;
+    const auto mix = [&](uint64_t v) {
+        hash ^= v;
+        hash *= 1099511628211ULL;
+    };
+    for (const auto& sd : seeds) {
+        mix(static_cast<uint32_t>(sd.cx));
+        mix(static_cast<uint32_t>(sd.cz));
+        mix(static_cast<uint32_t>(sd.count));
+    }
+    std::printf("[PRESCAN] %s half=%d area=%lld ok=%d seeds=%zu hash=%016llx %.1f ms\n", "Java",
+                static_cast<int>(half), static_cast<long long>(2LL * half + 1) * (2LL * half + 1),
+                ok ? 1 : 0, seeds.size(), static_cast<unsigned long long>(hash), ms);
+    if (!ok) std::printf("[PRESCAN] err=%s\n", err.c_str());
+}
+
+int main(int argc, char** argv)
+{
+    bool prescanHash = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--prescan-hash") == 0) prescanHash = true;
+    }
     std::printf("=== SlimeFinder H1 phase-streaming probe (v3.16.x prototype, isolated) ===\n");
+    if (prescanHash) {
+        // 生产 prescanSeeds seed hash 门禁：env 由调用方决定（旧路径/相位路径）。
+        std::string aerr;
+        auto adapter = slimegpu::createGpuScanAdapter(&aerr);
+        if (!adapter) {
+            std::printf("[SKIP] GPU 不可用: %s\n", aerr.c_str());
+            return 0;
+        }
+        std::printf("[PHASE] SLIME_RING_H1_PHASE=%s, SLIME_H1_PHASE_MIN_EFF=%s\n",
+                    envIsOne("SLIME_RING_H1_PHASE") ? "1" : "0",
+                    std::getenv("SLIME_H1_PHASE_MIN_EFF") ? std::getenv("SLIME_H1_PHASE_MIN_EFF")
+                                                          : "(default 0.5)");
+        const char* h = std::getenv("SLIME_PRESCAN_HALF");
+        const int64_t half = h ? std::strtoll(h, nullptr, 10) : 131072;
+        benchPrescanHash(adapter.get(), half);
+        return 0;
+    }
     if (!envIsOne("SLIME_RING_H1_PHASE")) {
         std::printf("[PHASE] disabled: 设置 SLIME_RING_H1_PHASE=1 后运行本探针（默认行为不变）\n");
         return 0;
@@ -598,6 +659,215 @@ int main()
             std::printf("[FAIL] 旧 H1 基准调用失败\n");
             ++gFail;
         }
+    }
+
+    // ---------------- 8) 生产分派语义门禁（scanWindowCounts 相位路径 vs 旧 H1） ----------------
+    std::printf("\n--- 8) 生产分派：scanWindowCounts 相位路径 vs 旧 H1（语义逐项） ---\n");
+    {
+        const int g = 15;
+        // 8.1 高区域：15P 高 × 1024 宽，覆盖效率恰好 0.5（默认门禁允许相位路径）。
+        const int regionW = 1024;
+        const int regionH = static_cast<int>(15LL * kPhaseStride + g - 1);   // 15P 高的区块尺寸
+        const int axMin = 0, azMin = 0;
+        const int axMax = axMin + regionW - g;
+        const int azMax = azMin + regionH - g;
+        const uint32_t maxHits = 500000;
+        std::atomic<bool> cancel{ false };
+        std::vector<GpuSession::WindowCountHit> oldHits, phaseHits;
+        uint32_t oldTotal = 0, phaseTotal = 0;
+        std::string e8;
+        auto sortedKeys = [](const std::vector<GpuSession::WindowCountHit>& v) {
+            std::vector<std::tuple<int, int, int>> k;
+            k.reserve(v.size());
+            for (const auto& h : v) k.emplace_back(h.x, h.z, static_cast<int>(h.count));
+            std::sort(k.begin(), k.end());
+            return k;
+        };
+        setEnv("SLIME_RING_H1_PHASE", nullptr);
+        const bool okOld = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax, azMin,
+                                                azMax, maxHits, 0, 0, cancel, oldHits, &e8, &oldTotal,
+                                                false, 0, 0);
+        setEnv("SLIME_RING_H1_PHASE", "1");
+        const bool okPhase = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax,
+                                                  azMin, azMax, maxHits, 0, 0, cancel, phaseHits, &e8,
+                                                  &phaseTotal, false, 0, 0);
+        const auto ko = sortedKeys(oldHits);
+        const auto kp = sortedKeys(phaseHits);
+        {
+            char detail[256];
+            std::snprintf(detail, sizeof(detail),
+                          "region=%dx%d old_ok=%d phase_ok=%d old_total=%u phase_total=%u hits=%zu "
+                          "multiset_ok=%d",
+                          regionW, regionH, okOld ? 1 : 0, okPhase ? 1 : 0, oldTotal, phaseTotal, kp.size(),
+                          (ko == kp) ? 1 : 0);
+            check(okOld && okPhase && oldTotal == phaseTotal && !kp.empty() && ko == kp,
+                  "8.1 高区域命中多重集/total", detail);
+        }
+        // 8.1b hist：相位路径 hist 与 mode0 命中重算的 1024 桶直方图逐桶一致。
+        {
+            GpuSession::H1PhaseScanResult ph;
+            std::string e9;
+            const bool ok = gpu.h1PhaseScanCounts(seed, axMin, axMax, azMin, azMax, 41, maxHits, 0, 14, 14, 0,
+                                                  cancel, ph, &e9);
+            bool histOk = ok && ph.total <= maxHits;
+            uint32_t expect[1024] = { 0 };
+            if (histOk) {
+                for (const auto& h : ph.hits) {
+                    const int64_t off2x = 2LL * h.x + (g - 1) - 14;
+                    const int64_t off2z = 2LL * h.z + (g - 1) - 14;
+                    const int64_t d2 = off2x * off2x + off2z * off2z;
+                    int64_t b = d2 >> ph.bucketShift;
+                    if (b > 1023) b = 1023;
+                    ++expect[b];
+                }
+                for (int i = 0; i < 1024; ++i) {
+                    if (expect[i] != ph.hist[i]) {
+                        histOk = false;
+                        break;
+                    }
+                }
+            }
+            char detail[256];
+            std::snprintf(detail, sizeof(detail), "ok=%d total=%u bucketShift=%d total_hits=%zu",
+                          ok ? 1 : 0, ph.total, ph.bucketShift, ph.hits.size());
+            check(histOk, "8.1b hist 直方图一致", detail);
+        }
+        // 8.2 mode=1（cutoffD2）：命中 = mode0 命中中 d2<=cutoff 的子集，total 一致。
+        {
+            const int64_t cutoffD2 = 2000000;
+            GpuSession::H1PhaseScanResult all;
+            GpuSession::H1PhaseScanResult cut;
+            std::string e9;
+            const bool okAll = gpu.h1PhaseScanCounts(seed, axMin, axMax, azMin, azMax, 41, maxHits, 0, 14, 14,
+                                                     0, cancel, all, &e9);
+            const bool okCut = gpu.h1PhaseScanCounts(seed, axMin, axMax, azMin, azMax, 41, maxHits, 1, 14, 14,
+                                                     cutoffD2, cancel, cut, &e9);
+            std::vector<std::tuple<int, int, int>> want, got;
+            if (okAll) {
+                for (const auto& h : all.hits) {
+                    const int64_t off2x = 2LL * h.x + (g - 1) - 14;
+                    const int64_t off2z = 2LL * h.z + (g - 1) - 14;
+                    const int64_t d2 = off2x * off2x + off2z * off2z;
+                    if (d2 <= cutoffD2) want.emplace_back(h.x, h.z, static_cast<int>(h.count));
+                }
+                std::sort(want.begin(), want.end());
+            }
+            if (okCut) {
+                for (const auto& h : cut.hits) got.emplace_back(h.x, h.z, static_cast<int>(h.count));
+                std::sort(got.begin(), got.end());
+            }
+            char detail[256];
+            std::snprintf(detail, sizeof(detail), "cutoffD2=%lld ok=%d total=%u expect=%zu got=%zu eq=%d",
+                          static_cast<long long>(cutoffD2), okCut ? 1 : 0, cut.total, want.size(), got.size(),
+                          (want == got) ? 1 : 0);
+            check(okAll && okCut && cut.total == static_cast<uint32_t>(want.size()) && want == got,
+                  "8.2 mode=1 cutoffD2 子集一致", detail);
+        }
+        // 8.3 keepTop：相位与旧 H1 各取最近 100 个（非零 startX/startZ 距离口径），
+        //     序列（(d2,rank) 口径）逐条一致。
+        {
+            std::vector<GpuSession::WindowCountHit> oldTop, phaseTop;
+            uint32_t oldTot = 0, phaseTot = 0;
+            setEnv("SLIME_RING_H1_PHASE", nullptr);
+            bool ok1 = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax, azMin, azMax,
+                                            maxHits, 500, -500, cancel, oldTop, &e8, &oldTot, false, 0, 100);
+            setEnv("SLIME_RING_H1_PHASE", "1");
+            bool ok2 = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax, azMin, azMax,
+                                            maxHits, 500, -500, cancel, phaseTop, &e8, &phaseTot, false, 0, 100);
+            bool same = ok1 && ok2 && oldTop.size() == phaseTop.size() && oldTot == phaseTot;
+            if (same) {
+                for (size_t i = 0; i < oldTop.size(); ++i) {
+                    if (oldTop[i].x != phaseTop[i].x || oldTop[i].z != phaseTop[i].z ||
+                        oldTop[i].count != phaseTop[i].count) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            char detail[256];
+            std::snprintf(detail, sizeof(detail), "keepTop=100 old_n=%zu phase_n=%zu totals=%u/%u seq_eq=%d",
+                          oldTop.size(), phaseTop.size(), oldTot, phaseTot, same ? 1 : 0);
+            check(same, "8.3 keepTop 最近命中序列一致", detail);
+        }
+        // 8.4 earlyStop：相位路径不接管 early-stop；env 开关结果逐条一致。
+        {
+            const int w4 = 2048, h4 = 2048;
+            std::vector<GpuSession::WindowCountHit> a, b;
+            uint32_t ta = 0, tb = 0;
+            setEnv("SLIME_RING_H1_PHASE", nullptr);
+            bool ok1 = gpu.scanWindowCounts(seed, false, g, 41, w4, h4, 0, w4 - g, 0, h4 - g, maxHits, 0, 0,
+                                            cancel, a, &e8, &ta, true, 10);
+            setEnv("SLIME_RING_H1_PHASE", "1");
+            bool ok2 = gpu.scanWindowCounts(seed, false, g, 41, w4, h4, 0, w4 - g, 0, h4 - g, maxHits, 0, 0,
+                                            cancel, b, &e8, &tb, true, 10);
+            bool same = ok1 && ok2 && ta == tb && a.size() == b.size();
+            if (same) {
+                for (size_t i = 0; i < a.size(); ++i) {
+                    if (a[i].x != b[i].x || a[i].z != b[i].z || a[i].count != b[i].count) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            char detail[256];
+            std::snprintf(detail, sizeof(detail), "earlyStop target=10 n=%zu/%zu total=%u/%u eq=%d", a.size(),
+                          b.size(), ta, tb, same ? 1 : 0);
+            check(same, "8.4 earlyStop 语义一致", detail);
+        }
+        // 8.5 窄带/小区域：覆盖效率不足 → 显式返回 false（回退旧 H1），env 开关结果多重集一致。
+        {
+            const int w5 = 65536, h5 = 4096;
+            const int a5x = 0, a5z = 0;
+            const int b5x = w5 - g, b5z = h5 - g;
+            GpuSession::H1PhaseScanResult ph;
+            std::string effErr;
+            const bool apiOk = gpu.h1PhaseScanCounts(seed, a5x, b5x, a5z, b5z, 41, maxHits, 0, 14, 14, 0, cancel,
+                                                     ph, &effErr);
+            const double eff = GpuSession::h1PhaseCoverageEfficiency(a5x, b5x, a5z, b5z);
+            std::vector<GpuSession::WindowCountHit> a, b;
+            uint32_t ta = 0, tb = 0;
+            setEnv("SLIME_RING_H1_PHASE", nullptr);
+            bool ok1 = gpu.scanWindowCounts(seed, false, g, 41, w5, h5, a5x, b5x, a5z, b5z, maxHits, 0, 0,
+                                            cancel, a, &e8, &ta);
+            setEnv("SLIME_RING_H1_PHASE", "1");
+            bool ok2 = gpu.scanWindowCounts(seed, false, g, 41, w5, h5, a5x, b5x, a5z, b5z, maxHits, 0, 0,
+                                            cancel, b, &e8, &tb);
+            char detail[300];
+            std::snprintf(detail, sizeof(detail),
+                          "w=%d h=%d eff=%.4f api_false=%d fallback_ok=%d total=%u/%u multiset_eq=%d err=%s", w5,
+                          h5, eff, apiOk ? 0 : 1, (ok1 && ok2) ? 1 : 0, ta, tb,
+                          (sortedKeys(a) == sortedKeys(b)) ? 1 : 0,
+                          effErr.find("效率不足") != std::string::npos ? "效率不足" : effErr.c_str());
+            check(!apiOk && ok1 && ok2 && ta == tb && sortedKeys(a) == sortedKeys(b), "8.5 窄带回退门禁",
+                  detail);
+        }
+        // 8.6 maxHits 截断语义：maxHits 小于总命中数时，旧 H1 与相位路径都应
+        //     回传 maxHits 条、outTruncated=true、err 含 "hit cap exceeded"。
+        {
+            const uint32_t cap = 1000;
+            std::vector<GpuSession::WindowCountHit> a, b;
+            uint32_t ta = 0, tb = 0;
+            bool truncA = false, truncB = false;
+            std::string errA, errB;
+            setEnv("SLIME_RING_H1_PHASE", nullptr);
+            bool ok1 = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax, azMin, azMax, cap,
+                                            0, 0, cancel, a, &errA, &ta, false, 0, 0, &truncA);
+            setEnv("SLIME_RING_H1_PHASE", "1");
+            bool ok2 = gpu.scanWindowCounts(seed, false, g, 41, regionW, regionH, axMin, axMax, azMin, azMax, cap,
+                                            0, 0, cancel, b, &errB, &tb, false, 0, 0, &truncB);
+            char detail[320];
+            std::snprintf(detail, sizeof(detail),
+                          "cap=%u old_ok=%d phase_ok=%d old_n=%zu phase_n=%zu total=%u/%u trunc=%d/%d "
+                          "errA=%s errB=%s",
+                          cap, ok1 ? 1 : 0, ok2 ? 1 : 0, a.size(), b.size(), ta, tb, truncA ? 1 : 0,
+                          truncB ? 1 : 0,
+                          errA.find("hit cap exceeded") != std::string::npos ? "cap" : "-",
+                          errB.find("hit cap exceeded") != std::string::npos ? "cap" : "-");
+            check(ok1 && ok2 && ta == tb && a.size() == cap && b.size() == cap && truncA && truncB &&
+                      errB.find("hit cap exceeded") != std::string::npos,
+                  "8.6 maxHits/outTruncated 语义一致", detail);
+        }
+        setEnv("SLIME_RING_H1_PHASE", "1");   // 恢复本探针运行的启用状态
     }
 
     std::printf("\n=== 结果: %s (通过 %d 项, 失败 %d 项) ===\n", gFail == 0 ? "PASS" : "FAIL", gPass, gFail);

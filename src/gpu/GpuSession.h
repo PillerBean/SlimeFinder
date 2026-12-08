@@ -117,6 +117,34 @@ public:
                        uint32_t* outTotal, std::string* err,
                        std::vector<uint32_t>* outBitmap = nullptr);
 
+    // v3.16.x 生产接入（默认关闭；SLIME_RING_H1_PHASE=1）：H1 相位路径的
+    // `scanWindowCounts` 语义包装。输入是锚点区域 [axMin,axMax]×[azMin,azMax]（含端点，
+    // 窗口左上角坐标），按 256 步长锚点 tile 划分、按 2P×15P group 覆盖块小批派发
+    // （避免全图 bitmap 一次分配）。输出语义与 `scanWindowCounts` 通用路径一致：
+    //   hits 全量（total 可能 > maxHits，此时只回传前 maxHits 条并置 truncated）、
+    //   total/maxHits 计数、mode 0/1、start2x/start2z/cutoffD2、1024 桶 hist。
+    // 覆盖效率不足（低于 SLIME_H1_PHASE_MIN_EFF，默认 0.5）或几何/参数不满足时返回 false，
+    // 调用方应回退旧 H1 内核（不会改变任何默认行为）。
+    struct H1PhaseScanResult {
+        std::vector<WindowCountHit> hits;
+        uint32_t total = 0;      // 发射总数（可能 > maxHits）
+        bool truncated = false;  // total > maxHits
+        uint32_t hist[1024] = {};
+        int bucketShift = 0;
+        double fillEfficiency = 0.0;  // 需要 tile / 实际填充 tile
+        long long filledTiles = 0;
+        long long neededTiles = 0;
+    };
+    bool h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int azMin, int azMax, int thr,
+                           uint32_t maxHits, int mode, int64_t start2x, int64_t start2z,
+                           int64_t cutoffD2, const std::atomic<bool>& cancel,
+                           H1PhaseScanResult& out, std::string* err);
+
+    // 相位路径开关/覆盖效率估算（供 scanWindowCounts / prescanSeeds 判断是否可能走相位路径）。
+    static bool h1PhaseEnvEnabled();
+    static double h1PhaseMinEfficiency();
+    static double h1PhaseCoverageEfficiency(int axMin, int axMax, int azMin, int azMax);
+
     // v3.8.4：严格图案流式匹配（一个变体一次调用）
     bool patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h, int axMin,
                        int axMax, int azMin, int azMax, const uint32_t* enableMasks,
