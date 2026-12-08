@@ -1,16 +1,16 @@
 {
-  "version": "3.16.0.2",
-  "tag": "v3.16.0.2",
-  "notes": "# SlimeFinder v3.16.0.2（测试版）\n\n> 本版为 **Java / 基岩版 GPU 打包字瓦片扫描** 测试版：不改变判定与搜索结果。\n\n## 本版重点\n\n### 1. 打包字瓦片覆盖任意宽度/任意起点\n\n原先引擎只有瓦片同时满足：\n\n```text\ntile.xs % 64 == 0\ntile.tw % 64 == 0\n```\n\n才走 `scan_java_words` / `scan_bedrock_words` 打包字路径；实际瓦片通常不对齐，\n大量回退到慢的逐区块字节内核。\n\n本版改为：\n\n- 非缓存扫描统一走打包字瓦片；\n- 按 `tile.xs & 63` 做移位 OR；\n- 跨字部分写入下一目标字；\n- 末字 mask 裁掉区域外位；\n- 写下一目标字前检查行字数上限，避免越界。\n\n缓存/构建模式仍走字节路径，缓存语义不变。\n\n### 2. Java GPU 实测\n\nJava 8192×8192（67M 区块，引擎完整路径）：\n\n| 路径 | GPU 扫描 | 总耗时 |\n|---|---:|---:|\n| 旧字节瓦片 | 20.9 ms | 24.3 ms |\n| 新打包字瓦片 | **6.3 ms** | **9.4 ms** |\n| 提升 | **3.3×** | **2.6×** |\n\nJava 4097×513：\n\n| 路径 | GPU 扫描 | 总耗时 |\n|---|---:|---:|\n| 旧字节瓦片 | 2.0 ms | 2.9 ms |\n| 新打包字瓦片 | **0.6 ms** | **1.6 ms** |\n\n打包字内核直测：\n\n```text\nJava 268,435,456 区块：约 4.75 ms ≈ 56 B chunks/s\n```\n\n### 3. 质量验证\n\n新增引擎级 GPU 位图对照（关闭图案流式，强制走位图扫描）：\n\n```text\nJava 2x2 / 37x19 / 65x3 / 777x333 / 4097x513 / 8192x8192\nBedrock 777x333\n全部 结果一致=是\n```\n\n覆盖：\n\n- 起点非 64 对齐；\n- 宽度非 64 倍数；\n- 宽度小于 64；\n- 跨字移位；\n- 末字裁剪。\n\n### 4. 诊断\n\n- 新增 `SLIME_GPU_NO_WORDS=1`，可强制回退旧字节瓦片做 A/B；\n- `slime_ocl_probe` 新增 `[JWORDS]` 打包字扫描基准。\n\n## 验证\n\n```text\nclean 构建：通过（FileVersion/ProductVersion=3.16.0.2）\nslime_tests --unit：全部通过\n多人农场全部测试：通过\nkernel：通过\nK3 对拍：全部通过\nreference：91/91\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nslime_ocl_probe：PASS（含采样内核、任意宽度引擎位图一致性）\nrun_all_tests -SkipGui：全部回归通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.0.2`，Pre-release；\n- `version.json` 不改；`version-beta.json` 指向本测试版。\n\n## 已知限制\n\n- CPU/GPU 判定结果逐位一致；本版只改瓦片集成路径；\n- 缓存构建/缓存回读仍走字节路径；\n- 采样直算、图案流式仍是独立路径；\n- 图案 GPU 流式仍仅 AMD 验证，NVIDIA/Intel 保留 CPU 保护；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.0.2-Setup.exe`\n- 大小：19,009,127 字节\n- SHA256：`307242F6E37EFACBAB567BA2907ABB99399FA2C1C378078814131AE963372125`\n- 同页校验文件：`SHA256SUMS-3.16.0.2.txt`",
+  "version": "3.16.0.3",
+  "tag": "v3.16.0.3",
+  "notes": "# SlimeFinder v3.16.0.3（测试版）\n\n> 本版为 **全图 H1 预筛阶段 B** 优化测试版：不改变判定与搜索结果。\n\n## 本版重点\n\n### 1. H1 全图预筛阶段 B 降重复计算\n\n原实现每通过块展开 4×4=16 个锚点，每个锚点重新统计 15×15 窗口：\n\n```text\n16 锚点 × 15 行 popcount = 240 次 popcount/块\n```\n\n新实现按「通过块 × dx」展开：\n\n- 一次读取 18 行横向窗口，得到 18 个行 popcount；\n- 前 15 行求和得到 `dz=0`；\n- 用 `+h[15+dz]-h[dz]` 滑动得到 `dz=1..3`。\n\n```text\n240 popcount/块 → 72 popcount/块 + 滑动加法\n```\n\n命中坐标、计数和种子集合逐位不变。\n\n### 2. 实测\n\nJava 中等范围预筛（half=131072）：\n\n| 版本 | 耗时 |\n|---|---:|\n| 旧阶段 B | 约 750 ms |\n| 新阶段 B | **507.6 ms** |\n| 提升 | 约 **32%** |\n\nJava 全图预筛（half=1,875,000）：\n\n| 版本 | 耗时 | 种子哈希 |\n|---|---:|---|\n| 旧阶段 B | 96.96 s | `6ae1aa59d4b05309` |\n| 新阶段 B | **90.31 s** | `6ae1aa59d4b05309` |\n\n全图提升约 **6.9%**。剩余主要耗时在 H1 阶段 A（18×18 块上界）、位图填充和持续 GPU 带宽/时钟限制。\n\n## 验证\n\n```text\n构建与版本资源：通过（FileVersion/ProductVersion=3.16.0.3）\nslime_tests --unit：全部通过\nk3_prescan_parity_probe：GPU 预筛 vs 缓存预筛，逐种子一致 ✔\nslime_ocl_probe：PASS\n多人农场全部测试：通过\nkernel：通过\nreference：91/91\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nrun_all_tests -SkipGui：全部通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.0.3`，Pre-release；\n- `version-beta.json` 指向本测试版。\n\n## 已知限制\n\n- 本版只优化全图 K3/预筛档的 H1 阶段 B；\n- 快速采样模式、普通扫描路径不受影响；\n- 全图总耗时仍主要受 H1 阶段 A 和预筛算法限制；\n- 图案 GPU 流式仍仅 AMD 验证，NVIDIA/Intel 保留 CPU 保护；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.0.3-Setup.exe`\n- 大小：19,009,002 字节\n- SHA256：`83BA034B853EC9E22E56C7710BEF86EDF31B622068A721269865D96B8AFEC137`\n- 同页校验文件：`SHA256SUMS-3.16.0.3.txt`",
   "assets": [
     {
-      "name": "SlimeFinder-3.16.0.2-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.2/SlimeFinder-3.16.0.2-Setup.exe",
-      "size": 19009127
+      "name": "SlimeFinder-3.16.0.3-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.3/SlimeFinder-3.16.0.3-Setup.exe",
+      "size": 19009002
     },
     {
-      "name": "SHA256SUMS-3.16.0.2.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.2/SHA256SUMS-3.16.0.2.txt",
+      "name": "SHA256SUMS-3.16.0.3.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.0.3/SHA256SUMS-3.16.0.3.txt",
       "size": 206
     }
   ]
