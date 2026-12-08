@@ -1,0 +1,48 @@
+# 性能定位与优化思路来源
+
+## 定位
+
+**兼容最广前提下的最强跨厂商查找器。**
+
+- Windows 10/11 x64，单安装包；
+- 同一套 OpenCL 路径覆盖 AMD / Intel / NVIDIA，CPU 自动回退；
+- 不依赖 CUDA；GPU/CPU 结果逐位一致；
+- NVIDIA 专用 CUDA 工具在部分全图原始扫描基准上仍可能更快；本项目优先保证跨厂商可用性，并持续缩小差距。
+
+## 已实装
+
+### Java rare rejection 分离
+
+- 优化思路来自于 **li_zi_O_o / SlimeFinder**：
+  <https://github.com/OvOliziOvO/slime>
+  commit `5dda64d`，`benchmarks/algorithm-optimizations.en.md` §1、`SlimeCpuBitmap.h`、`SlimeCoreGPU.cu`。
+- 该仓库无顶层 LICENSE；README 要求基于其算法二次开发时署名作者 **li_zi_O_o** 并附原仓库链接。
+- 本项目**没有复制源代码**；独立实现了 GPU rare 精确回退和 host rare-hit 坐标求解器。
+- 状态：**已实装**。
+
+## 已验证、待实装
+
+### X/Z 相位复用
+
+- 优化思路同样来自于 **li_zi_O_o / SlimeFinder**，commit `5dda64d`，算法说明 §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/`。
+- 独立推导/原型验证：30 平面位图逐位一致；AMD RX 6750 GRE fill 约 4.21×。
+- 现有 256×256 H1 tile 无法就地使用；生产 streaming 内核需要专项重构与跨厂商门禁。
+- 状态：**可行性已验证，生产化暂缓**。
+
+## 已评估、不采用
+
+- **H1 持久化 workgroup**：来源同上；实测 medium 变慢，不采用。
+- **4×4/20×20 上界与角落差分**：来源同上；现有 H1 已是 4×4 + 18×18 精确上界 + 阶段 B，20×20 更松，不采用。
+- **CPU SAT + 20-run**：优化思路来自于 **CITYWIDESIGN / SlimeRadar**：
+  <https://github.com/CITYWIDESIGN/SlimeRadar>
+  commit `4fbd8aa`，`src/cpu_search.c`、`src/slime.h`。该仓库无 LICENSE；本项目未复制代码。
+  与我方现有 annulusRows 同构，且不支持加权/3D H 壳，不采用。
+- **CPU bitmap 相位复用**：来源 slime；当前 CPU 主路径不是全图精确 bitmap 扫描，不采用。
+
+## NVIDIA 专属
+
+- CUDA Tensor Core MMA、f16x2、cp.async、竖排 PTX/cubin：仅性能对照，不进入跨厂商 OpenCL 路径。
+
+## 说明
+
+本页逐项列出来源；未使用“等等”概括。若未来复制任何第三方代码，需先取得对应作者许可并保留完整许可证文本。

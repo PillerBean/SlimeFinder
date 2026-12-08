@@ -24,6 +24,7 @@ Minecraft Java / 基岩版**史莱姆区块查找工具**，原生 **C++20 + Qt 
 | [快速开始](Getting-Started) | 下载、首次搜索、结果使用 |
 | [功能说明](Features) | 密度/图案/环形/分层/采样/缓存 |
 | [GPU 与性能](GPU-Performance) | 开启 GPU、实测数据、故障排查 |
+| [性能定位与优化来源](Optimization-Sources) | 产品定位、第三方优化思路逐项来源与协议说明 |
 | [系统兼容性](Compatibility) | Windows 10 1809+ / 11 x64 支持范围、运行库与 GPU 说明 |
 | [更新与版本规则](Updates) | 手动更新、版本规则、GitHub/镜像/网盘来源 |
 | [常见问题](FAQ) | 杀软误报、GPU 不生效、更新失败等 |
