@@ -1262,7 +1262,7 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         }
         if (gpuScoreCenters(sampleCenters, all)) {
             // GPU 已完成全部采样打分
-        } else if (opt.version == Version::Bedrock) {
+        } else if (opt.version == Version::Bedrock && ss <= 16) {
             // v3.16.x CPU（Bedrock）：按采样行整行扫描一次，nx 个中心共享同 17 行位图，
             //   避免每个中心/每行重复调用 MT19937 批量扫描（长行扫描也更容易吃满 AVX2）。
             const int rowW = (nx - 1) * ss + kk;
@@ -1308,12 +1308,16 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
             for (int i = 0; i < nx; ++i) {
                 if ((i & 63) == 0 && cancelRequested(cancel)) break;   // 每 64 个样本检查一次
                 const int cx = ax0 + i * ss;
-                int64_t score = 0;
-                for (int dj = -k; dj <= k; ++dj) {
-                    const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
-                    for (int di = -k; di <= k; ++di) {
-                        const int32_t w = krow[di + k];
-                        if (w && isSlime(cx + di, cz + dj)) score += w;
+                int64_t score = (opt.version == Version::Bedrock)
+                                    ? scoreBedrockWindowFast(cx, cz, k, kernSum.data())
+                                    : 0;
+                if (opt.version != Version::Bedrock) {
+                    for (int dj = -k; dj <= k; ++dj) {
+                        const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
+                        for (int di = -k; di <= k; ++di) {
+                            const int32_t w = krow[di + k];
+                            if (w && isSlime(cx + di, cz + dj)) score += w;
+                        }
                     }
                 }
                 if (score > 0) local.push_back(Hit{ score, cx, cz });
