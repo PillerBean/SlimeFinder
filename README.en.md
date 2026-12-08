@@ -92,6 +92,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - **Bedrock farm**: layer-average efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
 - **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
 - **Four ring-scan tiers**: random sampling / annulus upper-bound check / phase acceleration / exhaustive; phase acceleration sits between check and exhaustive.
+- **Auto density (default)**: derives the internal minimum density from the target count and sorts results by density; the threshold field appears only in the Custom scheme.
 
 ### Map, cache and UX
 

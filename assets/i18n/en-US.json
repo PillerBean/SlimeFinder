@@ -1355,5 +1355,7 @@
   "ui.result_bedrock_area_tip": "Bedrock layered farm: average active area %1; layers %2 (valid %3 / active %4, sulfur layers %5). Ranking only; excludes caps/drops/collection.",
   "ui.ring_scan_phase": "Phase acceleration",
   "ui.ring_time_phase": "Phase acceleration (speed/recall between annulus upper-bound check and exhaustive; not guaranteed global optimum)",
-  "ui.ring_phase_used": "Phase acceleration: forced H1 phase prescan and refined all prescan candidates (no k3 upper-bound filter; not guaranteed global optimum)"
+  "ui.ring_phase_used": "Phase acceleration: forced H1 phase prescan and refined all prescan candidates (no k3 upper-bound filter; not guaranteed global optimum)",
+  "ui.preset.auto_density": "Auto density (best N)",
+  "ui.preset.hint_auto_density": "Automatically choose the minimum density from the target count: try high scores first, relax only if needed; results are density-sorted, no manual threshold required."
 }
