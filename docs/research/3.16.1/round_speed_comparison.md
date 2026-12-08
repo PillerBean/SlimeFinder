@@ -106,3 +106,17 @@ Bedrock 4000 seeds hash=eb2442d35b6ff445, 9406.5 ms
 默认仍关闭：无 `SLIME_RING_H1_PHASE` 时行为与旧路径完全一致。剩余：单内核 18 行
 ring 融合（全图预计 ~2.3×）、全图 rare 预计算缓存、NVIDIA/Intel A/B、产品默认启用。
 详见 `h1_phase_streaming_prototype.md` §9。
+
+## 6. H1 相位生产分派（默认关闭）
+
+`slime_h1_phase_probe.exe --prescan-hash`，4000 seeds，参数与 `ocl_probe` 同口径。
+
+| 配置 | 旧路径 | 相位生产分派 | hash |
+|---|---:|---:|---|
+| half=131072 | 554.8 ms | 554.6 ms（eff 13% → 回退旧 H1） | `4fa6f4d964112ec7` 一致 |
+| 全图 half=1875000 | 101205.4 ms | **57452.8 ms / 独立复跑 58217.7 ms** | `6ae1aa59d4b05309` 一致 |
+
+- 全图加速约 **1.74–1.76×**；
+- production `scanWindowCounts` 语义门禁 18/18 PASS（hist、mode1、keepTop、earlyStop、maxHits/truncated、窄带回退）；
+- 默认无 env 完全走旧 H1；需要 `SLIME_RING_H1_PHASE=1` 才启用；
+- 仍为 fill/stage 两内核，单内核 ring 融合预计可到约 2.3×。

@@ -20,7 +20,7 @@
 | 优化思路 | 来源 | 状态 | 证据 |
 |---|---|---|---|
 | Java rare rejection 分离 | li_zi_O_o / SlimeFinder, commit 5dda64d, 算法说明 §1 | **已实装** | GPU `java_mod10_from_lcg` + host `JavaRare` 求解器；rare chunk/rare-hit 对拍；单测组47 |
-| X/Z 相位复用 | 同上, §3, `SlimeCpuBitmap.h`, `cuda_x2_z15/` | **打包字原语 + H1 fill/stage 原型已实装（默认关闭）** | 字扫描逐字节对拍/e2e 3.0–6.9×；H1 30 平面/ rare/命中多重集逐位一致，H1 同锚点 e2e 1.49–1.98×；生产分派待接入 |
+| X/Z 相位复用 | 同上, §3, `SlimeCpuBitmap.h`, `cuda_x2_z15/` | **打包字原语 + H1 相位生产分派已实装（默认关闭）** | 字扫描逐字节对拍/e2e 3.0–6.9×；H1 全图 hash 不变、101.2→57.5 s（1.74–1.76×）；单内核融合待做 |
 | H1 持久化 workgroup | 同上 | 已评估，不采用 | medium 实测变慢；已撤回 |
 | 4×4/20×20 上界与角落差分 | 同上, §2 | 已评估，不采用 | 现有 H1 已是 4×4 + 18×18 精确上界 + 阶段 B；20×20 更松 |
 | CPU SAT + 20-run | CITYWIDESIGN / SlimeRadar, commit 4fbd8aa, `cpu_search.c`/`slime.h` | 已评估，不采用 | 与现有 annulusRows 同构；不支持加权/3D H 壳 |

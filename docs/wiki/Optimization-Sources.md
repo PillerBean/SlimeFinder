@@ -26,9 +26,9 @@
 
 - 优化思路同样来自于 **li_zi_O_o / SlimeFinder**，commit `5dda64d`，算法说明 §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/`。
 - **打包字扫描原语已实装（默认关闭）**：2 X 相位 × 4/8/15 Z 带，与旧 `scan_java_words` 逐字节对拍一致；e2e 3.0–6.9×；rare 修正已验证。
-- **H1 streaming fill/stage 原型已实装（默认关闭）**：30 平面 bitmap、rare、命中多重集逐位一致；H1 同锚点 e2e 约 1.49–1.98×，fill 约 4–5×。
-- 生产分派、单内核 ring 融合、4000 种子全图门禁仍未做；H1 相位路径不是默认路径。
-- 状态：**字扫描原语 + H1 原型已实装；生产分派待接入**。
+- **H1 相位生产分派已实装（默认关闭）**：`scanWindowCounts` / `prescanSeeds` 可走 2P×15P 小批派发；4000 seeds 全图 hash 不变，AMD 全图 101.2 s → 57.5 s（约 1.74–1.76×）。
+- 单内核 18 行 ring 融合、NVIDIA/Intel 门禁仍未做；默认无 env 仍走旧 H1。
+- 状态：**字扫描原语 + H1 相位生产分派已实装（默认关闭）**。
 
 ## 已评估、不采用
 

@@ -42,10 +42,10 @@
   - `cuda_x2_z15/java_phase.py`、`folded_tuning.py`
 - 采用内容：利用 Java 坐标多项式在 `2^17` / `2^18` 步进下的低位保持与奇偶翻转，
   让一次低位计算服务多个 X 相位/Z 带。
-- 本项目状态：**打包字扫描原语与 H1 streaming fill/stage 原型均已实装（默认关闭）**。
+- 本项目状态：**打包字扫描原语与 H1 相位生产分派均已实装（默认关闭）**。
   - 字扫描：`GpuSession::scanJavaWordsPhase`、`scan_java_words_phase4/8/15`、`slime_phase_words_probe`；逐字节一致，e2e 3.0–6.9×；
-  - H1：`dens_h1_phase_fill/stage`、`GpuSession::h1PhaseGroups`、`slime_h1_phase_probe`；30 平面 bitmap / rare / 命中多重集逐位一致，H1 同锚点 e2e 1.49–1.98×；
-  - **生产分派/单内核 ring 融合/4000 种子全图门禁仍未做**，H1 相位路径默认关闭。详见 `gpu_phase_words_prototype.md`、`h1_phase_streaming_prototype.md`。
+  - H1：`dens_h1_phase_fill/stage`、`GpuSession::h1PhaseGroups/h1PhaseScanCounts`、生产 `scanWindowCounts`/`prescanSeeds` 分派、`slime_h1_phase_probe`；30 平面 bitmap / rare / hist / keepTop / earlyStop / maxHits 语义逐项一致，**4000 seeds 全图 hash 不变（6ae1aa59d4b05309），e2e 101.2 s → 57.5 s（约 1.74–1.76×）**；
+  - 仍默认关闭；单内核 ring 融合、NVIDIA/Intel 门禁未做。详见 `gpu_phase_words_prototype.md`、`h1_phase_streaming_prototype.md`。
 
 ### A4. 4×4 中心组 / 20×20 上界 / 角落差分
 

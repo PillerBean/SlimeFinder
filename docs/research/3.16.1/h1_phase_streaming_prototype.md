@@ -1,4 +1,6 @@
 # H1 相位复用 Streaming 内核原型 `dens_h1_phase_fill/stage`（隔离分支验证）
+> 2026-12-08 第二轮：生产分派已接入（commit `995aa46`，默认关闭），全图 hash 不变、AMD 约 1.74–1.76×。
+>
 > 2026-12-08 已合并主分支：commit `0351610`（`feat(gpu): add H1 phase-streaming fill/stage prototype (default off)`）。
 >
 > **第二轮（2026-12-08，仍未合并）**：已接入生产分派 —— `SLIME_RING_H1_PHASE=1` 时
