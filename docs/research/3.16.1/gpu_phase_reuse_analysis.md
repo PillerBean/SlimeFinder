@@ -4,6 +4,13 @@
 > 来源思路：li_zi_O_o / SlimeFinder，commit `5dda64d`，
 > `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/java_phase.py`。
 > 该项目无顶层 LICENSE；本文件只记录独立推导与原型结果，不复制其代码。
+>
+> **2026-12-08 更新（门禁 1 已做隔离原型）**：`scan_java_words_phase` 已在隔离分支
+> `phase-words` 实现并完成逐字节/CPU 对拍与 A/B，详见
+> `gpu_phase_words_prototype.md`。结论：填充 e2e 3.2–6.7×（回读主导，内核约
+> 350–560 G chunk/s）；rare 修正有效；同时发现旧内核 rare 重抽路径的状态 bug
+> （见该文档 §7，未在本分支修复）。
+
 
 ## 结论
 

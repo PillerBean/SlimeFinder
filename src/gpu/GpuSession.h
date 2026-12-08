@@ -68,6 +68,18 @@ public:
     bool scanJavaWords(int64_t worldSeed, int minX, int minZ, int w, int h,
                        std::vector<uint64_t>& out, std::string* err);
 
+    // v3.16.x 原型（默认关闭）：X/Z 相位复用打包字填充。
+    //   覆盖几何：base tile [baseX, baseX+tileW) x [baseZ, baseZ+tileH) 的
+    //   2 个 x 相位（步进 2^17）x nBand 个 z 带；输出平面优先（plane = k*nBand+b），
+    //   每平面行主序 packed ulong（与 scanJavaWords 相同的 word 布局，wpr = ceil(tileW/64)）。
+    //   仅当环境变量 SLIME_GPU_PHASE_WORDS=1、nBand ∈ {4,8,15} 且坐标/尺寸不溢出 int32 时
+    //   才执行；否则返回 false（调用方应回退逐平面 scanJavaWords）。
+    //   输出中的 rare-rejection 命中由 host 用 slime::findJavaRareHits OR 修正
+    //   （SLIME_GPU_PHASE_NO_RARE=1 可关闭修正，仅用于诊断/A-B；
+    //     SLIME_GPU_PHASE_TIMING=1 打印 kernel/read/merge 耗时拆分）。
+    bool scanJavaWordsPhase(int64_t worldSeed, int baseX, int baseZ, int tileW, int tileH,
+                            int nBand, std::vector<uint64_t>& out, std::string* err);
+
     // v3.7.4：基岩版打包字扫描（回读量 1/8）
     bool scanBedrockWords(int minX, int minZ, int w, int h, std::vector<uint64_t>& out,
                           std::string* err);

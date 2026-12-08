@@ -372,6 +372,25 @@ if(WIN32)
     target_link_libraries(slime_ocl_probe PRIVATE dbghelp)
 endif()
 
+# v3.16.x 原型：相位复用打包字扫描（scan_java_words_phase）独立对拍/基准探针。
+# 默认关闭（需 SLIME_GPU_PHASE_WORDS=1）；不参与产品默认路径。
+add_executable(slime_phase_words_probe
+    tools/gpu/phase_words_probe.cpp
+)
+target_include_directories(slime_phase_words_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_phase_words_probe PRIVATE slime_core slime_gpu)
+if(MSVC)
+    target_compile_options(slime_phase_words_probe PRIVATE /utf-8 /EHsc /permissive-)
+    # 与其它测试目标一致：显式绑定项目头文件依赖（本机 MSVC /showIncludes 前缀被本地化）。
+    get_target_property(_phase_probe_srcs slime_phase_words_probe SOURCES)
+    if(_phase_probe_srcs)
+        set_source_files_properties(${_phase_probe_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
+    endif()
+endif()
+if(WIN32)
+    target_link_libraries(slime_phase_words_probe PRIVATE dbghelp)
+endif()
+
 # ---------------------------------------------------------------- E3.3.1：SIMD 内核独立自检（不依赖引擎/OpenCL）
 # 覆盖：基岩种子查表、跨步采样扫描、密度 g×g 窗口计数（均与独立教科书参考逐位比对）
 add_executable(slime_cache_band_tests
