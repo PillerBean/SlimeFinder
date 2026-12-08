@@ -1,6 +1,11 @@
-# H1 相位复用 Streaming 内核立项计划（未开工）
+# H1 相位复用 Streaming 内核立项计划
 
-> 状态：方案/门禁文档；**生产内核尚未编写**。
+> 状态：方案/门禁文档。
+> **2026-12-08 更新**：已按本计划第 1–3 步做隔离原型（分支 `h1-phase-kernel`）：
+> `dens_h1_phase_fill/stage`（2 x 相位 × 15 z 带、256 步长锚点网格、272×270 bitmap、
+> 阶段 A/B、rare 由 host `JavaRare` 注入），完成 30 平面 bitmap 逐位/命中多重集/fallback
+> 门禁与 AMD fill 基准；**生产分派、单内核 18 行 ring 融合、全图 rare 预计算、
+> 4000 种子 SHA256 门禁仍未完成**，详见 `h1_phase_streaming_prototype.md`。
 > 思路来源：li_zi_O_o / SlimeFinder，commit `5dda64d`，
 > `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/`。
 > 无顶层 LICENSE；只借鉴思路，不复制代码。

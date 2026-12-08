@@ -10,6 +10,14 @@
 > `gpu_phase_words_prototype.md`。结论：填充 e2e 3.2–6.7×（回读主导，内核约
 > 350–560 G chunk/s）；rare 修正有效；同时发现旧内核 rare 重抽路径的状态 bug
 > （见该文档 §7；已由主分支 `f29920f` 修复，并补 GPU rare-hit 门禁）。
+>
+> **2026-12-08 更新（门禁 2 已做隔离原型，仍未接入生产）**：H1 streaming 相位内核
+> `dens_h1_phase_fill/stage`（2 x 相位 × 15 z 带、256 步长锚点网格、272×270 bitmap、
+> 阶段 A/B + `dens_h1_emit` 语义）已在隔离分支 `h1-phase-kernel` 实现并完成
+> 30 平面 bitmap 逐位对拍（vs CPU + 旧内核）、rare 修正门禁、命中多重集对拍与 AMD
+> 基准：fill 约 400–463 G plane-chunk/s（fill 约 4.4×），两内核 e2e 约 1.58×；
+> host rare 预计算与生产分带调度仍未接入，详见 `h1_phase_streaming_prototype.md`。
+
 
 
 ## 结论

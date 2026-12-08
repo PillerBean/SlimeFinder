@@ -401,6 +401,24 @@ if(WIN32)
     target_link_libraries(slime_phase_words_probe PRIVATE dbghelp)
 endif()
 
+# v3.16.x 原型：H1 相位复用 streaming（dens_h1_phase_fill/stage）独立对拍+基准探针。
+# 默认关闭（需 SLIME_RING_H1_PHASE=1）；不参与产品默认路径。
+add_executable(slime_h1_phase_probe
+    tools/gpu/h1_phase_probe.cpp
+)
+target_include_directories(slime_h1_phase_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_h1_phase_probe PRIVATE slime_core slime_gpu)
+if(MSVC)
+    target_compile_options(slime_h1_phase_probe PRIVATE /utf-8 /EHsc /permissive-)
+    get_target_property(_h1_phase_probe_srcs slime_h1_phase_probe SOURCES)
+    if(_h1_phase_probe_srcs)
+        set_source_files_properties(${_h1_phase_probe_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
+    endif()
+endif()
+if(WIN32)
+    target_link_libraries(slime_h1_phase_probe PRIVATE dbghelp)
+endif()
+
 # ---------------------------------------------------------------- E3.3.1：SIMD 内核独立自检（不依赖引擎/OpenCL）
 # 覆盖：基岩种子查表、跨步采样扫描、密度 g×g 窗口计数（均与独立教科书参考逐位比对）
 add_executable(slime_cache_band_tests

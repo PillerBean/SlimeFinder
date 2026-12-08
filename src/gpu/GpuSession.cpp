@@ -171,6 +171,11 @@ struct GpuSession::Impl {
     cl_kernel kAnnulus = nullptr;      // v3.7.6
     cl_kernel kDensityStream = nullptr; // v3.8.1
     cl_kernel kDensityStreamH1 = nullptr; // v3.14.0-H1（SLIME_RING_H1=1；可选增强）
+    // v3.16.x 原型：H1 相位复用 fill/stage（默认关闭；SLIME_RING_H1_PHASE=1 启用）
+    cl_kernel kH1PhaseFill1 = nullptr;
+    cl_kernel kH1PhaseFill15 = nullptr;
+    cl_kernel kH1PhaseStage1 = nullptr;
+    cl_kernel kH1PhaseStage15 = nullptr;
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kSampleRing = nullptr;    // v3.16.x
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
@@ -193,6 +198,10 @@ GpuSession::~GpuSession()
     if (m_impl->kAnnulus) m_impl->api.pfnReleaseKernel(m_impl->kAnnulus);
     if (m_impl->kDensityStream) m_impl->api.pfnReleaseKernel(m_impl->kDensityStream);
     if (m_impl->kDensityStreamH1) m_impl->api.pfnReleaseKernel(m_impl->kDensityStreamH1);
+    if (m_impl->kH1PhaseFill1) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseFill1);
+    if (m_impl->kH1PhaseFill15) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseFill15);
+    if (m_impl->kH1PhaseStage1) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage1);
+    if (m_impl->kH1PhaseStage15) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
@@ -458,6 +467,15 @@ bool GpuSession::buildProgram(std::string* err)
     // v3.14.0 H1：认证式两级预筛内核（默认启用；g=15 且非 early-stop 时选用；不可用自动回退）
     m_impl->kDensityStreamH1 = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream_h1", &rc);
     if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
+    // v3.16.x 原型：H1 相位复用 fill/stage（默认关闭；创建失败时 h1PhaseGroups 返回 false）
+    m_impl->kH1PhaseFill1 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fill1", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill1 = nullptr;
+    m_impl->kH1PhaseFill15 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fill15", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill15 = nullptr;
+    m_impl->kH1PhaseStage1 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage1", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage1 = nullptr;
+    m_impl->kH1PhaseStage15 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15 = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
     m_impl->kSampleRing = m_impl->api.pfnCreateKernel(m_impl->program, "sample_ring_scores", &rc);
@@ -807,6 +825,310 @@ bool GpuSession::scanJavaWordsPhase(int64_t worldSeed, int baseX, int baseZ, int
                 }
             }
         }
+    }
+    return true;
+}
+
+// ================= v3.16.x H1 相位复用分组原型（默认关闭） =================
+// 详见 slime_kernel.cl 中 dens_h1_phase_fill*/dens_h1_phase_stage* 的推导说明，
+// 以及 GpuSession.h H1PhaseParams 的几何描述。
+// 与 scanJavaWordsPhase 一样，只是独立原型 + 显式覆盖几何；不改变默认路径。
+namespace {
+constexpr int kH1PStride = 256;          // 锚点 tile 网格步长（2^17 % 256 == 0）
+constexpr int kH1P = 131072;             // 相位步长 2^17
+constexpr int kH1PBmw = 272;             // bitmap 列数（锚点 256 + 右侧 14 halo + 2 对齐）
+constexpr int kH1PBmh = 270;             // bitmap 行数（锚点 256 + 下侧 14 halo）
+constexpr int kH1PWords = 9;             // ceil(272/32)
+constexpr int kH1PPlaneWords = kH1PBmh * kH1PWords;   // 2430
+
+bool h1PhaseEnvEnabled()
+{
+    const char* e = std::getenv("SLIME_RING_H1_PHASE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+bool h1PhaseRareDisabled()
+{
+    const char* e = std::getenv("SLIME_H1_PHASE_NO_RARE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+bool h1PhaseTimingEnabled()
+{
+    const char* e = std::getenv("SLIME_H1_PHASE_TIMING");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+struct alignas(16) H1PRareEntry {
+    cl_int group = 0;
+    cl_int plane = 0;
+    cl_int rowWords = 0;   // oz * 9 + (ox >> 5)
+    cl_int mask = 0;       // 1u << (ox & 31)
+};
+} // namespace
+
+bool GpuSession::h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHit>& out,
+                               uint32_t* outTotal, std::string* err,
+                               std::vector<uint32_t>* outBitmap)
+{
+    out.clear();
+    if (outTotal) *outTotal = 0;
+    if (outBitmap) outBitmap->clear();
+    const auto fail = [&](const std::string& what) {
+        m_lastError = what;
+        if (err) *err = what;
+        return false;
+    };
+    if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
+    if (!h1PhaseEnvEnabled()) return fail("H1 相位内核未启用（需 SLIME_RING_H1_PHASE=1）");
+    if (p.groupsX < 1 || p.groupsZ < 1) return fail("H1 相位 group 数非法");
+    if (p.thr < 1 || p.thr > 225) return fail("H1 相位窗口阈值非法（1..225，g=15）");
+    if (p.maxHits == 0) return fail("H1 相位 maxHits 为 0");
+    if (p.axMin > p.axMax || p.azMin > p.azMax) return fail("H1 相位锚点过滤范围非法");
+    cl_kernel kFill = nullptr;
+    cl_kernel kStage = nullptr;
+    switch (p.nBand) {
+    case 1: kFill = m_impl->kH1PhaseFill1; kStage = m_impl->kH1PhaseStage1; break;
+    case 15: kFill = m_impl->kH1PhaseFill15; kStage = m_impl->kH1PhaseStage15; break;
+    default: break;
+    }
+    if (!kFill || !kStage) return fail("H1 相位内核不可用（nBand 仅支持 1/15）");
+
+    // 几何/整数边界：fill/stage 内核用 int32 计算任一平面 tile 的 originX/originZ 与
+    // bitmap 末列/末行；这里对所有平面统一校验（含 kP/bP 偏移与 halo）。
+    const int64_t spanX = static_cast<int64_t>(p.groupsX - 1) * kH1PStride + kH1PBmw - 1;
+    const int64_t spanZ = static_cast<int64_t>(p.groupsZ - 1) * kH1PStride + kH1PBmh - 1;
+    for (int k = 0; k < 2; ++k) {
+        for (int b = 0; b < p.nBand; ++b) {
+            const int64_t ox0 = static_cast<int64_t>(p.baseX) + static_cast<int64_t>(k) * kH1P;
+            const int64_t oz0 = static_cast<int64_t>(p.baseZ) + static_cast<int64_t>(b) * kH1P;
+            if (ox0 < kI32Min || oz0 < kI32Min || ox0 + spanX > kI32Max || oz0 + spanZ > kI32Max) {
+                return fail("H1 相位 tile 坐标超出 int32 或几何不受支持");
+            }
+        }
+    }
+
+    const int planesPerGroup = 2 * p.nBand;
+    const int64_t totalGroups = static_cast<int64_t>(p.groupsX) * static_cast<int64_t>(p.groupsZ);
+    const int64_t planeWords = kH1PPlaneWords;
+    const int64_t words = totalGroups * planesPerGroup * planeWords;
+    if (words <= 0 || words > (int64_t{1} << 31)) return fail("H1 相位 bitmap 尺寸溢出");
+    const size_t bitmapBytes = static_cast<size_t>(words) * sizeof(uint32_t);
+    if (bitmapBytes > 4ULL * 1024 * 1024 * 1024 ||
+        static_cast<uint64_t>(bitmapBytes) > m_device.maxMemAllocBytes) {
+        return fail("H1 相位 bitmap 超出单次分配上限（group 数过多）");
+    }
+
+    const bool timing = h1PhaseTimingEnabled();
+    const bool rareEnabled = !h1PhaseRareDisabled();
+    using Clock = std::chrono::steady_clock;
+    const auto tEnter = Clock::now();
+    std::vector<H1PRareEntry> rareHost;
+    double rareMs = 0.0;
+    if (rareEnabled) {
+        const auto tr0 = Clock::now();
+        const int32_t xBase = static_cast<int32_t>(p.baseX);
+        const int32_t zBase = static_cast<int32_t>(p.baseZ);
+        for (int k = 0; k < 2; ++k) {
+            for (int b = 0; b < p.nBand; ++b) {
+                const int64_t x0 = static_cast<int64_t>(xBase) + static_cast<int64_t>(k) * kH1P;
+                const int64_t z0 = static_cast<int64_t>(zBase) + static_cast<int64_t>(b) * kH1P;
+                const int32_t minX = static_cast<int32_t>(x0);
+                const int32_t maxX = static_cast<int32_t>(x0 + spanX);
+                const int32_t minZ = static_cast<int32_t>(z0);
+                const int32_t maxZ = static_cast<int32_t>(z0 + spanZ);
+                const int plane = k * p.nBand + b;
+                const auto hits = slime::findJavaRareHits(p.worldSeed, minX, maxX, minZ, maxZ);
+                for (const auto& hit : hits) {
+                    const int64_t rx = static_cast<int64_t>(hit.x) - x0;
+                    const int64_t rz = static_cast<int64_t>(hit.z) - z0;
+                    if (rx < 0 || rz < 0 || rx > spanX || rz > spanZ) continue;
+                    // 一个坐标可能同时落在相邻 tile 的 anchor 区/bitmap halo；全部 OR 上。
+                    for (int dgx = 0; dgx < 2; ++dgx) {
+                        const int64_t gx = rx / kH1PStride - dgx;
+                        if (gx < 0 || gx >= p.groupsX) continue;
+                        const int64_t ox = rx - gx * kH1PStride;
+                        if (ox < 0 || ox >= kH1PBmw) continue;
+                        for (int dgz = 0; dgz < 2; ++dgz) {
+                            const int64_t gz = rz / kH1PStride - dgz;
+                            if (gz < 0 || gz >= p.groupsZ) continue;
+                            const int64_t oz = rz - gz * kH1PStride;
+                            if (oz < 0 || oz >= kH1PBmh) continue;
+                            H1PRareEntry e;
+                            e.group = static_cast<cl_int>(gz * p.groupsX + gx);
+                            e.plane = plane;
+                            e.rowWords = static_cast<cl_int>(oz * kH1PWords + (ox >> 5));
+                            e.mask = static_cast<cl_int>(uint32_t{1} << (static_cast<unsigned>(ox) & 31u));
+                            rareHost.push_back(e);
+                        }
+                    }
+                }
+            }
+        }
+        rareMs = std::chrono::duration<double, std::milli>(Clock::now() - tr0).count();
+    }
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    const auto tAlloc0 = Clock::now();
+    const auto releaseAll = [&](cl_mem a, cl_mem b, cl_mem c, cl_mem d, cl_mem e, cl_mem f) {
+        for (cl_mem m : { a, b, c, d, e, f }) {
+            if (m) m_impl->api.pfnReleaseMemObject(m);
+        }
+    };
+    cl_mem dBitmap = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, bitmapBytes, nullptr, &rc);
+    cl_mem dHits = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                               static_cast<size_t>(p.maxHits) * sizeof(cl_int2), nullptr, &rc);
+    cl_mem dCounts = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                                 static_cast<size_t>(p.maxHits) * sizeof(cl_uchar), nullptr, &rc);
+    cl_mem dCounter = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, sizeof(cl_uint), nullptr, &rc);
+    cl_mem dHist = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, 1024 * sizeof(cl_uint), nullptr,
+                                               &rc);
+    cl_mem dRare = nullptr;
+    if (!rareHost.empty()) {
+        dRare = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                            rareHost.size() * sizeof(H1PRareEntry), rareHost.data(), &rc);
+        if (!dRare) rc = CL_OUT_OF_RESOURCES;
+    }
+    if (!dBitmap || !dHits || !dCounts || !dCounter || !dHist || (!rareHost.empty() && !dRare)) {
+        releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+        return fail("H1 相位缓冲区创建失败");
+    }
+    const auto tAlloc1 = Clock::now();
+    const auto setArg = [&](cl_kernel k, cl_uint idx, size_t sz, const void* v) {
+        rc = m_impl->api.pfnSetKernelArg(k, idx, sz, v);
+        return rc == CL_SUCCESS;
+    };
+    // ① fill 内核：每 work-item 一个 (group,row,word)
+    const int64_t totalTasks = totalGroups * planeWords;
+    const size_t fillLocal = 64;
+    const size_t fillGlobal = static_cast<size_t>(
+        ((totalTasks + static_cast<int64_t>(fillLocal) - 1) / static_cast<int64_t>(fillLocal)) *
+        static_cast<int64_t>(fillLocal));
+    bool ok = setArg(kFill, 0, sizeof(p.worldSeed), &p.worldSeed) &&
+              setArg(kFill, 1, sizeof(p.baseX), &p.baseX) &&
+              setArg(kFill, 2, sizeof(p.baseZ), &p.baseZ) &&
+              setArg(kFill, 3, sizeof(p.groupsX), &p.groupsX) &&
+              setArg(kFill, 4, sizeof(p.groupsZ), &p.groupsZ) &&
+              setArg(kFill, 5, sizeof(cl_mem), &dBitmap);
+    const auto tFill0 = Clock::now();
+    if (ok) {
+        ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, kFill, 1, nullptr, &fillGlobal, &fillLocal, 0,
+                                                 nullptr, nullptr) == CL_SUCCESS;
+    }
+    double fillMs = 0.0;
+    if (ok && timing) {
+        ok = m_impl->api.pfnFinish(m_impl->queue) == CL_SUCCESS;
+        fillMs = std::chrono::duration<double, std::milli>(Clock::now() - tFill0).count();
+    }
+    if (!ok) {
+        releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+        return fail("H1 相位 fill 内核派发失败");
+    }
+    // ② 回读 bitmap（探针用）：fill 结果 + host rare 修正如实合并后返回。
+    //    注意：阶段内核的 rare 修正是对 LDS 内的副本做的（不改全局 bitmap），所以这里
+    //    在 stage 派发前做阻塞回读并由 host 应用同一份 rare 表，得到与 CPU 一致的精确 bitmap。
+    if (outBitmap) {
+        outBitmap->resize(static_cast<size_t>(words));
+        if (m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dBitmap, CL_TRUE, 0, bitmapBytes,
+                                             outBitmap->data(), 0, nullptr, nullptr) != CL_SUCCESS) {
+            releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+            return fail("H1 相位 bitmap 回读失败");
+        }
+        for (const auto& e : rareHost) {
+            const int64_t plane = static_cast<int64_t>(e.plane);
+            if (plane < 0 || plane >= planesPerGroup) continue;
+            const size_t idx = (static_cast<size_t>(e.group) * static_cast<size_t>(planesPerGroup) +
+                                static_cast<size_t>(plane)) *
+                                   static_cast<size_t>(planeWords) +
+                               static_cast<size_t>(e.rowWords);
+            if (idx < outBitmap->size()) {
+                (*outBitmap)[idx] |= static_cast<uint32_t>(static_cast<cl_uint>(e.mask));
+            }
+        }
+    }
+    // ③ 阶段 A/B 内核：一个 workgroup 一个 tile；rare 修正位在 barrier 前 OR 进 LDS bitmap
+    const uint32_t zeroCounter = 0;
+    m_impl->api.pfnEnqueueWriteBuffer(m_impl->queue, dCounter, CL_FALSE, 0, sizeof(zeroCounter), &zeroCounter, 0,
+                                       nullptr, nullptr);
+    const int64_t totalTiles = totalGroups * planesPerGroup;
+    const size_t stageGlobal = static_cast<size_t>(totalTiles) * 256u;
+    const size_t stageLocal = 256;
+    cl_int rareCount = static_cast<cl_int>(rareHost.size());
+    ok = setArg(kStage, 0, sizeof(p.baseX), &p.baseX) &&
+         setArg(kStage, 1, sizeof(p.baseZ), &p.baseZ) &&
+         setArg(kStage, 2, sizeof(p.groupsX), &p.groupsX) &&
+         setArg(kStage, 3, sizeof(p.thr), &p.thr) &&
+         setArg(kStage, 4, sizeof(p.axMin), &p.axMin) &&
+         setArg(kStage, 5, sizeof(p.axMax), &p.axMax) &&
+         setArg(kStage, 6, sizeof(p.azMin), &p.azMin) &&
+         setArg(kStage, 7, sizeof(p.azMax), &p.azMax) &&
+         setArg(kStage, 8, sizeof(p.maxHits), &p.maxHits) &&
+         setArg(kStage, 9, sizeof(cl_mem), &dBitmap) &&
+         setArg(kStage, 10, sizeof(cl_mem), &dRare) &&
+         setArg(kStage, 11, sizeof(rareCount), &rareCount) &&
+         setArg(kStage, 12, sizeof(cl_mem), &dHits) &&
+         setArg(kStage, 13, sizeof(cl_mem), &dCounts) &&
+         setArg(kStage, 14, sizeof(cl_mem), &dCounter) &&
+         setArg(kStage, 15, sizeof(p.mode), &p.mode) &&
+         setArg(kStage, 16, sizeof(p.bucketShift), &p.bucketShift) &&
+         setArg(kStage, 17, sizeof(p.start2x), &p.start2x) &&
+         setArg(kStage, 18, sizeof(p.start2z), &p.start2z) &&
+         setArg(kStage, 19, sizeof(p.cutoffD2), &p.cutoffD2) &&
+         setArg(kStage, 20, sizeof(cl_mem), &dHist);
+    const auto tStage0 = Clock::now();
+    if (ok) {
+        ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, kStage, 1, nullptr, &stageGlobal, &stageLocal, 0,
+                                                 nullptr, nullptr) == CL_SUCCESS;
+    }
+    double stageMs = 0.0;
+    if (ok && timing) {
+        ok = m_impl->api.pfnFinish(m_impl->queue) == CL_SUCCESS;
+        stageMs = std::chrono::duration<double, std::milli>(Clock::now() - tStage0).count();
+    }
+    if (!ok) {
+        releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+        return fail("H1 相位阶段 A/B 内核派发失败");
+    }
+    // ③ 回读计数/命中（与 scanWindowCounts 相同的模式）
+    uint32_t total = 0;
+    ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dCounter, CL_TRUE, 0, sizeof(total), &total, 0, nullptr,
+                                          nullptr) == CL_SUCCESS;
+    uint32_t hist[1024] = { 0 };
+    if (ok && p.mode == 0) {
+        ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dHist, CL_TRUE, 0, sizeof(hist), hist, 0, nullptr,
+                                              nullptr) == CL_SUCCESS;
+    }
+    const uint32_t n = ok ? (std::min)(total, p.maxHits) : 0u;
+    if (ok && n > 0) {
+        std::vector<cl_int2> pos(n);
+        std::vector<unsigned char> cnts(n);
+        const cl_int r1 = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dHits, CL_FALSE, 0,
+                                                           n * sizeof(cl_int2), pos.data(), 0, nullptr, nullptr);
+        const cl_int r2 = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dCounts, CL_FALSE, 0,
+                                                           n * sizeof(cl_uchar), cnts.data(), 0, nullptr, nullptr);
+        const cl_int r3 = m_impl->api.pfnFinish(m_impl->queue);
+        ok = r1 == CL_SUCCESS && r2 == CL_SUCCESS && r3 == CL_SUCCESS;
+        if (ok) {
+            out.resize(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                out[i].x = pos[i].s[0];
+                out[i].z = pos[i].s[1];
+                out[i].count = cnts[i];
+            }
+        }
+    }
+    if (outTotal) *outTotal = total;
+    releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+    if (!ok) return fail("H1 相位结果回读失败");
+    if (timing) {
+        const double totalMs = std::chrono::duration<double, std::milli>(Clock::now() - tEnter).count();
+        const int64_t planeChunks = totalTiles * static_cast<int64_t>(kH1PBmw) * kH1PBmh;
+        std::fprintf(stderr,
+                     "[h1-phase-timing] groups=%lld planes=%d tiles=%lld plane_chunks=%lld  "
+                     "alloc=%.3f fill=%.3f stage=%.3f rare_host=%.3f total=%.3f ms  fill_rate=%.1f Gpc/s\n",
+                     static_cast<long long>(totalGroups), planesPerGroup,
+                     static_cast<long long>(totalTiles), static_cast<long long>(planeChunks),
+                     std::chrono::duration<double, std::milli>(tAlloc1 - tAlloc0).count(), fillMs, stageMs,
+                     rareMs, totalMs,
+                     fillMs > 0.0 ? static_cast<double>(planeChunks) / fillMs * 1e-6 : 0.0);
     }
     return true;
 }

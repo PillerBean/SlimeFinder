@@ -90,6 +90,33 @@ public:
         int z = 0;
         unsigned char count = 0;   // 窗口内史莱姆区块数（≤ 255；windowSize > 15 时调用方不用流式）
     };
+    // v3.16.x 原型（默认关闭；SLIME_RING_H1_PHASE=1 启用）：H1 相位复用分组原型。
+    //   覆盖几何（显式、可验证）：group (gi,gj) 的基 tile 原点 =
+    //     (baseX + gi*256, baseZ + gj*256)，gi<groupsX, gj<groupsZ；
+    //   每组含 2*nBand 个 tile 平面（平面 p = k*nBand+b，tile 原点 = 基 tile 原点 +
+    //   (k*2^17, b*2^17)，k∈{0,1}，b∈[0,nBand)），每个 tile 填 272×270 bitmap
+    //   （锚点 = 左上 256×256，步长 256 的锚点网格），再做与 density_stream_h1 相同的
+    //   阶段 A/B，按 [axMin,axMax]×[azMin,azMax] 过滤后以相同 dens_h1_emit 语义发射。
+    //   nBand 仅支持 1/15（编译期展开）；未启用、参数/几何越界 → 返回 false（调用方回退旧 H1）。
+    //   host 用 slime::findJavaRareHits 预计算 rare 命中并注入阶段内核
+    //   （SLIME_H1_PHASE_NO_RARE=1 可关闭，仅诊断用）；SLIME_H1_PHASE_TIMING=1 打印拆分。
+    //   outBitmap 非空时按 group→plane→row(270)→word(9) 回读 bitmap（uint；仅供探针/诊断）。
+    struct H1PhaseParams {
+        int64_t worldSeed = 0;
+        int baseX = 0, baseZ = 0;       // group(0,0) 基 tile 原点（区块坐标）
+        int groupsX = 0, groupsZ = 0;   // 每轴 group 数（≥1）
+        int nBand = 15;                 // 1 或 15
+        int thr = 41;                   // 15×15 窗口阈值（1..225）
+        int axMin = 0, axMax = 0, azMin = 0, azMax = 0;  // 锚点过滤范围（含端点）
+        uint32_t maxHits = 0;
+        int mode = 0;                   // 0 = 全部命中（距离直方图），1 = 只回写 d2<=cutoffD2
+        int bucketShift = 0;
+        int64_t start2x = 0, start2z = 0, cutoffD2 = 0;
+    };
+    bool h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHit>& out,
+                       uint32_t* outTotal, std::string* err,
+                       std::vector<uint32_t>* outBitmap = nullptr);
+
     // v3.8.4：严格图案流式匹配（一个变体一次调用）
     bool patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h, int axMin,
                        int axMax, int azMin, int azMax, const uint32_t* enableMasks,
