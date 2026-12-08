@@ -26,24 +26,45 @@
 namespace slime {
 namespace {
 
-// v3.16.x CPU: 基岩版环带窗口打分走 AVX2 连续行扫描，避免每点重建 MT19937。
-//   语义与逐点 isSlime(cx+di, cz+dj) 完全一致（FastMt 已有逐位对拍/标量回退）。
-inline int64_t scoreBedrockWindowFast(int cx, int cz, int k, const int32_t* kern) noexcept
+// v3.16.x CPU：稀疏采样/撒点路径下，把 32 个中心打包成一批，逐核偏移
+//   调用 FastMt batch32；等价于逐中心窗口判定，但把 17x17 次短行扫描
+//   变成 289 次完整的 32 路 MT19937 批次，减少调用/尾块开销。
+inline void scoreBedrockCentersBatch(const std::vector<std::pair<int, int>>& centers, int k,
+                                     const int32_t* kern, std::vector<int64_t>& scores)
 {
     const int kk = 2 * k + 1;
-    thread_local std::vector<uint8_t> row;
-    row.resize(static_cast<size_t>(kk));
-    int64_t score = 0;
-    for (int dj = -k; dj <= k; ++dj) {
-        const int32_t z = static_cast<int32_t>(cz + dj);
-        fastmt::bedrockSlimeScan(static_cast<int32_t>(cx - k), z, kk, row.data(), false);
-        const int32_t* __restrict krow = kern + static_cast<size_t>(dj + k) * kk;
-        for (int di = 0; di < kk; ++di) {
-            const int32_t w = krow[di];
-            if (w && row[static_cast<size_t>(di)]) score += w;
+    const size_t n = centers.size();
+    scores.assign(n, 0);
+    if (n == 0) return;
+#pragma omp parallel for schedule(dynamic, 1)
+    for (int64_t base = 0; base < static_cast<int64_t>(n); base += 32) {
+        const int count = static_cast<int>((std::min)(static_cast<size_t>(32), n - static_cast<size_t>(base)));
+        int32_t cxA[32];
+        uint32_t czA[32];
+        uint8_t outA[32];
+        int64_t acc[32] = {};
+        for (int dj = -k; dj <= k; ++dj) {
+            const int32_t* __restrict krow = kern + static_cast<size_t>(dj + k) * kk;
+            for (int di = -k; di <= k; ++di) {
+                const int32_t w = krow[di + k];
+                if (!w) continue;
+                for (int t = 0; t < count; ++t) {
+                    const auto& c = centers[static_cast<size_t>(base) + static_cast<size_t>(t)];
+                    cxA[t] = static_cast<int32_t>(c.first + di);
+                    czA[t] = static_cast<uint32_t>(static_cast<int32_t>(c.second + dj));
+                }
+                for (int t = count; t < 32; ++t) {
+                    cxA[t] = cxA[count - 1];
+                    czA[t] = czA[count - 1];
+                }
+                fastmt::bedrockSlimeBatch32(cxA, czA, outA);
+                for (int t = 0; t < count; ++t) {
+                    if (outA[t]) acc[t] += w;
+                }
+            }
         }
+        for (int t = 0; t < count; ++t) scores[static_cast<size_t>(base) + static_cast<size_t>(t)] = acc[t];
     }
-    return score;
 }
 
 // v3.5.14：规划器自己的线程数 —— 不再依赖 OpenMP 的 ICV。
@@ -1298,6 +1319,12 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
 #pragma omp critical
                 all.insert(all.end(), local.begin(), local.end());
             }
+        } else if (opt.version == Version::Bedrock) {
+            std::vector<int64_t> batchScores;
+            scoreBedrockCentersBatch(sampleCenters, k, kernSum.data(), batchScores);
+            for (size_t i = 0; i < batchScores.size(); ++i) {
+                if (batchScores[i] > 0) all.push_back(Hit{ batchScores[i], sampleCenters[i].first, sampleCenters[i].second });
+            }
         } else
 #pragma omp parallel for schedule(dynamic, 1) num_threads(nThreads)
         for (int j = 0; j < nz; ++j) {
@@ -1308,16 +1335,12 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
             for (int i = 0; i < nx; ++i) {
                 if ((i & 63) == 0 && cancelRequested(cancel)) break;   // 每 64 个样本检查一次
                 const int cx = ax0 + i * ss;
-                int64_t score = (opt.version == Version::Bedrock)
-                                    ? scoreBedrockWindowFast(cx, cz, k, kernSum.data())
-                                    : 0;
-                if (opt.version != Version::Bedrock) {
-                    for (int dj = -k; dj <= k; ++dj) {
-                        const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
-                        for (int di = -k; di <= k; ++di) {
-                            const int32_t w = krow[di + k];
-                            if (w && isSlime(cx + di, cz + dj)) score += w;
-                        }
+                int64_t score = 0;
+                for (int dj = -k; dj <= k; ++dj) {
+                    const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
+                    for (int di = -k; di <= k; ++di) {
+                        const int32_t w = krow[di + k];
+                        if (w && isSlime(cx + di, cz + dj)) score += w;
                     }
                 }
                 if (score > 0) local.push_back(Hit{ score, cx, cz });
@@ -1364,7 +1387,14 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         all.reserve(centers.size());
         if (gpuScoreCenters(centers, all)) {
             // GPU 已完成全部采样打分
-        } else
+        } else if (opt.version == Version::Bedrock) {
+            std::vector<int64_t> batchScores;
+            scoreBedrockCentersBatch(centers, k, kernSum.data(), batchScores);
+            all.reserve(centers.size());
+            for (size_t i = 0; i < batchScores.size(); ++i) {
+                if (batchScores[i] > 0) all.push_back(Hit{ batchScores[i], centers[i].first, centers[i].second });
+            }
+        } else {
 #pragma omp parallel
         {
             std::vector<Hit> local;
@@ -1374,22 +1404,19 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
                 if ((idx & 1023) == 0 && cancelRequested(cancel)) continue;
                 const int cx = centers[static_cast<size_t>(idx)].first;
                 const int cz = centers[static_cast<size_t>(idx)].second;
-                int64_t score = (opt.version == Version::Bedrock)
-                                    ? scoreBedrockWindowFast(cx, cz, k, kernSum.data())
-                                    : 0;
-                if (opt.version != Version::Bedrock) {
-                    for (int dj = -k; dj <= k; ++dj) {
-                        const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
-                        for (int di = -k; di <= k; ++di) {
-                            const int32_t w = krow[di + k];
-                            if (w && isSlime(cx + di, cz + dj)) score += w;
-                        }
+                int64_t score = 0;
+                for (int dj = -k; dj <= k; ++dj) {
+                    const int32_t* __restrict krow = kernSum.data() + static_cast<size_t>(dj + k) * kk;
+                    for (int di = -k; di <= k; ++di) {
+                        const int32_t w = krow[di + k];
+                        if (w && isSlime(cx + di, cz + dj)) score += w;
                     }
                 }
                 if (score > 0) local.push_back(Hit{ score, cx, cz });
             }
 #pragma omp critical
             all.insert(all.end(), local.begin(), local.end());
+        }
         }
         if (cancel && cancel->load(std::memory_order_relaxed)) return none;
         hits.swap(all);

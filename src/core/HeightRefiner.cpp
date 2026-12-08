@@ -113,6 +113,22 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
             row[cx - chunkMinX] = SlimeEngine::isSlimeChunk(m_version, m_seed, cx, cz) ? 1u : 0u;
         }
     }
+    // v3.16.x CPU：Biome 权重按 4×4 方块格批量生成；同一 4×4 格内
+    // biomeAtY(...,4) 完全相同，原实现逐方块加锁查询是高度阶段的主要开销。
+    const auto floorDiv4 = [](int v) noexcept { return v >= 0 ? v / 4 : -((-v + 3) / 4); };
+    const int biomeCellMinX = floorDiv4(baseX - win);
+    const int biomeCellMaxX = floorDiv4(baseX + win);
+    const int biomeCellMinZ = floorDiv4(baseZ - win);
+    const int biomeCellMaxZ = floorDiv4(baseZ + win);
+    const int biomeCellW = biomeCellMaxX - biomeCellMinX + 1;
+    const int biomeCellH = biomeCellMaxZ - biomeCellMinZ + 1;
+    std::vector<int> biomeIds;
+    bool biomeBatchOk = false;
+    if (m_useBiome) {
+        biomeBatchOk = m_biome.genAreaAtY(4, biomeCellMinX * 4, m_biomeSampleY, biomeCellMinZ * 4,
+                                           biomeCellW, biomeCellH, biomeIds);
+        if (!biomeBatchOk) biomeIds.clear();
+    }
     std::vector<LocalBlock> blocks;
     blocks.reserve(static_cast<size_t>(win) * 2 * 32);
     for (int dz = -win; dz <= win; ++dz) {
@@ -125,7 +141,12 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
             if (!sv) continue;
             double w = 1.0;
             if (m_useBiome) {
-                w = spawnWeight(m_biome.biomeAtY(wx, m_biomeSampleY, wz, 4), m_platform);
+                const int bix = floorDiv4(wx) - biomeCellMinX;
+                const int biz = floorDiv4(wz) - biomeCellMinZ;
+                const int id = (biomeBatchOk && bix >= 0 && biz >= 0 && bix < biomeCellW && biz < biomeCellH)
+                                   ? biomeIds[static_cast<size_t>(biz) * biomeCellW + bix]
+                                   : m_biome.biomeAtY(wx, m_biomeSampleY, wz, 4);
+                w = spawnWeight(id, m_platform);
                 if (w <= 0.0) continue;
             }
             blocks.push_back(LocalBlock{ dx, dz, w });
