@@ -149,3 +149,14 @@ GPU 关闭时：
 完整数据、社区归一化对照与复现命令见仓库
 [`docs/history/community_benchmark_reference.md`](https://github.com/PillerBean/SlimeFinder/blob/main/docs/history/community_benchmark_reference.md)
 与 [`docs/benchmarks/2026-12-05_community_reevaluation.md`](https://github.com/PillerBean/SlimeFinder/blob/main/docs/benchmarks/2026-12-05_community_reevaluation.md)。
+
+## 自动密度全图单人农场（target=50，无预筛缓存）
+
+AMD RX 6750 GRE / 12 线程，快速/自动密度路径：
+
+| 平台 | 搜索耗时 | 候选 |
+|---|---:|---:|
+| Java | **0.57 s** | 50 |
+| Bedrock | **2.33 s** | 50 |
+
+最低密度默认不再手填；自定义方案仍可单独设置最终过滤。
