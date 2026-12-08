@@ -146,7 +146,7 @@ rare 命中用例（seed=42，`findJavaRareHits(42,-131072,131071,0,50000)` 的�
 生产接入必须按 H1 计划第 3 步做「全局 rare 坐标预计算 + 流式稀疏注入」，
 不能逐 tile 重扫；本原型的修正实现只用于正确性验证。
 
-## 7. 重要发现：旧内核 rare 重抽状态错误（未在本分支修复）
+## 7. 旧内核 rare 重抽状态错误（已在主分支修复）
 
 `java_hit_incr()`（`src/gpu/slime_kernel.cl`）在 rare 分支把
 
@@ -173,10 +173,9 @@ next48 = a + (cross << 32)   (mod 2^48)，a = state0_low32·MLO + 0xB
 - 独立 Python 复刻 `java_hit_incr`：对上述 rare hit，`a & mask48` 版本判 0，
   `a + (cross<<32)` 版本判 1，与 CPU 一致（`docs/research/3.16.1/gpu_phase_words_math_model.py`（第 3 节））。
 
-建议修复（另行立项，不在本原型分支应用，以免改变默认行为/命中集）：
+主分支已修复（commit `f29920f`）：
 把 3 处 `a & 0xFFFFFFFFFFFFUL` / `aA & …` / `aB & …`
-改为 `(a + ((ulong)cross << 32)) & 0xFFFFFFFFFFFFUL`（注意 `cross` 为 uint，先扩宽），
-并补一条「GPU rare hit 必须为 1」的对拍用例。
+已改为 `(a + ((ulong)cross << 32)) & 0xFFFFFFFFFFFFUL`，并在 `slime_ocl_probe` 增加「GPU rare hit 必须为 1」对拍；`f29920f` 已修复。
 
 ## 8. 已知限制 / 风险
 

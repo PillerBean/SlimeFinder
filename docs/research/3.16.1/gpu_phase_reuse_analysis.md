@@ -1,6 +1,6 @@
 # GPU X/Z 相位复用可行性验证（不是最终实现）
 
-> 状态：独立数学推导 + 原型验证完成；**生产内核尚未实装**。
+> 状态：独立数学推导 + 原型验证完成；**打包字扫描原语已实装（默认关闭）；H1 streaming 仍待实装**。
 > 来源思路：li_zi_O_o / SlimeFinder，commit `5dda64d`，
 > `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/java_phase.py`。
 > 该项目无顶层 LICENSE；本文件只记录独立推导与原型结果，不复制其代码。
@@ -9,7 +9,7 @@
 > `phase-words` 实现并完成逐字节/CPU 对拍与 A/B，详见
 > `gpu_phase_words_prototype.md`。结论：填充 e2e 3.2–6.7×（回读主导，内核约
 > 350–560 G chunk/s）；rare 修正有效；同时发现旧内核 rare 重抽路径的状态 bug
-> （见该文档 §7，未在本分支修复）。
+> （见该文档 §7；已由主分支 `f29920f` 修复，并补 GPU rare-hit 门禁）。
 
 
 ## 结论
@@ -28,15 +28,15 @@
 
 ## 生产化决策（本阶段）
 
-- 相位 fill 本身已验证；但生产接入不是改一个 kernel：需要新的 H1 streaming 内核、
-  host 2P×N 带覆盖、rare 注入，以及 AMD/Intel/NVIDIA 分厂商门禁。
-- 现有 H1 的 tile/阶段 A/B 结构无法复用相位位图；估计需要 2–4 周专项开发，
-  且在 NVIDIA 上收益可能降至 1.5–2.5×。
-- 因此本阶段**不把相位路径塞进生产默认**；保留为已验收的可选后续项目，
-  先完成 rare 求解器（已实装）和跨厂商基准门禁后再立项。
+- **打包字扫描原语已实装**：`scanJavaWordsPhase` / `scan_java_words_phase4/8/15` /
+  `slime_phase_words_probe`，默认关闭，逐字节对拍，e2e 3.0–6.9×。
+- H1 生产接入仍需新 streaming 内核、host 2P×N 带覆盖、全局 rare 注入与分厂商门禁；
+  现有 H1 tile/阶段 A/B 结构无法复用相位位图，估计需要 2–4 周专项开发。
+- 因此本阶段**不把相位路径设为生产默认**；字扫描原语可独立用于诊断/后续接入，
+  H1 streaming 继续作为专项门禁。
 
 ## 下一步门禁
 
-1. 先做独立 `scan_java_words_phase` 内核（默认关闭，输出逐字节对拍）；
-2. 通过后再考虑 H1 streaming phase 内核（新内核 + host 覆盖 + rare 注入）；
+1. ~~独立 `scan_java_words_phase` 内核~~ **已完成（默认关闭，逐字节对拍）**；
+2. H1 streaming phase 内核（新内核 + host 覆盖 + rare 注入）；
 3. 跨厂商 fill A/B 必须 ≥2× 才进入生产；NVIDIA 预期收益低于 AMD。

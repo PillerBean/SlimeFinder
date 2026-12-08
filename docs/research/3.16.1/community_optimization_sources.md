@@ -42,7 +42,7 @@
   - `cuda_x2_z15/java_phase.py`、`folded_tuning.py`
 - 采用内容：利用 Java 坐标多项式在 `2^17` / `2^18` 步进下的低位保持与奇偶翻转，
   让一次低位计算服务多个 X 相位/Z 带。
-- 本项目状态：**可行性验证完成，待实装**。独立原型在 AMD RX 6750 GRE 上验证 30 平面位图逐位一致；相位 fill 约为现有 K2 fill 的 4.21×；但现有 256×256 H1 tile 无法就地使用，需全局 streaming 内核。详见 `gpu_phase_reuse_analysis.md`。
+- 本项目状态：**打包字扫描原语已实装（默认关闭）**。新增 `GpuSession::scanJavaWordsPhase`、`scan_java_words_phase4/8/15` 与 `slime_phase_words_probe`；与旧 `scan_java_words` 逐字节一致，e2e 3.0–6.9×，rare 修正已验证。仅单 base tile 的 2×N 平面填充原语；H1 streaming/host 覆盖待实装。详见 `gpu_phase_words_prototype.md`。
 
 ### A4. 4×4 中心组 / 20×20 上界 / 角落差分
 

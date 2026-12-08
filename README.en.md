@@ -40,7 +40,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 
 - **Java rare-rejection separation**: idea from li_zi_O_o's SlimeFinder:
   <https://github.com/OvOliziOvO/slime> (commit `5dda64d`, optimization notes §1, `SlimeCpuBitmap.h`, `SlimeCoreGPU.cu`; no top-level LICENSE, README requires attribution). **Implemented (including rare-hit coordinate solving)**.
-- **X/Z phase reuse**: idea from the same SlimeFinder repository. **Feasibility verified; production streaming kernel pending** (not usable in the existing 256×256 tile).
+- **X/Z phase reuse**: idea from the same SlimeFinder repository. **Packed-word scan primitive implemented (default off, measured 3.0–6.9×); H1 streaming kernel pending**.
 - **CPU SAT + 20-run donut exact counting**: idea from CITYWIDESIGN's SlimeRadar:
   <https://github.com/CITYWIDESIGN/SlimeRadar> (commit `4fbd8aa`, `src/cpu_search.c`, `src/slime.h`; no LICENSE, no code copied). **Evaluated: semantics mismatch, not adopted**.
 - **CUDA Tensor Core MMA / f16x2 / cp.async**: studied only as a performance reference; not used in the cross-vendor OpenCL path.
