@@ -633,7 +633,7 @@
   "ui.b796f2d4ca85": "就绪",
   "ui.b7b5afae98c6": "匿名统计已关闭",
   "ui.b80b8286c79e": "不可用，将回退 CPU",
-  "ui.b857b5d1e865": "<ul><li><b>B 站 @Farv18</b> —— 提出「模拟距离」设置想法（按模拟距离自动收窄刷怪环带外沿）。</li></ul><p style=\"color:#888\">另有未具名的测试反馈与开源社区资料（Minecraft Wiki、cubiomes、基岩版算法逆向 @protolambda / @jocopa3）一并致谢。</p>",
+  "ui.b857b5d1e865": "<ul><li><b>B 站 @Farv18</b> —— 提出「模拟距离」设置想法（按模拟距离自动收窄刷怪环带外沿）。</li><li><b>li_zi_O_o / SlimeFinder</b> —— 提供「Java 稀有拒绝采样分离（rare rejection）」优化思路；本项目仅借鉴思路并独立实现，未复制源代码。来源：<span style=\"color:#888\">https://github.com/OvOliziOvO/slime</span>（commit 5dda64d，算法说明 §1）。</li></ul><p style=\"color:#888\">另有未具名的测试反馈与开源社区资料（Minecraft Wiki、cubiomes、基岩版算法逆向 @protolambda / @jocopa3）一并致谢。</p>",
   "ui.b859c7be7501": "错误",
   "ui.b85b877657d1": "日志已启用：%1模式",
   "ui.b93a1ef02fdf": "安装更新",

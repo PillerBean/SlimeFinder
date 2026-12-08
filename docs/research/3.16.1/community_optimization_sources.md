@@ -40,7 +40,7 @@
   - `cuda_x2_z15/java_phase.py`、`folded_tuning.py`
 - 采用内容：利用 Java 坐标多项式在 `2^17` / `2^18` 步进下的低位保持与奇偶翻转，
   让一次低位计算服务多个 X 相位/Z 带。
-- 本项目状态：**待实装/验证阶段**（先做 GPU H1 bitmap 生成的等价实验）。
+- 本项目状态：**可行性验证完成，待实装**。独立原型在 AMD RX 6750 GRE 上验证 30 平面位图逐位一致；相位 fill 约为现有 K2 fill 的 4.21×；但现有 256×256 H1 tile 无法就地使用，需全局 streaming 内核。详见 `gpu_phase_reuse_analysis.md`。
 
 ### A4. 4×4 中心组 / 20×20 上界 / 角落差分
 
@@ -76,14 +76,14 @@
   - `src/slime.h` 的 `sr_build_donut_runs` / `sr_in_donut`
 - 采用内容：每个 block 只判定一次区块；候选中心用前缀和差分的 20 段 runs
   得到精确圆内计数；多线程 block 静态划分。
-- 本项目状态：**待评估/实装**（用于 CPU 精确局部/中等范围，不替换现有采样快速档）。
+- 本项目状态：**已评估，不采用**。原因：同 mask 下我方 `annulusRows` 的查询次数与 SAT+20-runs 同级；20-runs 只支持 2D 未加权 count，无法表达我方加权/3D H 壳；我方精确档已有界/前缀体系。仅保留其「分段/并行/上界」作为设计参考，不进入产品路径。
 
 ### B2. CUDA 列前缀 + 融合判定
 
 - 来源位置：`src/cuda_search.cu` 的
   `xterm_kernel` / `zbase_kernel` / `colprefix_kernel` / `search_kernel`。
 - 采用内容：x/z 项预表、逐列前缀和、候选中心用差分取窗口计数。
-- 本项目状态：**研究参考，不直接移植 CUDA 代码**；若做 OpenCL 版本需独立实现。
+- 本项目状态：**研究参考，不采用**；CUDA 列前缀只适合 2D 全中心 count，且依赖 CUDA 大缓冲模型，不进入跨厂商 OpenCL 路径。
 
 ## 明确不采用（NVIDIA 专属）
 

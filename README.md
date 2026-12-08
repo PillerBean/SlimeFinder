@@ -41,7 +41,7 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
   <https://github.com/OvOliziOvO/slime>（commit `5dda64d`，算法说明 §1、`SlimeCpuBitmap.h`、`SlimeCoreGPU.cu`；无顶层 LICENSE，README 要求署名）。**已实装**。
 - **X/Z 相位复用、4×4/20×20 上界与角落差分、CPU 128-bit bitmap 相位复用**：优化思路同样来自于 li_zi_O_o 的 SlimeFinder（来源同上）。**在研/待实装**。
 - **CPU SAT + 20 段 donut runs 精确计数**：优化思路来自于 CITYWIDESIGN 的 SlimeRadar：
-  <https://github.com/CITYWIDESIGN/SlimeRadar>（commit `4fbd8aa`，`src/cpu_search.c`、`src/slime.h`；无 LICENSE，未复制代码）。**在研/待实装**。
+  <https://github.com/CITYWIDESIGN/SlimeRadar>（commit `4fbd8aa`，`src/cpu_search.c`、`src/slime.h`；无 LICENSE，未复制代码）。**已评估：语义不匹配，不采用**。
 - **CUDA Tensor Core MMA / f16x2 / cp.async**：仅作为性能对照研究，**不进入**本项目跨厂商 OpenCL 路径。
 
 ## 为什么选择 SlimeFinder

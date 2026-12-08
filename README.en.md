@@ -42,7 +42,7 @@ Only public **optimization ideas** are referenced; implementations are independe
   <https://github.com/OvOliziOvO/slime> (commit `5dda64d`, optimization notes §1, `SlimeCpuBitmap.h`, `SlimeCoreGPU.cu`; no top-level LICENSE, README requires attribution). **Implemented**.
 - **X/Z phase reuse, 4×4/20×20 bounds + corner subtraction, CPU 128-bit bitmap phase reuse**: ideas from the same SlimeFinder repository. **In progress / pending**.
 - **CPU SAT + 20-run donut exact counting**: idea from CITYWIDESIGN's SlimeRadar:
-  <https://github.com/CITYWIDESIGN/SlimeRadar> (commit `4fbd8aa`, `src/cpu_search.c`, `src/slime.h`; no LICENSE, no code copied). **In progress / pending**.
+  <https://github.com/CITYWIDESIGN/SlimeRadar> (commit `4fbd8aa`, `src/cpu_search.c`, `src/slime.h`; no LICENSE, no code copied). **Evaluated: semantics mismatch, not adopted**.
 - **CUDA Tensor Core MMA / f16x2 / cp.async**: studied only as a performance reference; not used in the cross-vendor OpenCL path.
 
 ## Why SlimeFinder

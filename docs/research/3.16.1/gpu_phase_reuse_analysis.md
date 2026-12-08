@@ -1,0 +1,26 @@
+# GPU X/Z 相位复用可行性验证（不是最终实现）
+
+> 状态：独立数学推导 + 原型验证完成；**生产内核尚未实装**。
+> 来源思路：li_zi_O_o / SlimeFinder，commit `5dda64d`，
+> `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/java_phase.py`。
+> 该项目无顶层 LICENSE；本文件只记录独立推导与原型结果，不复制其代码。
+
+## 结论
+
+- 数学成立：`2^17` 步进保持低 17 位并翻转第一抽奇偶；`2^18` 步进保持低 18 位与奇偶。
+- 在 AMD RX 6750 GRE（gfx1031）上，独立 OpenCL 原型 fill：
+  - 现有 K2 语义 fill：约 163 G chunk/s；
+  - 相位复用 2×15=30 平面：约 690 G plane-chunk/s，**4.21×**（8–16 平面已接近饱和）；
+  - 位图对拍 30 平面 × 256×256 = 1,966,080 chunk，逐位一致。
+- 但现有 H1 tile 只有 256×256、stride 240；相位间距 2^17 是 tile 宽约 512 倍，
+  **不能就地塞进现有局部位图**。要吃到收益需做全局 2 相位 × N 带的流式 H1 重构。
+- H1 fill 约占内核 82.8%，阶段 A/B 约 17.2%；因此 H1 理论综合上限约 2.7×，
+  现实预估 1.7–2.4×。纯 `scan_java_words` 路径（仅 fill 工作）原型 3–4×，风险更低。
+- Bedrock 路径无此代数结构，不适用。
+- rare rejection 必须单独修正；不能直接用无修正的 parity 捷径产出位图。
+
+## 下一步门禁
+
+1. 先做独立 `scan_java_words_phase` 内核（默认关闭，输出逐字节对拍）；
+2. 通过后再考虑 H1 streaming phase 内核（新内核 + host 覆盖 + rare 注入）；
+3. 跨厂商 fill A/B 必须 ≥2× 才进入生产；NVIDIA 预期收益低于 AMD。
