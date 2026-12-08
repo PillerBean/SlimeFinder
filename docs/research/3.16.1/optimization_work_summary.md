@@ -20,7 +20,7 @@
 | 优化思路 | 来源 | 状态 | 证据 |
 |---|---|---|---|
 | Java rare rejection 分离 | li_zi_O_o / SlimeFinder, commit 5dda64d, 算法说明 §1 | **已实装** | GPU `java_mod10_from_lcg` + host `JavaRare` 求解器；rare chunk/rare-hit 对拍；单测组47 |
-| X/Z 相位复用 | 同上, §3, `SlimeCpuBitmap.h`, `cuda_x2_z15/` | **打包字原语已实装（默认关闭）** | `scan_java_words_phase4/8/15`、`GpuSession::scanJavaWordsPhase`、`slime_phase_words_probe`；逐字节对拍；e2e 3.0–6.9× |
+| X/Z 相位复用 | 同上, §3, `SlimeCpuBitmap.h`, `cuda_x2_z15/` | **打包字原语 + H1 fill/stage 原型已实装（默认关闭）** | 字扫描逐字节对拍/e2e 3.0–6.9×；H1 30 平面/ rare/命中多重集逐位一致，H1 同锚点 e2e 1.49–1.98×；生产分派待接入 |
 | H1 持久化 workgroup | 同上 | 已评估，不采用 | medium 实测变慢；已撤回 |
 | 4×4/20×20 上界与角落差分 | 同上, §2 | 已评估，不采用 | 现有 H1 已是 4×4 + 18×18 精确上界 + 阶段 B；20×20 更松 |
 | CPU SAT + 20-run | CITYWIDESIGN / SlimeRadar, commit 4fbd8aa, `cpu_search.c`/`slime.h` | 已评估，不采用 | 与现有 annulusRows 同构；不支持加权/3D H 壳 |
@@ -58,5 +58,4 @@ run_all_tests -SkipGui：通过
 
 ## 未纳入本阶段的后续项
 
-H1 streaming 相位内核（30 平面 18 行 ring + 阶段 A/B + 全局 rare 注入）仍是可选的 2–4 周专项；
-已给出计划 `h1_phase_streaming_plan.md`。当前版本不把该路径设为生产默认，避免未验证性能/跨厂商收益影响主路径。
+H1 streaming 相位内核已交付两内核原型（`dens_h1_phase_fill/stage`，默认关闭，见 `h1_phase_streaming_prototype.md`）；生产分派、单内核 ring 融合、4000 种子全图门禁仍未完成。
