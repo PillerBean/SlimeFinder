@@ -1072,6 +1072,145 @@ __kernel void scan_java_words(long worldSeed, int minX, int minZ, int w, int h, 
     out[idx] = (ulong)lo32 | ((ulong)hi32 << 32);
 }
 
+// ---------------------------------------------------------------------------
+// v3.16.x 原型：相位复用打包字扫描 scan_java_words_phase（默认关闭，实验路径）。
+//
+// 思路来源：li_zi_O_o / SlimeFinder，commit 5dda64d，公开的 X/Z 相位复用说明；
+// 本文件为独立实现（公式推导与本项目原型验证见 docs/research/3.16.1/），不复制其代码。
+//
+// 覆盖几何：以 base tile [baseX, baseX+tileW) x [baseZ, baseZ+tileH) 为「基准格」，
+//   取 2 个 x 相位（步进 2^17）x NB 个 z 带（步进 2^17）。平面 (k,b) 即 base tile
+//   平移到 (baseX + k*2^17, baseZ + b*2^17) 后的区域（每平面 tileW x tileH 区块）。
+//   若把每个平面按上述偏移放回世界坐标，则恰好无重叠地覆盖
+//   [baseX, baseX+2*2^17) x [baseZ, baseZ+NB*2^17) 的相位覆盖矩形（base tile = 格内区域）。
+//
+// 输出：平面优先（plane = k*NB+b），每个平面行主序，每 64 个连续 x 区块一个 word。
+//   为在 AMD 上使用 32 位累加器，device 端输出为 uint 交错数组：uint 下标 2*W 为
+//   word 低 32 位（x 偏移 W 段 0..31），2*W+1 为高 32 位（32..63）。
+//   小端 host（产品现状 Windows/x64 + 小端 GPU）可直接按 ulong 数组回读（字节布局即
+//   [lo32, hi32]）；其它字节序由 host 合成 ulong。两种方式都与 scan_java_words 的
+//   ulong word 布局逐位一致。
+//
+// 数学（独立推导；C:\Temp\phase_reuse 原型 + tools/gpu/phase_words_probe 逐位验证）：
+//   A(x) = termX(x) = sext32(x*x*4987142) + sext32(x*5947611)，
+//   B(z) 由 java_row_base 给出。相位律（对任意 int32 坐标成立）：
+//     A(x+2^17) - A(x) ≡ 2^17 (mod 2^18)，且低 17 位不变；B(z+2^17) 同理。
+//   ⇒ state0 = (s ^ K ^ M) & (2^48-1) 按 16 位拆开后：
+//       lo = (s_low16) ^ 0xE432、w、bias 只依赖低 16 位（相位间共享）；
+//       vhi = thi(x+kP) + zhi(z+bP) + carry 的低 32 位（每平面一次加法）。
+//   ⇒ 每个 chunk 的「一步 LCG」q = next>>16 可写成 q = vhi*0xDEECE66D + B (mod 2^32)，
+//     而 bits = q>>1；旋转一乘测试
+//       ((q - (q&1)) * 5^{-1} mod 2^32) < 0x33333330
+//     精确等价于 bits%5==0 且 bits < 2147483640（与 2 的因子无关）。
+//   ⇒ 首抽 bits 的奇偶 = parity(0,0) ^ k ^ b：每个 (k,b) 平面只有一侧是偶侧，
+//     只有偶侧可能常规命中（bits%10==0 ⇒ bits 为偶），故每个平面只需对偶侧做一次
+//     32 位乘（vh * 0xC62F6149 + bias）和一次无符号区间比较。
+//   rare rejection：首抽 bits>=2147483640（概率 2^-28）的稀有态本内核输出 0
+//     （上述阈值天然排除），host 用 findJavaRareHits 对输出 OR 修正——见
+//     GpuSession::scanJavaWordsPhase；不做该修正时输出与旧内核的差异恰好是 rare hit。
+//
+// 参数限制（GpuSession 侧校验）：NB ∈ {4,8,15}（下面生成三个固定展开的内核）；
+//   tileW,tileH > 0；tileW 不要求 64 对齐（尾 word 的越界位与 scan_java_words
+//   一样按公式计算，旧内核同样保留这些位，故逐字节对拍成立）。
+#define PHASE_STRIDE 131072
+#define PHASE_T_MUL 0xC62F6149u   // (0xDEECE66D * modinv(5)) mod 2^32
+
+// 每个 work-item 处理：(halfIdx, row, word)：word 的低/高 32 位段，一次算 2 个 x 相位。
+//   - 两相位共享 low16 split（carry/loC/w/bias/parity），只需两条 tail 递推；
+//   - 每个 band 的偶侧相位由 parity(0,0)^b 决定：偶数 band 用 thiEven、奇数 band 用 thiOdd，
+//     每个 band 只做一次 32 位乘 + 一次区间比较，直接写进对应相位的累加器；
+//   - 32 位累加器（每 work-item 共 2*NB 个 uint）；小端 host 直接按 ulong 回读，
+//     其它字节序回退到 host 端合成。
+// global size = 2 (halfIdx) * tileH * wpr。
+#define PHASE_DEFINE_KERNEL(NAME, NB)                                                  \
+__kernel void scan_java_words_phase##NAME(long worldSeed, int baseX, int baseZ,        \
+                                          int tileH, int wpr,                          \
+                                          __global uint* out)                          \
+{                                                                                      \
+    const size_t gid = get_global_id(0);                                               \
+    const size_t nwords = (size_t)wpr * (size_t)tileH;                                 \
+    if (gid >= 2u * nwords) return;                                                    \
+    const size_t word = gid % (size_t)wpr;                                             \
+    size_t t = gid / (size_t)wpr;                                                      \
+    const int row = (int)(t % (size_t)tileH);                                          \
+    const int halfIdx = (int)(t / (size_t)tileH);                                      \
+    const int cxBase = baseX + (int)word * 64 + halfIdx * 32;                          \
+    const int cz = baseZ + row;                                                        \
+    const ulong rowBase0 = java_row_base(worldSeed, cz);                               \
+    const uint zlo = (uint)rowBase0 & 0xFFFFu;                                         \
+    uint zhi[NB];                                                                      \
+    zhi[0] = (uint)((rowBase0 >> 16) & 0xFFFFFFFFUL);                                  \
+    _Pragma("unroll")                                                                  \
+    for (int b = 1; b < NB; ++b)                                                       \
+        zhi[b] = (uint)((java_row_base(worldSeed, cz + b * PHASE_STRIDE) >> 16)         \
+                        & 0xFFFFFFFFUL);                                               \
+    uint acc0[NB], acc1[NB];                                                           \
+    _Pragma("unroll")                                                                  \
+    for (int b = 0; b < NB; ++b) { acc0[b] = 0u; acc1[b] = 0u; }                       \
+    uint t1a, dda, t2a;                                                                \
+    java_tail_init(cxBase, &t1a, &dda, &t2a);                                          \
+    uint t1b, ddb, t2b;                                                                \
+    java_tail_init(cxBase + PHASE_STRIDE, &t1b, &ddb, &t2b);                           \
+    _Pragma("unroll 4")                                                                \
+    for (int i = 0; i < 32; ++i) {                                                     \
+        const uint loA = t1a + t2a;                                                    \
+        const uint carryTa = (loA < t1a) ? 1u : 0u;                                    \
+        const uint hiTailA = carryTa - (t1a >> 31u) - (t2a >> 31u);                    \
+        const uint tlo = loA & 0xFFFFu;                                                \
+        const uint thi0 = (loA >> 16u) | ((hiTailA & 0xFFFFu) << 16u);                 \
+        const uint loB = t1b + t2b;                                                    \
+        const uint carryTb = (loB < t1b) ? 1u : 0u;                                    \
+        const uint hiTailB = carryTb - (t1b >> 31u) - (t2b >> 31u);                    \
+        const uint thi1 = (loB >> 16u) | ((hiTailB & 0xFFFFu) << 16u);                 \
+        const uint sum = tlo + zlo;                                                    \
+        const uint carry = sum >> 16u;                                                 \
+        const uint loC = (sum & 0xFFFFu) ^ 0xE432u;                                    \
+        const uint lower = loC * 0xE66Du + 11u;                                        \
+        const uint w = loC * 0xDEECu + (lower >> 16u);                                 \
+        const uint shiw = thi0 + zhi[0] + carry + w;                                   \
+        const uint parity = (shiw >> 1u) & 1u;                                         \
+        const uint r0 = shiw & 1u;                                                     \
+        const uint bias = (w - r0) * 0xCCCCCCCDu + ((loC ^ 0x8000u) << 16u);           \
+        const uint maskTo1 = 0u - parity;                                              \
+        const uint maskTo0 = ~maskTo1;                                                 \
+        const uint thiEven = parity ? thi1 : thi0;                                     \
+        const uint thiOdd = parity ? thi0 : thi1;                                      \
+        _Pragma("unroll")                                                              \
+        for (int b = 0; b < NB; b += 2) {                                              \
+            const uint vh = (thiEven + zhi[b] + carry) ^ 0x5E434u;                     \
+            const uint rem = vh * PHASE_T_MUL + bias;                                  \
+            const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;           \
+            const uint bit = pass << (uint)i;                                          \
+            acc0[b] |= bit & maskTo0;                                                  \
+            acc1[b] |= bit & maskTo1;                                                  \
+        }                                                                              \
+        _Pragma("unroll")                                                              \
+        for (int b = 1; b < NB; b += 2) {                                              \
+            const uint vh = (thiOdd + zhi[b] + carry) ^ 0x5E434u;                      \
+            const uint rem = vh * PHASE_T_MUL + bias;                                  \
+            const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;           \
+            const uint bit = pass << (uint)i;                                          \
+            acc0[b] |= bit & maskTo1;                                                  \
+            acc1[b] |= bit & maskTo0;                                                  \
+        }                                                                              \
+        t1a += dda; dda += 2u * 4987142u; t2a += 5947611u;                           \
+        t1b += ddb; ddb += 2u * 4987142u; t2b += 5947611u;                           \
+    }                                                                                  \
+    const size_t planeStride = (size_t)tileH * (size_t)wpr;                            \
+    _Pragma("unroll")                                                                  \
+    for (int b = 0; b < NB; ++b) {                                                     \
+        const size_t base = (size_t)row * (size_t)wpr + word;                          \
+        const size_t o0 = (size_t)b * planeStride + base;                              \
+        const size_t o1 = ((size_t)NB + (size_t)b) * planeStride + base;               \
+        out[2u * o0 + (size_t)halfIdx] = acc0[b];                                      \
+        out[2u * o1 + (size_t)halfIdx] = acc1[b];                                      \
+    }                                                                                  \
+}
+PHASE_DEFINE_KERNEL(4, 4)
+PHASE_DEFINE_KERNEL(8, 8)
+PHASE_DEFINE_KERNEL(15, 15)
+#undef PHASE_DEFINE_KERNEL
+
 // v3.7.4：基岩版「一次 64 区块 → 一个 ulong」打包输出
 // v3.7.7：两个区块的种子链交错推进（每步算 2 条链 ⇒ 把乘法的 4+ 周期延迟藏起来）
 static inline uint bedrock_output(uint m0, uint m1, uint cur)

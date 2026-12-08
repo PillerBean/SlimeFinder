@@ -1,5 +1,6 @@
 // GpuSession.cpp - GPU 加速会话实现
 #include "gpu/GpuSession.h"
+#include "core/JavaRare.h"            // 相位复用打包字路径的 rare-rejection 修正
 #include "core/MultiFarmGpuLimits.h" // v3.15.3：多人农场 GPU 窗口得分候选上限（显存自适应）
 #include "utils/SehGuard.h"
 #include "gpu/ClApi.h"
@@ -9,6 +10,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -158,6 +160,10 @@ struct GpuSession::Impl {
     cl_program program = nullptr;
     cl_kernel kJava = nullptr;
     cl_kernel kJavaWords = nullptr;   // v3.7.3
+    // v3.16.x 原型：相位复用打包字内核（默认关闭；SLIME_GPU_PHASE_WORDS=1 启用）
+    cl_kernel kJavaWordsPhase4 = nullptr;
+    cl_kernel kJavaWordsPhase8 = nullptr;
+    cl_kernel kJavaWordsPhase15 = nullptr;
     // v3.7.7：环形覆盖的前缀表常驻显存（同一会话内反复搜索时不再每次重新分配/上传）
     cl_mem prefBuf = nullptr;
     size_t prefCap = 0;
@@ -180,6 +186,9 @@ GpuSession::~GpuSession()
     if (!m_impl) return;
     if (m_impl->kJava) m_impl->api.pfnReleaseKernel(m_impl->kJava);
     if (m_impl->kJavaWords) m_impl->api.pfnReleaseKernel(m_impl->kJavaWords);
+    if (m_impl->kJavaWordsPhase4) m_impl->api.pfnReleaseKernel(m_impl->kJavaWordsPhase4);
+    if (m_impl->kJavaWordsPhase8) m_impl->api.pfnReleaseKernel(m_impl->kJavaWordsPhase8);
+    if (m_impl->kJavaWordsPhase15) m_impl->api.pfnReleaseKernel(m_impl->kJavaWordsPhase15);
     if (m_impl->kBedrockWords) m_impl->api.pfnReleaseKernel(m_impl->kBedrockWords);
     if (m_impl->kAnnulus) m_impl->api.pfnReleaseKernel(m_impl->kAnnulus);
     if (m_impl->kDensityStream) m_impl->api.pfnReleaseKernel(m_impl->kDensityStream);
@@ -425,6 +434,17 @@ bool GpuSession::buildProgram(std::string* err)
     m_impl->kJavaWords = m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words", &rc);
     if (rc != CL_SUCCESS) m_impl->kJavaWords = nullptr;
 
+    // v3.16.x 原型：相位复用打包字内核（默认关闭；创建失败时 scanJavaWordsPhase 返回 false）
+    m_impl->kJavaWordsPhase4 =
+        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase4", &rc);
+    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase4 = nullptr;
+    m_impl->kJavaWordsPhase8 =
+        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase8", &rc);
+    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase8 = nullptr;
+    m_impl->kJavaWordsPhase15 =
+        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase15", &rc);
+    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase15 = nullptr;
+
     m_impl->kBedrockWords = m_impl->api.pfnCreateKernel(m_impl->program, "scan_bedrock_words", &rc);
     if (rc != CL_SUCCESS) m_impl->kBedrockWords = nullptr;
 
@@ -620,6 +640,175 @@ fail:
     m_lastError = std::string("打包字扫描失败: ") + clErrorText(rc);
     if (err) *err = m_lastError;
     return false;
+}
+
+namespace {
+// v3.16.x 相位复用原型开关：默认关闭，只有显式 SLIME_GPU_PHASE_WORDS=1 才走相位内核。
+// 不复用 static 缓存，便于探针在一次进程内做开/关 A-B。
+bool phaseWordsEnvEnabled()
+{
+    const char* e = std::getenv("SLIME_GPU_PHASE_WORDS");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+// 诊断用：SLIME_GPU_PHASE_NO_RARE=1 时跳过 host rare-hit OR 修正，验证修正确实必要。
+bool phaseWordsRareDisabled()
+{
+    const char* e = std::getenv("SLIME_GPU_PHASE_NO_RARE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+constexpr int64_t kPhaseStride = 131072; // 2^17
+constexpr int64_t kI32Min = -2147483648LL;
+constexpr int64_t kI32Max = 2147483647LL;
+} // namespace
+
+// v3.16.x 原型：X/Z 相位复用打包字填充（默认关闭）。
+// 详见 GpuSession.h 注释与 slime_kernel.cl 中 scan_java_words_phase* 的推导说明。
+bool GpuSession::scanJavaWordsPhase(int64_t worldSeed, int baseX, int baseZ, int tileW, int tileH,
+                                    int nBand, std::vector<uint64_t>& out, std::string* err)
+{
+    out.clear();
+    const auto failMsg = [&](const char* what) {
+        m_lastError = what;
+        if (err) *err = m_lastError;
+        return false;
+    };
+    if (!m_ready || !m_impl) return failMsg("GPU 会话未就绪");
+    if (!phaseWordsEnvEnabled()) {
+        return failMsg("相位复用字内核未启用（需 SLIME_GPU_PHASE_WORDS=1）");
+    }
+    cl_kernel k = nullptr;
+    switch (nBand) {
+    case 4: k = m_impl->kJavaWordsPhase4; break;
+    case 8: k = m_impl->kJavaWordsPhase8; break;
+    case 15: k = m_impl->kJavaWordsPhase15; break;
+    default: break;
+    }
+    if (!k) return failMsg("相位复用字内核不可用（nBand 只支持 4/8/15）");
+    if (tileW <= 0 || tileH <= 0) return failMsg("非法相位 tile 尺寸");
+    const int wpr = (tileW + 63) / 64;
+
+    // 几何/整数边界校验：kernel 与旧内核都用 int32 区块坐标，故 2 相位 + nBand 带
+    // 展开后的全部坐标必须落在 int32 内（尾 word 的越界位也要能安全计算）。
+    const int64_t maxChunkX =
+        static_cast<int64_t>(baseX) + kPhaseStride + static_cast<int64_t>(wpr) * 64;
+    const int64_t maxChunkZ = static_cast<int64_t>(baseZ) +
+                              static_cast<int64_t>(nBand - 1) * kPhaseStride + tileH;
+    if (static_cast<int64_t>(baseX) < kI32Min || static_cast<int64_t>(baseZ) < kI32Min ||
+        maxChunkX > kI32Max || maxChunkZ > kI32Max) {
+        return failMsg("相位 tile 坐标/尺寸超出 int32 或几何不受支持");
+    }
+
+    const size_t planeWords = static_cast<size_t>(wpr) * static_cast<size_t>(tileH);
+    const size_t words = planeWords * static_cast<size_t>(2 * nBand);
+    if (planeWords == 0 || words / planeWords != static_cast<size_t>(2 * nBand)) {
+        return failMsg("相位 tile 输出尺寸溢出");
+    }
+    const size_t uintCount = words * 2; // 每个 ulong 由 [lo32, hi32] 两个 uint 交错存放
+    if (uintCount / 2 != words) return failMsg("相位 tile 输出尺寸溢出");
+    const size_t bytes = uintCount * sizeof(cl_uint);
+
+    std::vector<uint32_t> raw;
+    double tKernel = 0.0, tRead = 0.0, tMerge = 0.0;
+    const bool phaseTiming = [] {
+        const char* e = std::getenv("SLIME_GPU_PHASE_TIMING");
+        return e && e[0] == '1';
+    }();
+    // device 端每个 ulong word 由两次 uint 写入 [lo32, hi32] 构成；在小端设备/小端 host 上
+    // 这正是 ulong 的字节布局，可直接回读到 vector<uint64_t>（省掉 ~9ms 级 host 合并）。
+    // 其它字节序回退到 uint 缓冲 + 合并（目前产品只面向 Windows/x64 + 小端 GPU）。
+    constexpr bool kLittleEndian = (std::endian::native == std::endian::little);
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mu);
+        if (!ensureOutBuffer(bytes, err)) return false;
+        cl_int rc = CL_SUCCESS;
+        const auto failScan = [&](cl_int code) {
+            m_lastError = std::string("相位复用字扫描失败: ") + clErrorText(code);
+            if (err) *err = m_lastError;
+            return false;
+        };
+        const auto setArg = [&](cl_uint idx, size_t sz, const void* v) {
+            rc = m_impl->api.pfnSetKernelArg(k, idx, sz, v);
+            return rc == CL_SUCCESS;
+        };
+        static const size_t kLocal64 = 64; // 常规工作组大小
+        if (!setArg(0, sizeof(worldSeed), &worldSeed)) return failScan(rc);
+        if (!setArg(1, sizeof(baseX), &baseX)) return failScan(rc);
+        if (!setArg(2, sizeof(baseZ), &baseZ)) return failScan(rc);
+        if (!setArg(3, sizeof(tileH), &tileH)) return failScan(rc);
+        if (!setArg(4, sizeof(wpr), &wpr)) return failScan(rc);
+        if (!setArg(5, sizeof(cl_mem), &m_impl->outBuf)) return failScan(rc);
+        const size_t global = 2u * planeWords; // 2 halves x (2 x-phases 合并) x tileH x wpr
+        out.resize(words);
+        if (!kLittleEndian) raw.resize(uintCount);
+        const auto t0 = std::chrono::steady_clock::now();
+        rc = m_impl->api.pfnEnqueueNDRangeKernel(
+            m_impl->queue, k, 1, nullptr, &global,
+            (global % kLocal64 == 0u) ? &kLocal64 : nullptr, 0, nullptr, nullptr);
+        if (rc != CL_SUCCESS) return failScan(rc);
+        if (phaseTiming) {
+            rc = m_impl->api.pfnFinish(m_impl->queue);
+            if (rc != CL_SUCCESS) return failScan(rc);
+            tKernel = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        rc = m_impl->api.pfnEnqueueReadBuffer(
+            m_impl->queue, m_impl->outBuf, CL_TRUE, 0, bytes,
+            kLittleEndian ? static_cast<void*>(out.data()) : static_cast<void*>(raw.data()), 0,
+            nullptr, nullptr);
+        if (rc != CL_SUCCESS) return failScan(rc);
+        tRead = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - t1)
+                    .count();
+    }
+    // 大端回退：合成 ulong（低 32 位 = 段内 x 偏移 0..31，高 32 位 = 32..63）。
+    if (!kLittleEndian) {
+        const auto tm0 = std::chrono::steady_clock::now();
+        out.resize(words);
+        for (size_t i = 0; i < words; ++i) {
+            out[i] = static_cast<uint64_t>(raw[2 * i]) |
+                     (static_cast<uint64_t>(raw[2 * i + 1]) << 32);
+        }
+        tMerge = std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - tm0)
+                     .count();
+    }
+    if (phaseTiming) {
+        std::fprintf(stderr,
+                     "[phase-timing] words=%zu kernel=%.3f ms read=%.3f ms merge=%.3f ms\n", words,
+                     tKernel, tRead, tMerge);
+    }
+
+    // rare-rejection 修正：首抽 bits>=2147483640 的稀有态内核输出 0（相位一乘测试阈值
+    // 天然排除），其中经 Java 重抽最终命中的坐标必须 OR 回来。逐平面求 rare hit 坐标。
+    if (!phaseWordsRareDisabled()) {
+        for (int k2 = 0; k2 < 2; ++k2) {
+            for (int b = 0; b < nBand; ++b) {
+                const int32_t planeMinX = static_cast<int32_t>(
+                    static_cast<int64_t>(baseX) + static_cast<int64_t>(k2) * kPhaseStride);
+                const int32_t planeMinZ = static_cast<int32_t>(
+                    static_cast<int64_t>(baseZ) + static_cast<int64_t>(b) * kPhaseStride);
+                const int32_t planeMaxX = static_cast<int32_t>(planeMinX + tileW - 1);
+                const int32_t planeMaxZ = static_cast<int32_t>(planeMinZ + tileH - 1);
+                const auto rareHits =
+                    slime::findJavaRareHits(worldSeed, planeMinX, planeMaxX, planeMinZ, planeMaxZ);
+                if (rareHits.empty()) continue;
+                uint64_t* planeWordsPtr =
+                    out.data() + (static_cast<size_t>(k2) * static_cast<size_t>(nBand) +
+                                  static_cast<size_t>(b)) * planeWords;
+                for (const auto& hit : rareHits) {
+                    const int64_t ix = static_cast<int64_t>(hit.x) - planeMinX;
+                    const int64_t iz = static_cast<int64_t>(hit.z) - planeMinZ;
+                    if (ix < 0 || ix >= tileW || iz < 0 || iz >= tileH) continue;
+                    planeWordsPtr[static_cast<size_t>(iz) * static_cast<size_t>(wpr) +
+                                  static_cast<size_t>(ix >> 6)] |=
+                        1ULL << (static_cast<unsigned>(ix) & 63u);
+                }
+            }
+        }
+    }
+    return true;
 }
 
 bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h,
