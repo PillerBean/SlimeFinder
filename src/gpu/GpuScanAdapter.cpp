@@ -128,7 +128,7 @@ public:
         //   任一分片不可用/超上限则整体回退逐带旧 H1 循环。
         bool phaseDone = false;
         if (p.version == slime::Version::Java && g == 15 &&
-            slimegpu::GpuSession::h1PhaseEnvEnabled()) {
+            m_session->h1PhaseProductionEnabled()) {
             const double phaseEff = slimegpu::GpuSession::h1PhaseCoverageEfficiency(
                 static_cast<int>(axMin), static_cast<int>(axMax), static_cast<int>(azMin),
                 static_cast<int>(azMax));

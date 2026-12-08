@@ -40,7 +40,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 
 - **Java rare-rejection separation**: idea from li_zi_O_o's SlimeFinder:
   <https://github.com/OvOliziOvO/slime> (commit `5dda64d`, optimization notes §1, `SlimeCpuBitmap.h`, `SlimeCoreGPU.cu`; no top-level LICENSE, README requires attribution). **Implemented (including rare-hit coordinate solving)**.
-- **X/Z phase reuse**: idea from the same SlimeFinder repository. **Packed-word scan primitive and H1 phase production dispatch implemented (default off; packed-word 3.0–6.9×; H1 full-map 1.74–1.76× with unchanged seed hash; enable via `SLIME_RING_H1_PHASE=1`)**.
+- **X/Z phase reuse**: idea from the same SlimeFinder repository. **Packed-word scan primitive and H1 phase production dispatch implemented. Auto-enabled by default on AMD (low-coverage falls back); NVIDIA/Intel require `SLIME_RING_H1_PHASE=1`, `=0` forces off. AMD full-map 1.74–1.76× with unchanged seed hash; packed-word 3.0–6.9×**.
 - **CPU SAT + 20-run donut exact counting**: idea from CITYWIDESIGN's SlimeRadar:
   <https://github.com/CITYWIDESIGN/SlimeRadar> (commit `4fbd8aa`, `src/cpu_search.c`, `src/slime.h`; no LICENSE, no code copied). **Evaluated: semantics mismatch, not adopted**.
 - **CUDA Tensor Core MMA / f16x2 / cp.async**: studied only as a performance reference; not used in the cross-vendor OpenCL path.

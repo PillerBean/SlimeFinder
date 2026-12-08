@@ -141,6 +141,9 @@ public:
                            H1PhaseScanResult& out, std::string* err);
 
     // 相位路径开关/覆盖效率估算（供 scanWindowCounts / prescanSeeds 判断是否可能走相位路径）。
+    // 默认策略：AMD 设备自动启用（仍受覆盖效率门禁约束）；其他厂商需 SLIME_RING_H1_PHASE=1。
+    // SLIME_RING_H1_PHASE=0 可强制关闭，=1 可强制开启任何厂商。
+    bool h1PhaseProductionEnabled() const;
     static bool h1PhaseEnvEnabled();
     static double h1PhaseMinEfficiency();
     static double h1PhaseCoverageEfficiency(int axMin, int axMax, int azMin, int azMax);

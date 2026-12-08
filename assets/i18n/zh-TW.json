@@ -633,7 +633,7 @@
   "ui.b796f2d4ca85": "就緒",
   "ui.b7b5afae98c6": "匿名統計已關閉",
   "ui.b80b8286c79e": "不可用，將回退 CPU",
-  "ui.b857b5d1e865": "<ul><li><b>B 站 @Farv18</b> —— 提出「模擬距離」設定想法（按模擬距離自動收窄刷怪環帶外沿）。</li><li><b>li_zi_O_o / SlimeFinder</b> —— 提供 Java 稀有拒絕取樣分離（rare rejection）與 X/Z 相位復用等優化思路；本專案僅借鑑思路並獨立實作，未複製原始碼。來源：<span style=\"color:#888\">https://github.com/OvOliziOvO/slime</span>（commit 5dda64d，演算法說明 §1/§3）。狀態：rare 已實裝；相位打包字掃描原語與 H1 相位生產分派已實裝（預設關閉）。</li></ul><p style=\"color:#888\">另有未具名的測試反饋與開源社群資料（Minecraft Wiki、cubiomes、基岩版演算法逆向 @protolambda / @jocopa3）一併致謝。</p>",
+  "ui.b857b5d1e865": "<ul><li><b>B 站 @Farv18</b> —— 提出「模擬距離」設定想法（按模擬距離自動收窄刷怪環帶外沿）。</li><li><b>li_zi_O_o / SlimeFinder</b> —— 提供 Java 稀有拒絕取樣分離（rare rejection）與 X/Z 相位復用等優化思路；本專案僅借鑑思路並獨立實作，未複製原始碼。來源：<span style=\"color:#888\">https://github.com/OvOliziOvO/slime</span>（commit 5dda64d，演算法說明 §1/§3）。狀態：rare 已實裝；相位打包字掃描原語與 H1 相位生產分派已實裝（AMD 預設自動；其他廠商需手動開啟）。</li></ul><p style=\"color:#888\">另有未具名的測試反饋與開源社群資料（Minecraft Wiki、cubiomes、基岩版演算法逆向 @protolambda / @jocopa3）一併致謝。</p>",
   "ui.b859c7be7501": "錯誤",
   "ui.b85b877657d1": "日誌已啟用：%1模式",
   "ui.b93a1ef02fdf": "安裝更新",

@@ -25,6 +25,8 @@
 #include <algorithm>
 
 namespace slimegpu {
+// 由 init() 按设备 vendor 字符串设置（AMD only）。
+bool g_h1PhaseVendorIsAmd = false;
 
 namespace {
 
@@ -406,6 +408,12 @@ bool GpuSession::initImpl(std::string* err)
         return false;
     }
 
+    {
+        std::string v = m_device.vendor + " " + m_device.platformVendor + " " + m_device.name;
+        for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        g_h1PhaseVendorIsAmd = v.find("amd") != std::string::npos ||
+                              v.find("advanced micro devices") != std::string::npos;
+    }
     m_ready = true;
     return true;
 }
@@ -846,6 +854,18 @@ bool h1PhaseEnvOn()
     const char* e = std::getenv("SLIME_RING_H1_PHASE");
     return e && e[0] == '1' && e[1] == '\0';
 }
+bool h1PhaseEnvOff()
+{
+    const char* e = std::getenv("SLIME_RING_H1_PHASE");
+    return e && e[0] == '0' && e[1] == '\0';
+}
+bool h1PhaseAutoAmd()
+{
+    const char* e = std::getenv("SLIME_RING_H1_PHASE");
+    if (e && e[0] && std::strcmp(e, "auto") != 0) return false;
+    // 只在明确 AMD 厂商字符串上自动启用；NVIDIA/Intel 等保持 opt-in。
+    return g_h1PhaseVendorIsAmd;
+}
 bool h1PhaseRareDisabled()
 {
     const char* e = std::getenv("SLIME_H1_PHASE_NO_RARE");
@@ -922,7 +942,7 @@ void logH1PhaseOnce(bool active, const char* reason)
     static std::atomic<bool> logged{ false };
     if (logged.exchange(true)) return;
     if (active) {
-        std::fprintf(stderr, "[gpu] SLIME_RING_H1_PHASE=1：H1 生产路径使用相位内核 ");
+        std::fprintf(stderr, "[gpu] H1 生产路径使用相位内核（AMD 自动 / 显式开启）");
         std::fprintf(stderr, "(2P×15P group 覆盖，小批派发)\n");
     } else {
         std::fprintf(stderr, "[gpu] SLIME_RING_H1_PHASE 未生效（%s），H1 回退旧内核\n",
@@ -934,6 +954,12 @@ void logH1PhaseOnce(bool active, const char* reason)
 bool GpuSession::h1PhaseEnvEnabled()
 {
     return h1PhaseEnvOn();
+}
+bool GpuSession::h1PhaseProductionEnabled() const
+{
+    if (h1PhaseEnvOff()) return false;
+    if (h1PhaseEnvOn()) return true;
+    return h1PhaseAutoAmd();
 }
 double GpuSession::h1PhaseMinEfficiency()
 {
@@ -957,7 +983,7 @@ bool GpuSession::h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHi
         return false;
     };
     if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
-    if (!h1PhaseEnvOn()) return fail("H1 相位内核未启用（需 SLIME_RING_H1_PHASE=1）");
+    if (!h1PhaseProductionEnabled()) return fail("H1 相位内核未启用（需 SLIME_RING_H1_PHASE=1）");
     if (p.groupsX < 1 || p.groupsZ < 1) return fail("H1 相位 group 数非法");
     if (p.thr < 1 || p.thr > 225) return fail("H1 相位窗口阈值非法（1..225，g=15）");
     if (p.maxHits == 0) return fail("H1 相位 maxHits 为 0");
@@ -1225,7 +1251,7 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
         return false;
     };
     if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
-    if (!GpuSession::h1PhaseEnvEnabled()) return fail("H1 相位路径未启用（需 SLIME_RING_H1_PHASE=1）");
+    if (!h1PhaseProductionEnabled()) return fail("H1 相位路径未启用（需 SLIME_RING_H1_PHASE=1）");
     if (!m_impl->kH1PhaseFill15 || !m_impl->kH1PhaseStage15) return fail("H1 相位内核不可用");
     if (thr < 1 || thr > 225) return fail("H1 相位阈值非法（1..225，g=15）");
     if (maxHits == 0) return fail("H1 相位 maxHits 为 0");
@@ -1753,7 +1779,7 @@ bool GpuSession::scanWindowCounts(int64_t worldSeed, bool bedrock, int windowSiz
     //   mode 0 全量命中（total 可 > maxHits）、start2x/start2z 距离口径、keepTop
     //   (d2,rank) 取最近、outTruncated、错误串。任何不满足 → 回退旧路径（默认行为不变）。
     if (!earlyStop && !bedrock && windowSize == 15 && m_impl && m_impl->kH1PhaseFill15 &&
-        m_impl->kH1PhaseStage15 && GpuSession::h1PhaseEnvEnabled()) {
+        m_impl->kH1PhaseStage15 && h1PhaseProductionEnabled()) {
         const double phaseEff = h1PhaseCoverageEfficiencyImpl(axMin, axMax, azMin, azMax);
         const double phaseMinEff = h1PhaseMinEffImpl();
         const bool phaseEligible = phaseEff >= phaseMinEff;

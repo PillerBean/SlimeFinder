@@ -1,4 +1,6 @@
 # H1 相位复用 Streaming 内核原型 `dens_h1_phase_fill/stage`（隔离分支验证）
+> 2026-12-08 默认策略：**AMD 设备自动启用**（覆盖效率不足自动回退）；NVIDIA/Intel 仍需 `SLIME_RING_H1_PHASE=1`，`=0` 强制关闭。
+>
 > 2026-12-08 第二轮：生产分派已接入（commit `995aa46`，默认关闭），全图 hash 不变、AMD 约 1.74–1.76×。
 >
 > 2026-12-08 已合并主分支：commit `0351610`（`feat(gpu): add H1 phase-streaming fill/stage prototype (default off)`）。
@@ -11,7 +13,7 @@
 > **e2e 57.45 s vs 旧 101.21 s（1.76×）**；half=131072 均 `4fa6f4d964112ec7`。
 > 默认仍关闭（无 env 完全走旧路径）。详见 §9。
 
-> 状态：**隔离原型（分支 `h1-phase-kernel`），默认关闭，未接入产品默认路径**。
+> 状态：**已合并主分支并接入生产分派；AMD 默认自动启用，NVIDIA/Intel opt-in**。
 > 日期：2026-12-08；环境：AMD RX 6750 GRE 10GB（gfx1031，OpenCL 2.0 AMD-APP 3652.0），
 > MSVC Release / Ninja。仍未完成：单内核 18 行 ring 融合、全图 rare 预计算缓存、
 > NVIDIA/Intel A/B、产品默认启用。
@@ -28,7 +30,7 @@
   - `dens_h1_phase_stage1/15`：与 `density_stream_h1` 相同的阶段 A/B（块级 18×18 上界 +
     精确 15×15 窗口 + `dens_h1_emit` 原样复用）；
   - `GpuSession::h1PhaseGroups`（`src/gpu/GpuSession.h/.cpp`，`SLIME_RING_H1_PHASE=1` 启用，
-    默认关闭；未启用/参数不满足时返回 false，由调用方回退旧 H1）。
+    AMD 默认自动；NVIDIA/Intel 需显式开启；参数不满足时返回 false，由调用方回退旧 H1）。
 - **bitmap 门禁 PASS**：2 个 group × 30 平面 × 272×270 = 4,406,400 个区块判定，
   与 CPU `isSlimeChunkJava` **逐位一致**（cpu_mism=0），与旧 `scan_java_words`
   **逐位一致**（old_mism=0）。其中一个 group 特意覆盖已知 rare-rejection 命中
@@ -227,7 +229,7 @@ fill 对旧 H1 fill 的估算加速：旧 e2e 1.55–1.60 ms × 82.8% ≈ 1.28�
 
 ## 6. 已知限制 / 下一步
 
-1. **生产分派已接入，但启用条件严格（默认关闭）**：`SLIME_RING_H1_PHASE=1` 时按
+1. **生产分派已接入，AMD 默认自动**：`SLIME_RING_H1_PHASE=1` 时按
    2P×15P group 覆盖；覆盖效率低于 `SLIME_H1_PHASE_MIN_EFF`（默认 0.5）或命中超上限
    会回退旧 H1。生产 4096 行分带在 2×15 几何下 eff≈0.03–0.13，必须靠 adapter 的
    2P×15P 小片扫描（且要满足命中 < maxHits）才能吃到收益；`prescanHits`（H2 研究路径）
@@ -363,7 +365,7 @@ minSep=16；与 `ocl_probe` 的 `SLIME_PRESCAN_BENCH=1` 完全同口径；
 
 - 全图 4000 seeds hash 与旧路径一致；默认门禁下真正走了相位分派。
 - `RING_HALF=500000` 未跑（时间预算）；half=131072 与 half=1875000 两个已知 hash 均已核对。
-- 默认行为：无 `SLIME_RING_H1_PHASE` 时完全走旧路径（half=131072 与 hash 基准均验证）。
+- 默认行为：AMD 设备 high-eff 区域自动走相位；NVIDIA/Intel 无 env 走旧路径；`SLIME_RING_H1_PHASE=0` 强制旧路径。
 
 ### 9.3 性能（生产 e2e，AMD RX 6750 GRE）
 

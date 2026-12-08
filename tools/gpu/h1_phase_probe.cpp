@@ -558,8 +558,8 @@ int main(int argc, char** argv)
         std::vector<GpuSession::WindowCountHit> hits;
         uint32_t total = 0;
         std::string e5;
-        // 4.1 未启用
-        setEnv("SLIME_RING_H1_PHASE", nullptr);
+        // 4.1 显式关闭（AMD 默认自动启用，因此这里用 =0 验证关闭路径）
+        setEnv("SLIME_RING_H1_PHASE", "0");
         auto p = makeParams(seed, 0, 0, 1, 1, 15, 41, 1024);
         const bool offOk = !gpu.h1PhaseGroups(p, hits, &total, &e5);
         setEnv("SLIME_RING_H1_PHASE", "1");

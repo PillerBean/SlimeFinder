@@ -26,7 +26,7 @@ $env:SLIME_GPU_PHASE_WORDS="1"
 
 - 逐字节对拍 PASS；
 - rare 修正 PASS；关闭修正会丢 rare 位；
-- 默认关闭，因此**产品默认路径没有这部分提速**。
+- 字扫描原语默认关闭；H1 相位生产分派在 AMD 默认自动启用，因此**AMD 全图默认有提速**。
 
 ## 2. rare 修复对 Java 打包字扫描的影响
 
@@ -69,12 +69,12 @@ Bedrock 4000 seeds hash=eb2442d35b6ff445, 9406.5 ms
 
 ## 结论
 
-- 相位原语：**3.6–6.5×**（仅该原语+e2e 回读，默认关闭）；
+- 相位字扫描原语：**3.6–6.5×**（默认关闭）；
 - rare 修复：性能基本不变，正确性提升；
 - CPU 精确微基准：**约 2.1×**（1.9 → 0.9 ms，输出一致）；
 - 产品默认全图 H1：**无提速**，仍待 H1 streaming 相位内核。
 
-## 5. H1 streaming 相位原型（默认关闭）
+## 5. H1 streaming 相位原型（AMD 默认自动）
 
 `slime_h1_phase_probe.exe`（`SLIME_RING_H1_PHASE=1`），AMD RX 6750 GRE：
 
@@ -107,7 +107,7 @@ Bedrock 4000 seeds hash=eb2442d35b6ff445, 9406.5 ms
 ring 融合（全图预计 ~2.3×）、全图 rare 预计算缓存、NVIDIA/Intel A/B、产品默认启用。
 详见 `h1_phase_streaming_prototype.md` §9。
 
-## 6. H1 相位生产分派（默认关闭）
+## 6. H1 相位生产分派（AMD 默认自动）
 
 `slime_h1_phase_probe.exe --prescan-hash`，4000 seeds，参数与 `ocl_probe` 同口径。
 
@@ -118,5 +118,5 @@ ring 融合（全图预计 ~2.3×）、全图 rare 预计算缓存、NVIDIA/Inte
 
 - 全图加速约 **1.74–1.76×**；
 - production `scanWindowCounts` 语义门禁 18/18 PASS（hist、mode1、keepTop、earlyStop、maxHits/truncated、窄带回退）；
-- 默认无 env 完全走旧 H1；需要 `SLIME_RING_H1_PHASE=1` 才启用；
+- 默认无 env：AMD 自动启用（覆盖效率不足回退），NVIDIA/Intel 需 `SLIME_RING_H1_PHASE=1`；`=0` 强制关闭；
 - 仍为 fill/stage 两内核，单内核 ring 融合预计可到约 2.3×。
