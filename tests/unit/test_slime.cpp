@@ -27,6 +27,7 @@
 #include "core/BiomeMap.h"
 #include "core/SpawnWeights.h"
 #include "core/SlimeEngine.h"
+#include "core/JavaRare.h"
 #include "core/SearchPlan.h"   // v3.9.10：结果要求/运行环境模型
 #include "core/PerfLog.h" // v3.4.13：CPU 采样线程安全单测
 #include "gpu/GpuScanAdapter.h" // v3.2.0：GPU 引擎等价测试
@@ -3815,6 +3816,20 @@ static void testBedrockFarmModel()
     CHECK(rOld.afkY >= 0 && rOld.afkY <= 39, "BedrockFarm: old-version AFK Y inside band");
 }
 
+static void testJavaRareSolver()
+{
+    // rare-hit: seed=42, first draw bits=2147483647 -> redraw -> val=0.
+    const auto hits = findJavaRareHits(42, 45600, 45700, 33200, 33300);
+    bool foundKnown = false;
+    bool allSlime = true;
+    for (const auto& h : hits) {
+        if (h.x == 45652 && h.z == 33255) foundKnown = true;
+        if (!SlimeEngine::isSlimeChunkJava(42, h.x, h.z)) allSlime = false;
+    }
+    CHECK(foundKnown, "JavaRare: finds known rare-hit (45652,33255)");
+    CHECK(allSlime, "JavaRare: every solved hit is a CPU slime chunk");
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -3850,6 +3865,7 @@ static int runUnitTests()
     if (wantGroup(43)) testTimingBuiltinCombos();
     if (wantGroup(44)) testAfkPlannerChunkCoarseStride();
     if (wantGroup(45)) testSlimeRowWordParity();
+    if (wantGroup(47)) testJavaRareSolver();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;

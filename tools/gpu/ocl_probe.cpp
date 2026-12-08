@@ -409,7 +409,9 @@ int main(int argc, char** argv)
             for (const auto& h : rareHits) {
                 if (!slime::SlimeEngine::isSlimeChunkJava(42, h.x, h.z)) { rareOk = false; break; }
             }
-            std::printf("[RARE] rare-hit candidates=%zu %s\n", rareHits.size(), rareOk ? "PASS" : "FAIL");
+            std::printf("[RARE] rare-hit candidates=%zu %s", rareHits.size(), rareOk ? "PASS" : "FAIL");
+            if (!rareHits.empty()) std::printf(" first=(%d,%d)", rareHits.front().x, rareHits.front().z);
+            std::printf("\n");
             if (!rareOk) return 1;
         }
 
