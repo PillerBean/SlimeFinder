@@ -10,7 +10,7 @@
 param(
     [string]$Repo = "",
     [string]$NsisDir = "",
-    [string]$Version = "3.16.0.4"
+    [string]$Version = "3.16.1.0"
 )
 $ErrorActionPreference = "Stop"
 

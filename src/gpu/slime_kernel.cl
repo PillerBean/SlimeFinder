@@ -1203,10 +1203,10 @@ __kernel void scan_java_words_phase##NAME(long worldSeed, int baseX, int baseZ, 
     _Pragma("unroll")                                                                  \
     for (int b = 0; b < NB; ++b) {                                                     \
         const size_t base = (size_t)row * (size_t)wpr + word;                          \
-        const size_t o0 = (size_t)b * planeStride + base;                              \
-        const size_t o1 = ((size_t)NB + (size_t)b) * planeStride + base;               \
-        out[2u * o0 + (size_t)halfIdx] = acc0[b];                                      \
-        out[2u * o1 + (size_t)halfIdx] = acc1[b];                                      \
+        const size_t planeOff0 = (size_t)b * planeStride + base;                              \
+        const size_t planeOff1 = ((size_t)NB + (size_t)b) * planeStride + base;               \
+        out[2u * planeOff0 + (size_t)halfIdx] = acc0[b];                                      \
+        out[2u * planeOff1 + (size_t)halfIdx] = acc1[b];                                      \
     }                                                                                  \
 }
 PHASE_DEFINE_KERNEL(4, 4)
