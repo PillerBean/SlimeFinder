@@ -383,7 +383,12 @@ void MainWindow::showAboutDialog()
     const bool en = slime::ui::isEnglish();
     const QString text =
         en ? QStringLiteral(
-                 "SlimeFinder %1 (C++20 / Qt 6 rebuild)\n\n"
+                 "SlimeFinder — the most compatible cross-vendor slime finder\n\n"
+                 "Java / Bedrock slime chunk search + AFK farm planning\n\n"
+                 "• One installer covers AMD / Intel / NVIDIA OpenCL and CPU fallback\n"
+                 "• No CUDA dependency; GPU/CPU results match bit-for-bit\n"
+                 "• NVIDIA CUDA-specialized tools may still be faster on some raw full-world scans;\n"
+                 "  SlimeFinder prioritizes cross-vendor availability and keeps closing the gap\n\n"
                  "Version: %1\nBuild date file: build_date.txt\nReleased: %2 days ago\n\n"
                  "Slime chunks are derived from the world seed with the same arithmetic as the game "
                  "(Java 48-bit LCG; Bedrock MT19937), verified bit-for-bit against the reference "
