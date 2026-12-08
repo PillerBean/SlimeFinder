@@ -1,0 +1,61 @@
+# H1 相位复用 Streaming 内核立项计划（未开工）
+
+> 状态：方案/门禁文档；**生产内核尚未编写**。
+> 思路来源：li_zi_O_o / SlimeFinder，commit `5dda64d`，
+> `benchmarks/algorithm-optimizations.en.md` §3、`SlimeCpuBitmap.h`、`cuda_x2_z15/`。
+> 无顶层 LICENSE；只借鉴思路，不复制代码。
+
+## 目标
+
+把 H1 全图预筛的 bitmap fill 从“逐 tile K2 fill”改为
+“固定 x/z 相位覆盖 + 位图平面 streaming”，以复用 Java LCG 低位计算。
+
+已验证：
+
+- 2^17 步进奇偶互补、2^18 步进低 18 位保持；
+- 30 平面 bitmap 逐位一致；
+- AMD RX 6750 GRE fill 原型约 4.21×。
+
+## 非目标
+
+- 不改变 H1 输出种子集、阈值、阶段 A/B 语义；
+- 不改变 Bedrock 路径；
+- 不在 NVIDIA 无收益时强行启用；
+- 不能复制 CUDA/Tensor Core 代码。
+
+## 工作分解
+
+1. **覆盖几何**
+   - 2P X 相位 × N Z 带；
+   - host 生成 base tile 清单，处理区域尾部/越界；
+   - 与 `axMin/axMax/azMin/azMax`、`start2x/start2z`、`bucketShift` 对齐。
+
+2. **streaming 内核**
+   - 18 行 ring（30 平面）；
+   - 每行写入后完成 U 上界所需的 block-column 统计；
+   - 阶段 A 门控 + 阶段 B 精确窗口；
+   - 保持现有 `dens_h1_emit` 语义。
+
+3. **rare 注入**
+   - 使用 `src/core/JavaRare` 的 rare-hit 坐标；
+   - 在阶段 A 之前注入稀疏位修正；
+   - 构造 rare 用例验证 bitmap/种子集。
+
+4. **门禁**
+   - 30 平面 bitmap 逐位一致；
+   - H1 命中多重集一致；
+   - 全图 4000 种子 SHA256 一致；
+   - `slime_tests --unit`、`slime_ocl_probe`、reference、GUI 自检；
+   - AMD/Intel/NVIDIA fill A/B：目标厂商 ≥2× 才启用。
+
+## 风险
+
+- LDS 27–35KB，可能从 4 WG/CU 降到 2；
+- 寄存器压力；
+- 尾部覆盖 bug；
+- NVIDIA INT32 吞吐更高，收益可能仅 1.5–2.5×；
+- 需要 2–4 周专项开发，不能在本轮安全落地。
+
+## 决策
+
+本阶段只完成方案与门禁；未编写生产内核。若正式立项，按本计划逐项实现。
