@@ -829,23 +829,34 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
     // ③ 阶段 B：按「通过块 × 16 锚点」展开精算任务，命中语义与基线完全一致
     const uint mask = (g >= 32) ? 0xFFFFFFFFu : ((1u << g) - 1u);
     if (h1Overflow == 0u) {
-        const uint tasks = h1PassCount * 16u;
+        // v3.16.x: 每个 (通过块, dx) 一条线程，先算 18 行横向窗口，再 4 个 dz 滑动求和；
+        //   省掉 16 锚点 × 15 行的重复 popcount（原 240 次/块 → 72 次/块 + 加法）。
+        const uint tasks = h1PassCount * 4u;
         for (uint t = (uint)lid; t < tasks; t += (uint)get_local_size(0)) {
-            const uint bi = t >> 4;
-            const uint ai = t & 15u;
+            const uint bi = t >> 2;
+            const uint dx = t & 3u;
             const int bx2 = (int)h1PassBX[bi];
             const int q2 = (int)h1PassQ[bi];
-            const int dx = (int)(ai & 3u);
-            const int dz = (int)(ai >> 2);
-            const int ax = 4 * bx2 + dx;
-            const int azLocal = 4 * q2 + dz;
+            const int ax = 4 * bx2 + (int)dx;
             const int cx = minX + ox + ax;
-            const int cz = minZ + oz + azLocal;
-            if (cx < axMin || cx > axMax || cz < azMin || cz > azMax) continue;
-            const int cnt = dens_h1_window_count(bits, ax, azLocal, g, mask);
-            if (cnt >= thr) {
-                dens_h1_emit(mode, cx, cz, cnt, g, bucketShift, start2x, start2z, cutoffD2, hist, hits,
-                             counts, counter, maxHits, lhitX, lhitZ, lhitC, &lcount);
+            if (cx < axMin || cx > axMax) continue;
+            const int word = ax >> 5;
+            const int shift = ax & 31;
+            int h[18];
+#pragma unroll
+            for (int r = 0; r < 18; ++r) {
+                h[r] = (int)popcount(dens_h1_row_bits(bits, 4 * q2 + r, word, shift) & mask);
+            }
+            int cnt = 0;
+#pragma unroll
+            for (int r = 0; r < 15; ++r) cnt += h[r];
+            for (int dz = 0; dz < 4; ++dz) {
+                const int cz = minZ + oz + 4 * q2 + dz;
+                if (cz >= azMin && cz <= azMax && cnt >= thr) {
+                    dens_h1_emit(mode, cx, cz, cnt, g, bucketShift, start2x, start2z, cutoffD2, hist,
+                                 hits, counts, counter, maxHits, lhitX, lhitZ, lhitC, &lcount);
+                }
+                if (dz < 3) cnt += h[15 + dz] - h[dz];
             }
         }
     } else {

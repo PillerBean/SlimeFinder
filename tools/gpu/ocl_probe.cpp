@@ -194,6 +194,40 @@ int64_t compareRect(GpuSession& gpu, int version, int64_t seed, int minX, int mi
 }
 
 // v3.16.x: 打包字扫描（引擎主路径）单独基准。
+// v3.16.x: 生产参数下的 prescanSeeds（H1 内核）基准，用于全图预筛优化 A/B。
+void benchPrescan(slime::GpuScan& gpu, slime::Version version, int half, const char* label)
+{
+    slime::PrescanParams pp;
+    pp.version = version;
+    pp.worldSeed = 42;
+    pp.minX = -half;
+    pp.maxX = half;
+    pp.minZ = -half;
+    pp.maxZ = half;
+    pp.windowSize = 15;
+    pp.minCoverage = 0.20;
+    pp.bandRows = 4096;
+    pp.topPerBand = 512;
+    pp.maxSeeds = 4000;
+    pp.minSeparation = 16;
+    std::atomic<bool> cancel{false};
+    std::vector<slime::PrescanSeed> seeds;
+    std::string err;
+    const double t0 = nowMs();
+    const bool ok = gpu.prescanSeeds(pp, cancel, seeds, &err);
+    const double ms = nowMs() - t0;
+    uint64_t hash = 1469598103934665603ULL;
+    for (const auto& sd : seeds) {
+        auto mix = [&](uint64_t v) { hash ^= v; hash *= 1099511628211ULL; };
+        mix(static_cast<uint32_t>(sd.cx));
+        mix(static_cast<uint32_t>(sd.cz));
+        mix(static_cast<uint32_t>(sd.count));
+    }
+    std::printf("[PRESCAN] %s half=%d area=%lld ok=%d seeds=%zu hash=%016llx %.1f ms\n", label, half,
+                static_cast<long long>(2LL * half + 1) * (2LL * half + 1), ok ? 1 : 0, seeds.size(),
+                static_cast<unsigned long long>(hash), ms);
+}
+
 void benchJavaWords(GpuSession& gpu, int64_t seed, int minX, int minZ, int w, int h)
 {
     const int64_t n = static_cast<int64_t>(w) * h;
@@ -360,6 +394,13 @@ int main(int argc, char** argv)
             std::printf("[FAIL] 引擎 GPU 提供者创建失败: %s\n", aerr.c_str());
             return 1;
         }
+        if (std::getenv("SLIME_PRESCAN_BENCH")) {
+            const char* h = std::getenv("SLIME_PRESCAN_HALF");
+            const int half = h ? std::atoi(h) : 131072;
+            benchPrescan(*engineGpu, slime::Version::Java, half, "Java");
+            benchPrescan(*engineGpu, slime::Version::Bedrock, (std::min)(half, 65536), "Bedrock");
+        }
+
         // v3.16.x: 任意采样中心的 GPU 环形覆盖分数，与 CPU 逐点判定对比。
         {
             const int k = 9, kk = 2 * k + 1;
