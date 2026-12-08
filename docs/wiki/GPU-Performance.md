@@ -72,6 +72,17 @@ GPU 采样打分本身约 54 ms/400k 中心；结果候选、覆盖与折算面�
 
 详见 `docs/research/3.16.1/gpu_h1_prescan_stage_b.md`。
 
+## 3.16.x CPU 环形快速档优化
+
+GPU 关闭时，Bedrock 环形采样的逐点 MT19937 重建改为按采样行批量 AVX2 扫描：
+
+- Bedrock 抽样：约 **14.83 s → 0.233 s**
+- Bedrock 高度精修：约 **981 ms → 249 ms**
+- Bedrock 环形快速档总耗时：约 **15.91 s → 1.50 s**
+- 结果逐项一致
+
+详见 `docs/research/3.16.1/cpu_ring_sampling.md`。
+
 ## CPU 参考
 
 | 路径 | 本机耗时 | 说明 |

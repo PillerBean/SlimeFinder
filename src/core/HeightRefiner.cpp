@@ -96,14 +96,33 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
     const int rad = neighborhoodRadius;
     const int win = outerRadius + rad;
     const int baseX = blockX, baseZ = blockZ;
+    // v3.16.x CPU：先把窗口内每个 chunk 判一次，块循环只查表。
+    //   原实现对 257x257 个方块逐个调用 isSlimeChunk，同一 chunk 被重复判 ~256 次；
+    //   Bedrock 版每点重建 MT19937，这里能省掉绝大部分判定开销。
+    const auto floorDiv16 = [](int v) noexcept { return v >= 0 ? v / 16 : -((-v + 15) / 16); };
+    const int chunkMinX = floorDiv16(baseX - win);
+    const int chunkMaxX = floorDiv16(baseX + win);
+    const int chunkMinZ = floorDiv16(baseZ - win);
+    const int chunkMaxZ = floorDiv16(baseZ + win);
+    const int chunkW = chunkMaxX - chunkMinX + 1;
+    const int chunkH = chunkMaxZ - chunkMinZ + 1;
+    std::vector<uint8_t> slimeChunks(static_cast<size_t>(chunkW) * static_cast<size_t>(chunkH), 0);
+    for (int cz = chunkMinZ; cz <= chunkMaxZ; ++cz) {
+        uint8_t* row = slimeChunks.data() + static_cast<size_t>(cz - chunkMinZ) * static_cast<size_t>(chunkW);
+        for (int cx = chunkMinX; cx <= chunkMaxX; ++cx) {
+            row[cx - chunkMinX] = SlimeEngine::isSlimeChunk(m_version, m_seed, cx, cz) ? 1u : 0u;
+        }
+    }
     std::vector<LocalBlock> blocks;
     blocks.reserve(static_cast<size_t>(win) * 2 * 32);
     for (int dz = -win; dz <= win; ++dz) {
         for (int dx = -win; dx <= win; ++dx) {
             const int wx = baseX + dx, wz = baseZ + dz;
-            const int cx = wx >= 0 ? wx / 16 : -((-wx + 15) / 16);
-            const int cz = wz >= 0 ? wz / 16 : -((-wz + 15) / 16);
-            if (!SlimeEngine::isSlimeChunk(m_version, m_seed, cx, cz)) continue;
+            const int cx = floorDiv16(wx);
+            const int cz = floorDiv16(wz);
+            const uint8_t sv = slimeChunks[static_cast<size_t>(cz - chunkMinZ) * static_cast<size_t>(chunkW) +
+                                           static_cast<size_t>(cx - chunkMinX)];
+            if (!sv) continue;
             double w = 1.0;
             if (m_useBiome) {
                 w = spawnWeight(m_biome.biomeAtY(wx, m_biomeSampleY, wz, 4), m_platform);
