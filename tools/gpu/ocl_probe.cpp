@@ -428,6 +428,17 @@ int main(int argc, char** argv)
             }
             if (rareMatch) std::printf("[PASS] Java rare-rejection chunk parity\n");
             else { std::printf("[FAIL] Java rare-rejection chunk mismatch\n"); return 1; }
+            // rare-hit true case: seed=42 (45652,33255), first draw 2147483647 -> redraw val=0.
+            std::vector<uint64_t> rareHitWords;
+            const bool rareHitOk = gpu.scanJavaWords(42, 45632, 33254, 64, 4, rareHitWords, nullptr);
+            bool rareHitMatch = rareHitOk && rareHitWords.size() == 4;
+            if (rareHitMatch) {
+                const uint64_t bit = (rareHitWords[1] >> (45652 - 45632)) & 1ULL;
+                const bool cpuHit = SlimeEngine::isSlimeChunkJava(42, 45652, 33255);
+                rareHitMatch = (bit != 0) == cpuHit && cpuHit;
+            }
+            if (rareHitMatch) std::printf("[PASS] Java rare-hit chunk parity\n");
+            else { std::printf("[FAIL] Java rare-hit chunk mismatch\n"); return 1; }
         }
 
         // v3.16.x: 任意采样中心的 GPU 环形覆盖分数，与 CPU 逐点判定对比。
