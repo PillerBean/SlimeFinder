@@ -733,19 +733,28 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         }
     }
     if (!coarseDoneByGpu) {
-        for (int z = bz0; z <= bz1; z += step) {
-            if (cancelRequested(cancel)) return none;
+        // v3.16.x CPU: exact block scan is read-only after prefix build.
+        // Parallelize anchor rows and keep row-major append order so tie ordering is unchanged.
+        const int zRows = static_cast<int>((bz1 - bz0) / step) + 1;
+        std::vector<std::vector<Coarse>> rowHits(static_cast<size_t>(zRows));
+#pragma omp parallel for schedule(dynamic, 1) num_threads(plannerThreads())
+        for (int zi = 0; zi < zRows; ++zi) {
+            if (cancelRequested(cancel)) continue;
+            const int z = bz0 + zi * step;
+            auto& local = rowHits[static_cast<size_t>(zi)];
             int anchorGuard = 0;
             for (int x = bx0; x <= bx1; x += step) {
-                if ((++anchorGuard & 255) == 0 && cancelRequested(cancel)) return none;
+                if ((++anchorGuard & 255) == 0 && cancelRequested(cancel)) break;
                 int64_t blocks = 0, wsum = 0;
                 annulusRows(occ, weighted ? &wt : nullptr, x, z, coarseOuterRows, coarseInnerPtr, blocks,
                             wsum);
                 if (blocks <= 0) continue;
                 const int64_t cov = weighted ? wsum : blocks;
-                if (cov > 0) coarse.push_back({ x, z, cov, blocks });
+                if (cov > 0) local.push_back({ x, z, cov, blocks });
             }
         }
+        if (cancelRequested(cancel)) return none;
+        for (auto& row : rowHits) coarse.insert(coarse.end(), row.begin(), row.end());
     }
     if (coarse.empty()) return none;
     if (cancelRequested(cancel)) return none;
