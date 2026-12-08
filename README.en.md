@@ -24,6 +24,27 @@ Results match the verified reference implementation bit-for-bit.
 
 ![SlimeFinder UI](docs/images/screenshot.png)
 
+## Positioning and optimization-source attribution
+
+**Positioning: the most compatible cross-vendor slime finder, and the strongest within that compatibility boundary.**
+
+- One installer covers **AMD / Intel / NVIDIA OpenCL** and **CPU fallback** on Windows 10/11 x64;
+- No CUDA dependency; GPU/CPU results match bit-for-bit;
+- NVIDIA-specific CUDA tools may still be faster on some full-world raw-scan benchmarks; SlimeFinder prioritizes cross-vendor availability and keeps closing the algorithmic/throughput gap;
+- AMD / Intel / integrated-GPU / CPU-only users get a complete usable path.
+
+### Implemented or in-progress third-party ideas
+
+Only public **optimization ideas** are referenced; implementations are independent and **no source code is copied**. Per-item sources, commits, files, and license status:
+[community_optimization_sources.md](docs/research/3.16.1/community_optimization_sources.md).
+
+- **Java rare-rejection separation**: idea from li_zi_O_o's SlimeFinder:
+  <https://github.com/OvOliziOvO/slime> (commit `5dda64d`, optimization notes §1, `SlimeCpuBitmap.h`, `SlimeCoreGPU.cu`; no top-level LICENSE, README requires attribution). **Implemented**.
+- **X/Z phase reuse, 4×4/20×20 bounds + corner subtraction, CPU 128-bit bitmap phase reuse**: ideas from the same SlimeFinder repository. **In progress / pending**.
+- **CPU SAT + 20-run donut exact counting**: idea from CITYWIDESIGN's SlimeRadar:
+  <https://github.com/CITYWIDESIGN/SlimeRadar> (commit `4fbd8aa`, `src/cpu_search.c`, `src/slime.h`; no LICENSE, no code copied). **In progress / pending**.
+- **CUDA Tensor Core MMA / f16x2 / cp.async**: studied only as a performance reference; not used in the cross-vendor OpenCL path.
+
 ## Why SlimeFinder
 
 - **🧭 One app for almost every slime-chunk need**  

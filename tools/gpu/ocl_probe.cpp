@@ -401,6 +401,21 @@ int main(int argc, char** argv)
             benchPrescan(*engineGpu, slime::Version::Bedrock, (std::min)(half, 65536), "Bedrock");
         }
 
+        // v3.16.x: Java nextInt(10) 稀有拒绝路径（bits=2147483640 的首抽必须重抽）。
+        //   chunk x=188386,z=19454, seed=42: 首抽 2147483640 -> 重抽后 441004055 % 10 != 0。
+        {
+            std::vector<uint64_t> rareWords;
+            const bool rareOk = gpu.scanJavaWords(42, 188352, 19452, 64, 4, rareWords, nullptr);
+            bool rareMatch = rareOk && rareWords.size() == 4;
+            if (rareMatch) {
+                const uint64_t bit = (rareWords[2] >> (188386 - 188352)) & 1ULL;
+                const bool cpuHit = SlimeEngine::isSlimeChunkJava(42, 188386, 19454);
+                rareMatch = ((bit != 0) == cpuHit);
+            }
+            if (rareMatch) std::printf("[PASS] Java rare-rejection chunk parity\n");
+            else { std::printf("[FAIL] Java rare-rejection chunk mismatch\n"); return 1; }
+        }
+
         // v3.16.x: 任意采样中心的 GPU 环形覆盖分数，与 CPU 逐点判定对比。
         {
             const int k = 9, kk = 2 * k + 1;

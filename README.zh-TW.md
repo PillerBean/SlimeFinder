@@ -23,6 +23,27 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 
 ![SlimeFinder 介面](docs/images/screenshot.png)
 
+## 效能定位與優化思路來源
+
+**定位：相容最廣前提下的最強跨廠商查找器。**
+
+- 同一套安裝包涵蓋 Windows 10/11 x64 上的 **AMD / Intel / NVIDIA OpenCL** 與 **CPU 回退**；
+- 不依賴 CUDA；GPU/CPU 判定結果逐位一致；
+- NVIDIA 專用 CUDA 工具在部分全圖原始掃描基準上仍可能更快；本專案優先保證跨廠商可用性，並持續縮小演算法與吞吐差距；
+- AMD / Intel / 內顯 / 無獨顯使用者，都能使用完整的 GPU/CPU 路徑。
+
+### 已實裝/研發中的第三方優化思路
+
+以下只借鑑公開的**優化思路**，由本專案獨立實作，**不複製原始碼**。逐項來源、commit、檔案與授權狀態見
+[community_optimization_sources.md](docs/research/3.16.1/community_optimization_sources.md)。
+
+- **Java 稀有拒絕取樣分離（rare rejection）**：優化思路來自 li_zi_O_o 的 SlimeFinder：
+  <https://github.com/OvOliziOvO/slime>（commit `5dda64d`，演算法說明 §1、`SlimeCpuBitmap.h`、`SlimeCoreGPU.cu`；無頂層 LICENSE，README 要求署名）。**已實裝**。
+- **X/Z 相位復用、4×4/20×20 上界與角落差分、CPU 128-bit bitmap 相位復用**：優化思路同樣來自 li_zi_O_o 的 SlimeFinder（來源同上）。**研發中/待實裝**。
+- **CPU SAT + 20 段 donut runs 精確計數**：優化思路來自 CITYWIDESIGN 的 SlimeRadar：
+  <https://github.com/CITYWIDESIGN/SlimeRadar>（commit `4fbd8aa`，`src/cpu_search.c`、`src/slime.h`；無 LICENSE，未複製程式碼）。**研發中/待實裝**。
+- **CUDA Tensor Core MMA / f16x2 / cp.async**：僅作為效能對照研究，**不進入**本專案的跨廠商 OpenCL 路徑。
+
 ## 為什麼選擇 SlimeFinder
 
 - **🧭 一個程式覆蓋絕大多數需求**  

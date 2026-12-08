@@ -54,6 +54,23 @@ static inline int mod10_is_zero(uint bits)
     return ((bits * 0xCCCCCCCDu) <= 0x33333333u) ? 1 : 0;
 }
 
+// v3.16.x: Java nextInt(10) rare-rejection redraw (bits >= 2147483640).
+//   The common path stays branchless; only the ~3.7e-9 rare states enter this loop.
+static inline int java_mod10_from_lcg(ulong lcg, uint bits)
+{
+    if (__builtin_expect(bits >= 2147483640u, 0)) {
+        const ulong kMask = 0xFFFFFFFFFFFFUL;
+        ulong s = lcg & kMask;
+        for (;;) {
+            s = (s * 0x5DEECE66DUL + 0xBUL) & kMask;
+            const uint b = (uint)(s >> 17u);
+            const uint v = b % 10u;
+            if (b - v + 9u < 0x80000000u) return v == 0 ? 1 : 0;
+        }
+    }
+    return mod10_is_zero(bits);
+}
+
 // 判定：s ^= 987234911 → JavaRandom.next(31)（单步 LCG，31 位无符号 → 无拒绝循环）→ %10==0
 // v3.7.7：48 位 LCG 乘法改用 32 位乘法拼装（GPU 的 64×64 乘法是模拟的，很慢），
 //   并且把「行基座」（只与 cz 有关）提到每行算一次，避免每区块重复 64 位乘法。
@@ -75,7 +92,7 @@ static inline int java_is_slime_from_base(ulong rowBase, int cx)
     s ^= 987234911UL;
     const ulong lcg = java_lcg48((s ^ 0x5DEECE66DUL) & 0xFFFFFFFFFFFFUL);
     const uint bits = (uint)(lcg >> 17);
-    return mod10_is_zero(bits);
+    return java_mod10_from_lcg(lcg, bits);
 }
 
 static inline int java_is_slime(long worldSeed, int cx, int cz)
@@ -112,7 +129,7 @@ static inline int java_hit_incr(uint baseLo, uint baseHi, uint t1, uint d, uint 
     // v3.15.5：直接拼出 >>17 后的 31 位，省掉一次 64 位 & 0xFFFFFFFFFFFF。
     const ulong a = prod + 0xBUL;
     const uint bits = ((uint)a >> 17u) + ((((uint)(a >> 32u) + cross) & 0xFFFFu) << 15u);
-    return mod10_is_zero(bits);
+    return java_mod10_from_lcg(a & 0xFFFFFFFFFFFFUL, bits);
 }
 
 // 连续 32 个区块 → 一个 32 位掩码（状态在 t1/d/t2 中前进）
@@ -755,8 +772,8 @@ __kernel void density_stream_h1(long worldSeed, int minX, int minZ, int w, int h
                         ((uint)aA >> 17u) + ((((uint)(aA >> 32u) + crossA) & 0xFFFFu) << 15u);
                     const uint bitsB =
                         ((uint)aB >> 17u) + ((((uint)(aB >> 32u) + crossB) & 0xFFFFu) << 15u);
-                    accA = (accA << 1u) | (uint)mod10_is_zero(bitsA);
-                    accB = (accB << 1u) | (uint)mod10_is_zero(bitsB);
+                    accA = (accA << 1u) | (uint)java_mod10_from_lcg(aA & 0xFFFFFFFFFFFFUL, bitsA);
+                    accB = (accB << 1u) | (uint)java_mod10_from_lcg(aB & 0xFFFFFFFFFFFFUL, bitsB);
                 }
             }
             // 与基线逐字一致的越界语义：整字越界 → 0；行越界 → 0；右缘不足 32 列 → 掩码。
