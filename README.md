@@ -134,7 +134,7 @@ build\slime_tests.exe --unit
 
 ## 版本与发布规则
 
-- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 `3.16.0.3`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
+- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 `v3.16.0.4`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
   发布前运行 `scripts/release/verify_package_content.ps1` 校验各版本字面量一致；
 - **正式发布**：Release 不勾 `Pre-release` ⇒ 成为 Latest（作为手动下载入口，不再自动更新）；
 - **测试发布**：勾选 `Pre-release` ⇒ 不会成为 Latest；
