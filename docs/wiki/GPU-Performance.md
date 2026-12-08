@@ -81,6 +81,7 @@ GPU 关闭时，Bedrock 环形采样改为 AVX2 批量行扫描（按采样步�
 - Bedrock 高度精修：约 **981 ms → 288 ms**
 - Bedrock 搜索总耗时：约 **15.91 s → 0.77 s**
 - 32769² 范围：约 **1.24 s**
+- 全图快速档：Java 约 **0.61 s**，Bedrock 约 **2.31 s**
 - 结果逐项一致
 
 详见 `docs/research/3.16.1/cpu_ring_sampling.md`。
