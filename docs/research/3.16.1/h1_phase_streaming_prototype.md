@@ -1,4 +1,6 @@
 # H1 相位复用 Streaming 内核原型 `dens_h1_phase_fill/stage`（隔离分支验证）
+> 2026-12-08 已合并主分支：commit `0351610`（`feat(gpu): add H1 phase-streaming fill/stage prototype (default off)`）。默认关闭，尚未接入生产分派。
+>
 
 > 状态：**隔离原型（分支 `h1-phase-kernel`，从主分支 HEAD `03dad79` clone），默认关闭，
 > 未接入生产默认路径**。日期：2026-12-08；环境：AMD RX 6750 GRE 10GB（gfx1031，
