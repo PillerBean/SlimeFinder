@@ -6,6 +6,7 @@
 //   3. 性能基准：GPU（纯内核 / 含回读端到端）vs CPU 单核 vs CPU 多核
 //   4. 汇总 PASS/FAIL（退出码 0/1）
 #include "core/SlimeEngine.h"
+#include "core/JavaRare.h"
 #include "gpu/GpuScanAdapter.h"
 #include "gpu/GpuSession.h"
 
@@ -399,6 +400,17 @@ int main(int argc, char** argv)
             const int half = h ? std::atoi(h) : 131072;
             benchPrescan(*engineGpu, slime::Version::Java, half, "Java");
             benchPrescan(*engineGpu, slime::Version::Bedrock, (std::min)(half, 65536), "Bedrock");
+        }
+
+        // v3.16.x: rare-hit 坐标求解（独立实现）与 CPU 精确判定对拍。
+        {
+            const auto rareHits = slime::findJavaRareHits(42, -131072, 131071, 0, 50000);
+            bool rareOk = !rareHits.empty();
+            for (const auto& h : rareHits) {
+                if (!slime::SlimeEngine::isSlimeChunkJava(42, h.x, h.z)) { rareOk = false; break; }
+            }
+            std::printf("[RARE] rare-hit candidates=%zu %s\n", rareHits.size(), rareOk ? "PASS" : "FAIL");
+            if (!rareOk) return 1;
         }
 
         // v3.16.x: Java nextInt(10) 稀有拒绝路径（bits=2147483640 的首抽必须重抽）。

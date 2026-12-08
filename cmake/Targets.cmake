@@ -78,6 +78,7 @@ add_library(slime_core STATIC
     src/cache/CacheStore.cpp
     src/core/FastMatch.cpp
     src/core/FastMt.cpp
+    src/core/JavaRare.cpp   # rare rejection coordinate solver
     src/core/FastJava.cpp   # v3.6.16：Java 版判定 AVX2（16 lane）
     src/core/CacheManager.cpp
     src/core/CachePrescan.cpp # v3.15.x（flow-k3-cache）：缓存位图 → 环形/k3 预筛种子

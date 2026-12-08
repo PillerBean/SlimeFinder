@@ -21,8 +21,10 @@
   - `SlimeCoreGPU.cu` 中 `is_slime_fast_math*` 的 rare 冷路径
 - 采用内容：将 `nextInt(10)` 的极稀有 `bits >= 2147483640` 状态移出常规
   magic-division 路径，单独执行精确重抽；常规路径保持无分支。
-- 本项目状态：**已实装**（独立实现为 OpenCL `java_mod10_from_lcg`，覆盖
-  `scan_java_words` / `java_hit_incr` / H1 bitmap fill；并新增 rare chunk 对拍）。
+- 本项目状态：**已实装**。
+  - OpenCL 热点：独立实现 `java_mod10_from_lcg`，覆盖 `scan_java_words` / `java_hit_incr` / H1 bitmap fill；
+  - host 侧：独立实现 `src/core/JavaRare.{h,cpp}` 的 rare-hit 坐标求解，供后续相位/流式内核注入修正；
+  - 新增 rare chunk 对拍与 rare-hit 求解对拍。
 - 未复制其代码、表格或枚举数据。
 
 ### A2. H1 持久化 workgroup / grid-stride tile

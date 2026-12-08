@@ -38,7 +38,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 [community_optimization_sources.md](docs/research/3.16.1/community_optimization_sources.md)。
 
 - **Java 稀有拒絕取樣分離（rare rejection）**：優化思路來自 li_zi_O_o 的 SlimeFinder：
-  <https://github.com/OvOliziOvO/slime>（commit `5dda64d`，演算法說明 §1、`SlimeCpuBitmap.h`、`SlimeCoreGPU.cu`；無頂層 LICENSE，README 要求署名）。**已實裝**。
+  <https://github.com/OvOliziOvO/slime>（commit `5dda64d`，演算法說明 §1、`SlimeCpuBitmap.h`、`SlimeCoreGPU.cu`；無頂層 LICENSE，README 要求署名）。**已實裝（含 rare-hit 座標求解）**。
 - **X/Z 相位復用、4×4/20×20 上界與角落差分、CPU 128-bit bitmap 相位復用**：優化思路同樣來自 li_zi_O_o 的 SlimeFinder（來源同上）。**研發中/待實裝**。
 - **CPU SAT + 20 段 donut runs 精確計數**：優化思路來自 CITYWIDESIGN 的 SlimeRadar：
   <https://github.com/CITYWIDESIGN/SlimeRadar>（commit `4fbd8aa`，`src/cpu_search.c`、`src/slime.h`；無 LICENSE，未複製程式碼）。**已評估：語意不匹配，不採用**。
