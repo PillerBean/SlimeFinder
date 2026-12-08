@@ -27,6 +27,7 @@
 namespace slimegpu {
 // 由 init() 按设备 vendor 字符串设置（AMD only）。
 bool g_h1PhaseVendorIsAmd = false;
+thread_local int g_h1PhaseThreadOverride = 0;
 
 namespace {
 
@@ -955,8 +956,13 @@ bool GpuSession::h1PhaseEnvEnabled()
 {
     return h1PhaseEnvOn();
 }
+void GpuSession::setH1PhaseThreadOverride(int mode)
+{
+    g_h1PhaseThreadOverride = (mode > 0) ? 1 : (mode < 0 ? -1 : 0);
+}
 bool GpuSession::h1PhaseProductionEnabled() const
 {
+    if (g_h1PhaseThreadOverride != 0) return g_h1PhaseThreadOverride > 0;
     if (h1PhaseEnvOff()) return false;
     if (h1PhaseEnvOn()) return true;
     return h1PhaseAutoAmd();

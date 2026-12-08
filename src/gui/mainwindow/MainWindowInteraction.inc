@@ -454,7 +454,9 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("result_smart")) return yn(m_w->smartRange->isChecked());
     if (key == QLatin1String("ring_scan")) {
         const int d = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
-        return d == 3 ? QStringLiteral("k3") : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
+        return d == 3 ? QStringLiteral("k3")
+                       : d == 4 ? QStringLiteral("phase")
+                                : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
     }
     if (key == QLatin1String("ring_sim_distance")) return QString::number(m_w->simDistance->value());
     if (key == QLatin1String("cache_enabled")) return yn(m_w->useCache->isChecked());
@@ -511,6 +513,7 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
     } else if (key == QLatin1String("ring_scan")) {
         const QString l = v.toLower();
         const int data = l == QLatin1String("square") || l == QLatin1String("k3") ? 3
+                       : l == QLatin1String("phase") ? 4
                        : l == QLatin1String("exact") ? 1 : l == QLatin1String("fast") ? 0 : -1;
         if (data < 0 || !m_w->ringScanCombo) return QString();
         const int idx = m_w->ringScanCombo->findData(data);

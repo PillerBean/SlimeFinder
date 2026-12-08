@@ -1715,8 +1715,15 @@ int MainWindow::runSelfTest315()
         resize(1280, 860);
         QCoreApplication::processEvents(QEventLoop::AllEvents, 150);
         // 历史回归：Key 枚举错位曾把整段说明塞进「环形扫描」下拉项（宽度 787px，撑宽左栏）。
-        if (m_w->ringScanCombo)
+        if (m_w->ringScanCombo) {
             check(m_w->ringScanCombo->minimumSizeHint().width() < 300, "布局：环形扫描下拉宽度正常");
+            const int iFast = m_w->ringScanCombo->findData(0);
+            const int iK3 = m_w->ringScanCombo->findData(3);
+            const int iPhase = m_w->ringScanCombo->findData(4);
+            const int iExact = m_w->ringScanCombo->findData(1);
+            check(iFast >= 0 && iK3 > iFast && iPhase > iK3 && iExact > iPhase,
+                  "算法档位顺序：撒点 < 环带上界复核 < 相位加速 < 穷举精确");
+        }
 
         // 2) 多人农场数值输入：新单位（主世界区块 / 地狱格 / 小时）+ 换行不裁剪
         if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);

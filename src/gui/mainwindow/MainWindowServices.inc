@@ -125,7 +125,8 @@ void MainWindow::retranslateModeUi()
             const int data = m_w->ringScanCombo->itemData(i).toInt();
             m_w->ringScanCombo->setItemText(
                 i, data == 3 ? slime::ui::t("ui.ring_scan_k3")
-                             : (data == 1 ? text(Key::RingScanExact) : text(Key::RingScanFast)));
+                             : data == 4 ? slime::ui::t("ui.ring_scan_phase")
+                                         : (data == 1 ? text(Key::RingScanExact) : text(Key::RingScanFast)));
         }
         m_w->ringScanCombo->setToolTip(text(Key::RingScanTip));
     }

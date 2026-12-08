@@ -91,6 +91,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - **Multi farm**: joint portal optimization with full coverage, minimum bots and time budget;
 - **Bedrock farm**: layer-average efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
 - **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
+- **Four ring-scan tiers**: random sampling / annulus upper-bound check / phase acceleration / exhaustive; phase acceleration sits between check and exhaustive.
 
 ### Map, cache and UX
 

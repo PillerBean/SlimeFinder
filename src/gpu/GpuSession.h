@@ -144,6 +144,9 @@ public:
     // 默认策略：AMD 设备自动启用（仍受覆盖效率门禁约束）；其他厂商需 SLIME_RING_H1_PHASE=1。
     // SLIME_RING_H1_PHASE=0 可强制关闭，=1 可强制开启任何厂商。
     bool h1PhaseProductionEnabled() const;
+    // 显式算法档位使用：仅影响当前线程的 H1 相位开关。
+    //   mode=1 强制开启（任何厂商，忽略自动门禁）；mode=0 恢复自动；mode=-1 强制关闭。
+    static void setH1PhaseThreadOverride(int mode);
     static bool h1PhaseEnvEnabled();
     static double h1PhaseMinEfficiency();
     static double h1PhaseCoverageEfficiency(int axMin, int axMax, int azMin, int azMax);

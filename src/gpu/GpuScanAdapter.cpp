@@ -435,4 +435,9 @@ std::unique_ptr<slime::GpuScan> createGpuScanAdapter(std::string* err)
     return std::unique_ptr<slime::GpuScan>(new GpuScanAdapter(std::move(session)));
 }
 
+void setH1PhaseThreadOverride(int mode)
+{
+    GpuSession::setH1PhaseThreadOverride(mode);
+}
+
 } // namespace slimegpu

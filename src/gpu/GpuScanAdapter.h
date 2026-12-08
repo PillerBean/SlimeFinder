@@ -18,4 +18,7 @@ namespace slimegpu {
 // 无可用设备时返回 nullptr（err 可空，非空时含说明）。
 std::unique_ptr<slime::GpuScan> createGpuScanAdapter(std::string* err = nullptr);
 
+// 显式“相位加速”算法档位：仅影响当前工作线程的 H1 相位路径。
+void setH1PhaseThreadOverride(int mode);
+
 } // namespace slimegpu

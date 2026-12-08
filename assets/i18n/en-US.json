@@ -294,7 +294,7 @@
   "ui.50b3a2934d37": "Estimated time: cannot be estimated (sample is too small), this time judged by the number of blocks threshold",
   "ui.50ff9620a061": "Open cache folder",
   "ui.5153c1d9f401": "Importing cache… (file %1 MB)",
-  "ui.5201f6ebf6aa": "Random sampling: broad sampling then local refinement (randomized, fastest). Annulus upper-bound check: square prescan then annulus upper-bound/k3 verification and refinement (not guaranteed global optimum). Exhaustive scan: every chunk (very slow on huge ranges).",
+  "ui.5201f6ebf6aa": "Random sampling: broad sampling then local refinement (randomized, fastest). Annulus upper-bound check: square prescan then annulus upper-bound/k3 verification and refinement (not guaranteed global optimum). Phase acceleration: forced phase-reuse full prescan and refine all prescan candidates (speed/recall between annulus check and exhaustive; not guaranteed global optimum). Exhaustive scan: every chunk (very slow on huge ranges).",
   "ui.525a0adce0d1": "Applied immediately: %1",
   "ui.527d252d2fe4": "Restoring does not delete the cache; task-level parameters such as the search range are not part of settings.",
   "ui.52a5c38f0efc": "Reset",
@@ -902,7 +902,7 @@
   "ui.key.RingCoarseStepTip": "1 = every block (slowest, most accurate); default 4",
   "ui.key.RingScanExact": "Exhaustive scan",
   "ui.key.RingScanFast": "Random sampling",
-  "ui.key.RingScanTip": "Random sampling: fastest, usually good enough. Annulus upper-bound check: prescan + verification, better results but not guaranteed global optimum. Exhaustive scan: every chunk, best results, slowest.",
+  "ui.key.RingScanTip": "Random sampling: fastest, usually good enough. Annulus upper-bound check: prescan + verification, better results but not guaranteed global optimum. Phase acceleration: forced H1 phase prescan, refine all prescan candidates, higher recall than k3 filtering but slower than k3; not guaranteed global optimum. Exhaustive scan: every chunk, best results, slowest.",
   "ui.key.ShapeRing": "Ring",
   "ui.key.ShapeRingTip": "Take a 24-128 block ring at each candidate and rank by slime area.",
   "ui.key.ShapeSquare": "Square",
@@ -1352,5 +1352,8 @@
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU: enabled but unavailable (probe incomplete or driver unavailable); this run uses CPU.",
   "ui.resourceMonitor.tip": "Live utilization: CPU / GPU / RAM, refreshed every second; GPU shows -- when unavailable.",
   "ui.result_bedrock_area_header": "Avg efficiency",
-  "ui.result_bedrock_area_tip": "Bedrock layered farm: average active area %1; layers %2 (valid %3 / active %4, sulfur layers %5). Ranking only; excludes caps/drops/collection."
+  "ui.result_bedrock_area_tip": "Bedrock layered farm: average active area %1; layers %2 (valid %3 / active %4, sulfur layers %5). Ranking only; excludes caps/drops/collection.",
+  "ui.ring_scan_phase": "Phase acceleration",
+  "ui.ring_time_phase": "Phase acceleration (speed/recall between annulus upper-bound check and exhaustive; not guaranteed global optimum)",
+  "ui.ring_phase_used": "Phase acceleration: forced H1 phase prescan and refined all prescan candidates (no k3 upper-bound filter; not guaranteed global optimum)"
 }

@@ -42,6 +42,7 @@ struct MainWindow::RingSearchResult {
     int scatterSamples = 0;
     uint64_t scatterSeed = 0;
     bool k3Used = false;
+    bool phaseAccelerated = false;
     int k3Candidates = 0;
     bool cancelled = false;
     bool outOfMemory = false;
@@ -243,6 +244,7 @@ void MainWindow::runRingSearch()
         QString model;
         if (confirmMode == 2) model = slime::ui::t("ui.ring_time_square");
         else if (confirmMode == 3) model = slime::ui::t("ui.ring_time_k3");
+        else if (confirmMode == 4) model = slime::ui::t("ui.ring_time_phase");
         else if (confirmMode == 1) model = slime::ui::t("ui.ring_time_exact");
         else model = slime::ui::t("ui.ring_time_fast");
         QString body = slime::ui::t("ui.ring_time_confirm_body").arg(spanX).arg(spanZ).arg(model);
@@ -317,7 +319,8 @@ void MainWindow::runRingSearch()
     // v3.15.x：3 = 方形预筛 + k=3 环带上界复核 + 精修
     const int ringScanMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
     const bool k3Mode = (ringScanMode == 3);
-    const bool autoPrescan = k3Mode;
+    const bool phaseMode = (ringScanMode == 4);   // 相位加速：全厂商强制相位预筛 + 精修全部预筛候选
+    const bool autoPrescan = k3Mode || phaseMode;
     o.scanStride = (ringScanMode == 1) ? 1 : 0;
     // v3.15.x（UX：撒点抽取随机化）：「撒点抽取」（档位 0）改为真随机撒点 —— 每次运行不同；
     //   预筛精修 / k3 上界复核 / 暴力遍布保持确定性（可复现）。
@@ -516,6 +519,7 @@ void MainWindow::runRingSearch()
                                      .toStdString();
     state->autoPrescan = autoPrescan;
     state->k3Used = k3Mode;
+    state->phaseAccelerated = phaseMode;
     state->bedrock = bedrock;
     state->useBiomeWeight = useBiomeWeight;
     state->gpuScanEnabled = (state->options.gpuScan != nullptr);
@@ -545,11 +549,12 @@ void MainWindow::runRingSearch()
     if (m_w->progressEta) m_w->progressEta->setText(slime::ui::t("ui.f00785313fdc"));
     if (m_w->progressInfo) m_w->progressInfo->setText(slime::ui::t("ui.ring_progress_started"));
     {
-        const QString scanText = k3Mode ? slime::ui::t("ui.ring_scan_k3")
-                                        : (autoPrescan ? slime::ui::t("ui.7ae0cd5f9a0b")
-                                                       : ((state->options.scanStride == 1)
-                                                              ? slime::ui::t("ui.277ba15949a6")
-                                                              : slime::ui::t("ui.6c29e3499ee0")));
+        const QString scanText = phaseMode ? slime::ui::t("ui.ring_scan_phase")
+                                        : (k3Mode ? slime::ui::t("ui.ring_scan_k3")
+                                                  : (autoPrescan ? slime::ui::t("ui.7ae0cd5f9a0b")
+                                                                 : ((state->options.scanStride == 1)
+                                                                        ? slime::ui::t("ui.277ba15949a6")
+                                                                        : slime::ui::t("ui.6c29e3499ee0"))));
         setStatus(slime::ui::tr(slime::ui::t("ui.09d9fb4b92b6"))
                       .arg(spanX).arg(spanZ).arg(scanText));
     }
@@ -573,7 +578,7 @@ void MainWindow::runRingSearch()
     const auto ringCancel = m_ringCancel;
     // v3.15.x（flow-k3-cache）：ringCache 按值捕获 shared_ptr —— 后台线程可安全读取位图，
     //   且生命周期不再依赖 runRingSearch 的栈（pred 也持有同一份引用）。
-    const auto ringRunner = [state, ringCancel, ringCache, autoPrescan, k3Mode, minX, maxX, minZ, maxZ, v,
+    const auto ringRunner = [state, ringCancel, ringCache, autoPrescan, k3Mode, phaseMode, minX, maxX, minZ, maxZ, v,
                              seed, pred, bedrock, weightPlatform](const SearchOptions&,
                                       const std::atomic<bool>& jobCancel,
                                       const ProgressFn&) -> SearchOutcome {
@@ -581,6 +586,8 @@ void MainWindow::runRingSearch()
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
+        // Algorithm tier: phase mode forces H1 phase for this worker thread.
+        slimegpu::setH1PhaseThreadOverride(phaseMode ? 1 : 0);
         // 引用 state 里的成员：写法与同步版一致，但生命周期由 shared_ptr 保证。
         auto& o = state->options;
         auto& cands = state->candidates;
@@ -791,7 +798,10 @@ void MainWindow::runRingSearch()
                             }
                         }
                     }
-                    if (k3Mode && bedrock) {
+                    if (phaseMode) {
+                        std::fprintf(stderr, "[环形] 相位加速：保留全部 %zu 个预筛候选并精修（不做 k3 上界过滤）\n",
+                                     o.seedCandidates.size());
+                    } else if (k3Mode && bedrock) {
                         // v3.15.x（基岩精确提速）：基岩 CPU 判定昂贵，k3 上限复核会跑数十万次 MT。
                         //   跳过复核、直接用全部预筛种子精修 —— 候选集只增不减，质量不降。
                         std::fprintf(stderr,
@@ -1125,6 +1135,8 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     const slime::AfkPlanOptions& o = result->options;
     if (result->cancelled) {
         setStatus(slime::ui::tr(slime::ui::t("ui.397b1272aec8")));
+    } else if (result->phaseAccelerated && result->prescanUsed) {
+        addFeedback(2, slime::ui::tr(slime::ui::t("ui.ring_phase_used")));
     } else if (result->k3Used && result->prescanUsed) {
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.ring_k3_used"))
                            .arg(result->k3Candidates));
@@ -1199,7 +1211,9 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                                  : (result->cachePrescanUsed ? slime::ui::t("ui.ring_source_cache")
                                                              : slime::ui::t("ui.ring_source_gpu"));
                 QString extra;
-                if (result->k3Used)
+                if (result->phaseAccelerated)
+                    extra = slime::ui::t("ui.ring_scan_phase");
+                else if (result->k3Used)
                     extra = slime::ui::t("ui.ring_progress_final_k3").arg(result->k3Candidates);
                 m_progressStream->appendRawLine(
                     slime::ui::t("ui.ring_progress_final")
@@ -1253,7 +1267,8 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         const bool ringCachePrescan = result->prescanCacheHit || result->cachePrescanUsed;
         const bool ringGpuPrescan = result->gpu && result->prescanUsed && !ringCachePrescan;
         sample.ctx.sourceClass = ringCachePrescan ? 2 : (result->prescanUsed ? 1 : 0);
-        sample.ctx.variant = result->k3Used ? 3
+        sample.ctx.variant = result->phaseAccelerated ? 4
+                                            : result->k3Used ? 3
                                             : (result->autoPrescan ? 2
                                                                    : (result->options.scanStride == 1 ? 1 : 0));
         sample.ctx.gpuUsed = ringGpuPrescan;
