@@ -335,6 +335,16 @@ if(MSVC)
     target_compile_options(slime_ring_fullmap_bench PRIVATE /utf-8 /EHsc /permissive- /O2)
 endif()
 
+# Exact block-level planner microbenchmark (round speed comparison)
+add_executable(slime_exact_plan_bench
+    tools/bench/exact_plan_bench.cpp
+)
+target_include_directories(slime_exact_plan_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_exact_plan_bench PRIVATE slime_core)
+if(MSVC)
+    target_compile_options(slime_exact_plan_bench PRIVATE /utf-8 /EHsc /permissive- /O2)
+endif()
+
 # v3.15.x: fixed-height 2D annulus weighted-coverage local search (community metric reference)
 add_executable(slime_ring_local_weight
     tools/bench/ring_local_weight.cpp
