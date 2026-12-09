@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <queue>
 
 namespace slimegpu {
 
@@ -137,21 +138,28 @@ public:
                 // 生产阈值（0.20）约 2.7M < maxHits(8M)。
                 const size_t top = static_cast<size_t>((std::max)(1, p.topPerBand));
                 const int64_t bandCount = (azMax - azMin) / bandRows + 1;
-                std::vector<std::vector<slimegpu::GpuSession::WindowCountHit>> perBand(
-                    static_cast<size_t>(bandCount));
                 const auto bandCmp = [](const auto& a, const auto& b) {
                     if (a.count != b.count) return a.count > b.count;
                     if (a.x != b.x) return a.x < b.x;
                     return a.z < b.z;
                 };
+                // Keep the top-N hits per band with a heap whose root is the current
+                // worst kept hit (bandCmp is the "better" relation, so the heap top
+                // is the least preferred element).
+                using BandHeap = std::priority_queue<slimegpu::GpuSession::WindowCountHit,
+                                                     std::vector<slimegpu::GpuSession::WindowCountHit>,
+                                                     decltype(bandCmp)>;
+                std::vector<BandHeap> perBand;
+                perBand.reserve(static_cast<size_t>(bandCount));
+                for (int64_t i = 0; i < bandCount; ++i) perBand.emplace_back(bandCmp);
                 const auto addBandHit = [&](int64_t bi, const slimegpu::GpuSession::WindowCountHit& hh) {
                     if (bi < 0 || bi >= bandCount) return;
                     auto& bv = perBand[static_cast<size_t>(bi)];
-                    bv.push_back(hh);
-                    if (bv.size() >= 2 * top) {
-                        std::partial_sort(bv.begin(), bv.begin() + static_cast<long>(top), bv.end(),
-                                          bandCmp);
-                        bv.resize(top);
+                    if (bv.size() < top) {
+                        bv.push(hh);
+                    } else if (bandCmp(hh, bv.top())) {
+                        bv.pop();
+                        bv.push(hh);
                     }
                 };
                 const int64_t xSlab = 2LL * 131072;        // 2P 个锚点（= 1024 tile）
@@ -198,13 +206,12 @@ public:
                 if (!phaseFailed) {
                     for (auto& bandHits : perBand) {
                         if (bandHits.empty()) continue;
-                        const size_t keep = (std::min)(bandHits.size(), top);
-                        std::partial_sort(bandHits.begin(), bandHits.begin() + static_cast<long>(keep),
-                                          bandHits.end(), bandCmp);
-                        for (size_t i = 0; i < keep; ++i) {
-                            cands.push_back(Cand{ static_cast<int>(bandHits[i].count),
-                                                  static_cast<int>(bandHits[i].x + g / 2),
-                                                  static_cast<int>(bandHits[i].z + g / 2) });
+                        while (!bandHits.empty()) {
+                            const auto& hh = bandHits.top();
+                            cands.push_back(Cand{ static_cast<int>(hh.count),
+                                                  static_cast<int>(hh.x + g / 2),
+                                                  static_cast<int>(hh.z + g / 2) });
+                            bandHits.pop();
                         }
                     }
                     phaseDone = true;
