@@ -812,11 +812,8 @@ void MainWindow::buildUi()
                          this, [this](double) { applyResultConflicts(); });
         // v3.10.12.11：输入“0”过程中 valueChanged 会连续触发；只在焦点离开/回车后才切自定义方案
         QObject::connect(m_w->minCoverage, &QDoubleSpinBox::editingFinished, this, [this]() {
-            if (!m_w || !m_w->minCoverage || m_presetApplying) return;
-            const double v = m_w->minCoverage->value();
-            if (v == m_minCoverageCommitted) return;
-            m_minCoverageCommitted = v;
-            markPresetCustom(slime::ui::t("ui.d67b9dd37ebe"));
+            if (!m_w || !m_w->minCoverage) return;
+            m_minCoverageCommitted = m_w->minCoverage->value();
         });
     }
     requirementsLay->addWidget(m_w->coverageThresholdRow);
@@ -867,21 +864,15 @@ void MainWindow::buildUi()
     m_w->targetCount->setToolTip(slime::ui::t("ui.0405eccc6f77"));
     m_w->stopAtTarget = new QCheckBox(slime::ui::t("ui.c4db3610d642"), gResult);
     m_w->stopAtTarget->setToolTip(slime::ui::t("ui.804c72b80469"));
-    QObject::connect(m_w->stopAtTarget, &QCheckBox::toggled, this,
-                     [this](bool) { markPresetCustom(slime::ui::t("ui.b77bf334b0d7")); });
     m_w->smartRange = new QCheckBox(slime::ui::text(slime::ui::Key::SmartRange), gResult);
     m_w->smartRange->setToolTip(slime::ui::text(slime::ui::Key::SmartRangeTip));
-    QObject::connect(m_w->smartRange, &QCheckBox::toggled, this,
-                     [this](bool) { markPresetCustom(slime::ui::t("ui.9522c47b44f6")); });
     // v3.15.x（P1）：同质化开关前移到 ③ 结果要求 —— 方案预设会直接勾选/取消它，
     //   手动改动会标记方案为自定义；设置页不再有重复项。
     m_w->allowHomogeneous = new QCheckBox(slime::ui::t("ui.allow_homogeneous_label"), gResult);
     m_w->allowHomogeneous->setToolTip(slime::ui::t("ui.allow_homogeneous_tip"));
     QObject::connect(m_w->allowHomogeneous, &QCheckBox::toggled, this, [this](bool on) {
-        if (m_presetApplying) return;
         m_settings.allowHomogeneousResults = on;
         scheduleConfigWrite();
-        markPresetCustom(slime::ui::t("ui.homogeneous_custom_reason"));
     });
     auto* homRow = new QHBoxLayout();
     homRow->addWidget(m_w->allowHomogeneous);

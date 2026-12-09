@@ -787,7 +787,6 @@ struct MainWindow::Widgets {
     QLabel* patternInfo = nullptr;
     QDoubleSpinBox* minCoverage = nullptr;   // 农场搜索：环带覆盖率下限
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
-    QLabel* presetDisclaimer = nullptr;     // v3.10.9：自定义方案速度声明
     QGroupBox* resultGroup = nullptr;       // v3.15.x：B 内的「结果要求」子分组（始终可见）
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
     QCheckBox* gpuStreamCheck = nullptr;    // v3.10.9：图案 GPU 流式
@@ -837,11 +836,9 @@ struct MainWindow::Widgets {
 
     QCheckBox* stopAtTarget = nullptr;
     // v3.9.11（设置重构阶段 B）：结果要求方案（预设）
-    QComboBox* presetCombo = nullptr;
     QCheckBox* advancedToggle = nullptr;
     QLabel* advancedHint = nullptr;
     QGroupBox* advancedGroup = nullptr;
-    QLabel* presetHint = nullptr;
     QSpinBox* targetCount = nullptr;
     // v3.15.x（P1）：结果同质化开关从设置页前移到搜索页 ③ 结果要求（方案预设同步勾选）。
     QCheckBox* allowHomogeneous = nullptr;

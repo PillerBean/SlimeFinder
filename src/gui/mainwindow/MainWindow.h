@@ -228,14 +228,7 @@ private:
     QString processSummaryText(const SearchOutcome& out) const;
     // v3.9.11：结果要求方案（预设）—— 只控制会改变结果的开关；GPU 等加速开关不参与
     void applyResultConflicts();
-    void updatePresetDisclaimer();
     void updateAdvancedVisibility();
-    void rebuildPresets();
-    void applySelectedPreset();
-    void markPresetCustom(const QString& reason);
-    bool m_presetApplying = false;
-    int m_presetPatternMode = -1;   // -1 未初始化；0 农场搜索；1 图案搜索
-    int m_presetLastIndex = 0;
     // v3.3.4：结果以文本形式显示在右侧 QTextEdit（可选中、可右键复制命令）
     void populateResultText(const SearchOutcome& out, const RunInfo& info);
     void runRingSearch();   // v3.5.5：环形覆盖搜索分支
@@ -387,7 +380,6 @@ private:
     std::vector<QToolButton*> m_dockHeadTabs;   // v3.10.1：过程面板标题栏页签（进度/反馈/日志/命令）
     QToolButton* m_dockToggleBtn = nullptr;     // v3.10.2：过程面板 收起/展开 按钮
     bool m_dockCollapsed = false;               // v3.10.2：过程面板是否只保留标题行
-    bool m_customDisclaimerLogged = false;      // v3.10.9：自定义方案速度声明只提示一次
     QVBoxLayout* m_paramLay = nullptr;        // v3.4.3：搜索页参数列（挂构建「额外选项」）
     QWidget* m_buildExtra = nullptr;          // v3.4.3：缓存构建额外选项（勾选构建模式才显示）
     SettingsDialog* m_settingsPage = nullptr; // 设置页（嵌入 SettingsDialog 内容）

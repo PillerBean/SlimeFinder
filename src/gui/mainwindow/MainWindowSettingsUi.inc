@@ -383,8 +383,8 @@ void MainWindow::initUpdateReminder()
                         (m_updateBadgeVisible ? "（显示更新提醒徽章）" : ""));
 }
 
-namespace {
 // v3.15.x（冒牌程序防护）：计算当前可执行文件的 SHA256，供「关于」页与官方发布页指纹对照。
+namespace {
 QString executableSha256()
 {
     QFile f(QCoreApplication::applicationFilePath());
@@ -819,115 +819,6 @@ void MainWindow::applyResultConflicts()
 
 // ===================== v3.9.11：结果要求方案（预设） =====================
 //   原则：方案只控制**会改变结果**的开关；GPU/线程/缓存等加速项永不参与。
-namespace {
-struct PresetDef {
-    const char* label;
-    const char* hint;
-    bool stop;
-    bool smart;
-    int homogeneous; // -1=跟随设置，0=关闭，1=允许
-    int lockDir;     // -1=不改，0=四方向，1=锁定
-    int target;      // <=0=不改
-    // v3.15.x：最小覆盖率也是“结果要求”的一部分 —— 方案切换要一起恢复，
-    //   否则用户改过最小覆盖率后选其它方案，提示消失了值却没变（用户反馈）。
-    double minCoverage; // <0 = 不改；农场方案 = 0.3（默认），环形方案 = 0.0
-};
-const PresetDef kPresetFarm[] = {
-    { "ui.preset.quick_nearest", "ui.preset.hint_quick", true, false, 1, -1, -1, 0.3 },
-    { "ui.preset.all", "ui.preset.hint_all", false, false, 1, -1, -1, 0.3 },
-    { "ui.preset.distinct_stop", "ui.preset.hint_distinct_stop", true, false, 0, -1, -1, 0.3 },
-    { "ui.preset.distinct_all", "ui.preset.hint_distinct_all", false, false, 0, -1, -1, 0.3 },
-    { "ui.preset.exact_nearest", "ui.preset.hint_exact", false, false, 1, -1, -1, 0.3 },
-    { "ui.preset.speed_truncate", "ui.preset.hint_speed", true, false, 0, -1, -1, 0.3 },
-    { "ui.preset.coarse", "ui.preset.hint_coarse", true, false, 1, -1, -1, 0.3 },
-};
-const PresetDef kPresetPattern[] = {
-    { "ui.preset.pattern_single", "ui.preset.hint_pattern_single", true, false, -1, 1, -1, -1.0 },
-    { "ui.preset.pattern_four", "ui.preset.hint_pattern_four", true, false, -1, 0, -1, -1.0 },
-    { "ui.preset.pattern_all", "ui.preset.hint_pattern_all", false, false, -1, -1, -1, -1.0 },
-};
-const PresetDef kPresetRing[] = {
-    { "ui.preset.auto_density", "ui.preset.hint_auto_density", false, false, 0, -1, -1, 0.0 },
-    { "ui.preset.ring_max", "ui.preset.hint_ring_max", false, false, 1, -1, -1, 0.0 },
-    { "ui.preset.ring_distinct", "ui.preset.hint_ring_distinct", false, false, 0, -1, -1, 0.0 },
-};
-} // namespace
-
-void MainWindow::rebuildPresets()
-{
-    if (!m_w || !m_w->presetCombo) return;
-    const bool pattern = m_w->strictRadio && m_w->strictRadio->isChecked();
-    const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    m_presetPatternMode = pattern ? 1 : 0;
-    m_presetApplying = true;
-    m_w->presetCombo->clear();
-    if (pattern) {
-        for (const auto& pd : kPresetPattern) m_w->presetCombo->addItem(slime::ui::t(pd.label));
-    } else if (ringShape) {
-        for (const auto& pd : kPresetRing) m_w->presetCombo->addItem(slime::ui::t(pd.label));
-    } else {
-        for (const auto& pd : kPresetFarm) m_w->presetCombo->addItem(slime::ui::t(pd.label));
-    }
-    m_w->presetCombo->addItem(slime::ui::t("ui.c493338e8c33"));
-    m_w->presetCombo->setCurrentIndex(0);
-    m_presetApplying = false;
-    applySelectedPreset();
-}
-
-void MainWindow::applySelectedPreset()
-{
-    if (!m_w || !m_w->presetCombo) return;
-    const bool pattern = (m_presetPatternMode == 1);
-    const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 3 : 7);
-    const int idx = m_w->presetCombo->currentIndex();
-    if (idx < 0 || idx > customIdx) return;
-    m_presetLastIndex = idx;
-
-    if (idx == customIdx) {
-        if (m_w->presetHint) {
-            m_w->presetHint->setText(slime::ui::t("ui.7e7cf39ddc4d"));
-        }
-        updateAdvancedVisibility();   // v3.10.9：自定义方案展开高级开关并显示速度声明
-        if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(!pattern && isSingleFarmMode());
-        return;
-    }
-    const PresetDef& pd = pattern ? kPresetPattern[idx] : (ringShape ? kPresetRing[idx] : kPresetFarm[idx]);
-    m_presetApplying = true;
-    // v3.15.x（P1）：方案预设同步勾选「允许同质量重复」，用户可见、不再靠内部覆盖值。
-    if (pd.homogeneous >= 0 && m_w->allowHomogeneous)
-        m_w->allowHomogeneous->setChecked(pd.homogeneous != 0);
-    if (pd.minCoverage >= 0.0 && m_w->minCoverage)
-        m_w->minCoverage->setValue(pd.minCoverage);
-    if (m_w->stopAtTarget) m_w->stopAtTarget->setChecked(pd.stop);
-    if (m_w->smartRange) m_w->smartRange->setChecked(pd.smart);
-    if (pd.lockDir >= 0 && m_w->lockDir) m_w->lockDir->setChecked(pd.lockDir != 0);
-    if (pd.target > 0 && m_w->targetCount) m_w->targetCount->setValue(pd.target);
-    m_presetApplying = false;
-    applyResultConflicts();
-
-    updateAdvancedVisibility();
-    if (m_w->presetHint) {
-        const QString desc = slime::ui::t(pd.hint);
-        m_w->presetHint->setText(desc);
-    }
-}
-
-// v3.10.9（用户要求）：① 自定义方案的速度声明；② 高级开关仅在「自定义」或「环形」时显示
-void MainWindow::updatePresetDisclaimer()
-{
-    if (!m_w || !m_w->presetCombo) return;
-    const bool pattern = m_w->strictRadio && m_w->strictRadio->isChecked();
-    const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 3 : 7);
-    const bool custom = m_w->presetCombo->currentIndex() == customIdx;
-    if (m_w->presetDisclaimer) m_w->presetDisclaimer->setVisible(custom);
-    if (custom && !m_customDisclaimerLogged) {
-        m_customDisclaimerLogged = true;
-        addFeedback(2, slime::ui::tr(slime::ui::t("ui.75418b9be246")));
-    }
-}
-
 void MainWindow::updateAdvancedVisibility()
 {
     if (!m_w) return;
@@ -948,23 +839,6 @@ void MainWindow::updateAdvancedVisibility()
     if (m_w->multiModeRow) m_w->multiModeRow->setVisible(advanced && multi);
     else if (m_w->multiMode) m_w->multiMode->setVisible(advanced && multi);
     if (m_w->resultGroup) m_w->resultGroup->setVisible(true);
-}
-
-void MainWindow::markPresetCustom(const QString& reason)
-{
-    if (m_presetApplying || !m_w || !m_w->presetCombo) return;
-    const bool pattern = (m_presetPatternMode == 1);
-    const bool ringShape = !pattern && m_w->shapeRingRadio && m_w->shapeRingRadio->isChecked();
-    const int customIdx = pattern ? 3 : (ringShape ? 3 : 7);
-    if (m_w->presetCombo->currentIndex() == customIdx) return;
-    m_presetApplying = true;
-    m_w->presetCombo->setCurrentIndex(customIdx);
-    m_presetApplying = false;
-    m_presetLastIndex = customIdx;
-    if (m_w->presetHint) {
-        m_w->presetHint->setText(slime::ui::t("ui.fed55636b818").arg(reason));
-    }
-    updateAdvancedVisibility();
 }
 
 // v3.5.6：区域形状 = 环形覆盖时，把「正方形/密度搜索」相关控件全部置灰

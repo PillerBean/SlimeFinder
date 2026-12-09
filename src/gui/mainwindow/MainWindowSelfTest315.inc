@@ -1712,17 +1712,6 @@ int MainWindow::runSelfTest315()
             check(iFast >= 0 && iK3 > iFast && iPhase < 0 && iExact > iK3,
                   "算法档位顺序：撒点 < 环带上界复核 < 穷举精确（相位加速已移除）");
         }
-        if (m_w->presetCombo && m_w->coverageThresholdRow) {
-            const int custom = m_w->presetCombo->count() - 1;
-            m_w->presetCombo->setCurrentIndex(custom);
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-            check(!m_w->coverageThresholdRow->isHidden(),
-                  "最低密度位置：自定义方案下可见");
-            m_w->presetCombo->setCurrentIndex(0);
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-            check(m_w->coverageThresholdRow->isHidden(),
-                  "最低密度位置：非自定义方案隐藏");
-        }
         if (m_w->advancedToggle && m_w->advancedGroup) {
             m_w->advancedToggle->setChecked(false);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);

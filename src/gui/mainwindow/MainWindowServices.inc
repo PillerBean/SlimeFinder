@@ -219,7 +219,7 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->presetNear, m_w->presetLocal, m_w->presetGlobal, m_w->presetWorld, m_w->presetBedrock,
         m_w->strictRadio, m_w->farmRadio,
         m_w->lockDir, m_w->drawPattern, m_w->inlinePattern,
-        m_w->minCoverage, m_w->presetCombo,
+        m_w->minCoverage,
         m_w->importCache, m_w->clearCache, m_w->useCache,
         m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
         m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
