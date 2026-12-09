@@ -1383,5 +1383,9 @@
   "ui.prescan_cache.state.ok": "当前可用",
   "ui.prescan_cache.state.rebuild": "需重建",
   "ui.prescan_cache.state.legacy": "旧格式",
-  "ui.prescan_cache.open_manager": "管理预筛缓存…"
+  "ui.prescan_cache.open_manager": "管理预筛缓存…",
+  "ui.advanced_mode_collapsed": "高级模式 >",
+  "ui.advanced_mode_expanded": "高级模式 v",
+  "ui.record_prescan_cache": "记录本次的缓存预筛",
+  "ui.record_prescan_cache_tip": "开启后，本次完整预筛的种子结果会保存为“平台-种子”预筛缓存；下次同范围搜索可直接命中，质量与完整预筛一致。关闭则本次不留缓存。"
 }

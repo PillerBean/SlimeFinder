@@ -1715,12 +1715,13 @@ int MainWindow::runSelfTest315()
         if (m_w->advancedToggle && m_w->advancedGroup) {
             m_w->advancedToggle->setChecked(false);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-            check(m_w->advancedGroup->isHidden(), "高级设置：默认收起");
+            check(m_w->advancedPanel && m_w->advancedPanel->isHidden(), "高级设置：默认收起");
             check(m_w->allowHomogeneous && m_w->allowHomogeneous->isHidden(), "高级设置：同质量开关默认隐藏");
             check(!m_w->startPointRow || m_w->startPointRow->isHidden(), "高级设置：起始点默认隐藏");
             m_w->advancedToggle->setChecked(true);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-            check(!m_w->advancedGroup->isHidden(), "高级设置：展开后性能区可见");
+            check(m_w->advancedPanel && !m_w->advancedPanel->isHidden() && !m_w->advancedGroup->isHidden(),
+                  "高级设置：展开后性能区可见");
             m_w->advancedToggle->setChecked(false);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
         }

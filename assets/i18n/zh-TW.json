@@ -1383,5 +1383,9 @@
   "ui.prescan_cache.state.ok": "目前可用",
   "ui.prescan_cache.state.rebuild": "需重建",
   "ui.prescan_cache.state.legacy": "舊格式",
-  "ui.prescan_cache.open_manager": "管理預篩快取…"
+  "ui.prescan_cache.open_manager": "管理預篩快取…",
+  "ui.advanced_mode_collapsed": "進階模式 >",
+  "ui.advanced_mode_expanded": "進階模式 v",
+  "ui.record_prescan_cache": "記錄本次的快取預篩",
+  "ui.record_prescan_cache_tip": "開啟後，本次完整預篩的種子結果會保存為「平台-種子」預篩快取；下次同範圍搜尋可直接命中，品質與完整預篩一致。關閉則本次不留快取。"
 }

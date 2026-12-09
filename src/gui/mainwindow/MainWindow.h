@@ -433,6 +433,7 @@ private:
     QLabel* m_cacheDownloadEmpty = nullptr;
     QPushButton* m_cacheBuildBtn = nullptr;
     QTableWidget* m_cacheLocalTable = nullptr;
+    QTabWidget* m_cacheTabs = nullptr;
     QLabel* m_cacheDownloadSummary = nullptr;
     QLabel* m_cacheLocalSummary = nullptr;
     QLabel* m_cacheLegacyNotice = nullptr;

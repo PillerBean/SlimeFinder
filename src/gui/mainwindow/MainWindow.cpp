@@ -839,6 +839,9 @@ struct MainWindow::Widgets {
     QCheckBox* advancedToggle = nullptr;
     QLabel* advancedHint = nullptr;
     QGroupBox* advancedGroup = nullptr;
+    QWidget* advancedPanel = nullptr;
+    QGroupBox* cacheGroup = nullptr;
+    QCheckBox* recordPrescanCache = nullptr;
     QSpinBox* targetCount = nullptr;
     // v3.15.x（P1）：结果同质化开关从设置页前移到搜索页 ③ 结果要求（方案预设同步勾选）。
     QCheckBox* allowHomogeneous = nullptr;

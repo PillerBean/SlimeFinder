@@ -227,7 +227,9 @@ void MainWindow::buildUi()
         m_w->mapVersionCombo->setToolTip(slime::ui::t("ui.9820d2a24e2e"));
         topLeftLay->addWidget(m_w->mapVersionCombo);
         m_w->bedrockVersionCombo = new QComboBox(m_topBar);
-        for (std::size_t i = 0; i < slime::bedrockBiomeVersionCount(); ++i) {
+        const int bedrockCount = static_cast<int>(slime::bedrockBiomeVersionCount());
+        for (int i = bedrockCount - 1; i >= 0; --i) {
+            const int row = m_w->bedrockVersionCombo->count();
             m_w->bedrockVersionCombo->addItem(QString::fromUtf8(slime::kBedrockBiomeVersions[i].label),
                 QString::fromUtf8(slime::kBedrockBiomeVersions[i].queryLabel));
             const QString label = QString::fromUtf8(slime::kBedrockBiomeVersions[i].label);
@@ -235,7 +237,7 @@ void MainWindow::buildUi()
             const bool legacy = verParts.size() >= 2 && verParts[0] == QStringLiteral("1") &&
                                 verParts[1].toInt() < 18;
             if (legacy)
-                m_w->bedrockVersionCombo->setItemData(static_cast<int>(i),
+                m_w->bedrockVersionCombo->setItemData(row,
                     slime::ui::t("ui.bedrock_version_legacy"), Qt::ToolTipRole);
         }
         m_w->bedrockVersionCombo->setCurrentIndex(m_w->bedrockVersionCombo->findText(QStringLiteral("26.60-26.66")));
@@ -320,21 +322,10 @@ void MainWindow::buildUi()
     contentLay->addLayout(modeRow);
 
     // v3.9.11（设置重构阶段 B）：先「模式」再「方案」——方案数量与内容由模式 + 区域形状决定。
-    // v3.16.2.x UX: mandatory task card + collapsible advanced settings.
-    {
-        auto* advRow = new QHBoxLayout();
-        m_w->advancedToggle = new QCheckBox(slime::ui::t("ui.advanced_settings"), gContent);
-        m_w->advancedToggle->setChecked(false);
-        connect(m_w->advancedToggle, &QCheckBox::toggled, this, [this](bool) { updateAdvancedVisibility(); });
-        advRow->addWidget(m_w->advancedToggle);
-        advRow->addStretch();
-        contentLay->addLayout(advRow);
-        m_w->advancedHint = new QLabel(slime::ui::t("ui.advanced_full_load"), gContent);
-        m_w->advancedHint->setWordWrap(true);
-        m_w->advancedHint->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
-        m_w->advancedHint->setVisible(false);
-        contentLay->addWidget(m_w->advancedHint);
-    }
+    m_w->advancedHint = new QLabel(slime::ui::t("ui.advanced_full_load"), gContent);
+    m_w->advancedHint->setWordWrap(true);
+    m_w->advancedHint->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
+    contentLay->addWidget(m_w->advancedHint);
 
 
     // ===== 二级：图案选项（仅图案模式显示）=====
@@ -1021,6 +1012,7 @@ void MainWindow::buildUi()
 
     // ---- 子分组：缓存管理 ----
     auto* gCache = new QGroupBox(slime::ui::t("ui.c15668b86bc6"), groupsHost);
+    m_w->cacheGroup = gCache;
     auto* cacheLay = new QVBoxLayout(gCache);
     cacheLay->setContentsMargins(4, 4, 4, 4);
     auto* cacheRow = new QHBoxLayout();
@@ -1050,6 +1042,31 @@ void MainWindow::buildUi()
     executionLay->addWidget(gCache);   // v3.16.x：缓存管理 → ④ 执行设置
 
     m_paramLay = groupsLay; // v3.4.3：缓存构建「额外选项」挂到搜索页参数列
+    // v3.16.2.x: advanced mode collapsed at the bottom; all optional controls live here.
+    m_w->advancedToggle = new QCheckBox(slime::ui::t("ui.advanced_mode_collapsed"), groupsHost);
+    m_w->advancedToggle->setChecked(false);
+    connect(m_w->advancedToggle, &QCheckBox::toggled, this, [this](bool) { updateAdvancedVisibility(); });
+    groupsLay->addWidget(m_w->advancedToggle);
+    m_w->advancedPanel = new QWidget(groupsHost);
+    auto* advancedLay = new QVBoxLayout(m_w->advancedPanel);
+    advancedLay->setContentsMargins(0, 0, 0, 0);
+    advancedLay->setSpacing(8);
+    groupsLay->removeWidget(gExecution);
+    advancedLay->addWidget(gExecution);
+    advancedLay->addWidget(m_w->coverageThresholdRow);
+    advancedLay->addWidget(m_w->startPointRow);
+    advancedLay->addWidget(m_w->allowHomogeneous);
+    if (m_w->lockDir) advancedLay->addWidget(m_w->lockDir);
+    m_w->recordPrescanCache = new QCheckBox(slime::ui::t("ui.record_prescan_cache"), m_w->advancedPanel);
+    m_w->recordPrescanCache->setChecked(true);
+    m_w->recordPrescanCache->setToolTip(slime::ui::t("ui.record_prescan_cache_tip"));
+    advancedLay->addWidget(m_w->recordPrescanCache);
+    auto* recNote = new QLabel(slime::ui::t("ui.record_prescan_cache_tip"), m_w->advancedPanel);
+    recNote->setWordWrap(true);
+    recNote->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
+    advancedLay->addWidget(recNote);
+    groupsLay->addWidget(m_w->advancedPanel);
+    m_w->advancedPanel->setVisible(false);
     groupsLay->addStretch();
 
     // ================= 右：信息栏 + QTextEdit（结果文本） =================
@@ -1896,8 +1913,8 @@ QWidget* MainWindow::buildCachePageV2()
 
     auto* left = new QWidget(page);
     left->setObjectName(QStringLiteral("cacheLeftColumn"));
-    left->setMinimumWidth(360);
-    left->setMaximumWidth(420);
+    left->setMinimumWidth(300);
+    left->setMaximumWidth(350);
     auto* leftLay = new QVBoxLayout(left);
     leftLay->setContentsMargins(0, 0, 0, 0);
     leftLay->setSpacing(10);
@@ -1907,6 +1924,10 @@ QWidget* MainWindow::buildCachePageV2()
     auto* rightLay = new QVBoxLayout(right);
     rightLay->setContentsMargins(0, 0, 0, 0);
     rightLay->setSpacing(10);
+    auto* cacheTabs = new QTabWidget(right);
+    m_cacheTabs = cacheTabs;
+    cacheTabs->setDocumentMode(true);
+    rightLay->addWidget(cacheTabs, 1);
     root->addWidget(left, 0);
     root->addWidget(right, 1);
 
@@ -2024,15 +2045,6 @@ QWidget* MainWindow::buildCachePageV2()
         });
         leftLay->addWidget(box);
     }
-    {
-        auto* box = new QGroupBox(slime::ui::t("ui.prescan_cache.title"), left);
-        box->setProperty("card", true);
-        auto* lay = new QVBoxLayout(box);
-        lay->setContentsMargins(10, 8, 10, 9);
-        m_prescanCachePanel = new PrescanCachePanel(box);
-        lay->addWidget(m_prescanCachePanel);
-        leftLay->addWidget(box);
-    }
     leftLay->addStretch(1);
 
     // ---------------- 覆盖地图 ----------------
@@ -2100,9 +2112,18 @@ QWidget* MainWindow::buildCachePageV2()
         m_cacheLocalTable->setMaximumHeight(220);
         lay->addWidget(m_cacheLocalTable);
         box->setMaximumHeight(330);
-        rightLay->addWidget(box, 0);
-        rightLay->addStretch(1);
+        cacheTabs->addTab(box, slime::ui::t("ui.cache.local.title"));
     }
+    {
+        auto* pcBox = new QGroupBox(slime::ui::t("ui.prescan_cache.title"), right);
+        pcBox->setProperty("card", true);
+        auto* pcLay = new QVBoxLayout(pcBox);
+        pcLay->setContentsMargins(10, 8, 10, 9);
+        m_prescanCachePanel = new PrescanCachePanel(pcBox);
+        pcLay->addWidget(m_prescanCachePanel);
+        cacheTabs->addTab(pcBox, slime::ui::t("ui.prescan_cache.title"));
+    }
+    rightLay->addStretch(1);
 
     // ---------------- 兼容对象（不参与旧布局；自检/旧逻辑仍可访问） ----------------
     m_cacheDownloadTable = new QTableWidget(0, 4, page);
@@ -2215,7 +2236,7 @@ void MainWindow::buildV340Pages()
         lay->setSpacing(0);
         m_settingsPage = new SettingsDialog(m_settings, page); // 作为普通子控件嵌入（而不是弹窗）
         connect(m_settingsPage, &SettingsDialog::contactRequested, this, [this]() { showContact(); });
-        connect(m_settingsPage, &SettingsDialog::prescanCacheRequested, this, [this]() { showPage(1); });
+        connect(m_settingsPage, &SettingsDialog::prescanCacheRequested, this, [this]() { showPage(1); if (m_w && m_cacheTabs) m_cacheTabs->setCurrentIndex(2); });
         // v3.4.2：**设置立即生效** —— 设置页内任意输入控件变化后 60ms 自动应用（无需点「应用/确定」）
         m_settingsApplyTimer = new QTimer(this);
         m_settingsApplyTimer->setSingleShot(true);

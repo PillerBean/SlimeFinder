@@ -1383,5 +1383,9 @@
   "ui.prescan_cache.state.ok": "Current",
   "ui.prescan_cache.state.rebuild": "Rebuild",
   "ui.prescan_cache.state.legacy": "Legacy",
-  "ui.prescan_cache.open_manager": "Manage prescan cache…"
+  "ui.prescan_cache.open_manager": "Manage prescan cache…",
+  "ui.advanced_mode_collapsed": "Advanced mode >",
+  "ui.advanced_mode_expanded": "Advanced mode v",
+  "ui.record_prescan_cache": "Record this prescan cache",
+  "ui.record_prescan_cache_tip": "When enabled, this full prescan is saved as a platform-seed cache; the next search on the same range can reuse it with full-prescan quality. Disable to leave no cache this run."
 }

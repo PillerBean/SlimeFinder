@@ -64,6 +64,7 @@ struct MainWindow::RingSearchResult {
     bool interimAvailable = false;
     // v3.15.x（基岩精确提速）：基岩预筛种子与种子无关，可跨搜索复用（命中即免整图扫描）。
     std::atomic<bool> prescanCacheHit{ false };
+    bool recordPrescanCache = true;
     std::atomic<bool> cacheNoticeShown{ false };
     std::atomic<int> uiPhaseAnnounced{ -1 };
     std::string prescanCacheDir;
@@ -504,6 +505,7 @@ void MainWindow::runRingSearch()
                                      : m_settings.cacheDir.toUtf8().toStdString();
         state->appDir = appDirUtf8;
     }
+    state->recordPrescanCache = !m_w->recordPrescanCache || m_w->recordPrescanCache->isChecked();
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
     state->requestedTopN = requestedTopN;
     // v3.15.x（P1）：结果同质化现在由搜索页「结果要求」里的可见开关决定（方案预设会同步勾选）。
@@ -679,7 +681,7 @@ void MainWindow::runRingSearch()
                 }
                 if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk) && !seeds.empty() &&
                     !cancelRequested()) {
-                    if (!prescanFromSeedCache && !state->prescanCacheDir.empty()) {
+                    if (!prescanFromSeedCache && !state->prescanCacheDir.empty() && state->recordPrescanCache) {
                         const std::string cacheKey =
                             bedrock ? slime::prescanSeedCacheKey(pp) : slime::javaPrescanSeedCacheKey(pp);
                         const std::string cachePath =

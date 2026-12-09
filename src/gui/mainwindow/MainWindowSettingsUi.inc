@@ -826,13 +826,18 @@ void MainWindow::updateAdvancedVisibility()
     const bool pattern = isPatternSearch();
     const bool single = isSingleFarmMode();
     const bool multi = isMultiFarmMode();
-    if (m_w->advancedGroup) m_w->advancedGroup->setVisible(advanced);
-    if (m_w->advancedHint) m_w->advancedHint->setVisible(advanced);
+    const bool bedrock = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
+    if (m_w->advancedToggle)
+        m_w->advancedToggle->setText(slime::ui::t(advanced ? "ui.advanced_mode_expanded"
+                                                          : "ui.advanced_mode_collapsed"));
+    if (m_w->advancedPanel) m_w->advancedPanel->setVisible(advanced);
+    if (m_w->advancedHint) m_w->advancedHint->setVisible(true);
     if (m_w->allowHomogeneous) m_w->allowHomogeneous->setVisible(advanced);
     if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(advanced && single);
     if (m_w->startPointRow) m_w->startPointRow->setVisible(advanced);
-    if (m_w->useCache) m_w->useCache->setVisible(advanced && m_w->bedrockRadio && m_w->bedrockRadio->isChecked());
     if (m_w->lockDir) m_w->lockDir->setVisible(advanced && pattern);
+    if (m_w->useCache) m_w->useCache->setVisible(advanced && bedrock);
+    if (m_w->cacheGroup) m_w->cacheGroup->setVisible(advanced && bedrock);
     if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(false);
     if (m_w->smartRange) m_w->smartRange->setVisible(false);
     if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setVisible(false);
