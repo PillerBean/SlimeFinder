@@ -1569,8 +1569,8 @@ __kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
                                         long cutoffD2, __global uint* hist)
 {
     __local uint bits[(DENS_H1P_BMH + 2) * DENS_H1P_WORDS];
-    __local uint blkSum[68 * 68];
-    __local uint pref[69 * 68];
+    __local uchar blkSum[68 * 68];
+    __local ushort pref[69 * 68];
     __local uint lhitX[256];
     __local uint lhitZ[256];
     __local uchar lhitC[256];
@@ -1605,14 +1605,14 @@ __kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
         uint c = 0u;
         for (int r = 0; r < 4; ++r)
             c += (uint)popcount(dens_h1p_row_bits(bits, bz * 4 + r, word, shift) & 0xFu);
-        blkSum[t] = c;
+        blkSum[t] = (uchar)c;
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int z = lid; z < 68; z += DENS_H1P_THREADS) {
-        uint s = 0u;
-        pref[z * 69] = 0u;
+        ushort s = 0;
+        pref[z * 69] = 0;
         for (int x = 0; x < 68; ++x) {
-            s += blkSum[z * 68 + x];
+            s = (ushort)(s + (ushort)blkSum[z * 68 + x]);
             pref[z * 69 + x + 1] = s;
         }
     }
@@ -1623,8 +1623,20 @@ __kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
         const int q = t / 64;
         uint ub = 0u;
         for (int zz = q; zz < q + 5; ++zz)
-            ub += pref[zz * 69 + bx + 5] - pref[zz * 69 + bx];
+            ub += (uint)pref[zz * 69 + bx + 5] - (uint)pref[zz * 69 + bx];
         if (ub < (uint)thr) continue;
+        // Exact 18x18 count at the block origin: any 15x15 window in this
+        // 4x4 anchor block is contained here, so this is a safe second cut.
+        {
+            const int ax18 = 4 * bx;
+            const int word18 = ax18 >> 5;
+            const int shift18 = ax18 & 31;
+            uint m18 = (1u << 18) - 1u;
+            uint c18 = 0u;
+            for (int r = 0; r < 18; ++r)
+                c18 += (uint)popcount(dens_h1p_row_bits(bits, 4 * q + r, word18, shift18) & m18);
+            if (c18 < (uint)thr) continue;
+        }
         for (int dx = 0; dx < 4; ++dx) {
             const int ax = 4 * bx + dx;
             const int cx = originX + ax;
