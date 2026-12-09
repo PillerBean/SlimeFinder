@@ -326,6 +326,7 @@ void MainWindow::buildUi()
     m_w->advancedHint->setWordWrap(true);
     m_w->advancedHint->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
     contentLay->addWidget(m_w->advancedHint);
+    contentLay->insertWidget(0, m_w->advancedHint);
 
 
     // ===== 二级：图案选项（仅图案模式显示）=====
