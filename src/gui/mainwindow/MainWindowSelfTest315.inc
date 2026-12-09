@@ -1723,6 +1723,18 @@ int MainWindow::runSelfTest315()
             check(m_w->coverageThresholdRow->isHidden(),
                   "最低密度位置：非自定义方案隐藏");
         }
+        if (m_w->advancedToggle && m_w->advancedGroup) {
+            m_w->advancedToggle->setChecked(false);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            check(m_w->advancedGroup->isHidden(), "高级设置：默认收起");
+            check(m_w->allowHomogeneous && m_w->allowHomogeneous->isHidden(), "高级设置：同质量开关默认隐藏");
+            check(!m_w->startPointRow || m_w->startPointRow->isHidden(), "高级设置：起始点默认隐藏");
+            m_w->advancedToggle->setChecked(true);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            check(!m_w->advancedGroup->isHidden(), "高级设置：展开后性能区可见");
+            m_w->advancedToggle->setChecked(false);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        }
 
         // 2) 多人农场数值输入：新单位（主世界区块 / 地狱格 / 小时）+ 换行不裁剪
         if (m_w->shapeSquareRadio) m_w->shapeSquareRadio->setChecked(true);
