@@ -1382,5 +1382,6 @@
   "ui.prescan_cache.col.state": "版本状态",
   "ui.prescan_cache.state.ok": "当前可用",
   "ui.prescan_cache.state.rebuild": "需重建",
-  "ui.prescan_cache.state.legacy": "旧格式"
+  "ui.prescan_cache.state.legacy": "旧格式",
+  "ui.prescan_cache.open_manager": "管理预筛缓存…"
 }

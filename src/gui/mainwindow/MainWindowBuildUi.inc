@@ -2224,6 +2224,7 @@ void MainWindow::buildV340Pages()
         lay->setSpacing(0);
         m_settingsPage = new SettingsDialog(m_settings, page); // 作为普通子控件嵌入（而不是弹窗）
         connect(m_settingsPage, &SettingsDialog::contactRequested, this, [this]() { showContact(); });
+        connect(m_settingsPage, &SettingsDialog::prescanCacheRequested, this, [this]() { showPage(1); });
         // v3.4.2：**设置立即生效** —— 设置页内任意输入控件变化后 60ms 自动应用（无需点「应用/确定」）
         m_settingsApplyTimer = new QTimer(this);
         m_settingsApplyTimer->setSingleShot(true);

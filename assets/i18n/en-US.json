@@ -1382,5 +1382,6 @@
   "ui.prescan_cache.col.state": "Version",
   "ui.prescan_cache.state.ok": "Current",
   "ui.prescan_cache.state.rebuild": "Rebuild",
-  "ui.prescan_cache.state.legacy": "Legacy"
+  "ui.prescan_cache.state.legacy": "Legacy",
+  "ui.prescan_cache.open_manager": "Manage prescan cache…"
 }

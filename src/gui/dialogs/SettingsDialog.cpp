@@ -431,6 +431,11 @@ QWidget* SettingsDialog::buildCachePage()
     m_cacheMaxMB->setSingleStep(64);
     row = addOptionRow(form, row, slime::ui::t("ui.404d4b7b93cd"), withUnit(m_cacheMaxMB, QStringLiteral("MB")),
                        slime::ui::t("ui.7ef39cf15415"));
+    {
+        auto* b = new QPushButton(slime::ui::t("ui.prescan_cache.open_manager"), page);
+        connect(b, &QPushButton::clicked, this, &SettingsDialog::prescanCacheRequested);
+        row = addOptionRow(form, row, QString(), b, slime::ui::t("ui.prescan_cache.help"));
+    }
 
     lay->addLayout(form);
 

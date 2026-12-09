@@ -94,6 +94,7 @@ struct AppSettings {
 class SettingsDialog : public QDialog {
     Q_OBJECT
 signals:
+    void prescanCacheRequested();
     void contactRequested();
     void timingSamplesClearRequested();
 public:
