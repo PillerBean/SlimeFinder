@@ -63,7 +63,9 @@ struct MainWindow::RingSearchResult {
     std::vector<slime::AfkCandidate> interimCandidates;
     bool interimAvailable = false;
     // v3.15.x（基岩精确提速）：基岩预筛种子与种子无关，可跨搜索复用（命中即免整图扫描）。
-    bool prescanCacheHit = false;
+    std::atomic<bool> prescanCacheHit{ false };
+    std::atomic<bool> cacheNoticeShown{ false };
+    std::atomic<int> uiPhaseAnnounced{ -1 };
     std::string prescanCacheDir;
     std::string appDir;
     uint64_t runId = 0;
@@ -319,7 +321,7 @@ void MainWindow::runRingSearch()
     // v3.15.x：3 = 方形预筛 + k=3 环带上界复核 + 精修
     const int ringScanMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
     const bool k3Mode = (ringScanMode == 3);
-    const bool phaseMode = (ringScanMode == 4);   // 相位加速：全厂商强制相位预筛 + 精修全部预筛候选
+    const bool phaseMode = false;   // v3.16.2.2: 相位加速档已移除；保留内部兼容分支
     const bool autoPrescan = k3Mode || phaseMode;
     o.scanStride = (ringScanMode == 1) ? 1 : 0;
     // v3.15.x（UX：撒点抽取随机化）：「撒点抽取」（档位 0）改为真随机撒点 —— 每次运行不同；
@@ -657,21 +659,6 @@ void MainWindow::runRingSearch()
                     }
                 }
                 // v3.15.x（渐进式结果）：缓存未命中时才先跑快速抽样；缓存命中时最终结果很快，不需要中间结果。
-                if (!prescanFromSeedCache && !cancelRequested()) {
-                    slime::AfkPlanOptions quickOpts = o;
-                    quickOpts.scanStride = 0;
-                    quickOpts.seedCandidates.clear();
-                    const auto quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
-                    if (!quickCands.empty() && !cancelRequested()) {
-                        {
-                            std::lock_guard<std::mutex> lk(state->interimMu);
-                            state->interimCandidates = quickCands;
-                            state->interimAvailable = true;
-                        }
-                        std::fprintf(stderr, "[环形] 渐进结果：快速抽样 %zu 个候选先行显示（全图预筛继续）\n",
-                                     quickCands.size());
-                    }
-                }
                 // v3.15.x（flow-k3-cache，集成实测后定稿）预筛来源优先级：
                 //   1) GPU 全图预筛 —— 实测生产参数（10% 命中、阈值 0.18）下比 CPU 位图预筛快
                 //      1.5~3.5×（8192²：69ms vs 111ms；16384²：190ms vs 662ms），默认仍走它；
@@ -738,7 +725,9 @@ void MainWindow::runRingSearch()
                                     : static_cast<double>(sd.count);
                             if (a > 0.0) ranked.emplace_back(a, std::make_pair(sd.cx, sd.cz));
                         }
-                        const int blockTop = (std::min)(48, static_cast<int>(ranked.size()));
+                        // 目标数量较大时同步扩大高度种子候选池，避免最终结果数低于目标。
+                        const int wantedSeeds = (std::max)(48, state->requestedTopN);
+                        const int blockTop = (std::min)(wantedSeeds, static_cast<int>(ranked.size()));
                         if (blockTop > 0) {
                             std::partial_sort(ranked.begin(), ranked.begin() + blockTop, ranked.end(),
                                               [](const auto& a, const auto& b) { return a.first > b.first; });
@@ -819,7 +808,17 @@ void MainWindow::runRingSearch()
                         const auto filtered = slime::AfkPlanner::k3UpperBoundSeeds(
                             o, o.seedCandidates, pred, lower);
                         state->k3Candidates = static_cast<int>(filtered.size());
-                        if (!filtered.empty()) o.seedCandidates = filtered;
+                        if (!filtered.empty() &&
+                            static_cast<int>(filtered.size()) >= state->requestedTopN) {
+                            o.seedCandidates = filtered;
+                        } else if (!filtered.empty()) {
+                            // k3 过滤后不足以满足目标数量：保留全部预筛种子继续精修，
+                            // 避免结果数低于目标（质量不降，候选只增不减）。
+                            std::fprintf(stderr,
+                                         "[环形] k3 过滤后 %zu < 目标 %d，保留全部 %zu 个预筛种子\n",
+                                         filtered.size(), state->requestedTopN,
+                                         o.seedCandidates.size());
+                        }
                     }
                 } else {
                     prescanFallback = true;
@@ -1042,7 +1041,8 @@ void MainWindow::runRingSearch()
                 if (cands.empty()) ringEmptyAfterFilter = true;
             }
         }
-        if (!state->allowHomogeneousResults) {
+        if (!state->allowHomogeneousResults && o.minCoverage > 0.0) {
+            // 未设置最低密度时不再按“同质量类型”截断，优先补足目标数量。
             std::unordered_set<int64_t> seenQuality;
             std::vector<slime::AfkCandidate> kept;
             kept.reserve(cands.size());
@@ -1210,11 +1210,15 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                                  ? slime::ui::t("ui.ring_source_seed_cache")
                                  : (result->cachePrescanUsed ? slime::ui::t("ui.ring_source_cache")
                                                              : slime::ui::t("ui.ring_source_gpu"));
-                QString extra;
+                QString extra = slime::ui::t("ui.6c29e3499ee0");
                 if (result->phaseAccelerated)
                     extra = slime::ui::t("ui.ring_scan_phase");
                 else if (result->k3Used)
-                    extra = slime::ui::t("ui.ring_progress_final_k3").arg(result->k3Candidates);
+                    extra = slime::ui::t("ui.ring_scan_k3");
+                else if (result->autoPrescan)
+                    extra = slime::ui::t("ui.7ae0cd5f9a0b");
+                else if (result->options.scanStride == 1)
+                    extra = slime::ui::t("ui.277ba15949a6");
                 m_progressStream->appendRawLine(
                     slime::ui::t("ui.ring_progress_final")
                         .arg(stamp)

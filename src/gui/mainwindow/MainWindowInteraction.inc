@@ -195,11 +195,39 @@ void MainWindow::updateElapsedUi()
     m_w->progressElapsed->setText(slime::ui::t("ui.1bb9e1587450").arg(elapsed, 0, 'f', 1));
     if (ring) {
         const int phase = m_ringUiState ? m_ringUiState->phase.load(std::memory_order_relaxed) : 0;
-        if (m_w->progressStage) m_w->progressStage->setText(ringPhaseName(phase));
+        const bool cacheHit = m_ringUiState && m_ringUiState->prescanCacheHit.load();
+        if (m_w->progressStage)
+            m_w->progressStage->setText(cacheHit && phase == 1
+                                            ? slime::ui::t("ui.ring_phase_prescan_cache")
+                                            : ringPhaseName(phase));
         if (m_w->searchStage) m_w->searchStage->setText(slime::ui::t("ui.ring_progress_started"));
         if (m_w->progressEta) m_w->progressEta->setText(slime::ui::t("ui.f00785313fdc"));
-        // v3.15.x（渐进式结果）：全图预筛开始后，快速抽样候选一到就立即上表。
-        showRingInterimResults();
+        if (!cacheHit && m_w->progressInfo) {
+            const char* infoKey = phase == 1 ? "ui.ring_info_prescan"
+                               : phase == 2 ? "ui.ring_info_base"
+                               : phase == 3 ? "ui.ring_info_k3"
+                               : phase == 4 ? "ui.ring_info_stats"
+                               : phase == 5 ? "ui.ring_info_height"
+                               : "ui.ring_info_finish";
+            m_w->progressInfo->setText(slime::ui::t(infoKey));
+        }
+        if (cacheHit) {
+            if (m_w->progressInfo) m_w->progressInfo->setText(slime::ui::t("ui.ring_cache_hit_info"));
+            if (m_ringUiState && !m_ringUiState->cacheNoticeShown.exchange(true) && m_progressStream) {
+                m_progressStream->appendRawLine(
+                    slime::ui::t("ui.ring_cache_hit_stream")
+                        .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss"))));
+            }
+        }
+        if (m_ringUiState && m_progressStream && phase > 0) {
+            const int prev = m_ringUiState->uiPhaseAnnounced.exchange(phase);
+            if (prev != phase) {
+                m_progressStream->appendRawLine(
+                    slime::ui::t("ui.ring_stream_phase")
+                        .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))
+                        .arg(ringPhaseName(phase)));
+            }
+        }
         return;
     }
     // 某些后端（单次 GPU 派发、构建/缓存路径）没有中间进度回调：
@@ -455,8 +483,7 @@ QString MainWindow::settingCurrent(const QString& key) const
     if (key == QLatin1String("ring_scan")) {
         const int d = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
         return d == 3 ? QStringLiteral("k3")
-                       : d == 4 ? QStringLiteral("phase")
-                                : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
+                       : d == 1 ? QStringLiteral("exact") : QStringLiteral("fast");
     }
     if (key == QLatin1String("ring_sim_distance")) return QString::number(m_w->simDistance->value());
     if (key == QLatin1String("cache_enabled")) return yn(m_w->useCache->isChecked());
@@ -512,8 +539,7 @@ QString MainWindow::applySetting(const QString& key, const QString& valueIn, boo
         if (!parseBool(&b)) return QString(); m_w->smartRange->setChecked(b);
     } else if (key == QLatin1String("ring_scan")) {
         const QString l = v.toLower();
-        const int data = l == QLatin1String("square") || l == QLatin1String("k3") ? 3
-                       : l == QLatin1String("phase") ? 4
+        const int data = l == QLatin1String("square") || l == QLatin1String("k3") || l == QLatin1String("phase") ? 3
                        : l == QLatin1String("exact") ? 1 : l == QLatin1String("fast") ? 0 : -1;
         if (data < 0 || !m_w->ringScanCombo) return QString();
         const int idx = m_w->ringScanCombo->findData(data);

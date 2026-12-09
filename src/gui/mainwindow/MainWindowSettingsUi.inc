@@ -870,6 +870,7 @@ void MainWindow::applySelectedPreset()
             m_w->presetHint->setText(slime::ui::t("ui.7e7cf39ddc4d"));
         }
         updateAdvancedVisibility();   // v3.10.9：自定义方案展开高级开关并显示速度声明
+        if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(!pattern && isSingleFarmMode());
         return;
     }
     const PresetDef& pd = pattern ? kPresetPattern[idx] : (ringShape ? kPresetRing[idx] : kPresetFarm[idx]);
@@ -919,6 +920,8 @@ void MainWindow::updateAdvancedVisibility()
     const bool single = isSingleFarmMode();
     const int customIdx = pattern ? 3 : (single ? 3 : 7);
     const bool custom = m_w->presetCombo && m_w->presetCombo->currentIndex() == customIdx;
+    if (m_w->coverageThresholdRow)
+        m_w->coverageThresholdRow->setVisible(!pattern && single && custom);
     // 方形密度已移除：不再显示网格高级项
     if (m_w->lockDir) m_w->lockDir->setVisible(custom && pattern);
     updatePresetDisclaimer();

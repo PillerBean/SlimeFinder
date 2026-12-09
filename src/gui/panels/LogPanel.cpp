@@ -270,33 +270,33 @@ void LogPanel::rebuildView()
     }
 
     const bool hasNew = !add.isEmpty();
-    const bool scroll = m_autoScroll->isChecked();
-    const int keepScroll = m_view->verticalScrollBar()->value();
+    QScrollBar* vb = m_view->verticalScrollBar();
+    QScrollBar* hb = m_view->horizontalScrollBar();
+    const int keepV = vb ? vb->value() : 0;
+    const int keepH = hb ? hb->value() : 0;
+    const bool follow = m_autoScroll->isChecked() && m_followTail;
 
     if (canAppend) {
         if (hasNew) {
-            add.chop(1); // 去掉最后多出来的换行，避免尾部出现空行
-            m_view->appendPlainText(add); // 只追加新增行：界面开销与新增条数成正比
-            if (scroll) {
-                m_view->moveCursor(QTextCursor::End); // 自动滚动到最新一行
-            } else {
-                m_view->verticalScrollBar()->setValue(keepScroll); // 保持用户当前浏览位置
-            }
+            add.chop(1); // remove trailing newline
+            m_view->appendPlainText(add);
         }
     } else {
-        // 整体重建：即使过滤后一条不剩也要写入文本（「清空」或切换过滤级别后视图必须立刻同步）
         if (hasNew) add.chop(1);
         m_view->setUpdatesEnabled(false);
         m_view->setPlainText(add);
         m_view->setUpdatesEnabled(true);
-        if (scroll) {
-            m_view->moveCursor(QTextCursor::End);
-        } else {
-            m_view->verticalScrollBar()->setValue(keepScroll);
-        }
     }
+    m_scrollGuard = true;
+    if (follow) {
+        m_view->moveCursor(QTextCursor::End);
+        if (vb) vb->setValue(vb->maximum());
+    } else if (vb) {
+        vb->setValue(keepV);
+    }
+    if (hb) hb->setValue(keepH);
+    m_scrollGuard = false;
 
-    // 记录本次消费进度（始终消费到 snapshot 末尾）
     m_renderedFilter = minLevel;
     m_renderedDropped = dropped;
     if (entries.empty()) {

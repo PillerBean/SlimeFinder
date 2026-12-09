@@ -54,4 +54,6 @@ private:
     QPushButton* m_clear = nullptr;
     QPushButton* m_copy = nullptr;
     int m_lines = 0;
+    bool m_followTail = true;   // 用户向上看历史时暂停自动跟随
+    bool m_scrollGuard = false; // 程序滚动期间不覆盖跟随状态
 };

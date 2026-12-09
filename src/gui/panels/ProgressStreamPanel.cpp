@@ -129,6 +129,12 @@ ProgressStreamPanel::ProgressStreamPanel(QWidget* parent) : QWidget(parent)
     m_view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_view->setMaximumBlockCount(kMaxBlocks);
     root->addWidget(m_view, 1);
+    if (QScrollBar* vb = m_view->verticalScrollBar()) {
+        connect(vb, &QScrollBar::valueChanged, this, [this, vb](int value) {
+            if (m_scrollGuard) return;
+            m_followTail = value >= vb->maximum() - 4;
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -163,14 +169,22 @@ void ProgressStreamPanel::appendLine(const QString& line)
         return;
     }
 
+    QScrollBar* vb = m_view->verticalScrollBar();
+    QScrollBar* hb = m_view->horizontalScrollBar();
+    const int keepV = vb ? vb->value() : 0;
+    const int keepH = hb ? hb->value() : 0;
+    const bool follow = m_followTail || (vb && vb->value() >= vb->maximum() - 4);
     m_view->appendPlainText(line);
     ++m_lines;
-
-    // 追加后保持在最底部：光标移到文末，并把垂直滚动条固定在最大值
-    m_view->moveCursor(QTextCursor::End);
-    if (QScrollBar* bar = m_view->verticalScrollBar(); bar != nullptr) {
-        bar->setValue(bar->maximum());
+    m_scrollGuard = true;
+    if (follow) {
+        m_view->moveCursor(QTextCursor::End);
+        if (vb) vb->setValue(vb->maximum());
+    } else if (vb) {
+        vb->setValue(keepV);
     }
+    if (hb) hb->setValue(keepH);
+    m_scrollGuard = false;
 }
 
 // ---------------------------------------------------------------------------

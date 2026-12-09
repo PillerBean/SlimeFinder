@@ -91,7 +91,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - **Multi farm**: joint portal optimization with full coverage, minimum bots and time budget;
 - **Bedrock farm**: layer-average efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
 - **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
-- **Four ring-scan tiers**: random sampling / annulus upper-bound check / phase acceleration / exhaustive; phase acceleration sits between check and exhaustive.
+- **Three ring-scan tiers**: random sampling / annulus upper-bound check / exhaustive (phase acceleration removed).
 - **Auto density (default)**: returns the best N by target count with full-prescan quality first; results are density-sorted and the threshold field appears only in the Custom scheme.
 
 ### Map, cache and UX
@@ -112,7 +112,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.15.6.1**; latest test: **v3.16.2.1** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
+- Current stable: **v3.15.6.1**; latest test: **v3.16.2.2** (Pre-release). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
 
 ## Quick start
 
@@ -166,7 +166,7 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current dev version `v3.16.2.1`); see [docs/versioning.md](docs/versioning.md);
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current dev version `v3.16.2.2`); see [docs/versioning.md](docs/versioning.md);
   run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;

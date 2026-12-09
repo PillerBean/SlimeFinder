@@ -76,6 +76,8 @@ private:
     std::atomic<bool> m_refreshPosted{false}; // 监听器合并标记（可能来自工作线程）
     qint64 m_lastRefreshMs = 0;               // 最近一次实际刷新时刻（GUI 线程，用于限频）
     int m_maxLines = 10000;                   // v3.3.6：界面最大显示行数（超过丢弃最旧）
+    bool m_followTail = true;                 // 用户向上滚动后暂停自动跟随
+    bool m_scrollGuard = false;               // 程序滚动期间不覆盖跟随状态
 };
 
 // 弹出「启用日志」对话框；返回 false 表示用户取消。成功时把选择写入 *outMode。
