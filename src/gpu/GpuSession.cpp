@@ -179,6 +179,7 @@ struct GpuSession::Impl {
     cl_kernel kH1PhaseFill15 = nullptr;
     cl_kernel kH1PhaseStage1 = nullptr;
     cl_kernel kH1PhaseStage15 = nullptr;
+    cl_kernel kH1PhaseStage15Fast = nullptr;
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kSampleRing = nullptr;    // v3.16.x
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
@@ -205,6 +206,7 @@ GpuSession::~GpuSession()
     if (m_impl->kH1PhaseFill15) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseFill15);
     if (m_impl->kH1PhaseStage1) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage1);
     if (m_impl->kH1PhaseStage15) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15);
+    if (m_impl->kH1PhaseStage15Fast) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15Fast);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
@@ -485,6 +487,8 @@ bool GpuSession::buildProgram(std::string* err)
     if (rc != CL_SUCCESS) m_impl->kH1PhaseStage1 = nullptr;
     m_impl->kH1PhaseStage15 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15", &rc);
     if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15 = nullptr;
+    m_impl->kH1PhaseStage15Fast = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15fast", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15Fast = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
     m_impl->kSampleRing = m_impl->api.pfnCreateKernel(m_impl->program, "sample_ring_scores", &rc);
@@ -922,7 +926,7 @@ double h1PhaseMinEffImpl()
 int h1PhaseBatchGroupsCap()
 {
     const char* e = std::getenv("SLIME_H1_PHASE_BATCH");
-    int v = e ? std::atoi(e) : 256;
+    int v = e ? std::atoi(e) : 128;
     if (v < 1) v = 1;
     if (v > 1024) v = 1024;
     return v;
@@ -998,7 +1002,14 @@ bool GpuSession::h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHi
     cl_kernel kStage = nullptr;
     switch (p.nBand) {
     case 1: kFill = m_impl->kH1PhaseFill1; kStage = m_impl->kH1PhaseStage1; break;
-    case 15: kFill = m_impl->kH1PhaseFill15; kStage = m_impl->kH1PhaseStage15; break;
+    case 15: {
+        kFill = m_impl->kH1PhaseFill15;
+        const char* fastEnv = std::getenv("SLIME_H1_FAST_STAGE");
+        const bool useFast = (fastEnv == nullptr) || (std::atoi(fastEnv) != 0);
+        kStage = (useFast && m_impl->kH1PhaseStage15Fast)
+                     ? m_impl->kH1PhaseStage15Fast : m_impl->kH1PhaseStage15;
+        break;
+    }
     default: break;
     }
     if (!kFill || !kStage) return fail("H1 相位内核不可用（nBand 仅支持 1/15）");

@@ -1554,6 +1554,108 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
 DENS_H1P_DEFINE_STAGE(1, 1)
 DENS_H1P_DEFINE_STAGE(15, 15)
 #undef DENS_H1P_DEFINE_STAGE
+
+// v3.17.x research: fast stage A using 4x4 block sums + 2D prefix in local memory.
+// Safe pruning: 20x20 block upper bound >= 18x18 exact upper bound used by the classic stage.
+// Exact 15x15 emission and rare-bit merge are unchanged, so accepted hits are a superset.
+__kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
+                                        int thr, int axMin, int axMax, int azMin,
+                                        int azMax, uint maxHits,
+                                        __global const uint* bitmap,
+                                        __global const int4* rareEntries, int rareCount,
+                                        __global int2* hits, __global uchar* counts,
+                                        __global uint* counter, int mode,
+                                        int bucketShift, long start2x, long start2z,
+                                        long cutoffD2, __global uint* hist)
+{
+    __local uint bits[(DENS_H1P_BMH + 2) * DENS_H1P_WORDS];
+    __local uint blkSum[68 * 68];
+    __local uint lhitX[256];
+    __local uint lhitZ[256];
+    __local uchar lhitC[256];
+    __local uint lcount;
+    const int lid = (int)get_local_id(0);
+    const int wg = (int)get_group_id(0);
+    const int p = wg % 30;
+    const int groupIdx = wg / 30;
+    const int k = (p >= 15) ? 1 : 0;
+    const int b = p - k * 15;
+    const int gi = groupIdx % groupsX;
+    const int gj = groupIdx / groupsX;
+    const int originX = tileX + gi * DENS_H1P_STRIDE + k * DENS_H1P_P;
+    const int originZ = tileZ + gj * DENS_H1P_STRIDE + b * DENS_H1P_P;
+    const size_t bitmapBase = ((size_t)groupIdx * 30u + (size_t)p) * (size_t)DENS_H1P_PLANE_WORDS;
+    for (int i = lid; i < (DENS_H1P_BMH + 2) * DENS_H1P_WORDS; i += DENS_H1P_THREADS)
+        bits[i] = (i < DENS_H1P_PLANE_WORDS) ? bitmap[bitmapBase + (size_t)i] : 0u;
+    for (int i = lid; i < rareCount; i += DENS_H1P_THREADS) {
+        const int4 e = rareEntries[i];
+        if (e.s0 == groupIdx && e.s1 == p) bits[e.s2] |= (uint)e.s3;
+    }
+    if (lid == 0) lcount = 0u;
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    // 4x4 chunk block counts.
+    for (int t = lid; t < 68 * 68; t += DENS_H1P_THREADS) {
+        const int bx = t % 68;
+        const int bz = t / 68;
+        const int ax = bx * 4;
+        const int word = ax >> 5;
+        const int shift = ax & 31;
+        uint c = 0u;
+        for (int r = 0; r < 4; ++r)
+            c += (uint)popcount(dens_h1p_row_bits(bits, bz * 4 + r, word, shift) & 0xFu);
+        blkSum[t] = c;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    const uint wmask = (1u << 15) - 1u;
+    for (int t = lid; t < 64 * 64; t += DENS_H1P_THREADS) {
+        const int bx = t % 64;
+        const int q = t / 64;
+        uint ub = 0u;
+        for (int zz = q; zz < q + 5; ++zz)
+            for (int xx = bx; xx < bx + 5; ++xx)
+                ub += blkSum[zz * 68 + xx];
+        if (ub < (uint)thr) continue;
+        for (int dx = 0; dx < 4; ++dx) {
+            const int ax = 4 * bx + dx;
+            const int cx = originX + ax;
+            if (cx < axMin || cx > axMax) continue;
+            const int word = ax >> 5;
+            const int shift = ax & 31;
+            int h[18];
+            _Pragma("unroll")
+            for (int r = 0; r < 18; ++r)
+                h[r] = (int)popcount(dens_h1p_row_bits(bits, 4 * q + r, word, shift) & wmask);
+            int cnt = 0;
+            _Pragma("unroll")
+            for (int r = 0; r < 15; ++r) cnt += h[r];
+            for (int dz = 0; dz < 4; ++dz) {
+                const int cz = originZ + 4 * q + dz;
+                if (cz >= azMin && cz <= azMax && cnt >= thr) {
+                    dens_h1_emit(mode, cx, cz, cnt, 15, bucketShift, start2x, start2z,
+                                 cutoffD2, hist, hits, counts, counter, maxHits,
+                                 lhitX, lhitZ, lhitC, &lcount);
+                }
+                if (dz < 3) cnt += h[15 + dz] - h[dz];
+            }
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint base = 0u;
+    if (lid == 0) base = atomic_add(counter, (lcount < 256u) ? lcount : 256u);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    {
+        const uint n = (lcount < 256u) ? lcount : 256u;
+        if (base < maxHits) {
+            const uint lim = (base + n <= maxHits) ? n : (maxHits - base);
+            for (uint i = (uint)lid; i < lim; i += DENS_H1P_THREADS) {
+                hits[base + i] = (int2)((int)lhitX[i], (int)lhitZ[i]);
+                counts[base + i] = (uchar)lhitC[i];
+            }
+        }
+    }
+}
+
 #undef DENS_H1P_LIST_CAP
 #undef DENS_H1P_THREADS
 #undef DENS_H1P_PLANE_WORDS
