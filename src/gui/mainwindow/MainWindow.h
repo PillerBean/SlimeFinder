@@ -510,6 +510,7 @@ private:
     bool m_multiFarmSearching = false;
     std::atomic<bool> m_multiFarmCancel{ false };
     std::thread m_multiThread;
+    std::thread m_gpuBenchThread;
     std::vector<MultiFarmPlan> m_multiPlans;
     // v3.15.3：最近一次多人农场计算的 GPU 使用诊断（GUI 自检/探针/日志用；镜像 result 字段）。
     bool m_lastMultiGpuRequested = false;

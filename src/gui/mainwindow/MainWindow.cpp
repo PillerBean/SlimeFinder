@@ -1224,6 +1224,7 @@ MainWindow::~MainWindow()
 {
     // v3.15.4：先让仍在后台的 GPU 基准停止发起新的 GPU 测量（线程 detach，但按值持有会话/中止标志）。
     if (m_gpuBenchAbort) m_gpuBenchAbort->store(true, std::memory_order_relaxed);
+    if (m_gpuBenchThread.joinable()) m_gpuBenchThread.join();
     // v3.15.0：多人农场后台线程必须先收口（取消 + join），再销毁成员。
     stopMultiFarmForShutdown();
     // v3.14.5（flow-ring-async）：环形 SearchJob 必须在成员销毁前收口 ——
@@ -1273,7 +1274,8 @@ void MainWindow::startGpuBenchmark()
     const std::string devName = gpu->deviceName();
     const uint64_t vram = gpu->globalMemBytes();
     QPointer<MainWindow> self(this);
-    std::thread([self, gpu, abort, version, cpuThreads, devName, vram]() {
+    if (m_gpuBenchThread.joinable()) m_gpuBenchThread.join();
+    m_gpuBenchThread = std::thread([self, gpu, abort, version, cpuThreads, devName, vram]() {
         const int64_t nSmall = 100000;      // 10 万区块（任务书要求）
         const int64_t nLarge = (version == Version::Java) ? 20000000LL : 4000000LL;
         const auto side = [](int64_t n) { return static_cast<int>(std::lround(std::sqrt(static_cast<double>(n)))); };
@@ -1344,7 +1346,7 @@ void MainWindow::startGpuBenchmark()
             self->updateGpuBenchmarkUi();
             slime::LogBus::info("GPU 实测吞吐率完成：" + self->m_gpuBenchText.toStdString());
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
 // v3.3.6（任务书 Bug 2）：测量完成后只刷新「实测吞吐率」相关展示；
@@ -1401,6 +1403,8 @@ void MainWindow::closeEvent(QCloseEvent* ev)
     m_settings.defaultStopAtTarget = m_w->stopAtTarget->isChecked();
     writeConfigFile(m_w->gpuCheck->isChecked(), m_terminal ? m_terminal->history() : QStringList());
     ev->accept();
+    // Explicitly quit even if a hidden helper window still exists; the process must not linger after close.
+    QCoreApplication::quit();
 }
 
 

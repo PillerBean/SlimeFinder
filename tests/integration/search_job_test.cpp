@@ -167,6 +167,8 @@ void testCancelIdleRejected()
     CHECK(!job.requestCancel());
     CHECK(!job.active());
     CHECK(job.waitFor(0));
+    // Idle wait must return immediately; otherwise window close hangs in MainWindow::~MainWindow.
+    job.wait();
 }
 
 } // namespace

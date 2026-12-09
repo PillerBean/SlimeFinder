@@ -166,7 +166,10 @@ void SearchJob::wait()
 {
     if (!m_impl) return;
     std::unique_lock<std::mutex> lk(m_impl->mu);
-    m_impl->cv.wait(lk, [this]() { return m_impl->state == State::Finished; });
+    if (m_impl->state == State::Idle) return;
+    m_impl->cv.wait(lk, [this]() {
+        return m_impl->state == State::Finished || m_impl->state == State::Idle;
+    });
 }
 
 void SearchJob::join()
