@@ -1357,5 +1357,5 @@
   "ui.ring_time_phase": "Phase acceleration (speed/recall between annulus upper-bound check and exhaustive; not guaranteed global optimum)",
   "ui.ring_phase_used": "Phase acceleration: forced H1 phase prescan and refined all prescan candidates (no k3 upper-bound filter; not guaranteed global optimum)",
   "ui.preset.auto_density": "Auto density (best N)",
-  "ui.preset.hint_auto_density": "Automatically choose the minimum density from the target count: try high scores first, relax only if needed; results are density-sorted, no manual threshold required."
+  "ui.preset.hint_auto_density": "Return the best N by target count with full prescan quality first; results are density-sorted and the minimum-density field appears only in Custom."
 }

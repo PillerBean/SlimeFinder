@@ -43,7 +43,6 @@ struct MainWindow::RingSearchResult {
     uint64_t scatterSeed = 0;
     bool k3Used = false;
     bool phaseAccelerated = false;
-    bool autoThresholdUsed = false;
     int k3Candidates = 0;
     bool cancelled = false;
     bool outOfMemory = false;
@@ -283,7 +282,7 @@ void MainWindow::runRingSearch()
     // 同质化关闭时不扩大候选池：质量种类不足时返回少于 N，并明确提示。
     o.minCoverage = m_w->minCoverage ? (std::max)(0.0, (std::min)(1.0, m_w->minCoverage->value())) : 0.0;
     // v3.6.0：目标数量较大时放宽最小间距（24 → 8 区块），否则密集区域挑不出足够多结果
-    o.minSeparation = (requestedTopN > 8) ? 0 : 24;
+    o.minSeparation = (requestedTopN > 8) ? 8 : 24;
     o.coarseStep = std::clamp(m_settings.ringCoarseStep, 1, 64);
     // v3.10.3：超大范围自动加大粗扫步长 —— 保持「粗扫 ≤ ~512² 个采样中心」，
     //   否则全图级环形搜索会跑几个数量级太久（表现为界面像卡死）。
@@ -509,8 +508,7 @@ void MainWindow::runRingSearch()
     state->requestedTopN = requestedTopN;
     // v3.15.x（P1）：结果同质化现在由搜索页「结果要求」里的可见开关决定（方案预设会同步勾选）。
     state->allowHomogeneousResults =
-        (requestedTopN > 8) ||
-        (m_w->allowHomogeneous ? m_w->allowHomogeneous->isChecked() : m_settings.allowHomogeneousResults);
+        m_w->allowHomogeneous ? m_w->allowHomogeneous->isChecked() : m_settings.allowHomogeneousResults;
     state->scatterUsed = (o.scatterSamples > 0);
     state->scatterSamples = o.scatterSamples;
     state->scatterSeed = o.scatterSeed;
@@ -623,8 +621,6 @@ void MainWindow::runRingSearch()
                 pp.minSeparation = 16;
                 std::vector<slime::PrescanSeed> seeds;
                 std::string perr;
-                std::vector<slime::AfkCandidate> quickCands;
-                bool autoThresholdFast = false;
                 // v3.15.x（基岩精确提速）：基岩版的预筛种子与世界种子无关，可按扫描参数/范围缓存。
                 //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
                 bool prescanFromSeedCache = false;
@@ -665,7 +661,7 @@ void MainWindow::runRingSearch()
                     slime::AfkPlanOptions quickOpts = o;
                     quickOpts.scanStride = 0;
                     quickOpts.seedCandidates.clear();
-                    quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
+                    const auto quickCands = slime::AfkPlanner::plan(quickOpts, pred, ringCancel.get());
                     if (!quickCands.empty() && !cancelRequested()) {
                         {
                             std::lock_guard<std::mutex> lk(state->interimMu);
@@ -683,52 +679,6 @@ void MainWindow::runRingSearch()
                 //      （确定性种子、免 GPU 依赖；无 GPU 用户首次获得完整质量的预筛精修/k3 档）；
                 //   3) 两路都不可用 ⇒ 回退快速抽样（原行为，语义不变）。
                 // 数据与取舍见 docs/planning/k3_cache_prescan.md §6/§7。
-                // v3.16.1.x: auto minimum density (default on; SLIME_RING_AUTO_THRESHOLD=0 disables).
-                // Choose an initial threshold from quick-sampled candidates; if enough candidates
-                // exist, refine them directly and skip the full H1 prescan; otherwise fall back.
-                auto autoThresholdEnabled = []() {
-                    const char* e = std::getenv("SLIME_RING_AUTO_THRESHOLD");
-                    return !e || std::string(e) != "0";
-                };
-
-                if (autoThresholdEnabled() && !prescanFromSeedCache && !quickCands.empty() &&
-                    !cancelRequested() && (state->requestedTopN >= 8 || o.minCoverage > 0.0)) {
-                    const int need = (std::max)(1, o.topN);
-                    std::vector<double> dens;
-                    dens.reserve(quickCands.size());
-                    const double ringArea = 3.14159265358979323846 *
-                        ((double)state->ringOuter * state->ringOuter -
-                         (double)o.innerRadius * o.innerRadius);
-                    for (const auto& qc : quickCands) {
-                        double d = qc.coveragePercent / 100.0;
-                        if (d <= 0.0 && ringArea > 0.0) d = (double)qc.coveredBlocks / ringArea;
-                        if (d > 0.0) dens.push_back(d);
-                    }
-                    std::sort(dens.begin(), dens.end(), std::greater<double>());
-                    if (static_cast<int>(dens.size()) >= need) {
-                        const double quickCut = dens[static_cast<size_t>(need - 1)];
-                        const double effT = (std::max)(o.minCoverage, quickCut);
-                        std::vector<std::pair<int, int>> picked;
-                        picked.reserve(dens.size());
-                        for (const auto& qc : quickCands) {
-                            if (qc.coveragePercent / 100.0 + 1e-9 < effT) continue;
-                            const int cx = qc.chunkX;
-                            const int cz = qc.chunkZ;
-                            picked.emplace_back(cx, cz);
-                        }
-                        if (static_cast<int>(picked.size()) >= need) {
-                            o.seedCandidates = std::move(picked);
-                            o.scanStride = 0;
-                            o.minCoverage = effT;
-                            autoThresholdFast = true;
-                            state->autoThresholdUsed = true;
-                            // 自动密度默认允许同质量候选，保证目标数量；传统“质量种类”限制交给自定义模式。
-                            // Auto-density batch mode allows homogeneous results to reach the target count.
-                            state->allowHomogeneousResults = true;
-                        }
-                    }
-                }
-                if (!autoThresholdFast) {
                 const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
                                            state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
                 bool cachePrescanOk = false;
@@ -883,7 +833,6 @@ void MainWindow::runRingSearch()
                         std::fprintf(stderr, "[环形] 正方形预筛不可用，回退快速抽样：%s\n", perr.c_str());
                     }
                 }
-            }
             }
             if (cancelRequested()) {
                 ringCancelled = true;

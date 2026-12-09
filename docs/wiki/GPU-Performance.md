@@ -1,17 +1,14 @@
-## 3.16.2.0 自动密度（测试版）
+## 3.16.2.1 质量优先（测试版）
 
-环形默认方案改为「自动密度（最优 N 个）」：按目标数量自动选择内部最低密度，
-最低密度框只在「自定义」方案显示并仅作最终过滤。
+自动密度默认按目标数量返回最优 N 个，但冷启动始终执行完整 H1 预筛；
+快速结果只作为渐进预览。预筛种子缓存命中后仍为秒级，且质量与完整预筛一致。
 
-全图单人农场、目标数量 50、无预筛缓存（AMD RX 6750 GRE / 12 线程）：
+全图单人农场 target=50（AMD RX 6750 GRE / 12 线程）：
 
-| 平台 | 路径 | 搜索耗时 | 候选 |
-|---|---:|---:|---:|
-| Java | 快速/自动密度 | **0.57 s** | 50 |
-| Java | 相位加速/自动密度 | **0.62 s** | 50 |
-| Bedrock | 快速/自动密度 | **2.33 s** | 50 |
-
-# GPU 与性能
+| 路径 | 搜索耗时 | 最优覆盖 |
+|---|---:|---:|
+| Java 冷启动完整预筛 | 61.7 s | 14,152 格 |
+| Java 预筛缓存命中 | **3.4 s** | 14,152 格（一致） |
 
 ## 3.16.1.0 测试版速度参考
 
@@ -163,13 +160,15 @@ GPU 关闭时：
 [`docs/history/community_benchmark_reference.md`](https://github.com/PillerBean/SlimeFinder/blob/main/docs/history/community_benchmark_reference.md)
 与 [`docs/benchmarks/2026-12-05_community_reevaluation.md`](https://github.com/PillerBean/SlimeFinder/blob/main/docs/benchmarks/2026-12-05_community_reevaluation.md)。
 
-## 自动密度全图单人农场（target=50，无预筛缓存）
+## 自动密度全图单人农场（target=50，质量优先）
 
-AMD RX 6750 GRE / 12 线程，快速/自动密度路径：
+AMD RX 6750 GRE / 12 线程：
 
-| 平台 | 搜索耗时 | 候选 |
-|---|---:|---:|
-| Java | **0.57 s** | 50 |
-| Bedrock | **2.33 s** | 50 |
+| 平台 | 路径 | 搜索耗时 | 备注 |
+|---|---|---:|---|
+| Java | 冷启动完整预筛 | 61.7 s | 质量优先 |
+| Java | 预筛缓存命中 | **3.4 s** | 与完整预筛一致 |
+| Bedrock | 冷启动完整预筛 | 完整预筛 | 质量优先 |
+| Bedrock | 预筛缓存命中 | 秒级 | 与完整预筛一致 |
 
 最低密度默认不再手填；自定义方案仍可单独设置最终过滤。

@@ -456,17 +456,6 @@ std::vector<AfkCandidate> pickSpread(std::vector<AfkCandidate>& all, int topN, i
     });
     std::vector<AfkCandidate> out;
     out.reserve(static_cast<size_t>((std::max)(0, topN)));
-    // v3.16.1.x: auto-density batch mode uses minSep=0; no pairwise spacing pass.
-    if (minSep <= 0) {
-        for (const PickKey& k : keys) {
-            if (cancelRequested(cancel)) return {};
-            const AfkCandidate& c = all[static_cast<size_t>(k.idx)];
-            if (keep != nullptr && !(*keep)(c)) continue;
-            out.push_back(c);
-            if (static_cast<int>(out.size()) >= topN) break;
-        }
-        return out;
-    }
     const int sep2 = minSep * minSep;
     for (const PickKey& k : keys) {
         if (cancelRequested(cancel)) return {};
