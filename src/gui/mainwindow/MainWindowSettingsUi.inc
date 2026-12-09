@@ -76,6 +76,7 @@ void MainWindow::loadAppSettings()
             m_settings.defaultStopAtTarget = false;
             m_settings.cpuLimitPercent = 100;
             m_settings.gpuLimitPercent = 100;
+            m_settings.gpuPatternStream = true;
         }
     }
     // v3.16.2.x: remove prescan caches from older app versions; legacy hash files too.
