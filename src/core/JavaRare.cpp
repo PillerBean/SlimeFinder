@@ -1,5 +1,6 @@
 #include "core/JavaRare.h"
 #include <algorithm>
+#include <thread>
 #include <array>
 #include <cstdint>
 #include <mutex>
@@ -121,19 +122,58 @@ std::vector<JavaRareHit> findJavaRareHits(int64_t worldSeed, int32_t minX, int32
     std::vector<JavaRareHit> out;
     const Targets& t = targets();
     if (minX > maxX || minZ > maxZ) return out;
-    for (int32_t z = minZ;; ++z) {
-        const uint64_t base = rowBase(worldSeed, z) & kMask48;
-        const uint32_t hi = static_cast<uint32_t>(base >> 32);
-        for (int d = -2; d <= 2; ++d) {
-            const uint32_t b = (hi + static_cast<uint32_t>(d)) & 0xFFFFu;
-            for (uint32_t i = t.bucket[b]; i < t.bucket[b + 1]; ++i) {
-                const uint64_t target = (t.byBucket[i] - base) & kMask48;
-                int32_t x = 0;
-                if (solveX(target, x) && x >= minX && x <= maxX) out.push_back({x, z});
+    const int64_t rows = static_cast<int64_t>(maxZ) - minZ + 1;
+    // The scan is row-independent and deterministic; split large ranges across CPUs.
+    // Row order is irrelevant: callers sort/filter the resulting rare hits.
+    unsigned threadsWanted = std::thread::hardware_concurrency();
+    if (threadsWanted == 0) threadsWanted = 4;
+    const int chunks = static_cast<int>((std::min)(static_cast<int64_t>(8),
+                                                  (std::max)(static_cast<int64_t>(1), rows / 65536)));
+    if (rows < 65536 || chunks <= 1) {
+        for (int32_t z = minZ;; ++z) {
+            const uint64_t base = rowBase(worldSeed, z) & kMask48;
+            const uint32_t hi = static_cast<uint32_t>(base >> 32);
+            for (int d = -2; d <= 2; ++d) {
+                const uint32_t b = (hi + static_cast<uint32_t>(d)) & 0xFFFFu;
+                for (uint32_t i = t.bucket[b]; i < t.bucket[b + 1]; ++i) {
+                    const uint64_t target = (t.byBucket[i] - base) & kMask48;
+                    int32_t x = 0;
+                    if (solveX(target, x) && x >= minX && x <= maxX) out.push_back({x, z});
+                }
             }
+            if (z == maxZ) break;
         }
-        if (z == maxZ) break;
+        return out;
     }
+    std::vector<std::vector<JavaRareHit>> parts(static_cast<size_t>(chunks));
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<size_t>(chunks));
+    const int64_t step = rows / chunks;
+    for (int c = 0; c < chunks; ++c) {
+        const int64_t z0 = minZ + static_cast<int64_t>(c) * step;
+        const int64_t z1 = (c + 1 == chunks) ? maxZ : (minZ + static_cast<int64_t>(c + 1) * step - 1);
+        workers.emplace_back([&, c, z0, z1]() {
+            auto& dst = parts[static_cast<size_t>(c)];
+            for (int64_t z = z0; z <= z1; ++z) {
+                const uint64_t base = rowBase(worldSeed, z) & kMask48;
+                const uint32_t hi = static_cast<uint32_t>(base >> 32);
+                for (int d = -2; d <= 2; ++d) {
+                    const uint32_t b = (hi + static_cast<uint32_t>(d)) & 0xFFFFu;
+                    for (uint32_t i = t.bucket[b]; i < t.bucket[b + 1]; ++i) {
+                        const uint64_t target = (t.byBucket[i] - base) & kMask48;
+                        int32_t x = 0;
+                        if (solveX(target, x) && x >= minX && x <= maxX)
+                            dst.push_back({x, static_cast<int32_t>(z)});
+                    }
+                }
+            }
+        });
+    }
+    for (auto& w : workers) w.join();
+    size_t total = 0;
+    for (const auto& v : parts) total += v.size();
+    out.reserve(total);
+    for (const auto& v : parts) out.insert(out.end(), v.begin(), v.end());
     return out;
 }
 } // namespace slime
