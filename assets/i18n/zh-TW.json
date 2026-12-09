@@ -1367,5 +1367,7 @@
   "ui.ring_info_k3": "正在用環帶上界複核 k3 候選中",
   "ui.ring_info_stats": "正在嚴格重算覆蓋格數與權重",
   "ui.ring_info_height": "正在計算建議掛機高度",
-  "ui.ring_info_finish": "環形搜尋完成"
+  "ui.ring_info_finish": "環形搜尋完成",
+  "ui.advanced_settings": "進階設定",
+  "ui.advanced_full_load": "程式會盡量占滿可用 CPU/GPU 以縮短搜尋時間，可能影響遊戲或其他程式；需要保留效能時可在下方降低執行緒數或關閉 GPU。"
 }

@@ -912,21 +912,21 @@ void MainWindow::updatePresetDisclaimer()
 void MainWindow::updateAdvancedVisibility()
 {
     if (!m_w) return;
-    if (isMultiFarmMode()) {
-        if (m_w->lockDir) m_w->lockDir->setVisible(false);
-        return;
-    }
+    const bool advanced = m_w->advancedToggle && m_w->advancedToggle->isChecked();
     const bool pattern = isPatternSearch();
     const bool single = isSingleFarmMode();
-    const int customIdx = pattern ? 3 : (single ? 3 : 7);
-    const bool custom = m_w->presetCombo && m_w->presetCombo->currentIndex() == customIdx;
-    if (m_w->coverageThresholdRow)
-        m_w->coverageThresholdRow->setVisible(!pattern && single && custom);
-    // 方形密度已移除：不再显示网格高级项
-    if (m_w->lockDir) m_w->lockDir->setVisible(custom && pattern);
-    updatePresetDisclaimer();
+    const bool multi = isMultiFarmMode();
+    if (m_w->advancedGroup) m_w->advancedGroup->setVisible(advanced);
+    if (m_w->advancedHint) m_w->advancedHint->setVisible(advanced);
+    if (m_w->allowHomogeneous) m_w->allowHomogeneous->setVisible(advanced);
+    if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(advanced && single);
+    if (m_w->lockDir) m_w->lockDir->setVisible(advanced && pattern);
+    if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(false);
+    if (m_w->smartRange) m_w->smartRange->setVisible(false);
+    if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setVisible(false);
+    if (m_w->multiMode) m_w->multiMode->setVisible(advanced && multi);
+    if (m_w->resultGroup) m_w->resultGroup->setVisible(true);
 }
-
 
 void MainWindow::markPresetCustom(const QString& reason)
 {
@@ -995,16 +995,8 @@ void MainWindow::updateSearchShapeEnabled()
     // 多人农场：隐藏普通范围/方案/目标要求，使用专用输入面板
     if (m_w->searchMethodGroup) m_w->searchMethodGroup->setVisible(single);
     if (m_w->requirementGroup) m_w->requirementGroup->setVisible(!multi);
-    if (m_w->presetCombo) m_w->presetCombo->setVisible(!multi);
-    if (m_w->presetHint) m_w->presetHint->setVisible(!multi);
-    if (m_w->presetDisclaimer) m_w->presetDisclaimer->setVisible(false);
 
     // ③ 结果要求：单人农场保留原环形要求；图案保留图案要求；多人农场整套隐藏
-    if (m_w->coverageThresholdRow) {
-        const int ringCustom = pattern ? 3 : (single ? 3 : 7);
-        m_w->coverageThresholdRow->setVisible(single && m_w->presetCombo &&
-                                              m_w->presetCombo->currentIndex() == ringCustom);
-    }
     if (m_w->ringOpts) m_w->ringOpts->setVisible(single);
     if (m_w->ringScanRow) m_w->ringScanRow->setVisible(single);
     // 方形密度已移除：匹配算法块不再出现在任何模式。
@@ -1012,7 +1004,7 @@ void MainWindow::updateSearchShapeEnabled()
         m_w->smartRange->setVisible(false);
         m_w->smartRange->setEnabled(false);
     }
-    if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(!multi && !single);
+    if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(false);
     // 方形密度已彻底移除；保留对象但永不可见（后续清理）
 
     const bool bedrockVersion = m_w->bedrockRadio && m_w->bedrockRadio->isChecked();
@@ -1029,11 +1021,6 @@ void MainWindow::updateSearchShapeEnabled()
     if (m_w->modeWarn) m_w->modeWarn->setVisible(false);
 
     if (multi) updateMultiFarmEstimate();
-    if (m_w->presetCombo && !multi) {
-        const int expectedPresetCount = pattern ? 4 : (single ? 4 : 8);
-        if (m_presetPatternMode != (pattern ? 1 : 0) || m_w->presetCombo->count() != expectedPresetCount)
-            rebuildPresets();
-    }
     applyResultConflicts();
     if (single) {
         setStatus(slime::ui::tr(slime::ui::t("ui.9e6da9fa6c38")));

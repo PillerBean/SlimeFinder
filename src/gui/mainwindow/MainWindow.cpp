@@ -837,6 +837,9 @@ struct MainWindow::Widgets {
     QCheckBox* stopAtTarget = nullptr;
     // v3.9.11（设置重构阶段 B）：结果要求方案（预设）
     QComboBox* presetCombo = nullptr;
+    QCheckBox* advancedToggle = nullptr;
+    QLabel* advancedHint = nullptr;
+    QGroupBox* advancedGroup = nullptr;
     QLabel* presetHint = nullptr;
     QSpinBox* targetCount = nullptr;
     // v3.15.x（P1）：结果同质化开关从设置页前移到搜索页 ③ 结果要求（方案预设同步勾选）。

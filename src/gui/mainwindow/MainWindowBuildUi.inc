@@ -320,36 +320,22 @@ void MainWindow::buildUi()
     contentLay->addLayout(modeRow);
 
     // v3.9.11（设置重构阶段 B）：先「模式」再「方案」——方案数量与内容由模式 + 区域形状决定。
+    // v3.16.2.x UX: mandatory task card + collapsible advanced settings.
     {
-        auto* presetRow = new QHBoxLayout();
-        presetRow->addWidget(new QLabel(slime::ui::t("ui.c06ee9fb0a7e"), gContent));
-        m_w->presetCombo = new QComboBox(gContent);
-        m_w->presetCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        m_w->presetCombo->setMinimumContentsLength(16);
-        m_w->presetCombo->setToolTip(slime::ui::t("ui.7f3854b7425e"));
-        presetRow->addWidget(m_w->presetCombo, 1);
-        contentLay->addLayout(presetRow);
-        m_w->presetHint = new QLabel(gContent);
-        m_w->presetHint->setObjectName(QStringLiteral("presetHint"));
-        m_w->presetHint->setWordWrap(true);
-        m_w->presetHint->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
-        contentLay->addWidget(m_w->presetHint);
-        QObject::connect(m_w->presetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-                         [this](int) { applySelectedPreset(); });
+        auto* advRow = new QHBoxLayout();
+        m_w->advancedToggle = new QCheckBox(slime::ui::t("ui.advanced_settings"), gContent);
+        m_w->advancedToggle->setChecked(false);
+        connect(m_w->advancedToggle, &QCheckBox::toggled, this, [this](bool) { updateAdvancedVisibility(); });
+        advRow->addWidget(m_w->advancedToggle);
+        advRow->addStretch();
+        contentLay->addLayout(advRow);
+        m_w->advancedHint = new QLabel(slime::ui::t("ui.advanced_full_load"), gContent);
+        m_w->advancedHint->setWordWrap(true);
+        m_w->advancedHint->setStyleSheet(QStringLiteral("color:#606874;font-size:11px;"));
+        m_w->advancedHint->setVisible(false);
+        contentLay->addWidget(m_w->advancedHint);
     }
 
-    // v3.10.9（用户要求）：自定义方案可能导致明显降速的声明（跟随方案切换显示，属于「搜什么」）
-    m_w->presetDisclaimer = new QLabel(gContent);
-    m_w->presetDisclaimer->setObjectName(QStringLiteral("presetDisclaimer"));
-    m_w->presetDisclaimer->setWordWrap(true);
-    m_w->presetDisclaimer->setMinimumWidth(0);
-    m_w->presetDisclaimer->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);   // 不撑最小宽
-    m_w->presetDisclaimer->setVisible(false);
-    m_w->presetDisclaimer->setStyleSheet(QStringLiteral("color:%1;font-size:11px;")
-                                             .arg(darkTheme() ? QStringLiteral("#ffb74d")
-                                                              : QStringLiteral("#b26a00")));
-    m_w->presetDisclaimer->setText(slime::ui::t("ui.08c668ef8483"));
-    contentLay->addWidget(m_w->presetDisclaimer);
 
     // ===== 二级：图案选项（仅图案模式显示）=====
     m_w->strictPanel = new QWidget(gContent);
@@ -867,6 +853,7 @@ void MainWindow::buildUi()
     // 「停止与数量」子分组（目标数量 / 达到即停 / 智能范围；v3.15.x 从「搜索模式」迁出）
     auto* gResult = new QGroupBox(slime::ui::t("ui.result_limits_group"), groupsHost);
     m_w->resultGroup = gResult;
+    m_w->resultGroup = gResult;
     auto* resultReqLay = new QVBoxLayout(gResult);
     resultReqLay->setContentsMargins(6, 6, 6, 6);
 
@@ -914,6 +901,7 @@ void MainWindow::buildUi()
 
     // ================= ④ 执行设置：性能 / 内存预算 / 缓存（本组保持不动） =================
     auto* gExecution = new QGroupBox(slime::ui::t("ui.execution_group"), groupsHost);
+    m_w->advancedGroup = gExecution;
     m_w->executionGroup = gExecution;
     auto* executionLay = new QVBoxLayout(gExecution);
     executionLay->setContentsMargins(0, 4, 0, 4);   // 嵌套子分组自带边框，外层不再重复留白（窄栏防横向滚动）
