@@ -163,13 +163,23 @@ public:
                 // Set SLIME_H1_APPROX_STRIDE=1 for the exact full scan.
                 const char* approxEnv = std::getenv("SLIME_H1_APPROX_STRIDE");
                 const int approxStride = approxEnv ? (std::max)(1, std::atoi(approxEnv)) : 2;
+                // Optional quality-recovery pass: add the residue class (idx % 4 == 1)
+                // from the skipped checkerboard, raising coverage from 50% to 75%.
+                const bool approxExtra = std::getenv("SLIME_H1_APPROX_EXTRA") != nullptr;
+                const int extraResidue = [] {
+                    const char* e = std::getenv("SLIME_H1_APPROX_EXTRA_RESIDUE");
+                    return e ? ((std::max)(0, (std::min)(3, std::atoi(e)))) : 1;
+                }();
                 bool phaseFailed = false;
                 for (int64_t z0 = azMin; z0 <= azMax && !phaseFailed; z0 += zSlab) {
                     const int64_t z1 = (std::min)(azMax, z0 + zSlab - 1);
                     const int64_t zIdx = (z0 - azMin) / zSlab;
                     for (int64_t x0 = axMin; x0 <= axMax && !phaseFailed; x0 += xSlab) {
                         const int64_t xIdx = (x0 - axMin) / xSlab;
-                        if (approxStride > 1 && ((xIdx + zIdx) % approxStride) != 0) continue;
+                        const int64_t sampleIdx = xIdx + zIdx;
+                        bool takeSample = (approxStride <= 1) || ((sampleIdx % approxStride) == 0);
+                        if (!takeSample && approxExtra && ((sampleIdx % 4) == extraResidue)) takeSample = true;
+                        if (!takeSample) continue;
                         if (cancel.load(std::memory_order_relaxed)) {
                             if (err) *err = "已取消";
                             return false;
