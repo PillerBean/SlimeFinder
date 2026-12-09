@@ -1,16 +1,16 @@
 {
-  "version": "3.16.2.2",
-  "tag": "v3.16.2.2",
-  "notes": "# SlimeFinder v3.16.2.2（测试版）\n\n> 本版集中修复环形搜索的进度反馈、结果数量与界面可用性问题，并移除与 k3 差距很小的「相位加速」档位。\n\n## 本版重点\n\n- 移除环形扫描的「相位加速」档位，保留三档：撒点抽取 / 环带上界复核 / 穷举精确；\n- 非快速预筛模式不再先跑快速抽样预览，直接进入完整预筛；\n- 预筛种子缓存命中时，在「过程-进度」中明确提示；\n- 修正进度阶段文字与最终统计行的歧义；\n- 修正最低密度输入框的位置与可见性；\n- 未启用最低密度时，尽量补足目标结果数量；\n- 改善日志/进度流的自动跟随与横向滚动位置。\n\n## 变更\n\n### 1. 移除相位加速档\n\n实测 k3 上界复核与相位加速差距不大，保留 k3 的质量语义，减少一个容易混淆的档位。\n旧配置中的 phase 会回退为 k3。\n\n### 2. 移除快速预览\n\n非快速预筛模式不再在完整预筛前运行快速抽样并显示第一批结果；\n避免“预览结果”与最终结果不一致造成误解。\n\n### 3. 缓存命中反馈\n\n预筛种子缓存命中时：\n\n- 进度阶段显示「预筛（缓存命中）」；\n- 「过程-进度」追加缓存命中说明；\n- 状态栏说明质量与完整预筛一致；\n- 最终统计行分开显示「预筛来源」与「算法」。\n\n### 4. 进度描述修正\n\n- 每个阶段在「过程-进度」中留下明确阶段行；\n- 顶部阶段与底部流水使用同一映射；\n- 修正最终行把扫描方式拼接成预筛来源的歧义。\n\n### 5. 最低密度位置\n\n最低密度只在「自定义」方案显示；\n切换方案时同步刷新可见性，并新增 GUI 自检断言。\n\n### 6. 结果数量低于目标\n\n- 未启用最低密度时不再按“同质量类型”截断候选；\n- k3 过滤后候选不足目标时保留全部预筛种子；\n- 目标数量较大时同步扩大高度精修候选池。\n\n### 7. 自动跟随与横向滚动\n\n- 用户用滚轮向上查看历史时，暂停自动跟随；\n- 滚动回底部附近后恢复自动跟随；\n- 追加/重建日志时保留横向滚动条位置，不再被自动滚动重置。\n\n## 验证\n\n```text\nslime_tests --unit：通过\nreference：91/91\nk3_prescan_parity_probe：通过\nslime_ocl_probe：PASS\nslime_h1_phase_probe：通过\nslime_phase_words_probe：PASS\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nrun_all_tests -SkipGui：通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.2.2`，GitHub Pre-release；\n- 自 v3.12.3 起只提示新版本，需手动下载安装；\n- 手动覆盖安装（不带 `/UPDATE=1`）会重置用户 config，建议使用程序内更新入口。\n\n## 已知限制\n\n- 冷启动全图预筛仍需约 1 分钟，属于质量成本；\n- 预筛缓存按世界种子与范围复用，更换种子/范围仍需冷启动；\n- 安装包无代码签名；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.2.2-Setup.exe`\n- 大小：19,051,160 字节\n- SHA256：`7480CA9B1B2448ACEB965A6F6AD0C4728D733CD1CD5E9C07659BC2C8445E463C`\n- 同页校验文件：`SHA256SUMS-3.16.2.2.txt`",
+  "version": "3.17.0.0",
+  "tag": "v3.17.0.0",
+  "notes": "# SlimeFinder v3.17.0.0（测试版）\n\n> 本版完成搜索页 UX 重构、预筛缓存管理与构建流程隔离，并修复关闭后进程残留等问题。\n\n## 本版重点\n\n- 搜索页改为「必填 + 高级设置」，高级模式改为底部按钮；\n- 移除结果方案下拉、提前停止、智能范围、CPU/GPU 占用上限；\n- 新增预筛缓存 v2：平台-种子目录、版本清理、容量上限与缓存管理；\n- 起始点改为方块坐标填写，内部自动换算区块；\n- 最低密度改为开关，默认关闭；\n- 缓存构建与搜索页设置彻底隔离；\n- 修复关闭后后台进程残留；\n- 缓存页改为标签式布局（覆盖地图/本地缓存/预筛缓存）。\n\n## 验证\n\n```text\nslime_tests --unit：通过\ncheck_ui_text：通过\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 本测试版为 `3.17.0.0`，GitHub Pre-release；\n- 安装包无代码签名；\n- 自 v3.12.3 起只提示新版本，需手动下载安装。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.17.0.0-Setup.exe`\n- 校验文件：`SHA256SUMS-3.17.0.0.txt`\n",
   "assets": [
     {
-      "name": "SlimeFinder-3.16.2.2-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.2/SlimeFinder-3.16.2.2-Setup.exe",
-      "size": 19051160
+      "name": "SlimeFinder-3.17.0.0-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.0.0/SlimeFinder-3.17.0.0-Setup.exe",
+      "size": 19067521
     },
     {
-      "name": "SHA256SUMS-3.16.2.2.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.2/SHA256SUMS-3.16.2.2.txt",
+      "name": "SHA256SUMS-3.17.0.0.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.0.0/SHA256SUMS-3.17.0.0.txt",
       "size": 206
     }
   ]

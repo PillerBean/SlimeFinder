@@ -1594,7 +1594,7 @@ void MainWindow::updateStartEnabled()
                                             &parsedSeed);
     const bool patternMode = isPatternSearch();
     const bool hasPattern = m_patternSet && m_pattern.activeCount() > 0;
-    const bool buildMode = m_buildActive;
+    const bool buildMode = m_buildActive || buildModeActive();
     const bool multiFarm = isMultiFarmMode();
 
     QString why;
