@@ -282,6 +282,10 @@ private:
     void applyResultSort();
     QString cacheCommandFor(const MatchResult& r) const;
     std::filesystem::path appDirPath() const;
+    int startBlockX() const;
+    int startBlockZ() const;
+    int startChunkX() const;
+    int startChunkZ() const;
     int versionBound() const noexcept;
     int64_t cacheMaxBytes() const;
     void writePerformanceLog(const SearchOutcome& out, const RunInfo& info) const;

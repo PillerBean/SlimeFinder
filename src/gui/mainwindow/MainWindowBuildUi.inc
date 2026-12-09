@@ -751,10 +751,12 @@ void MainWindow::buildUi()
     startRow->setContentsMargins(0, 0, 0, 0);
     startRow->addWidget(new QLabel(slime::ui::t("ui.31db8e5f5036"), m_w->startPointRow));
     m_w->startX = makeSpin(0, m_w->startPointRow);
+    m_w->startX->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startX->setMaximumWidth(120);
     startRow->addWidget(m_w->startX);
     startRow->addWidget(new QLabel(QStringLiteral("Z:"), m_w->startPointRow));
     m_w->startZ = makeSpin(0, m_w->startPointRow);
+    m_w->startZ->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startZ->setMaximumWidth(120);
     startRow->addWidget(m_w->startZ);
     startRow->addStretch();
@@ -797,6 +799,11 @@ void MainWindow::buildUi()
         // v3.15.4（同类问题）：3 位小数 + 步长 0.001，箭头可逐 0.001 调整（此前 0.05 只能到 0.05 的倍数）。
         initDecimalSpin(m_w->minCoverage, 0.0, 1.0, 3, 0.3, 0.001);
         m_w->minCoverage->setToolTip(slime::ui::t("ui.9f053e5570b1"));
+        m_w->minCoverageEnabled = new QCheckBox(slime::ui::t("ui.min_coverage_enable"), m_w->coverageThresholdRow);
+        m_w->minCoverageEnabled->setToolTip(slime::ui::t("ui.min_coverage_enable_tip"));
+        m_w->minCoverageEnabled->setChecked(false);
+        m_w->minCoverage->setEnabled(false);
+        coverageCfgRow->addWidget(m_w->minCoverageEnabled);
         coverageCfgRow->addWidget(m_w->minCoverage);
         coverageCfgRow->addStretch();
         m_minCoverageCommitted = m_w->minCoverage->value();
@@ -806,6 +813,10 @@ void MainWindow::buildUi()
         QObject::connect(m_w->minCoverage, &QDoubleSpinBox::editingFinished, this, [this]() {
             if (!m_w || !m_w->minCoverage) return;
             m_minCoverageCommitted = m_w->minCoverage->value();
+        });
+        QObject::connect(m_w->minCoverageEnabled, &QCheckBox::toggled, this, [this](bool on) {
+            if (m_w && m_w->minCoverage) m_w->minCoverage->setEnabled(on);
+            applyResultConflicts();
         });
     }
     requirementsLay->addWidget(m_w->coverageThresholdRow);
@@ -1044,7 +1055,9 @@ void MainWindow::buildUi()
 
     m_paramLay = groupsLay; // v3.4.3：缓存构建「额外选项」挂到搜索页参数列
     // v3.16.2.x: advanced mode collapsed at the bottom; all optional controls live here.
-    m_w->advancedToggle = new QCheckBox(slime::ui::t("ui.advanced_mode_collapsed"), groupsHost);
+    m_w->advancedToggle = new QPushButton(slime::ui::t("ui.advanced_mode_collapsed"), groupsHost);
+    m_w->advancedToggle->setCheckable(true);
+    m_w->advancedToggle->setFlat(true);
     m_w->advancedToggle->setChecked(false);
     connect(m_w->advancedToggle, &QCheckBox::toggled, this, [this](bool) { updateAdvancedVisibility(); });
     groupsLay->addWidget(m_w->advancedToggle);
@@ -1599,20 +1612,6 @@ void MainWindow::buildUi()
     if (m_w->shapeRingRadio) {
         connect(m_w->shapeRingRadio, &QRadioButton::toggled, this, [this](bool on) {
             if (on) clearResultsForNewSearch();
-            // v3.10.12.10：环形覆盖率天然只有 ~20% 左右，最小覆盖率 0.3 会导致永远 0 结果。
-            //   切入环形时先把阈值降为 0（用户仍可手动调高），切回正方形时恢复原值。
-            if (on) {
-                m_minCoverageBeforeRing = m_w->minCoverage ? m_w->minCoverage->value() : 0.3;
-                if (m_w->minCoverage && m_w->minCoverage->value() > 0.0) {
-                    m_w->minCoverage->setValue(0.0);
-                    m_minCoverageCommitted = 0.0;
-                    if (!m_uiQuiet)
-                        addFeedback(2, slime::ui::tr(slime::ui::t("ui.c8ae47b91135")));
-                }
-            } else if (m_w->minCoverage && m_w->minCoverage->value() == 0.0) {
-                m_w->minCoverage->setValue((std::max)(0.05, m_minCoverageBeforeRing));
-                m_minCoverageCommitted = m_w->minCoverage->value();
-            }
             updateSearchShapeEnabled();
         });
     }

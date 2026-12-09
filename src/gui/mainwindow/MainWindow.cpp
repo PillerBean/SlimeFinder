@@ -785,7 +785,8 @@ struct MainWindow::Widgets {
     slime::PatternEditorPanel* inlinePattern = nullptr;   // v3.5.18：内嵌图案编辑器
     QWidget* ringOpts = nullptr;          // v3.5.18：环形专属选项容器
     QLabel* patternInfo = nullptr;
-    QDoubleSpinBox* minCoverage = nullptr;   // 农场搜索：环带覆盖率下限
+    QDoubleSpinBox* minCoverage = nullptr;
+    QCheckBox* minCoverageEnabled = nullptr;   // 农场搜索：环带覆盖率下限
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
     QGroupBox* resultGroup = nullptr;       // v3.15.x：B 内的「结果要求」子分组（始终可见）
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
@@ -836,7 +837,7 @@ struct MainWindow::Widgets {
 
     QCheckBox* stopAtTarget = nullptr;
     // v3.9.11（设置重构阶段 B）：结果要求方案（预设）
-    QCheckBox* advancedToggle = nullptr;
+    QPushButton* advancedToggle = nullptr;
     QLabel* advancedHint = nullptr;
     QGroupBox* advancedGroup = nullptr;
     QWidget* advancedPanel = nullptr;
@@ -1257,6 +1258,17 @@ std::filesystem::path MainWindow::appDirPath() const
     const QString dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
     return std::filesystem::path(dir.toStdWString());
 }
+
+int MainWindow::startBlockX() const { return m_w && m_w->startX ? m_w->startX->value() : 0; }
+int MainWindow::startBlockZ() const { return m_w && m_w->startZ ? m_w->startZ->value() : 0; }
+static int chunkCoordFromBlock(int block)
+{
+    int c = block / 16;
+    if (block < 0 && block % 16 != 0) --c;
+    return c;
+}
+int MainWindow::startChunkX() const { return chunkCoordFromBlock(startBlockX()); }
+int MainWindow::startChunkZ() const { return chunkCoordFromBlock(startBlockZ()); }
 
 #include "MainWindowConfig.inc"
 void MainWindow::startGpuBenchmark()

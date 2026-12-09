@@ -132,8 +132,8 @@ void MainWindow::startSearch()
     opt.maxZ = m_w->maxZ->value();
     // 方形密度已移除；普通搜索路径只剩图案搜索（严格图案）。
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.startX = m_w->startX->value();
-    opt.startZ = m_w->startZ->value();
+    opt.startX = startChunkX();
+    opt.startZ = startChunkZ();
     opt.targetCount = m_w->targetCount->value();
     opt.stopAtTarget = m_w->stopAtTarget->isChecked();
     opt.smartRange = m_w->smartRange->isChecked();

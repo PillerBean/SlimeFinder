@@ -186,6 +186,50 @@ std::string metaValue(const std::filesystem::path& fp, const std::string& name)
 }
 } // namespace
 
+int prunePrescanCache(const std::string& cacheRoot, uint64_t maxBytes)
+{
+    if (cacheRoot.empty() || maxBytes == 0) return 0;
+    const std::filesystem::path root = utf8Path(cacheRoot + "/prescan_cache");
+    std::error_code ec;
+    if (!std::filesystem::exists(root, ec)) return 0;
+    struct Entry { std::filesystem::path bin; std::filesystem::file_time_type time; uint64_t bytes; };
+    std::vector<Entry> bins;
+    std::vector<std::filesystem::path> dirs;
+    uint64_t total = 0;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); ++it) {
+        if (it->is_directory(ec)) {
+            dirs.push_back(it->path());
+        } else if (it->is_regular_file(ec) && it->path().extension() == ".bin") {
+            std::error_code se;
+            const uint64_t bytes = static_cast<uint64_t>(std::filesystem::file_size(it->path(), se));
+            if (se) continue;
+            const auto mt = std::filesystem::last_write_time(it->path(), se);
+            bins.push_back({it->path(), se ? std::filesystem::file_time_type{} : mt, bytes});
+            total += bytes;
+        }
+    }
+    if (total <= maxBytes) return 0;
+    std::sort(bins.begin(), bins.end(), [](const Entry& a, const Entry& b) { return a.time < b.time; });
+    int removed = 0;
+    for (const auto& e : bins) {
+        if (total <= maxBytes) break;
+        const std::filesystem::path meta = e.bin.parent_path() / (e.bin.stem().string() + ".meta");
+        std::error_code re;
+        std::filesystem::remove(e.bin, re);
+        std::filesystem::remove(meta, re);
+        total = (total > e.bytes) ? total - e.bytes : 0;
+        ++removed;
+    }
+    std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) {
+        return a.string().size() > b.string().size();
+    });
+    for (const auto& d : dirs) {
+        if (std::filesystem::is_empty(d, ec)) std::filesystem::remove(d, ec);
+    }
+    return removed;
+}
+
 int cleanupPrescanCache(const std::string& cacheRoot, const std::string& currentVersion)
 {
     if (cacheRoot.empty()) return 0;

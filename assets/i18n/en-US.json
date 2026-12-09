@@ -182,7 +182,7 @@
   "ui.30d6b22e0eb7": "Oversized chunk",
   "ui.30e6eba7ba0d": "Clear all feedback",
   "ui.31bb4ff9f568": "Results and coordinates appear here after a search",
-  "ui.31db8e5f5036": "Origin X:",
+  "ui.31db8e5f5036": "Start X (block):",
   "ui.31dfe582d4bc": "No check address available.",
   "ui.324dce9760ed": "Stop as soon as N targets are found",
   "ui.331f7d0a823d": "about %1~%2 seconds",
@@ -1387,5 +1387,10 @@
   "ui.advanced_mode_collapsed": "Advanced mode >",
   "ui.advanced_mode_expanded": "Advanced mode v",
   "ui.record_prescan_cache": "Record this prescan cache",
-  "ui.record_prescan_cache_tip": "When enabled, this full prescan is saved as a platform-seed cache; the next search on the same range can reuse it with full-prescan quality. Disable to leave no cache this run."
+  "ui.record_prescan_cache_tip": "When enabled, this full prescan is saved as a platform-seed cache; the next search on the same range can reuse it with full-prescan quality. Disable to leave no cache this run.",
+  "ui.min_coverage_enable": "Enable minimum density",
+  "ui.min_coverage_enable_tip": "When enabled, final results below this density are filtered; off by default.",
+  "ui.prescan_cache.max_label": "Prescan cache size limit",
+  "ui.prescan_cache.max_help": "Oldest prescan caches are deleted when the limit is exceeded.",
+  "ui.build_range_required": "Select a valid build range first"
 }

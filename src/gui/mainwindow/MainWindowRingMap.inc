@@ -65,6 +65,7 @@ struct MainWindow::RingSearchResult {
     // v3.15.x（基岩精确提速）：基岩预筛种子与种子无关，可跨搜索复用（命中即免整图扫描）。
     std::atomic<bool> prescanCacheHit{ false };
     bool recordPrescanCache = true;
+    uint64_t prescanCacheMaxBytes = 0;
     std::atomic<bool> cacheNoticeShown{ false };
     std::atomic<int> uiPhaseAnnounced{ -1 };
     std::string prescanCacheDir;
@@ -281,7 +282,9 @@ void MainWindow::runRingSearch()
         o.topN = (std::max)(requestedTopN, poolMin);
     }
     // 同质化关闭时不扩大候选池：质量种类不足时返回少于 N，并明确提示。
-    o.minCoverage = m_w->minCoverage ? (std::max)(0.0, (std::min)(1.0, m_w->minCoverage->value())) : 0.0;
+    o.minCoverage = (m_w->minCoverageEnabled && m_w->minCoverageEnabled->isChecked() && m_w->minCoverage)
+                    ? (std::max)(0.0, (std::min)(1.0, m_w->minCoverage->value()))
+                    : 0.0;
     // v3.6.0：目标数量较大时放宽最小间距（24 → 8 区块），否则密集区域挑不出足够多结果
     o.minSeparation = (requestedTopN > 8) ? 8 : 24;
     o.coarseStep = std::clamp(m_settings.ringCoarseStep, 1, 64);
@@ -495,8 +498,8 @@ void MainWindow::runRingSearch()
     state->ringOuter = kRingOuter;
     state->spanX = spanX;
     state->spanZ = spanZ;
-    state->startX = m_w->startX ? m_w->startX->value() : 0;
-    state->startZ = m_w->startZ ? m_w->startZ->value() : 0;
+    state->startX = m_w->startX ? startChunkX() : 0;
+    state->startZ = m_w->startZ ? startChunkZ() : 0;
     {
         const std::u8string u8 = appDirPath().u8string();
         const std::string appDirUtf8(reinterpret_cast<const char*>(u8.data()), u8.size());
@@ -506,6 +509,7 @@ void MainWindow::runRingSearch()
         state->appDir = appDirUtf8;
     }
     state->recordPrescanCache = !m_w->recordPrescanCache || m_w->recordPrescanCache->isChecked();
+    state->prescanCacheMaxBytes = static_cast<uint64_t>((std::max)(1, m_settings.prescanCacheMaxMB)) * 1024ULL * 1024ULL;
     state->targetCount = (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
     state->requestedTopN = requestedTopN;
     // v3.15.x（P1）：结果同质化现在由搜索页「结果要求」里的可见开关决定（方案预设会同步勾选）。
@@ -1594,6 +1598,18 @@ void MainWindow::updateStartEnabled()
     const bool multiFarm = isMultiFarmMode();
 
     QString why;
+    if (buildMode) {
+        // Local cache building is independent from search-page pattern/seed/platform choices.
+        if (buildTotalChunks() <= 0) why = slime::ui::t("ui.build_range_required");
+        const bool canBuild = why.isEmpty();
+        m_w->start->setEnabled(canBuild);
+        m_w->start->setToolTip(canBuild ? slime::ui::t("ui.8fdc065eda03") : why);
+        if (m_cacheBuildBtn) {
+            m_cacheBuildBtn->setEnabled(canBuild);
+            m_cacheBuildBtn->setToolTip(canBuild ? slime::ui::t("ui.8fdc065eda03") : why);
+        }
+        return;
+    }
     if (multiFarm) {
         if (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
             why = slime::ui::t("ui.multiFarm.onlyJava");

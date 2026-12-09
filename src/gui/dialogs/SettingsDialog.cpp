@@ -431,6 +431,12 @@ QWidget* SettingsDialog::buildCachePage()
     m_cacheMaxMB->setSingleStep(64);
     row = addOptionRow(form, row, slime::ui::t("ui.404d4b7b93cd"), withUnit(m_cacheMaxMB, QStringLiteral("MB")),
                        slime::ui::t("ui.7ef39cf15415"));
+    m_prescanCacheMaxMB = new QSpinBox(page);
+    m_prescanCacheMaxMB->setRange(8, 1048576);
+    m_prescanCacheMaxMB->setSingleStep(64);
+    row = addOptionRow(form, row, slime::ui::t("ui.prescan_cache.max_label"),
+                       withUnit(m_prescanCacheMaxMB, QStringLiteral("MB")),
+                       slime::ui::t("ui.prescan_cache.max_help"));
     {
         auto* b = new QPushButton(slime::ui::t("ui.prescan_cache.open_manager"), page);
         connect(b, &QPushButton::clicked, this, &SettingsDialog::prescanCacheRequested);
@@ -787,6 +793,7 @@ AppSettings SettingsDialog::factoryDefaults()
     s.autoLoadCache = true;
     s.cacheDir.clear(); // 空 = 程序目录
     s.cacheMaxMB = 5120;
+    s.prescanCacheMaxMB = 512;
     // ---- 日志 ----
     s.logAtStartup = false;
     s.logLevel = 0; // 简要
@@ -838,6 +845,7 @@ AppSettings SettingsDialog::currentValues() const
     s.autoLoadCache = m_autoLoadCache->isChecked();
     s.cacheDir = m_cacheDir->text().trimmed(); // 空 = 程序目录
     s.cacheMaxMB = m_cacheMaxMB->value();
+    s.prescanCacheMaxMB = m_prescanCacheMaxMB->value();
     // ---- 日志 ----
     s.logAtStartup = m_logAtStartup->isChecked();
     s.logLevel = m_logLevelDetail->isChecked() ? 1 : 0;
@@ -890,6 +898,7 @@ void SettingsDialog::setValues(const AppSettings& s)
     m_autoLoadCache->setChecked(s.autoLoadCache);
     m_cacheDir->setText(s.cacheDir);
     m_cacheMaxMB->setValue(s.cacheMaxMB);
+    m_prescanCacheMaxMB->setValue(s.prescanCacheMaxMB);
 
     // ---- 日志 ----
     m_logAtStartup->setChecked(s.logAtStartup);

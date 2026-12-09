@@ -25,6 +25,7 @@ void MainWindow::loadAppSettings()
     s.autoLoadCache = cfgBool(path, "settings.autoLoadCache", s.autoLoadCache);
     s.cacheDir = QString::fromStdString(cfgString(path, "settings.cacheDir", ""));
     s.cacheMaxMB = cfgInt(path, "settings.cacheMaxMB", cfgInt(path, "cache.maxSizeMB", s.cacheMaxMB));
+    s.prescanCacheMaxMB = cfgInt(path, "settings.prescanCacheMaxMB", s.prescanCacheMaxMB);
     s.logAtStartup = cfgBool(path, "settings.logAtStartup", s.logAtStartup);
     s.logLevel = cfgInt(path, "settings.logLevel", s.logLevel);
     s.logSubDir = QString::fromStdString(cfgString(path, "settings.logSubDir", "logs"));
@@ -85,6 +86,7 @@ void MainWindow::loadAppSettings()
                                  ? QString::fromStdWString(appDirPath().wstring())
                                  : s.cacheDir;
         const int removed = slime::cleanupPrescanCache(root.toStdString(), kAppVersion);
+        slime::prunePrescanCache(root.toStdString(), static_cast<uint64_t>((std::max)(1, s.prescanCacheMaxMB)) * 1024ULL * 1024ULL);
         if (removed > 0)
             std::fprintf(stderr, "[环形] 已清理旧版本预筛缓存：%d 个\n", removed);
         if (m_prescanCachePanel) m_prescanCachePanel->setCacheRoot(root, QString::fromLatin1(kAppVersion));
@@ -814,7 +816,10 @@ void MainWindow::applyResultConflicts()
     // v3.15.0：方形密度的「忽略阈值（最优候选）」开关已删除；
     // 最小覆盖率现在是农场搜索的环带覆盖率下限，图案搜索下不可用。
     const bool patternMode = m_w->strictRadio && m_w->strictRadio->isChecked();
-    if (m_w->minCoverage) m_w->minCoverage->setEnabled(!patternMode);
+    if (m_w->minCoverage) {
+        m_w->minCoverage->setEnabled(!patternMode && m_w->minCoverageEnabled &&
+                                     m_w->minCoverageEnabled->isChecked());
+    }
 }
 
 // ===================== v3.9.11：结果要求方案（预设） =====================

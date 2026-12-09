@@ -182,7 +182,7 @@
   "ui.30d6b22e0eb7": "超大规模区块",
   "ui.30e6eba7ba0d": "清空全部反馈",
   "ui.31bb4ff9f568": "搜索完成后，这里显示结果与坐标",
-  "ui.31db8e5f5036": "查询起点 X:",
+  "ui.31db8e5f5036": "查询起点 X（方块）:",
   "ui.31dfe582d4bc": "没有可用的检查地址。",
   "ui.324dce9760ed": "找到 N 个目标后立即停止搜索",
   "ui.331f7d0a823d": "约 %1~%2 秒",
@@ -1387,5 +1387,10 @@
   "ui.advanced_mode_collapsed": "高级模式 >",
   "ui.advanced_mode_expanded": "高级模式 v",
   "ui.record_prescan_cache": "记录本次的缓存预筛",
-  "ui.record_prescan_cache_tip": "开启后，本次完整预筛的种子结果会保存为“平台-种子”预筛缓存；下次同范围搜索可直接命中，质量与完整预筛一致。关闭则本次不留缓存。"
+  "ui.record_prescan_cache_tip": "开启后，本次完整预筛的种子结果会保存为“平台-种子”预筛缓存；下次同范围搜索可直接命中，质量与完整预筛一致。关闭则本次不留缓存。",
+  "ui.min_coverage_enable": "启用最低密度",
+  "ui.min_coverage_enable_tip": "开启后才按下方数值过滤最终结果；常态关闭，避免误杀结果。",
+  "ui.prescan_cache.max_label": "预筛缓存容量上限",
+  "ui.prescan_cache.max_help": "超过上限后自动删除最旧的预筛缓存。",
+  "ui.build_range_required": "请先选择有效的构建范围"
 }

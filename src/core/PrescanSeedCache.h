@@ -36,5 +36,7 @@ bool writePrescanCacheMeta(const std::string& cachePath, const std::string& key,
                            const std::string& appVersion, const std::string& gameVersion);
 // Deletes caches produced by any app version other than currentVersion (and legacy files).
 int cleanupPrescanCache(const std::string& cacheRoot, const std::string& currentVersion);
+// Delete oldest prescan cache entries until total bytes are within maxBytes (<=0 disables).
+int prunePrescanCache(const std::string& cacheRoot, uint64_t maxBytes);
 
 } // namespace slime

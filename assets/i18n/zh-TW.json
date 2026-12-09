@@ -182,7 +182,7 @@
   "ui.30d6b22e0eb7": "超大規模區塊",
   "ui.30e6eba7ba0d": "清空全部反饋",
   "ui.31bb4ff9f568": "搜尋完成後，這裡顯示結果與座標",
-  "ui.31db8e5f5036": "查詢起點 X:",
+  "ui.31db8e5f5036": "查詢起點 X（方塊）:",
   "ui.31dfe582d4bc": "沒有可用的檢查地址。",
   "ui.324dce9760ed": "找到 N 個目標後立即停止搜尋",
   "ui.331f7d0a823d": "約 %1~%2 秒",
@@ -1387,5 +1387,10 @@
   "ui.advanced_mode_collapsed": "進階模式 >",
   "ui.advanced_mode_expanded": "進階模式 v",
   "ui.record_prescan_cache": "記錄本次的快取預篩",
-  "ui.record_prescan_cache_tip": "開啟後，本次完整預篩的種子結果會保存為「平台-種子」預篩快取；下次同範圍搜尋可直接命中，品質與完整預篩一致。關閉則本次不留快取。"
+  "ui.record_prescan_cache_tip": "開啟後，本次完整預篩的種子結果會保存為「平台-種子」預篩快取；下次同範圍搜尋可直接命中，品質與完整預篩一致。關閉則本次不留快取。",
+  "ui.min_coverage_enable": "啟用最低密度",
+  "ui.min_coverage_enable_tip": "開啟後才依下方數值過濾最終結果；常態關閉，避免誤殺結果。",
+  "ui.prescan_cache.max_label": "預篩快取容量上限",
+  "ui.prescan_cache.max_help": "超過上限後自動刪除最舊的預篩快取。",
+  "ui.build_range_required": "請先選擇有效的建置範圍"
 }

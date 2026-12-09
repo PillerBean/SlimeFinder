@@ -207,6 +207,7 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"autoLoadCache\": " << (m_settings.autoLoadCache ? "true" : "false") << ",\n"
         << "    \"cacheDir\": \"" << jsonEscapeUtf8(m_settings.cacheDir) << "\",\n"
         << "    \"cacheMaxMB\": " << m_settings.cacheMaxMB << ",\n"
+        << "    \"prescanCacheMaxMB\": " << m_settings.prescanCacheMaxMB << ",\n"
         << "    \"logAtStartup\": " << (m_settings.logAtStartup ? "true" : "false") << ",\n"
         << "    \"logLevel\": " << m_settings.logLevel << ",\n"
         << "    \"logSubDir\": \"" << jsonEscapeUtf8(m_settings.logSubDir) << "\",\n"

@@ -552,8 +552,8 @@ SearchOptions MainWindow::wholeMapOptions(int halfSpan) const
     estimatePattern.set(0, 0, CellState::Green);
     opt.pattern = estimatePattern;
     opt.directionLocked = m_w->lockDir->isChecked();
-    opt.startX = m_w->startX->value();
-    opt.startZ = m_w->startZ->value();
+    opt.startX = startChunkX();
+    opt.startZ = startChunkZ();
     opt.targetCount = m_w->targetCount->value();
     opt.stopAtTarget = m_w->stopAtTarget->isChecked();
     opt.smartRange = m_w->smartRange->isChecked();
@@ -1056,8 +1056,8 @@ void MainWindow::convertBlockCoords()
         QMessageBox::warning(this, slime::ui::t("ui.05118c2a651d"), slime::ui::t("ui.84fbf99670a1"));
         return;
     }
-    m_w->startX->setValue(static_cast<int>(cx));
-    m_w->startZ->setValue(static_cast<int>(cz));
+    m_w->startX->setValue(static_cast<int>(bx));
+    m_w->startZ->setValue(static_cast<int>(bz));
     setStatus(slime::ui::tr(slime::ui::t("ui.ea3440531233"))
                   .arg(bx).arg(bz).arg(cx).arg(cz));
     Logger::info("坐标转换: 方块(" + std::to_string(bx) + "," + std::to_string(bz) + ") -> 区块(" +
