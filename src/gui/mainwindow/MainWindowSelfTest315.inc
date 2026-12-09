@@ -1717,7 +1717,7 @@ int MainWindow::runSelfTest315()
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             check(m_w->advancedPanel && m_w->advancedPanel->isHidden(), "高级设置：默认收起");
             check(m_w->allowHomogeneous && m_w->allowHomogeneous->isHidden(), "高级设置：同质量开关默认隐藏");
-            check(!m_w->startPointRow || m_w->startPointRow->isHidden(), "高级设置：起始点默认隐藏");
+            check(m_w->startPointRow && !m_w->startPointRow->isHidden(), "起始点：常态显示");
             m_w->advancedToggle->setChecked(true);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             check(m_w->advancedPanel && !m_w->advancedPanel->isHidden() && !m_w->advancedGroup->isHidden(),

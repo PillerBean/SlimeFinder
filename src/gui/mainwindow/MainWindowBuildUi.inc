@@ -751,11 +751,13 @@ void MainWindow::buildUi()
     startRow->setContentsMargins(0, 0, 0, 0);
     startRow->addWidget(new QLabel(slime::ui::t("ui.start_point"), m_w->startPointRow));
     m_w->startX = makeSpin(0, m_w->startPointRow);
+    m_w->startX->setValue(0);
     m_w->startX->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startX->setMaximumWidth(120);
     startRow->addWidget(m_w->startX);
     startRow->addWidget(new QLabel(QStringLiteral("Z:"), m_w->startPointRow));
     m_w->startZ = makeSpin(0, m_w->startPointRow);
+    m_w->startZ->setValue(0);
     m_w->startZ->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startZ->setMaximumWidth(120);
     startRow->addWidget(m_w->startZ);
@@ -763,6 +765,7 @@ void MainWindow::buildUi()
     m_w->startX->setToolTip(slime::ui::t("ui.start_point_block_hint"));
     m_w->startZ->setToolTip(slime::ui::t("ui.start_point_block_hint"));
     startRow->addStretch();
+    rangeLay->addWidget(m_w->startPointRow);
 
     // v3.3.4：分两行 + 缩短文案（原一行最小宽 ~440px，会撑出横向滚动条）
     requirementsLay->addWidget(gRange);   // 搜索范围 → ③ 结果要求
@@ -1050,7 +1053,6 @@ void MainWindow::buildUi()
     groupsLay->removeWidget(gExecution);
     advancedLay->addWidget(gExecution);
     advancedLay->addWidget(m_w->coverageThresholdRow);
-    advancedLay->addWidget(m_w->startPointRow);
     advancedLay->addWidget(m_w->allowHomogeneous);
     if (m_w->lockDir) advancedLay->addWidget(m_w->lockDir);
     m_w->recordPrescanCache = new QCheckBox(slime::ui::t("ui.record_prescan_cache"), m_w->advancedPanel);

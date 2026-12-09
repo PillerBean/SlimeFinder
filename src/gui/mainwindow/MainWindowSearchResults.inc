@@ -652,11 +652,13 @@ void MainWindow::setBuildModeActive(bool on)
 {
     if (m_buildModeActive == on) {
         updateBuildHintUi();
+        updateStartEnabled();
         return;
     }
     m_buildModeActive = on;
     Logger::info(std::string("缓存构建模式 ") + (on ? "开启" : "关闭"));
     updateBuildHintUi();
+    updateStartEnabled();
 }
 
 int64_t MainWindow::buildTotalChunks() const
