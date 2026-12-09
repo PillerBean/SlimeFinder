@@ -926,7 +926,7 @@ double h1PhaseMinEffImpl()
 int h1PhaseBatchGroupsCap()
 {
     const char* e = std::getenv("SLIME_H1_PHASE_BATCH");
-    int v = e ? std::atoi(e) : 128;
+    int v = e ? std::atoi(e) : 256;
     if (v < 1) v = 1;
     if (v > 1024) v = 1024;
     return v;
