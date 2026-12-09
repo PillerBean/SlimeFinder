@@ -187,8 +187,6 @@ private:
     // ---- 控件（高级）----
     QSpinBox* m_updateReminderDays = nullptr;
     // v3.3.9（任务书 二）：资源控制
-    QSpinBox* m_cpuLimit = nullptr;
-    QSpinBox* m_gpuLimit = nullptr;   // v3.7.1：GPU 占用率上限
     QSpinBox* m_memLimit = nullptr;
     // v3.15.x（P1）：同质化开关已前移到搜索页 ③ 结果要求；设置页不再有控件，
     //   这里只保存原值以便“应用设置”时不被重置。

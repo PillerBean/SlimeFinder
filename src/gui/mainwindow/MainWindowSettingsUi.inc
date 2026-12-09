@@ -924,7 +924,8 @@ void MainWindow::updateAdvancedVisibility()
     if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(false);
     if (m_w->smartRange) m_w->smartRange->setVisible(false);
     if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setVisible(false);
-    if (m_w->multiMode) m_w->multiMode->setVisible(advanced && multi);
+    if (m_w->multiModeRow) m_w->multiModeRow->setVisible(advanced && multi);
+    else if (m_w->multiMode) m_w->multiMode->setVisible(advanced && multi);
     if (m_w->resultGroup) m_w->resultGroup->setVisible(true);
 }
 

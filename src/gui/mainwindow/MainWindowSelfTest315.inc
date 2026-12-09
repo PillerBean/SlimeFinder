@@ -1306,7 +1306,6 @@ int MainWindow::runSelfTest315()
         const double keepBenchCpu = m_gpuBenchCpuRate;
         const double keepBenchGpu = m_gpuBenchGpuRate;
         const bool keepStream = m_settings.gpuPatternStream;
-        const int keepLimit = m_settings.gpuLimitPercent;
         const QStringList keepHistory = m_terminal ? m_terminal->history() : QStringList();
         const slime::Pattern keepPattern = m_pattern;
         const bool keepPatternSet = m_patternSet;
@@ -1342,8 +1341,6 @@ int MainWindow::runSelfTest315()
               "GPU 关闭：设置页「默认启用 GPU」同步为未勾选（不会被 60ms 自动生效写回旧值）");
         check(m_w->gpuStreamCheck && !m_w->gpuStreamCheck->isEnabled(),
               "GPU 关闭：次级开关「图案 GPU 流式」立即禁用");
-        check(m_w->gpuLimitSpin && !m_w->gpuLimitSpin->isEnabled(),
-              "GPU 关闭：次级开关「GPU 占用率上限」立即禁用");
         check(qgetenv("SLIME_GPU_PATTERN") == QByteArray("0"),
               "GPU 关闭：引擎环境变量 SLIME_GPU_PATTERN 立即归零");
         check(gpuScanForNewRun() == nullptr, "GPU 关闭：gpuScanForNewRun() 不返回任何 GPU 会话");
@@ -1445,8 +1442,6 @@ int MainWindow::runSelfTest315()
         check(gpuScanForNewRun() != nullptr, "GPU开启：gpuScanForNewRun() 返回可用会话");
         check(m_w->gpuStreamCheck && m_w->gpuStreamCheck->isEnabled(),
               "GPU开启：次级开关「图案 GPU 流式」恢复可用");
-        check(m_w->gpuLimitSpin && m_w->gpuLimitSpin->isEnabled(),
-              "GPU开启：次级开关「GPU 占用率上限」恢复可用");
         {
             // 次级开关即时生效（此前只在整图估算路径写环境变量，普通搜索永不生效）。
             m_w->gpuStreamCheck->setChecked(false);
@@ -1457,11 +1452,6 @@ int MainWindow::runSelfTest315()
                   "次级开关：图案流式勾选 ⇒ SLIME_GPU_PATTERN=1（立即）");
             check(m_settingsPage && m_settingsPage->currentValues().gpuPatternStream,
                   "次级开关：搜索页高级面板与设置页同一份值（不会互相覆盖）");
-            m_w->gpuLimitSpin->setValue(55);
-            check(qgetenv("SLIME_GPU_MAX_PCT") == QByteArray("55"),
-                  "次级开关：GPU 占用率上限 55% ⇒ SLIME_GPU_MAX_PCT=55（立即）");
-            check(m_settingsPage && m_settingsPage->currentValues().gpuLimitPercent == 55,
-                  "次级开关：占用率上限在设置页同步为 55");
         }
         if (m_w->ringScanCombo) {
             const int idx = m_w->ringScanCombo->findData(3);
@@ -1548,7 +1538,6 @@ int MainWindow::runSelfTest315()
         }
         m_settings.defaultGpu = keepDefaultGpu;
         m_settings.gpuPatternStream = keepStream;
-        m_settings.gpuLimitPercent = keepLimit;
         m_gpuProbeDone = keepProbeDone;
         m_gpuAvailable = keepAvailable;
         m_gpuProbeReason = keepProbeReason;
@@ -1561,7 +1550,6 @@ int MainWindow::runSelfTest315()
             QSignalBlocker block(m_w->gpuCheck);
             m_w->gpuCheck->setChecked(keepChecked);
             if (m_w->gpuStreamCheck) m_w->gpuStreamCheck->setChecked(keepStream);
-            if (m_w->gpuLimitSpin) m_w->gpuLimitSpin->setValue(keepLimit);
         }
         if (m_w->farmRadio) m_w->farmRadio->setChecked(true);
         if (m_w->shapeRingRadio) m_w->shapeRingRadio->setChecked(true);

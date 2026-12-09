@@ -529,22 +529,6 @@ QWidget* SettingsDialog::buildAdvancedPage()
     int row = 0;
 
     // v3.3.9（任务书 2.2）：CPU 占用率上限
-    m_cpuLimit = new QSpinBox(page);
-    m_cpuLimit->setRange(10, 100);
-    row = addOptionRow(form, row, slime::ui::t("ui.9be6e602e6c1"), withUnit(m_cpuLimit, QStringLiteral("%")),
-                       slime::ui::t("ui.24db52705831"));
-
-    // v3.7.1：GPU 占用率上限（瓦片之间按占空比休眠）
-    m_gpuLimit = new QSpinBox(page);
-    m_gpuLimit->setRange(10, 100);
-    row = addOptionRow(form, row, slime::ui::t("ui.c4351eb2a3bc"),
-                       withUnit(m_gpuLimit, QStringLiteral("%")),
-                       slime::ui::t("ui.14cf5323f865"));
-    // v3.14.1：占用率始终可调；未启用 GPU 时仅保存，启用后生效。
-    // 旧实现绑定到「默认启用 GPU」复选框，导致设置页在未搜索/未启用时无法调整，
-    // 与搜索页行为不一致。
-    m_gpuLimit->setEnabled(true);
-
     // v3.3.9（任务书 2.1）：内存上限
     m_memLimit = new QSpinBox(page);
     m_memLimit->setRange(0, 32768);
@@ -865,8 +849,8 @@ AppSettings SettingsDialog::currentValues() const
     s.logAutoScroll = m_logAutoScroll->isChecked();
     s.logMaxLines = m_logMaxLines->value();
     // ---- 高级 ----
-    s.cpuLimitPercent = m_cpuLimit->value();
-    s.gpuLimitPercent = m_gpuLimit->value();
+    s.cpuLimitPercent = 100;
+    s.gpuLimitPercent = 100;
     s.memLimitMB = m_memLimit->value();
     s.allowHomogeneousResults = m_allowHomogeneousValue;
     s.updateReminderDays = m_updateReminderDays->value();
@@ -918,8 +902,6 @@ void SettingsDialog::setValues(const AppSettings& s)
     m_logMaxLines->setValue(s.logMaxLines);
 
     // ---- 高级 ----
-    m_cpuLimit->setValue(s.cpuLimitPercent);
-    m_gpuLimit->setValue(s.gpuLimitPercent);
     m_memLimit->setValue(s.memLimitMB);
     m_allowHomogeneousValue = s.allowHomogeneousResults;
     m_updateReminderDays->setValue(s.updateReminderDays);

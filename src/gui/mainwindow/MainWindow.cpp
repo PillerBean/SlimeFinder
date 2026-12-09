@@ -788,7 +788,6 @@ struct MainWindow::Widgets {
     QComboBox* rateUnitCombo = nullptr;     // v3.10.2：速率单位（自动/万/亿）
     QLabel* presetDisclaimer = nullptr;     // v3.10.9：自定义方案速度声明
     QGroupBox* resultGroup = nullptr;       // v3.15.x：B 内的「结果要求」子分组（始终可见）
-    QToolButton* gpuAdvBtn = nullptr;       // v3.10.9：GPU 设置展开按钮
     QWidget* gpuAdvPanel = nullptr;         // v3.10.9：GPU 相关设置面板
     QCheckBox* gpuStreamCheck = nullptr;    // v3.10.9：图案 GPU 流式
     QSpinBox* gpuLimitSpin = nullptr;       // v3.10.9：GPU 占用率上限
@@ -809,6 +808,7 @@ struct MainWindow::Widgets {
     QSpinBox* multiScatterHalf = nullptr;    // 收集范围：小方形 1/2 边长（地狱格，×8 → 主世界方块）
     QSpinBox* multiPortalCount = nullptr;    // 收集所用地狱门数 K
     QComboBox* multiMode = nullptr;           // v3.15.x：算法档位（全量精确 / 快速全图）
+    QWidget* multiModeRow = nullptr;
     QDoubleSpinBox* multiTimeHours = nullptr; // v3.15.2：时间预算（小时，支持小数）
     QCheckBox* multiInfiniteTime = nullptr;   // 无限时间
     QLabel* multiHint = nullptr;
@@ -1079,7 +1079,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     // 主界面初始值 = 设置界面的默认值（两者共享同一份 config.json）
     if (m_settings.defaultThreads > 0) m_w->threads->setValue(m_settings.defaultThreads);
     if (m_settings.defaultTargetCount > 0) m_w->targetCount->setValue(m_settings.defaultTargetCount);
-    if (m_settings.defaultStopAtTarget) m_w->stopAtTarget->setChecked(true);
     if (!m_settings.defaultPreset.isEmpty() && m_settings.defaultPreset != QLatin1String("none")) {
         const QString p = m_settings.defaultPreset;
         if (p == QLatin1String("near")) applyPreset(20000);     // v3.10.12.8：±5000 → ±20000（GPU 提速后上调）

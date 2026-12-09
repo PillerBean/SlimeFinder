@@ -457,9 +457,11 @@ void MainWindow::buildUi()
 
         // v3.15.x（perf-multi-farm）：算法档位选择。精确档逐 8 格海螺全覆盖（质量最高，
         // 大范围不可行）；快速全图档粗→细自适应采样，可完成全图范围但不保证全局最优。
-        auto* modeRow = new QHBoxLayout();
-        modeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.mode"), m_w->multiFarmPanel));
-        m_w->multiMode = new QComboBox(m_w->multiFarmPanel);
+        m_w->multiModeRow = new QWidget(m_w->multiFarmPanel);
+        auto* modeRow = new QHBoxLayout(m_w->multiModeRow);
+        modeRow->setContentsMargins(0, 0, 0, 0);
+        modeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.mode"), m_w->multiModeRow));
+        m_w->multiMode = new QComboBox(m_w->multiModeRow);
         m_w->multiMode->addItem(slime::ui::t("ui.multiFarm.mode.exhaustive"),
                                 static_cast<int>(slime::MultiFarmSearchMode::Exhaustive));
         m_w->multiMode->addItem(slime::ui::t("ui.multiFarm.mode.fast"),
@@ -470,7 +472,7 @@ void MainWindow::buildUi()
         m_w->multiMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         m_w->multiMode->setMinimumContentsLength(6);
         modeRow->addWidget(m_w->multiMode, 1);
-        multiLay->addLayout(modeRow);
+        multiLay->addWidget(m_w->multiModeRow);
 
         auto* timeRow = new QHBoxLayout();
         timeRow->addWidget(new QLabel(slime::ui::t("ui.multiFarm.time"), m_w->multiFarmPanel));
@@ -987,72 +989,24 @@ void MainWindow::buildUi()
     runLay->addWidget(m_w->gpuStatus);
 
     // v3.10.9（用户要求）：GPU 开关旁的「设置 ▸」，展开 GPU 相关开关（默认收起）
+    // v3.16.2.x UX: GPU details live under the global Advanced toggle.
+    m_w->gpuAdvPanel = new QWidget(gPerf);
     {
-        auto* advRow = new QHBoxLayout();
-        m_w->gpuAdvBtn = new QToolButton(gPerf);
-        m_w->gpuAdvBtn->setText(slime::ui::t("ui.9ce9703b1e69"));
-        m_w->gpuAdvBtn->setAutoRaise(true);
-        m_w->gpuAdvBtn->setCursor(Qt::PointingHandCursor);
-        m_w->gpuAdvBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        m_w->gpuAdvBtn->setToolTip(slime::ui::t("ui.8f223956c5e5"));
-        advRow->addWidget(m_w->gpuAdvBtn);
-        advRow->addStretch();
-        runLay->addLayout(advRow);
-
-        m_w->gpuAdvPanel = new QWidget(gPerf);
-        m_w->gpuAdvPanel->setVisible(false);
         auto* advLay = new QVBoxLayout(m_w->gpuAdvPanel);
-        advLay->setContentsMargins(12, 0, 0, 0);
+        advLay->setContentsMargins(0, 0, 0, 0);
         advLay->setSpacing(3);
-        auto* rowS = new QHBoxLayout();
         m_w->gpuStreamCheck = new QCheckBox(slime::ui::t("ui.d76a8f60e8cf"), m_w->gpuAdvPanel);
         m_w->gpuStreamCheck->setChecked(m_settings.gpuPatternStream);
         m_w->gpuStreamCheck->setToolTip(slime::ui::t("ui.86b8fbcbd4f9"));
-        rowS->addWidget(m_w->gpuStreamCheck);
-        rowS->addStretch();
-        advLay->addLayout(rowS);
-        // v3.10.11.1：结果自优化（默认关；只影响速度与"已保留数量"统计，不改变结果内容）
-        auto* rowO = new QHBoxLayout();
-        rowO->addStretch();
-        advLay->addLayout(rowO);
-        auto* selfOptNote = new QLabel(slime::ui::t("ui.62ff4651a917"),
-            m_w->gpuAdvPanel);
+        advLay->addWidget(m_w->gpuStreamCheck);
+        auto* selfOptNote = new QLabel(slime::ui::t("ui.62ff4651a917"), m_w->gpuAdvPanel);
         selfOptNote->setWordWrap(true);
         selfOptNote->setStyleSheet(QStringLiteral("color:#888; font-size:11px;"));
         advLay->addWidget(selfOptNote);
-        auto* rowL = new QHBoxLayout();
-        rowL->addWidget(new QLabel(slime::ui::t("ui.8a71c973fb98"), m_w->gpuAdvPanel));
-        m_w->gpuLimitSpin = new QSpinBox(m_w->gpuAdvPanel);
-        m_w->gpuLimitSpin->setRange(10, 100);
-        m_w->gpuLimitSpin->setValue(std::clamp(m_settings.gpuLimitPercent, 10, 100));
-        m_w->gpuLimitSpin->setToolTip(slime::ui::t("ui.6f21a103a38e"));
-        rowL->addWidget(m_w->gpuLimitSpin);
-        rowL->addStretch();
-        advLay->addLayout(rowL);
-        // v3.15.3（用户要求）：删除「启动时自动检测 GPU」复选框。GPU 启用（恢复或勾选）后
-        // 启动时总是自动检测，不再提供会与保存状态冲突的独立开关。
         runLay->addWidget(m_w->gpuAdvPanel);
-
-        connect(m_w->gpuAdvBtn, &QToolButton::clicked, this, [this]() {
-            const bool show = m_w->gpuAdvPanel && !m_w->gpuAdvPanel->isVisible();
-            if (m_w->gpuAdvPanel) m_w->gpuAdvPanel->setVisible(show);
-            if (m_w->gpuAdvBtn) m_w->gpuAdvBtn->setText(show ? slime::ui::t("ui.57441879db15")
-                                                             : slime::ui::t("ui.9ce9703b1e69"));
-        });
         connect(m_w->gpuStreamCheck, &QCheckBox::toggled, this, [this](bool on) {
             m_settings.gpuPatternStream = on;
             scheduleConfigWrite();
-            // v3.15.4（GPU 次级开关审计）：搜索页高级面板与设置页是同一份设置 ——
-            //   旧实现只改 m_settings，设置页仍保留旧值，之后任何设置页改动都会把旧值
-            //   整包写回（表现为「勾了图案流式又被自动恢复成关」）。这里立即双向收敛，
-            //   并把新值写进引擎环境变量（主开关关闭时仍强制为 0）。
-            syncSettingsPageFromState();
-            applyGpuRuntimeTuningEnv();
-        });
-        connect(m_w->gpuLimitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
-            m_settings.gpuLimitPercent = std::clamp(v, 10, 100);
-            scheduleConfigWrite();
-            // v3.15.4：同上（占用率上限此前只在整图估算时写入环境变量，普通搜索根本不生效）。
             syncSettingsPageFromState();
             applyGpuRuntimeTuningEnv();
         });
