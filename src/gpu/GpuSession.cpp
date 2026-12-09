@@ -1523,6 +1523,17 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
                         ok = false;
                         break;
                     }
+                    if (packedFill) {
+                        const cl_int rangeArgs[4] = { static_cast<cl_int>(axMin), static_cast<cl_int>(axMax),
+                                                      static_cast<cl_int>(azMin), static_cast<cl_int>(azMax) };
+                        if (!setArg(kFill, 6, sizeof(cl_int), &rangeArgs[0]) ||
+                            !setArg(kFill, 7, sizeof(cl_int), &rangeArgs[1]) ||
+                            !setArg(kFill, 8, sizeof(cl_int), &rangeArgs[2]) ||
+                            !setArg(kFill, 9, sizeof(cl_int), &rangeArgs[3])) {
+                            ok = false;
+                            break;
+                        }
+                    }
                     const int64_t fillTasks = static_cast<int64_t>(curBgx) * curBgz *
                                               (kH1PBmh * kH1PWords);
                     const size_t fillLocal = 64;
