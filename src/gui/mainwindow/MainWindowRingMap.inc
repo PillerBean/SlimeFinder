@@ -176,8 +176,7 @@ void MainWindow::runRingSearch()
             std::vector<slime::PrescanSeed> cachedSeeds;
             if (bedrock) {
                 const std::string key = slime::prescanSeedCacheKey(pp);
-                const std::string file = slime::prescanCacheFileName(key);
-                std::vector<std::string> paths{ cacheDir + "/prescan_cache/" + file + ".bin",
+                std::vector<std::string> paths{ slime::prescanCachePath(cacheDir, true, 0, key),
                                                 appDirUtf8() + "/assets/prescan/bedrock_fullmap.seeds" };
                 for (const auto& path : paths) {
                     if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) {
@@ -187,8 +186,7 @@ void MainWindow::runRingSearch()
                 }
             } else {
                 const std::string key = slime::javaPrescanSeedCacheKey(pp);
-                const std::string path = cacheDir + "/prescan_cache/java_" +
-                                         slime::prescanCacheFileName(key) + ".bin";
+                const std::string path = slime::prescanCachePath(cacheDir, false, seed, key);
                 if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) cacheLikely = true;
             }
         }
@@ -632,7 +630,7 @@ void MainWindow::runRingSearch()
                     const std::string cacheFile = slime::prescanCacheFileName(cacheKey);
                     std::vector<std::string> cachePaths;
                     if (!state->prescanCacheDir.empty())
-                        cachePaths.push_back(state->prescanCacheDir + "/prescan_cache/" + cacheFile + ".bin");
+                        cachePaths.push_back(slime::prescanCachePath(state->prescanCacheDir, true, 0, cacheKey));
                     if (!state->appDir.empty())
                         cachePaths.push_back(state->appDir + "/assets/prescan/bedrock_fullmap.seeds");
                     for (const auto& cachePath : cachePaths) {
@@ -648,8 +646,8 @@ void MainWindow::runRingSearch()
                 } else if (!bedrock && !cancelRequested() && !state->prescanCacheDir.empty()) {
                     // Java：种子相关，但同种子/同范围/同参数的重复搜索可复用预筛种子（~50KB，非位图）。
                     const std::string cacheKey = slime::javaPrescanSeedCacheKey(pp);
-                    const std::string cachePath = state->prescanCacheDir + "/prescan_cache/java_" +
-                                                  slime::prescanCacheFileName(cacheKey) + ".bin";
+                    const std::string cachePath =
+                        slime::prescanCachePath(state->prescanCacheDir, false, seed, cacheKey);
                     if (slime::loadPrescanSeedCache(cachePath, cacheKey, seeds)) {
                         prescanFromSeedCache = true;
                         state->prescanCacheHit = true;
@@ -684,12 +682,16 @@ void MainWindow::runRingSearch()
                     if (!prescanFromSeedCache && !state->prescanCacheDir.empty()) {
                         const std::string cacheKey =
                             bedrock ? slime::prescanSeedCacheKey(pp) : slime::javaPrescanSeedCacheKey(pp);
-                        const std::string prefix = bedrock ? "" : "java_";
-                        const std::string cachePath = state->prescanCacheDir + "/prescan_cache/" + prefix +
-                                                      slime::prescanCacheFileName(cacheKey) + ".bin";
-                        if (slime::savePrescanSeedCache(cachePath, cacheKey, seeds))
+                        const std::string cachePath =
+                            slime::prescanCachePath(state->prescanCacheDir, bedrock, seed, cacheKey);
+                        if (slime::savePrescanSeedCache(cachePath, cacheKey, seeds)) {
+                            const std::string gameVersion = bedrock
+                                ? state->bedrockVersionLabel
+                                : std::to_string(biomeVersionForStats);
+                            slime::writePrescanCacheMeta(cachePath, cacheKey, kAppVersion, gameVersion);
                             std::fprintf(stderr, "[环形] %s预筛种子已缓存：%s\n",
                                          bedrock ? "基岩版" : "Java", cachePath.c_str());
+                        }
                     }
                     o.seedCandidates.reserve(seeds.size());
                     for (const auto& sd : seeds) o.seedCandidates.emplace_back(sd.cx, sd.cz);

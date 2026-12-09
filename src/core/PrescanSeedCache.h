@@ -25,4 +25,16 @@ bool loadPrescanSeedCache(const std::string& path, const std::string& key,
 bool savePrescanSeedCache(const std::string& path, const std::string& key,
                           const std::vector<PrescanSeed>& seeds);
 
+
+// v3.16.2.x: human-readable prescan cache layout:
+//   <cacheRoot>/prescan_cache/<platform>-<seed>/<keyHash>.bin
+//   <same>.meta stores appVersion/gameVersion/key for management and auto-cleanup.
+std::string prescanCachePath(const std::string& cacheRoot, bool bedrock, int64_t seed,
+                             const std::string& key);
+std::string prescanCacheMetaPath(const std::string& cachePath);
+bool writePrescanCacheMeta(const std::string& cachePath, const std::string& key,
+                           const std::string& appVersion, const std::string& gameVersion);
+// Deletes caches produced by any app version other than currentVersion (and legacy files).
+int cleanupPrescanCache(const std::string& cacheRoot, const std::string& currentVersion);
+
 } // namespace slime

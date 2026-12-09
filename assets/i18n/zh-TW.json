@@ -1369,5 +1369,18 @@
   "ui.ring_info_height": "正在計算建議掛機高度",
   "ui.ring_info_finish": "環形搜尋完成",
   "ui.advanced_settings": "進階設定",
-  "ui.advanced_full_load": "程式會盡量占滿可用 CPU/GPU 以縮短搜尋時間，可能影響遊戲或其他程式；需要保留效能時可在下方降低執行緒數或關閉 GPU。"
+  "ui.advanced_full_load": "程式會盡量占滿可用 CPU/GPU 以縮短搜尋時間，可能影響遊戲或其他程式；需要保留效能時可在下方降低執行緒數或關閉 GPU。",
+  "ui.prescan_cache.title": "預篩快取管理",
+  "ui.prescan_cache.help": "「平台-種子」目錄下的預篩種子快取；命中後品質與完整預篩一致。",
+  "ui.prescan_cache.refresh": "重新整理",
+  "ui.prescan_cache.open": "開啟資料夾",
+  "ui.prescan_cache.delete": "刪除選取",
+  "ui.prescan_cache.empty": "尚無預篩快取",
+  "ui.prescan_cache.col.entry": "平台-種子 / 檔案",
+  "ui.prescan_cache.col.size": "大小",
+  "ui.prescan_cache.col.time": "修改時間",
+  "ui.prescan_cache.col.state": "版本狀態",
+  "ui.prescan_cache.state.ok": "目前可用",
+  "ui.prescan_cache.state.rebuild": "需重建",
+  "ui.prescan_cache.state.legacy": "舊格式"
 }

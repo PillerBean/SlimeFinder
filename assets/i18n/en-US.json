@@ -1369,5 +1369,18 @@
   "ui.ring_info_height": "Computing suggested AFK height",
   "ui.ring_info_finish": "Ring search complete",
   "ui.advanced_settings": "Advanced settings",
-  "ui.advanced_full_load": "The app may fully use available CPU/GPU to shorten searches and can affect games or other apps; lower threads or disable GPU below if needed."
+  "ui.advanced_full_load": "The app may fully use available CPU/GPU to shorten searches and can affect games or other apps; lower threads or disable GPU below if needed.",
+  "ui.prescan_cache.title": "Prescan cache",
+  "ui.prescan_cache.help": "Seed prescan caches under platform-seed folders; cache hits match full-prescan quality.",
+  "ui.prescan_cache.refresh": "Refresh",
+  "ui.prescan_cache.open": "Open folder",
+  "ui.prescan_cache.delete": "Delete selected",
+  "ui.prescan_cache.empty": "No prescan caches",
+  "ui.prescan_cache.col.entry": "Platform-seed / file",
+  "ui.prescan_cache.col.size": "Size",
+  "ui.prescan_cache.col.time": "Modified",
+  "ui.prescan_cache.col.state": "Version",
+  "ui.prescan_cache.state.ok": "Current",
+  "ui.prescan_cache.state.rebuild": "Rebuild",
+  "ui.prescan_cache.state.legacy": "Legacy"
 }

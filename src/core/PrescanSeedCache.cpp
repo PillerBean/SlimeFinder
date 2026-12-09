@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <cstdio>
 
 namespace slime {
 namespace {
@@ -125,6 +127,98 @@ bool savePrescanSeedCache(const std::string& path, const std::string& key,
         f.write(reinterpret_cast<const char*>(&cnt), sizeof(cnt));
     }
     return f.good();
+}
+
+
+std::string prescanCachePath(const std::string& cacheRoot, bool bedrock, int64_t seed,
+                             const std::string& key)
+{
+    const std::string folder = bedrock ? std::string("bedrock-common")
+                                       : std::string("java-") + std::to_string(seed);
+    return cacheRoot + "/prescan_cache/" + folder + "/" + prescanCacheFileName(key) + ".bin";
+}
+
+std::string prescanCacheMetaPath(const std::string& cachePath)
+{
+    std::string p = cachePath;
+    if (p.size() >= 4 && p.compare(p.size() - 4, 4, ".bin") == 0) p.resize(p.size() - 4);
+    return p + ".meta";
+}
+
+bool writePrescanCacheMeta(const std::string& cachePath, const std::string& key,
+                           const std::string& appVersion, const std::string& gameVersion)
+{
+    const std::filesystem::path mp = utf8Path(prescanCacheMetaPath(cachePath));
+    std::error_code ec;
+    if (mp.has_parent_path()) std::filesystem::create_directories(mp.parent_path(), ec);
+    std::ofstream f(mp, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f << "format=1\nappVersion=" << appVersion << "\ngameVersion=" << gameVersion
+      << "\nkey=" << key << "\n";
+    return f.good();
+}
+
+namespace {
+std::string metaValue(const std::filesystem::path& fp, const std::string& name)
+{
+#ifdef _WIN32
+    std::FILE* f = _wfopen(fp.wstring().c_str(), L"rb");
+#else
+    std::FILE* f = std::fopen(fp.string().c_str(), "rb");
+#endif
+    if (!f) return {};
+    std::string data;
+    char buf[1024];
+    size_t n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) data.append(buf, n);
+    std::fclose(f);
+    const std::string prefix = name + "=";
+    size_t pos = 0;
+    while (pos <= data.size()) {
+        const size_t eol = data.find('\n', pos);
+        std::string line = data.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.compare(0, prefix.size(), prefix) == 0) return line.substr(prefix.size());
+        if (eol == std::string::npos) break;
+        pos = eol + 1;
+    }
+    return {};
+}
+} // namespace
+
+int cleanupPrescanCache(const std::string& cacheRoot, const std::string& currentVersion)
+{
+    if (cacheRoot.empty()) return 0;
+    const std::filesystem::path root = utf8Path(cacheRoot + "/prescan_cache");
+    std::error_code ec;
+    if (!std::filesystem::exists(root, ec)) return 0;
+    std::vector<std::filesystem::path> bins;
+    std::vector<std::filesystem::path> dirs;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); ++it) {
+        if (it->is_directory(ec)) {
+            dirs.push_back(it->path());
+        } else if (it->is_regular_file(ec) && it->path().extension() == ".bin") {
+            bins.push_back(it->path());
+        }
+    }
+    int removed = 0;
+    for (const auto& bin : bins) {
+        const std::filesystem::path meta = bin.parent_path() / (bin.stem().string() + ".meta");
+        const std::string app = metaValue(meta, "appVersion");
+        if (app != currentVersion) {
+            std::filesystem::remove(bin, ec);
+            std::filesystem::remove(meta, ec);
+            ++removed;
+        }
+    }
+    std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) {
+        return a.string().size() > b.string().size();
+    });
+    for (const auto& d : dirs) {
+        if (std::filesystem::is_empty(d, ec)) std::filesystem::remove(d, ec);
+    }
+    return removed;
 }
 
 } // namespace slime

@@ -4,6 +4,7 @@
 #include "core/PrescanSeedCache.h"
 #include "core/TimingModel.h"
 #include "gui/mainwindow/MainWindow.h"
+#include "gui/pages/PrescanCachePanel.h"
 #include "gui/widgets/CacheCoverageMap.h"
 #include "gui/dialogs/CacheDownloadDialog.h"
 #include "gui/dialogs/CacheZipImportDialog.h"

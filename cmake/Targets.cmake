@@ -194,6 +194,7 @@ add_executable(SlimeFinder WIN32
     src/gui/panels/LogPanel.cpp        # E3.3.4（任务书 2.3）：日志面板（默认关闭 + 两级选项）
     src/gui/panels/CommandTerminal.cpp # E3.3.4（任务书 2.4）：命令终端（命令可插队）
     src/gui/panels/ProgressStreamPanel.cpp # E3.3.6（任务书 调整 3）：进度分类（累积式纯文字流水）
+    src/gui/pages/PrescanCachePanel.cpp # v3.16.2.x：预筛缓存管理
     src/utils/Logger.cpp
     src/utils/LogBus.cpp        # E3.3.4（任务书 2.3）：日志总线（按日期分文件 + 两级模式）
     src/utils/CrashDump.cpp

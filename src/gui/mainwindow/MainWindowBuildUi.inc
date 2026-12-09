@@ -2031,6 +2031,15 @@ QWidget* MainWindow::buildCachePageV2()
         });
         leftLay->addWidget(box);
     }
+    {
+        auto* box = new QGroupBox(slime::ui::t("ui.prescan_cache.title"), left);
+        box->setProperty("card", true);
+        auto* lay = new QVBoxLayout(box);
+        lay->setContentsMargins(10, 8, 10, 9);
+        m_prescanCachePanel = new PrescanCachePanel(box);
+        lay->addWidget(m_prescanCachePanel);
+        leftLay->addWidget(box);
+    }
     leftLay->addStretch(1);
 
     // ---------------- 覆盖地图 ----------------

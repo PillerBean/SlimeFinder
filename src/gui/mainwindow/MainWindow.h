@@ -73,7 +73,8 @@ class QTimer;
 class QToolBar;
 class QToolButton;
 
-class FeedbackPanel; // v3.3.4：底部「反馈」分类（v3.3.6 改版：时间顺序 + 过滤成功）
+class FeedbackPanel;
+class PrescanCachePanel; // v3.3.4：底部「反馈」分类（v3.3.6 改版：时间顺序 + 过滤成功）
 class LogPanel;      // v3.3.4：底部「日志」分类
 class ProgressStreamPanel; // v3.3.6：底部「进度」分类（累积式纯文字流水）
 class MapPreviewWidget;   // v3.5.4：搜索页内嵌地图（全局类，勿在 namespace slime 内重复声明）
@@ -559,6 +560,7 @@ private:
     QListWidget* m_nav = nullptr;         // v3.3.6：底部左侧竖排导航（进度/反馈/日志/命令）
     QStackedWidget* m_stack = nullptr;    // v3.3.6：底部右侧内容区
     FeedbackPanel* m_feedback = nullptr;
+    PrescanCachePanel* m_prescanCachePanel = nullptr;
     LogPanel* m_logPanel = nullptr;
     ProgressStreamPanel* m_progressStream = nullptr;
     CommandTerminal* m_terminal = nullptr;

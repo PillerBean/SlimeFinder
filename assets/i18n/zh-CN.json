@@ -1369,5 +1369,18 @@
   "ui.ring_info_height": "正在计算建议挂机高度",
   "ui.ring_info_finish": "环形搜索完成",
   "ui.advanced_settings": "高级设置",
-  "ui.advanced_full_load": "程序会尽量占满可用 CPU/GPU 以缩短搜索时间，可能影响游戏或其他程序；需要保留性能时可在下方降低线程数或关闭 GPU。"
+  "ui.advanced_full_load": "程序会尽量占满可用 CPU/GPU 以缩短搜索时间，可能影响游戏或其他程序；需要保留性能时可在下方降低线程数或关闭 GPU。",
+  "ui.prescan_cache.title": "预筛缓存管理",
+  "ui.prescan_cache.help": "“平台-种子”目录下的预筛种子缓存；命中后质量与完整预筛一致。",
+  "ui.prescan_cache.refresh": "刷新",
+  "ui.prescan_cache.open": "打开文件夹",
+  "ui.prescan_cache.delete": "删除选中",
+  "ui.prescan_cache.empty": "暂无预筛缓存",
+  "ui.prescan_cache.col.entry": "平台-种子 / 文件",
+  "ui.prescan_cache.col.size": "大小",
+  "ui.prescan_cache.col.time": "修改时间",
+  "ui.prescan_cache.col.state": "版本状态",
+  "ui.prescan_cache.state.ok": "当前可用",
+  "ui.prescan_cache.state.rebuild": "需重建",
+  "ui.prescan_cache.state.legacy": "旧格式"
 }

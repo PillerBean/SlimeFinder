@@ -70,6 +70,16 @@ void MainWindow::loadAppSettings()
     s.allowHomogeneousResults = cfgBool(path, "settings.allowHomogeneousResults", s.allowHomogeneousResults);
     s.updateReminderDays = cfgInt(path, "settings.updateReminderDays", s.updateReminderDays);
     m_settings = s;
+    // v3.16.2.x: remove prescan caches from older app versions; legacy hash files too.
+    {
+        const QString root = s.cacheDir.isEmpty()
+                                 ? QString::fromStdWString(appDirPath().wstring())
+                                 : s.cacheDir;
+        const int removed = slime::cleanupPrescanCache(root.toStdString(), kAppVersion);
+        if (removed > 0)
+            std::fprintf(stderr, "[环形] 已清理旧版本预筛缓存：%d 个\n", removed);
+        if (m_prescanCachePanel) m_prescanCachePanel->setCacheRoot(root, QString::fromLatin1(kAppVersion));
+    }
 }
 
 void MainWindow::applyAppSettings(const AppSettings& s)
