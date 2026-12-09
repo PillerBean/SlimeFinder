@@ -760,7 +760,7 @@ void MainWindow::buildUi()
     m_w->startZ->setMaximumWidth(120);
     startRow->addWidget(m_w->startZ);
     startRow->addStretch();
-    rangeLay->addWidget(m_w->startPointRow);
+    m_w->startPointRow->setVisible(false);
 
     // v3.3.4：分两行 + 缩短文案（原一行最小宽 ~440px，会撑出横向滚动条）
     auto* convRow = new QHBoxLayout();
@@ -776,13 +776,17 @@ void MainWindow::buildUi()
     convRow->addWidget(m_w->convX);
     convRow->addWidget(m_w->convZ);
     convRow->addStretch();
-    rangeLay->addLayout(convRow);
     auto* convRow2 = new QHBoxLayout();
     m_w->convertBtn = new QPushButton(slime::ui::t("ui.16d8f74f6cbf"), gRange);
     m_w->convertBtn->setToolTip(slime::ui::t("ui.15e186ad6baa"));
+    m_w->convertBtn->setVisible(false);
+    m_w->convX->setVisible(false);
+    m_w->convZ->setVisible(false);
+    m_w->convX->setParent(nullptr);
+    m_w->convZ->setParent(nullptr);
+    m_w->convertBtn->setParent(nullptr);
     convRow2->addWidget(m_w->convertBtn);
     convRow2->addStretch();
-    rangeLay->addLayout(convRow2);
     requirementsLay->addWidget(gRange);   // 搜索范围 → ③ 结果要求
 
     // v3.15.x（结果要求归组）：最小覆盖率（环带覆盖率下限）属于「结果要求」，农场搜索下常显。
@@ -1059,7 +1063,7 @@ void MainWindow::buildUi()
     m_w->advancedToggle->setCheckable(true);
     m_w->advancedToggle->setFlat(true);
     m_w->advancedToggle->setChecked(false);
-    connect(m_w->advancedToggle, &QCheckBox::toggled, this, [this](bool) { updateAdvancedVisibility(); });
+    connect(m_w->advancedToggle, &QPushButton::toggled, this, [this](bool) { updateAdvancedVisibility(); });
     groupsLay->addWidget(m_w->advancedToggle);
     m_w->advancedPanel = new QWidget(groupsHost);
     auto* advancedLay = new QVBoxLayout(m_w->advancedPanel);
@@ -1068,7 +1072,6 @@ void MainWindow::buildUi()
     groupsLay->removeWidget(gExecution);
     advancedLay->addWidget(gExecution);
     advancedLay->addWidget(m_w->coverageThresholdRow);
-    advancedLay->addWidget(m_w->startPointRow);
     advancedLay->addWidget(m_w->allowHomogeneous);
     if (m_w->lockDir) advancedLay->addWidget(m_w->lockDir);
     m_w->recordPrescanCache = new QCheckBox(slime::ui::t("ui.record_prescan_cache"), m_w->advancedPanel);
