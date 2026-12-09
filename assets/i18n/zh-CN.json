@@ -1392,5 +1392,8 @@
   "ui.min_coverage_enable_tip": "开启后才按下方数值过滤最终结果；常态关闭，避免误杀结果。",
   "ui.prescan_cache.max_label": "预筛缓存容量上限",
   "ui.prescan_cache.max_help": "超过上限后自动删除最旧的预筛缓存。",
-  "ui.build_range_required": "请先选择有效的构建范围"
+  "ui.build_range_required": "请先选择有效的构建范围",
+  "ui.start_point": "起始点",
+  "ui.start_point_block_hint": "填写方块坐标，程序自动换算为区块坐标。",
+  "ui.block_unit": "方块"
 }

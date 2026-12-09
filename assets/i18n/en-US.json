@@ -1392,5 +1392,8 @@
   "ui.min_coverage_enable_tip": "When enabled, final results below this density are filtered; off by default.",
   "ui.prescan_cache.max_label": "Prescan cache size limit",
   "ui.prescan_cache.max_help": "Oldest prescan caches are deleted when the limit is exceeded.",
-  "ui.build_range_required": "Select a valid build range first"
+  "ui.build_range_required": "Select a valid build range first",
+  "ui.start_point": "Start point",
+  "ui.start_point_block_hint": "Enter block coordinates; chunk coordinates are derived automatically.",
+  "ui.block_unit": "blocks"
 }

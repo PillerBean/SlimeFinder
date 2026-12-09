@@ -222,7 +222,7 @@ void MainWindow::setInputsEnabled(bool on)
         m_w->minCoverage,
         m_w->importCache, m_w->clearCache, m_w->useCache,
         m_w->stopAtTarget, m_w->targetCount, m_w->smartRange, m_w->allowHomogeneous,
-        m_w->startX, m_w->startZ, m_w->convX, m_w->convZ, m_w->convertBtn,
+        m_w->startX, m_w->startZ,
         m_w->threads, m_w->gpuCheck,
         // v3.14.1：搜索期间锁定所有会改变搜索条件/结果的控件。
         m_w->shapeSquareRadio, m_w->shapeRingRadio,
@@ -1036,33 +1036,6 @@ void MainWindow::clearCache()
 }
 
 // ---------------- 坐标转换 ----------------
-void MainWindow::convertBlockCoords()
-{
-    bool okX = false, okZ = false;
-    const qlonglong bx = m_w->convX->text().trimmed().toLongLong(&okX);
-    const qlonglong bz = m_w->convZ->text().trimmed().toLongLong(&okZ);
-    if (!okX || !okZ) {
-        QMessageBox::warning(this, slime::ui::t("ui.05118c2a651d"), slime::ui::t("ui.943b5f18375d"));
-        return;
-    }
-    auto floorDiv16 = [](qlonglong v) {
-        qlonglong q = v / 16;
-        if (v < 0 && v % 16 != 0) --q;
-        return q;
-    };
-    const qlonglong cx = floorDiv16(bx);
-    const qlonglong cz = floorDiv16(bz);
-    if (cx < -2147483646LL || cx > 2147483646LL || cz < -2147483646LL || cz > 2147483646LL) {
-        QMessageBox::warning(this, slime::ui::t("ui.05118c2a651d"), slime::ui::t("ui.84fbf99670a1"));
-        return;
-    }
-    m_w->startX->setValue(static_cast<int>(bx));
-    m_w->startZ->setValue(static_cast<int>(bz));
-    setStatus(slime::ui::tr(slime::ui::t("ui.ea3440531233"))
-                  .arg(bx).arg(bz).arg(cx).arg(cz));
-    Logger::info("坐标转换: 方块(" + std::to_string(bx) + "," + std::to_string(bz) + ") -> 区块(" +
-                 std::to_string(cx) + "," + std::to_string(cz) + ")");
-}
 
 // ---------------- 鸣谢（v3.7.5，用户要求） ----------------
 void MainWindow::updateTelemetryNotice()

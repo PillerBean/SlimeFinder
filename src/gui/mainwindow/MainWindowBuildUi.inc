@@ -749,7 +749,7 @@ void MainWindow::buildUi()
     m_w->startPointRow = new QWidget(gRange);
     auto* startRow = new QHBoxLayout(m_w->startPointRow);
     startRow->setContentsMargins(0, 0, 0, 0);
-    startRow->addWidget(new QLabel(slime::ui::t("ui.31db8e5f5036"), m_w->startPointRow));
+    startRow->addWidget(new QLabel(slime::ui::t("ui.start_point"), m_w->startPointRow));
     m_w->startX = makeSpin(0, m_w->startPointRow);
     m_w->startX->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startX->setMaximumWidth(120);
@@ -759,34 +759,12 @@ void MainWindow::buildUi()
     m_w->startZ->setRange(-kJavaBoundChunk * 16, kJavaBoundChunk * 16);
     m_w->startZ->setMaximumWidth(120);
     startRow->addWidget(m_w->startZ);
+    startRow->addWidget(new QLabel(slime::ui::t("ui.block_unit"), m_w->startPointRow));
+    m_w->startX->setToolTip(slime::ui::t("ui.start_point_block_hint"));
+    m_w->startZ->setToolTip(slime::ui::t("ui.start_point_block_hint"));
     startRow->addStretch();
-    m_w->startPointRow->setVisible(false);
 
     // v3.3.4：分两行 + 缩短文案（原一行最小宽 ~440px，会撑出横向滚动条）
-    auto* convRow = new QHBoxLayout();
-    convRow->addWidget(new QLabel(slime::ui::t("ui.8f86ddd4fe10"), gRange));
-    m_w->convX = new QLineEdit(gRange);
-    m_w->convX->setMinimumWidth(60);
-    m_w->convX->setMaximumWidth(90);
-    m_w->convX->setPlaceholderText(slime::ui::t("ui.e272b0605275"));
-    m_w->convZ = new QLineEdit(gRange);
-    m_w->convZ->setMinimumWidth(60);
-    m_w->convZ->setMaximumWidth(90);
-    m_w->convZ->setPlaceholderText(slime::ui::t("ui.d3c729e2a6b7"));
-    convRow->addWidget(m_w->convX);
-    convRow->addWidget(m_w->convZ);
-    convRow->addStretch();
-    auto* convRow2 = new QHBoxLayout();
-    m_w->convertBtn = new QPushButton(slime::ui::t("ui.16d8f74f6cbf"), gRange);
-    m_w->convertBtn->setToolTip(slime::ui::t("ui.15e186ad6baa"));
-    m_w->convertBtn->setVisible(false);
-    m_w->convX->setVisible(false);
-    m_w->convZ->setVisible(false);
-    m_w->convX->setParent(nullptr);
-    m_w->convZ->setParent(nullptr);
-    m_w->convertBtn->setParent(nullptr);
-    convRow2->addWidget(m_w->convertBtn);
-    convRow2->addStretch();
     requirementsLay->addWidget(gRange);   // 搜索范围 → ③ 结果要求
 
     // v3.15.x（结果要求归组）：最小覆盖率（环带覆盖率下限）属于「结果要求」，农场搜索下常显。
@@ -1072,6 +1050,7 @@ void MainWindow::buildUi()
     groupsLay->removeWidget(gExecution);
     advancedLay->addWidget(gExecution);
     advancedLay->addWidget(m_w->coverageThresholdRow);
+    advancedLay->addWidget(m_w->startPointRow);
     advancedLay->addWidget(m_w->allowHomogeneous);
     if (m_w->lockDir) advancedLay->addWidget(m_w->lockDir);
     m_w->recordPrescanCache = new QCheckBox(slime::ui::t("ui.record_prescan_cache"), m_w->advancedPanel);
@@ -1555,7 +1534,6 @@ void MainWindow::buildUi()
     }
     connect(m_w->importCache, &QPushButton::clicked, this, &MainWindow::importCache);
     connect(m_w->clearCache, &QPushButton::clicked, this, &MainWindow::clearCache);
-    connect(m_w->convertBtn, &QPushButton::clicked, this, &MainWindow::convertBlockCoords);
     connect(m_w->start, &QPushButton::clicked, this, &MainWindow::startSearch);
     connect(m_w->cancel, &QPushButton::clicked, this, &MainWindow::cancelSearch);
     connect(m_w->gpuCheck, &QCheckBox::checkStateChanged, this, &MainWindow::onGpuCheckChanged);

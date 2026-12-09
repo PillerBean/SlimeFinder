@@ -851,9 +851,6 @@ struct MainWindow::Widgets {
     QWidget* startPointRow = nullptr;
     QSpinBox* startX = nullptr;
     QSpinBox* startZ = nullptr;
-    QLineEdit* convX = nullptr;
-    QLineEdit* convZ = nullptr;
-    QPushButton* convertBtn = nullptr;
 
     QSpinBox* threads = nullptr;
     QLabel* threadsHint = nullptr; // v3.3.9（任务书 3.1）：线程数过大时常驻提示

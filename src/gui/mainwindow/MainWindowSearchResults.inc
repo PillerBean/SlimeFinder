@@ -244,7 +244,7 @@ void MainWindow::startSearch()
             // v3.15.x：每次启动大范围搜索都重新给预计时间；预设只应用范围，不再提前吞掉提醒。
             if (!m_uiQuiet && !confirmWholeMapSearch(false, versionBound())) return;
             m_wholeMapConfirmed = true;
-        } else if (total > 1'000'000) {
+        } else if (!buildModeActive() && total > 1'000'000) {
             if (!m_uiQuiet) {
                 // v3.6.6（用户要求）：二次确认窗口重写，并给出「成功率预测」
                 QString body =

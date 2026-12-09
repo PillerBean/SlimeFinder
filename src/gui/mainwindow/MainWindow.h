@@ -127,7 +127,6 @@ private slots:
     void editPattern();
     void importCache();
     void clearCache();
-    void convertBlockCoords();
     void startSearch();
     void cancelSearch();
     void copyResults();
