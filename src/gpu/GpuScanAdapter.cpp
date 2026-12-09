@@ -156,10 +156,20 @@ public:
                 };
                 const int64_t xSlab = 2LL * 131072;        // 2P 个锚点（= 1024 tile）
                 const int64_t zSlab = 15LL * 131072;       // 15P 个锚点（= 7680 tile）
+                // Experimental: checkerboard slab sampling. This is intentionally
+                // approximate; it can miss the global optimum but roughly halves
+                // the H1 fill/stage work.
+                // Experimental branch default: checkerboard slab sampling (stride 2).
+                // Set SLIME_H1_APPROX_STRIDE=1 for the exact full scan.
+                const char* approxEnv = std::getenv("SLIME_H1_APPROX_STRIDE");
+                const int approxStride = approxEnv ? (std::max)(1, std::atoi(approxEnv)) : 2;
                 bool phaseFailed = false;
                 for (int64_t z0 = azMin; z0 <= azMax && !phaseFailed; z0 += zSlab) {
                     const int64_t z1 = (std::min)(azMax, z0 + zSlab - 1);
+                    const int64_t zIdx = (z0 - azMin) / zSlab;
                     for (int64_t x0 = axMin; x0 <= axMax && !phaseFailed; x0 += xSlab) {
+                        const int64_t xIdx = (x0 - axMin) / xSlab;
+                        if (approxStride > 1 && ((xIdx + zIdx) % approxStride) != 0) continue;
                         if (cancel.load(std::memory_order_relaxed)) {
                             if (err) *err = "已取消";
                             return false;
