@@ -847,6 +847,7 @@ struct MainWindow::Widgets {
     QCheckBox* allowHomogeneous = nullptr;
     QCheckBox* smartRange = nullptr;
 
+    QWidget* startPointRow = nullptr;
     QSpinBox* startX = nullptr;
     QSpinBox* startZ = nullptr;
     QLineEdit* convX = nullptr;

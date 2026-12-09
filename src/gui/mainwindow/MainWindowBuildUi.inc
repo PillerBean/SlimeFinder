@@ -754,17 +754,19 @@ void MainWindow::buildUi()
     presetRow->setColumnStretch(3, 1);
     rangeLay->addLayout(presetRow);
 
-    auto* startRow = new QHBoxLayout();
-    startRow->addWidget(new QLabel(slime::ui::t("ui.31db8e5f5036"), gRange));
-    m_w->startX = makeSpin(0, gRange);
+    m_w->startPointRow = new QWidget(gRange);
+    auto* startRow = new QHBoxLayout(m_w->startPointRow);
+    startRow->setContentsMargins(0, 0, 0, 0);
+    startRow->addWidget(new QLabel(slime::ui::t("ui.31db8e5f5036"), m_w->startPointRow));
+    m_w->startX = makeSpin(0, m_w->startPointRow);
     m_w->startX->setMaximumWidth(120);
     startRow->addWidget(m_w->startX);
-    startRow->addWidget(new QLabel(QStringLiteral("Z:"), gRange));
-    m_w->startZ = makeSpin(0, gRange);
+    startRow->addWidget(new QLabel(QStringLiteral("Z:"), m_w->startPointRow));
+    m_w->startZ = makeSpin(0, m_w->startPointRow);
     m_w->startZ->setMaximumWidth(120);
     startRow->addWidget(m_w->startZ);
     startRow->addStretch();
-    rangeLay->addLayout(startRow);
+    rangeLay->addWidget(m_w->startPointRow);
 
     // v3.3.4：分两行 + 缩短文案（原一行最小宽 ~440px，会撑出横向滚动条）
     auto* convRow = new QHBoxLayout();

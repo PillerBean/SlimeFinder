@@ -938,6 +938,8 @@ void MainWindow::updateAdvancedVisibility()
     if (m_w->advancedHint) m_w->advancedHint->setVisible(advanced);
     if (m_w->allowHomogeneous) m_w->allowHomogeneous->setVisible(advanced);
     if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(advanced && single);
+    if (m_w->startPointRow) m_w->startPointRow->setVisible(advanced);
+    if (m_w->useCache) m_w->useCache->setVisible(advanced && m_w->bedrockRadio && m_w->bedrockRadio->isChecked());
     if (m_w->lockDir) m_w->lockDir->setVisible(advanced && pattern);
     if (m_w->stopAtTarget) m_w->stopAtTarget->setVisible(false);
     if (m_w->smartRange) m_w->smartRange->setVisible(false);
