@@ -1127,9 +1127,9 @@ int MainWindow::runSelfTest315()
             check(m_settings.defaultPreset == QStringLiteral("near") &&
                       m_settings.defaultThreads == 4 && m_settings.defaultTargetCount == 3,
                   "旧config：defaultPreset/defaultThreads/defaultTargetCount 原值保留");
-            check(m_settings.cpuLimitPercent == 80 && m_settings.gpuLimitPercent == 90 &&
+            check(m_settings.cpuLimitPercent == 100 && m_settings.gpuLimitPercent == 100 &&
                       m_settings.memLimitMB == 2048 && m_settings.allowHomogeneousResults,
-                  "旧config：资源限制/同质化设置原值保留");
+                  "旧config：占用上限已迁移为100，其余设置保留");
             check(m_settings.autoLoadCache == false && m_settings.updateReminderDays == 30 &&
                       m_settings.rateUnit == 1 && m_settings.ringCoarseStep == 4,
                   "旧config：autoLoadCache/updateReminderDays/rateUnit/ringCoarseStep 原值保留");

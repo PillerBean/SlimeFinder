@@ -160,7 +160,6 @@ private:
     QComboBox* m_defaultPreset = nullptr;
     QCheckBox* m_defaultGpu = nullptr;
     QCheckBox* m_gpuPatternStream = nullptr;   // v3.8.11：图案 GPU 流式匹配
-    QCheckBox* m_defaultStopAtTarget = nullptr;
     // v3.3.6：GPU 提醒开关 + 大范围警告阈值
     QCheckBox* m_showGpuReminder = nullptr;
     QSpinBox* m_largeRangeWarn = nullptr;

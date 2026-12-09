@@ -377,9 +377,6 @@ QWidget* SettingsDialog::buildSearchPage()
         }
 
         // 默认开启及时反馈
-        m_defaultStopAtTarget = new QCheckBox(slime::ui::t("ui.b6500cee58cb"), page);
-        row = addOptionRow(form, row, QString(), m_defaultStopAtTarget,
-                           slime::ui::t("ui.324dce9760ed"));
     }
 
     // ---- 提醒：GPU 提醒开关 + 大范围搜索警告阈值 ----
@@ -779,7 +776,6 @@ AppSettings SettingsDialog::factoryDefaults()
     s.defaultTargetCount = 1;
     s.defaultPreset = QStringLiteral("none");
     s.defaultGpu = false;
-    s.defaultStopAtTarget = false;
     s.showGpuReminder = true;
     s.largeRangeWarnChunks = 100000000; // 1 亿区块
     // ---- 缓存 ----
@@ -831,7 +827,6 @@ AppSettings SettingsDialog::currentValues() const
     }
     s.defaultGpu = m_defaultGpu->isChecked();
     s.gpuPatternStream = m_gpuPatternStream && m_gpuPatternStream->isChecked();
-    s.defaultStopAtTarget = m_defaultStopAtTarget->isChecked();
     s.showGpuReminder = m_showGpuReminder->isChecked();
     s.largeRangeWarnChunks = m_largeRangeWarn->value();
     // ---- 缓存 ----
@@ -883,7 +878,6 @@ void SettingsDialog::setValues(const AppSettings& s)
     selectComboData(m_defaultPreset, s.defaultPreset, def.defaultPreset);
     m_defaultGpu->setChecked(s.defaultGpu);
     if (m_gpuPatternStream) m_gpuPatternStream->setChecked(s.gpuPatternStream);
-    m_defaultStopAtTarget->setChecked(s.defaultStopAtTarget);
     m_showGpuReminder->setChecked(s.showGpuReminder);
     m_largeRangeWarn->setValue(s.largeRangeWarnChunks);
 

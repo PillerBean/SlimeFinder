@@ -200,6 +200,7 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"autoRestart\": " << (m_settings.autoRestart ? "true" : "false") << ",\n"
         << "    \"defaultThreads\": " << m_settings.defaultThreads << ",\n"
         << "    \"defaultTargetCount\": " << m_settings.defaultTargetCount << ",\n"
+        << "    \"uiVersion\": 2,\n"
         << "    \"defaultPreset\": \"" << jsonEscapeUtf8(m_settings.defaultPreset) << "\",\n"
         << "    \"defaultGpu\": " << (m_settings.defaultGpu ? "true" : "false") << ",\n"
         << "    \"defaultStopAtTarget\": " << (m_settings.defaultStopAtTarget ? "true" : "false") << ",\n"

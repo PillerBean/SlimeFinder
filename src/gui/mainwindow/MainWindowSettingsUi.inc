@@ -70,6 +70,14 @@ void MainWindow::loadAppSettings()
     s.allowHomogeneousResults = cfgBool(path, "settings.allowHomogeneousResults", s.allowHomogeneousResults);
     s.updateReminderDays = cfgInt(path, "settings.updateReminderDays", s.updateReminderDays);
     m_settings = s;
+    {
+        const int uiVersion = cfgInt(path, "settings.uiVersion", 1);
+        if (uiVersion < 2) {
+            m_settings.defaultStopAtTarget = false;
+            m_settings.cpuLimitPercent = 100;
+            m_settings.gpuLimitPercent = 100;
+        }
+    }
     // v3.16.2.x: remove prescan caches from older app versions; legacy hash files too.
     {
         const QString root = s.cacheDir.isEmpty()
