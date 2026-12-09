@@ -1017,7 +1017,10 @@ bool GpuSession::h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHi
     case 15: {
         kFill = m_impl->kH1PhaseFill15;
         const char* fastEnv = std::getenv("SLIME_H1_FAST_STAGE");
-        const bool useFast = (fastEnv == nullptr) || (std::atoi(fastEnv) != 0);
+        // Experimental fast-stage has a known hit-multiset bug. Keep it opt-in only;
+        // production dispatch does not select it, but probes must default to the
+        // exact classic stage.
+        const bool useFast = (fastEnv != nullptr) && (std::atoi(fastEnv) != 0);
         kStage = (useFast && m_impl->kH1PhaseStage15Fast)
                      ? m_impl->kH1PhaseStage15Fast : m_impl->kH1PhaseStage15;
         break;
