@@ -180,6 +180,9 @@ struct GpuSession::Impl {
     cl_kernel kH1PhaseStage1 = nullptr;
     cl_kernel kH1PhaseStage15 = nullptr;
     cl_kernel kH1PhaseStage15Fast = nullptr;
+    cl_kernel kH1PhaseStage15C = nullptr;
+    cl_kernel kH1PhaseFill15C = nullptr;
+    cl_kernel kH1PackCompact = nullptr;
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kSampleRing = nullptr;    // v3.16.x
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
@@ -207,6 +210,9 @@ GpuSession::~GpuSession()
     if (m_impl->kH1PhaseStage1) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage1);
     if (m_impl->kH1PhaseStage15) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15);
     if (m_impl->kH1PhaseStage15Fast) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15Fast);
+    if (m_impl->kH1PhaseStage15C) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseStage15C);
+    if (m_impl->kH1PhaseFill15C) m_impl->api.pfnReleaseKernel(m_impl->kH1PhaseFill15C);
+    if (m_impl->kH1PackCompact) m_impl->api.pfnReleaseKernel(m_impl->kH1PackCompact);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
@@ -489,6 +495,12 @@ bool GpuSession::buildProgram(std::string* err)
     if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15 = nullptr;
     m_impl->kH1PhaseStage15Fast = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15fast", &rc);
     if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15Fast = nullptr;
+    m_impl->kH1PhaseStage15C = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15c", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15C = nullptr;
+    m_impl->kH1PhaseFill15C = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fillc15", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill15C = nullptr;
+    m_impl->kH1PackCompact = m_impl->api.pfnCreateKernel(m_impl->program, "pack_h1_compact", &rc);
+    if (rc != CL_SUCCESS) m_impl->kH1PackCompact = nullptr;
     m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
     if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
     m_impl->kSampleRing = m_impl->api.pfnCreateKernel(m_impl->program, "sample_ring_scores", &rc);
@@ -1354,8 +1366,11 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
         }
     }
     const int planesPerGroup = 30;
-    const size_t bitmapBytes = static_cast<size_t>(maxPack) * planesPerGroup * kH1PPlaneWords *
-                               sizeof(cl_uint);
+    const char* packedFillEnv = std::getenv("SLIME_H1_PACKED_FILL");
+    const bool packedFill = m_impl->kH1PhaseFill15C && m_impl->kH1PhaseStage15C &&
+                            ((packedFillEnv == nullptr) || (std::atoi(packedFillEnv) != 0));
+    const size_t bitmapBytes = static_cast<size_t>(maxPack) *
+                               (packedFill ? 16u : 30u) * kH1PPlaneWords * sizeof(cl_uint);
 
     std::lock_guard<std::mutex> lock(m_impl->mu);
     cl_int rc = CL_SUCCESS;
@@ -1364,7 +1379,14 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
             if (mm) m_impl->api.pfnReleaseMemObject(mm);
         }
     };
+    const bool packTest = !packedFill && (std::getenv("SLIME_H1_PACK_TEST") != nullptr) &&
+                          m_impl->kH1PhaseStage15C && m_impl->kH1PackCompact;
     cl_mem dBitmap = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, bitmapBytes, nullptr, &rc);
+    cl_mem dPacked = packTest
+                         ? m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE,
+                                                       static_cast<size_t>(maxPack) * 16u * kH1PPlaneWords *
+                                                           sizeof(cl_uint), nullptr, &rc)
+                         : nullptr;
     cl_mem dHits = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
                                                static_cast<size_t>(maxHits) * sizeof(cl_int2), nullptr, &rc);
     cl_mem dCounts = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
@@ -1375,15 +1397,16 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
     size_t rareCap = 4096;
     cl_mem dRare = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY,
                                                rareCap * sizeof(H1PRareEntry), nullptr, &rc);
-    if (!dBitmap || !dHits || !dCounts || !dCounter || !dHist || !dRare) {
+    if (!dBitmap || (packTest && !dPacked) || !dHits || !dCounts || !dCounter || !dHist || !dRare) {
         releaseAll(dBitmap, dHits, dCounts, dCounter, dHist, dRare);
+        if (dPacked) m_impl->api.pfnReleaseMemObject(dPacked);
         return fail("H1 相位缓冲区创建失败");
     }
     const auto setArg = [&](cl_kernel k, cl_uint idx, size_t sz, const void* v) {
         return m_impl->api.pfnSetKernelArg(k, idx, sz, v) == CL_SUCCESS;
     };
-    cl_kernel kFill = m_impl->kH1PhaseFill15;
-    cl_kernel kStage = m_impl->kH1PhaseStage15;
+    cl_kernel kFill = packedFill ? m_impl->kH1PhaseFill15C : m_impl->kH1PhaseFill15;
+    cl_kernel kStage = (packedFill || packTest) ? m_impl->kH1PhaseStage15C : m_impl->kH1PhaseStage15;
     uint32_t zero = 0;
     m_impl->api.pfnEnqueueWriteBuffer(m_impl->queue, dCounter, CL_TRUE, 0, sizeof(zero), &zero, 0, nullptr,
                                       nullptr);
@@ -1512,6 +1535,20 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
                         break;
                     }
                     // ② 阶段 A/B（与旧 H1 相同的发射语义；rare 位在 LDS 内置入）
+                    if (packTest) {
+                        const cl_int groupsPack = static_cast<cl_int>(curBgx * curBgz);
+                        const cl_int planeWordsPack = static_cast<cl_int>(kH1PPlaneWords);
+                        const size_t packTotal = static_cast<size_t>(groupsPack) * static_cast<size_t>(planeWordsPack);
+                        if (!setArg(m_impl->kH1PackCompact, 0, sizeof(cl_mem), &dBitmap) ||
+                            !setArg(m_impl->kH1PackCompact, 1, sizeof(cl_mem), &dPacked) ||
+                            !setArg(m_impl->kH1PackCompact, 2, sizeof(groupsPack), &groupsPack) ||
+                            !setArg(m_impl->kH1PackCompact, 3, sizeof(planeWordsPack), &planeWordsPack) ||
+                            m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, m_impl->kH1PackCompact, 1, nullptr,
+                                                                &packTotal, nullptr, 0, nullptr, nullptr) != CL_SUCCESS) {
+                            ok = false;
+                            break;
+                        }
+                    }
                     const cl_int rareCount = static_cast<cl_int>(rareEntries.size());
                     const int modeI = mode;
                     const int bucketShiftI = bucketShift;
@@ -1527,7 +1564,7 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
                          setArg(kStage, 6, sizeof(azMin), &azMin) &&
                          setArg(kStage, 7, sizeof(azMax), &azMax) &&
                          setArg(kStage, 8, sizeof(maxHits), &maxHits) &&
-                         setArg(kStage, 9, sizeof(cl_mem), &dBitmap) &&
+                         setArg(kStage, 9, sizeof(cl_mem), packTest ? &dPacked : &dBitmap) &&
                          setArg(kStage, 10, sizeof(cl_mem), &dRare) &&
                          setArg(kStage, 11, sizeof(rareCount), &rareCount) &&
                          setArg(kStage, 12, sizeof(cl_mem), &dHits) &&
