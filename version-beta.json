@@ -1,16 +1,16 @@
 {
-  "version": "3.16.2.1",
-  "tag": "v3.16.2.1",
-  "notes": "# SlimeFinder v3.16.2.1（测试版）\n\n> 质量优先热修复：撤回 v3.16.2.0 自动密度“跳过完整预筛”的快速近似路径。\n> 冷启动恢复完整 H1 预筛；同一世界/范围第二次起命中预筛种子缓存，仍可秒级。\n\n## 本版重点\n\n- 撤回自动密度默认跳过完整 H1 预筛的快速近似路径；\n- 冷启动恢复完整预筛，质量优先；\n- 预筛种子缓存命中时保持秒级，质量与完整预筛完全一致。\n\n## 问题\n\nv3.16.2.0 在自动密度冷启动时使用 400k 中心抽样并跳过完整 H1 预筛，虽然搜索耗时约 0.6 s，\n但全图 target=50 的最优密度明显下降。\n\n同种子（seed=50）、全图、target=50 实测：\n\n| 路径 | 最优覆盖 | 搜索耗时 |\n|---|---:|---:|\n| v3.16.2.0 快速近似 | 10,762 格 | 0.62 s |\n| 完整 H1 预筛 | **14,236 格** | 62.2 s |\n\n快速近似降低了约 24% 的最优覆盖，因此撤回该默认行为。\n\n## 修复\n\n- 自动密度不再默认跳过完整 H1 预筛；\n- 冷启动恢复完整预筛，优先保证质量；\n- 预筛种子缓存命中时仍走缓存路径，质量与完整预筛一致；\n- 最低密度框仍然只在「自定义」方案显示，仅作最终过滤；\n- 快速结果只作为预筛期间的渐进预览，不再作为最终结果提前收口。\n\n## 实测\n\n全图单人农场、target=50，AMD RX 6750 GRE / 12 线程：\n\n| 平台 | 路径 | 搜索耗时 | 最优覆盖 |\n|---|---|---:|---:|\n| Java | 冷启动完整预筛 | 61.7 s | 14,152 格 |\n| Java | 预筛缓存命中 | **3.4 s** | 14,152 格（完全一致） |\n| Bedrock | 冷启动完整预筛 | 完整预筛 | 质量优先 |\n| Bedrock | 预筛缓存命中 | 秒级 | 与完整预筛一致 |\n\n结论：**秒级来自预筛种子缓存，不是跳过预筛。** 首次冷启动必须付出完整预筛成本才能保证质量。\n\n## 验证\n\n```text\nslime_tests --unit：通过\nreference：91/91\nk3_prescan_parity_probe：通过\nslime_ocl_probe：PASS\nslime_h1_phase_probe：通过\nslime_phase_words_probe：PASS\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nrun_all_tests -SkipGui：通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.2.1`，GitHub Pre-release；\n- 自 v3.12.3 起只提示新版本，需手动下载安装；\n- 手动覆盖安装（不带 `/UPDATE=1`）会重置用户 config，建议使用程序内更新入口。\n\n## 已知限制\n\n- 首次冷启动全图预筛需要约 1 分钟，属于质量成本；\n- 预筛缓存按世界种子与范围复用，更换种子/范围仍需冷启动；\n- 「相位加速」档仍精修全部预筛候选，不是全局穷举；\n- 安装包无代码签名；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.2.1-Setup.exe`\n- 大小：19,047,534 字节\n- SHA256：`235748935354FCAA78EC856E77A5BC46CBA199E785C14B0C86F6B3E4BD1B0286`\n- 同页校验文件：`SHA256SUMS-3.16.2.1.txt`",
+  "version": "3.16.2.2",
+  "tag": "v3.16.2.2",
+  "notes": "# SlimeFinder v3.16.2.2（测试版）\n\n> 本版集中修复环形搜索的进度反馈、结果数量与界面可用性问题，并移除与 k3 差距很小的「相位加速」档位。\n\n## 本版重点\n\n- 移除环形扫描的「相位加速」档位，保留三档：撒点抽取 / 环带上界复核 / 穷举精确；\n- 非快速预筛模式不再先跑快速抽样预览，直接进入完整预筛；\n- 预筛种子缓存命中时，在「过程-进度」中明确提示；\n- 修正进度阶段文字与最终统计行的歧义；\n- 修正最低密度输入框的位置与可见性；\n- 未启用最低密度时，尽量补足目标结果数量；\n- 改善日志/进度流的自动跟随与横向滚动位置。\n\n## 变更\n\n### 1. 移除相位加速档\n\n实测 k3 上界复核与相位加速差距不大，保留 k3 的质量语义，减少一个容易混淆的档位。\n旧配置中的 phase 会回退为 k3。\n\n### 2. 移除快速预览\n\n非快速预筛模式不再在完整预筛前运行快速抽样并显示第一批结果；\n避免“预览结果”与最终结果不一致造成误解。\n\n### 3. 缓存命中反馈\n\n预筛种子缓存命中时：\n\n- 进度阶段显示「预筛（缓存命中）」；\n- 「过程-进度」追加缓存命中说明；\n- 状态栏说明质量与完整预筛一致；\n- 最终统计行分开显示「预筛来源」与「算法」。\n\n### 4. 进度描述修正\n\n- 每个阶段在「过程-进度」中留下明确阶段行；\n- 顶部阶段与底部流水使用同一映射；\n- 修正最终行把扫描方式拼接成预筛来源的歧义。\n\n### 5. 最低密度位置\n\n最低密度只在「自定义」方案显示；\n切换方案时同步刷新可见性，并新增 GUI 自检断言。\n\n### 6. 结果数量低于目标\n\n- 未启用最低密度时不再按“同质量类型”截断候选；\n- k3 过滤后候选不足目标时保留全部预筛种子；\n- 目标数量较大时同步扩大高度精修候选池。\n\n### 7. 自动跟随与横向滚动\n\n- 用户用滚轮向上查看历史时，暂停自动跟随；\n- 滚动回底部附近后恢复自动跟随；\n- 追加/重建日志时保留横向滚动条位置，不再被自动滚动重置。\n\n## 验证\n\n```text\nslime_tests --unit：通过\nreference：91/91\nk3_prescan_parity_probe：通过\nslime_ocl_probe：PASS\nslime_h1_phase_probe：通过\nslime_phase_words_probe：PASS\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\nrun_all_tests -SkipGui：通过\naudit_corruption：CLEAN\ncheck_ui_text：通过\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 正式版仍为 v3.15.6.1；\n- 本测试版为 `3.16.2.2`，GitHub Pre-release；\n- 自 v3.12.3 起只提示新版本，需手动下载安装；\n- 手动覆盖安装（不带 `/UPDATE=1`）会重置用户 config，建议使用程序内更新入口。\n\n## 已知限制\n\n- 冷启动全图预筛仍需约 1 分钟，属于质量成本；\n- 预筛缓存按世界种子与范围复用，更换种子/范围仍需冷启动；\n- 安装包无代码签名；\n- 内部诊断日志固定简体中文。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.16.2.2-Setup.exe`\n- 大小：19,051,160 字节\n- SHA256：`7480CA9B1B2448ACEB965A6F6AD0C4728D733CD1CD5E9C07659BC2C8445E463C`\n- 同页校验文件：`SHA256SUMS-3.16.2.2.txt`",
   "assets": [
     {
-      "name": "SlimeFinder-3.16.2.1-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.1/SlimeFinder-3.16.2.1-Setup.exe",
-      "size": 19047534
+      "name": "SlimeFinder-3.16.2.2-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.2/SlimeFinder-3.16.2.2-Setup.exe",
+      "size": 19051160
     },
     {
-      "name": "SHA256SUMS-3.16.2.1.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.1/SHA256SUMS-3.16.2.1.txt",
+      "name": "SHA256SUMS-3.16.2.2.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.16.2.2/SHA256SUMS-3.16.2.2.txt",
       "size": 206
     }
   ]
