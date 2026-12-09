@@ -618,8 +618,8 @@ static inline void dens_h1_emit(int mode, int cx, int cz, int cnt, int g, int bu
                                 __local uint* lhitX, __local uint* lhitZ, __local uchar* lhitC,
                                 __local uint* lcount)
 {
-    if (mode == 0) {
-        if (hist) {
+    if (mode == 0 || mode == 2) {
+        if (mode == 0 && hist) {
             const long off2x = 2L * (long)cx + (long)(g - 1) - start2x;
             const long off2z = 2L * (long)cz + (long)(g - 1) - start2z;
             const long d2 = off2x * off2x + off2z * off2z;
@@ -1392,9 +1392,9 @@ DENS_H1P_DEFINE_FILL(15, 15)
 
 
 
-__kernel void dens_h1_phase_fillc15(long worldSeed, int tileX, int tileZ,                                                    int groupsX, int groupsZ,                                                                __global uint* out)                               {                                                                                            const size_t total = (size_t)groupsX * (size_t)groupsZ *                                                     (size_t)(DENS_H1P_BMH * DENS_H1P_WORDS);                            const size_t gid = get_global_id(0);                                                     if (gid >= total) return;                                                                const uint word = (uint)(gid % (size_t)DENS_H1P_WORDS);                                  size_t t = gid / (size_t)DENS_H1P_WORDS;                                                 const int row = (int)(t % (size_t)DENS_H1P_BMH);                                         const size_t groupIdx = t / (size_t)DENS_H1P_BMH;                                        const int gi = (int)(groupIdx % (size_t)groupsX);                                        const int gj = (int)(groupIdx / (size_t)groupsX);                                        const int originX = tileX + gi * DENS_H1P_STRIDE;                                        const int originZ = tileZ + gj * DENS_H1P_STRIDE;                                        const int cz = originZ + row;                                                            const ulong rowBase0 = java_row_base(worldSeed, cz);                                     const uint zlo = (uint)rowBase0 & 0xFFFFu;                                               uint zhi[15];                                                                            zhi[0] = (uint)((rowBase0 >> 16) & 0xFFFFFFFFUL);                                        _Pragma("unroll")                                                                        for (int b = 1; b < 15; ++b)                                                                 zhi[b] = (uint)((java_row_base(worldSeed, cz + b * DENS_H1P_P) >> 16)                                    & 0xFFFFFFFFUL);                                                     const int cxBase = originX + (int)word * 32;                                             uint uniAcc[15];
-    uint parityAcc = 0u;                                                                 _Pragma("unroll")                                                                        for (int b = 0; b < 15; ++b) uniAcc[b] = 0u;                             uint t1a, dda, t2a;                                                                      java_tail_init(cxBase, &t1a, &dda, &t2a);                                                uint t1b, ddb, t2b;                                                                      java_tail_init(cxBase + DENS_H1P_P, &t1b, &ddb, &t2b);                                   _Pragma("unroll 4")                                                                     for (int i = 0; i < 32; ++i) {                                                               const uint loA = t1a + t2a;                                                              const uint carryTa = (loA < t1a) ? 1u : 0u;                                              const uint hiTailA = carryTa - (t1a >> 31u) - (t2a >> 31u);                              const uint tlo = loA & 0xFFFFu;                                                          const uint thi0 = (loA >> 16u) | ((hiTailA & 0xFFFFu) << 16u);                           const uint loB = t1b + t2b;                                                              const uint carryTb = (loB < t1b) ? 1u : 0u;                                              const uint hiTailB = carryTb - (t1b >> 31u) - (t2b >> 31u);                              const uint thi1 = (loB >> 16u) | ((hiTailB & 0xFFFFu) << 16u);                           const uint sum = tlo + zlo;                                                              const uint carry = sum >> 16u;                                                           const uint loC = (sum & 0xFFFFu) ^ 0xE432u;                                              const uint lower = loC * 0xE66Du + 11u;                                                  const uint w = loC * 0xDEECu + (lower >> 16u);                                           const uint shiw = thi0 + zhi[0] + carry + w;                                             const uint parity = (shiw >> 1u) & 1u;                                                   const uint r0 = shiw & 1u;                                                               const uint bias = (w - r0) * 0xCCCCCCCDu + ((loC ^ 0x8000u) << 16u);                     
-    parityAcc |= parity << (uint)i;                                                           const uint thiEven = parity ? thi1 : thi0;                                               const uint thiOdd = parity ? thi0 : thi1;                                                _Pragma("unroll")                                                                        for (int b = 0; b < 15; b += 2) {                                                            const uint vh = (thiEven + zhi[b] + carry) ^ 0x5E434u;                                   const uint rem = vh * PHASE_T_MUL + bias;                                                const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;                         uniAcc[b] |= pass << (uint)i;                                                            }                                                                                        _Pragma("unroll")                                                                        for (int b = 1; b < 15; b += 2) {                                                            const uint vh = (thiOdd + zhi[b] + carry) ^ 0x5E434u;                                    const uint rem = vh * PHASE_T_MUL + bias;                                                const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;                         uniAcc[b] |= pass << (uint)i;                                                            }                                                                                        t1a += dda; dda += 2u * 4987142u; t2a += 5947611u;                                       t1b += ddb; ddb += 2u * 4987142u; t2b += 5947611u;                                   }                                                                                        if (word == (uint)(DENS_H1P_WORDS - 1)) {                                                    const uint keep = (1u << (DENS_H1P_BMW - 32 * (DENS_H1P_WORDS - 1))) - 1u;               _Pragma("unroll")                                                                        for (int b = 0; b < 15; ++b) uniAcc[b] &= keep;                   }                                                                                        const size_t groupStride = (size_t)16 * (size_t)DENS_H1P_PLANE_WORDS;
+__kernel void dens_h1_phase_fillc15(long worldSeed, int tileX, int tileZ,                                                    int groupsX, int groupsZ,                                                                __global uint* out)                               {                                                                                            const size_t total = (size_t)groupsX * (size_t)groupsZ *                                                     (size_t)(DENS_H1P_BMH * DENS_H1P_WORDS);                            const size_t gid = get_global_id(0);                                                     if (gid >= total) return;                                                                const uint word = (uint)(gid % (size_t)DENS_H1P_WORDS);                                  size_t t = gid / (size_t)DENS_H1P_WORDS;                                                 const int row = (int)(t % (size_t)DENS_H1P_BMH);                                         const size_t groupIdx = t / (size_t)DENS_H1P_BMH;                                        const int gi = (int)(groupIdx % (size_t)groupsX);                                        const int gj = (int)(groupIdx / (size_t)groupsX);                                        const int originX = tileX + gi * DENS_H1P_STRIDE;                                        const int originZ = tileZ + gj * DENS_H1P_STRIDE;                                        const int cz = originZ + row;                                                            const ulong rowBase0 = java_row_base(worldSeed, cz);                                     const uint zlo = (uint)rowBase0 & 0xFFFFu;                                                                                                    const int cxBase = originX + (int)word * 32;                                             uint uniAcc[15];
+    uint parityAcc = 0u;                                                                 _Pragma("unroll")                                                                        for (int b = 0; b < 15; ++b) uniAcc[b] = 0u;                             uint t1a, dda, t2a;                                                                      java_tail_init(cxBase, &t1a, &dda, &t2a);                                                uint t1b, ddb, t2b;                                                                      java_tail_init(cxBase + DENS_H1P_P, &t1b, &ddb, &t2b);                                   _Pragma("unroll 4")                                                                     for (int i = 0; i < 32; ++i) {                                                               const uint loA = t1a + t2a;                                                              const uint carryTa = (loA < t1a) ? 1u : 0u;                                              const uint hiTailA = carryTa - (t1a >> 31u) - (t2a >> 31u);                              const uint tlo = loA & 0xFFFFu;                                                          const uint thi0 = (loA >> 16u) | ((hiTailA & 0xFFFFu) << 16u);                           const uint loB = t1b + t2b;                                                              const uint carryTb = (loB < t1b) ? 1u : 0u;                                              const uint hiTailB = carryTb - (t1b >> 31u) - (t2b >> 31u);                              const uint thi1 = (loB >> 16u) | ((hiTailB & 0xFFFFu) << 16u);                           const uint sum = tlo + zlo;                                                              const uint carry = sum >> 16u;                                                           const uint loC = (sum & 0xFFFFu) ^ 0xE432u;                                              const uint lower = loC * 0xE66Du + 11u;                                                  const uint w = loC * 0xDEECu + (lower >> 16u);                                           const uint shiw = thi0 + (uint)((rowBase0 >> 16) & 0xFFFFFFFFUL) + carry + w;                                             const uint parity = (shiw >> 1u) & 1u;                                                   const uint r0 = shiw & 1u;                                                               const uint bias = (w - r0) * 0xCCCCCCCDu + ((loC ^ 0x8000u) << 16u);                     
+    parityAcc |= parity << (uint)i;                                                           const uint thiEven = parity ? thi1 : thi0;                                               const uint thiOdd = parity ? thi0 : thi1;                                                _Pragma("unroll")                                                                        for (int b = 0; b < 15; b += 2) {                                                            const uint vh = (thiEven + (uint)((java_row_base(worldSeed, cz + b * DENS_H1P_P) >> 16) & 0xFFFFFFFFUL) + carry) ^ 0x5E434u;                                   const uint rem = vh * PHASE_T_MUL + bias;                                                const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;                         uniAcc[b] |= pass << (uint)i;                                                            }                                                                                        _Pragma("unroll")                                                                        for (int b = 1; b < 15; b += 2) {                                                            const uint vh = (thiOdd + (uint)((java_row_base(worldSeed, cz + b * DENS_H1P_P) >> 16) & 0xFFFFFFFFUL) + carry) ^ 0x5E434u;                                    const uint rem = vh * PHASE_T_MUL + bias;                                                const uint pass = ((rem - 0x80000000u) < 0x33333330u) ? 1u : 0u;                         uniAcc[b] |= pass << (uint)i;                                                            }                                                                                        t1a += dda; dda += 2u * 4987142u; t2a += 5947611u;                                       t1b += ddb; ddb += 2u * 4987142u; t2b += 5947611u;                                   }                                                                                        if (word == (uint)(DENS_H1P_WORDS - 1)) {                                                    const uint keep = (1u << (DENS_H1P_BMW - 32 * (DENS_H1P_WORDS - 1))) - 1u;               _Pragma("unroll")                                                                        for (int b = 0; b < 15; ++b) uniAcc[b] &= keep;                   }                                                                                        const size_t groupStride = (size_t)16 * (size_t)DENS_H1P_PLANE_WORDS;
     const size_t slide = (size_t)row * (size_t)DENS_H1P_WORDS + (size_t)word;
     _Pragma("unroll")
     for (int b = 0; b < 15; ++b) {
@@ -1452,21 +1452,22 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
     barrier(CLK_LOCAL_MEM_FENCE);                                                       \
     /* 阶段 A：256 线程 = 4 组 × 64 块列；每组连续 16 个块行 */                        \
     {                                                                                   \
-        const int grp = lid / DENS_H1P_BLOCKS;                                          \
+                        const int grp = lid / DENS_H1P_BLOCKS;                                          \
         const int bx = lid - grp * DENS_H1P_BLOCKS;                                     \
         const int x0 = bx * 4;                                                          \
         const int word = x0 >> 5;                                                       \
         const int shift = x0 & 31;                                                      \
         const int q0 = grp * DENS_H1P_BPG;                                              \
-        int slot = (4 * q0) % DENS_H1P_WU;                                              \
+        int slot = (2 * q0) % (DENS_H1P_WU / 2);                                        \
         int u = 0;                                                                      \
-        int r = 4 * q0;                                                                 \
-        for (int i = 0; i < DENS_H1P_WU; ++i, ++r) {                                    \
-            const int hc = (int)popcount(dens_h1p_row_bits(bits, r, word, shift)        \
-                                         & DENS_H1P_UMASK);                             \
+        for (int i = 0; i < DENS_H1P_WU / 2; ++i) {                                     \
+            const int r = 4 * q0 + 2 * i;                                               \
+            const uint lo = dens_h1p_row_bits(bits, r, word, shift) & DENS_H1P_UMASK;   \
+            const uint hi = dens_h1p_row_bits(bits, r + 1, word, shift) & DENS_H1P_UMASK; \
+            const int hc = (int)popcount(((ulong)hi << 18) | (ulong)lo);                \
             u += hc;                                                                    \
             h1Ring[lid * DENS_H1P_WU + slot] = (uchar)hc;                               \
-            if (++slot == DENS_H1P_WU) slot = 0;                                        \
+            if (++slot == DENS_H1P_WU / 2) slot = 0;                                    \
         }                                                                               \
         for (int kk = 0; kk < DENS_H1P_BPG; ++kk) {                                     \
             const int q = q0 + kk;                                                      \
@@ -1481,50 +1482,57 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
             }                                                                           \
             if (kk + 1 < DENS_H1P_BPG) {                                                \
                 const int rAdd = 4 * q + DENS_H1P_WU;                                   \
-                for (int i = 0; i < 4; ++i) {                                           \
-                    const int rn = rAdd + i;                                            \
-                    const int hc = (int)popcount(dens_h1p_row_bits(bits, rn, word,      \
-                                                                   shift)               \
-                                                 & DENS_H1P_UMASK);                     \
+                for (int i = 0; i < 2; ++i) {                                           \
+                    const int rn = rAdd + 2 * i;                                        \
+                    const uint lo = dens_h1p_row_bits(bits, rn, word, shift) & DENS_H1P_UMASK; \
+                    const uint hi = dens_h1p_row_bits(bits, rn + 1, word, shift) & DENS_H1P_UMASK; \
+                    const int hc = (int)popcount(((ulong)hi << 18) | (ulong)lo);        \
                     const int old = (int)h1Ring[lid * DENS_H1P_WU + slot];              \
                     h1Ring[lid * DENS_H1P_WU + slot] = (uchar)hc;                       \
-                    if (++slot == DENS_H1P_WU) slot = 0;                                \
+                    if (++slot == DENS_H1P_WU / 2) slot = 0;                            \
                     u += hc - old;                                                      \
                 }                                                                       \
             }                                                                           \
         }                                                                               \
-    }                                                                                   \
-    barrier(CLK_LOCAL_MEM_FENCE);                                                       \
+    }                                                                               \
+barrier(CLK_LOCAL_MEM_FENCE);                                                       \
     const uint wmask = (1u << 15) - 1u;                                                 \
     if (h1Overflow == 0u) {                                                             \
-        const uint tasks = h1PassCount * 4u;                                            \
+                        const uint tasks = h1PassCount * 2u;                                            \
         for (uint t = (uint)lid; t < tasks; t += DENS_H1P_THREADS) {                    \
-            const uint bi = t >> 2;                                                     \
-            const uint dx = t & 3u;                                                     \
+            const uint bi = t >> 1;                                                     \
+            const int side2 = (int)(t & 1u);                                             \
             const int bx2 = (int)h1PassBX[bi];                                          \
             const int q2 = (int)h1PassQ[bi];                                            \
-            const int ax = 4 * bx2 + (int)dx;                                           \
-            const int cx = originX + ax;                                                \
-            if (cx < axMin || cx > axMax) continue;                                     \
-            const int word = ax >> 5;                                                   \
-            const int shift = ax & 31;                                                  \
-            int h[18];                                                                  \
+            const int ax0 = 4 * bx2 + 2 * side2;                                         \
+            const int word0 = ax0 >> 5;                                                 \
+            const int shift0 = ax0 & 31;                                                \
+            int h[2][18];                                                               \
             _Pragma("unroll")                                                           \
             for (int r = 0; r < 18; ++r) {                                              \
-                h[r] = (int)popcount(dens_h1p_row_bits(bits, 4 * q2 + r, word, shift)   \
-                                     & wmask);                                          \
+                const uint v18 = dens_h1p_row_bits(bits, 4 * q2 + r, word0, shift0)     \
+                                 & 0x3FFFFu;                                            \
+                int c = (int)popcount(v18 & 0x7FFFu);                                   \
+                h[0][r] = c;                                                            \
+                c = c - (int)((v18 >> 0) & 1u) + (int)((v18 >> 15) & 1u);               \
+                h[1][r] = c;                                                            \
             }                                                                           \
-            int cnt = 0;                                                                \
-            _Pragma("unroll")                                                           \
-            for (int r = 0; r < 15; ++r) cnt += h[r];                                   \
-            for (int dz = 0; dz < 4; ++dz) {                                            \
-                const int cz = originZ + 4 * q2 + dz;                                   \
-                if (cz >= azMin && cz <= azMax && cnt >= thr) {                         \
-                    dens_h1_emit(mode, cx, cz, cnt, 15, bucketShift, start2x,           \
-                                 start2z, cutoffD2, hist, hits, counts, counter,        \
-                                 maxHits, lhitX, lhitZ, lhitC, &lcount);                \
+            for (int hx = 0; hx < 2; ++hx) {                                            \
+                const int ax = ax0 + hx;                                                \
+                const int cx = originX + ax;                                            \
+                if (cx < axMin || cx > axMax) continue;                                 \
+                int cnt = 0;                                                            \
+                _Pragma("unroll")                                                       \
+                for (int r = 0; r < 15; ++r) cnt += h[hx][r];                           \
+                for (int dz = 0; dz < 4; ++dz) {                                        \
+                    const int cz = originZ + 4 * q2 + dz;                               \
+                    if (cz >= azMin && cz <= azMax && cnt >= thr) {                     \
+                        dens_h1_emit(mode, cx, cz, cnt, 15, bucketShift, start2x,       \
+                                     start2z, cutoffD2, hist, hits, counts, counter,    \
+                                     maxHits, lhitX, lhitZ, lhitC, &lcount);            \
+                    }                                                                   \
+                    if (dz < 3) cnt += h[hx][15 + dz] - h[hx][dz];                      \
                 }                                                                       \
-                if (dz < 3) cnt += h[15 + dz] - h[dz];                                  \
             }                                                                           \
         }                                                                               \
     } else {                                                                            \
@@ -1667,34 +1675,41 @@ __kernel void dens_h1_phase_stagec##NAME(int tileX, int tileZ, int groupsX,     
     barrier(CLK_LOCAL_MEM_FENCE);                                                       \
     const uint wmask = (1u << 15) - 1u;                                                 \
     if (h1Overflow == 0u) {                                                             \
-        const uint tasks = h1PassCount * 4u;                                            \
+                        const uint tasks = h1PassCount * 2u;                                            \
         for (uint t = (uint)lid; t < tasks; t += DENS_H1P_THREADS) {                    \
-            const uint bi = t >> 2;                                                     \
-            const uint dx = t & 3u;                                                     \
+            const uint bi = t >> 1;                                                     \
+            const int side2 = (int)(t & 1u);                                             \
             const int bx2 = (int)h1PassBX[bi];                                          \
             const int q2 = (int)h1PassQ[bi];                                            \
-            const int ax = 4 * bx2 + (int)dx;                                           \
-            const int cx = originX + ax;                                                \
-            if (cx < axMin || cx > axMax) continue;                                     \
-            const int word = ax >> 5;                                                   \
-            const int shift = ax & 31;                                                  \
-            int h[18];                                                                  \
+            const int ax0 = 4 * bx2 + 2 * side2;                                         \
+            const int word0 = ax0 >> 5;                                                 \
+            const int shift0 = ax0 & 31;                                                \
+            int h[2][18];                                                               \
             _Pragma("unroll")                                                           \
             for (int r = 0; r < 18; ++r) {                                              \
-                h[r] = (int)popcount(dens_h1p_row_bits(bits, 4 * q2 + r, word, shift)   \
-                                     & wmask);                                          \
+                const uint v18 = dens_h1p_row_bits(bits, 4 * q2 + r, word0, shift0)     \
+                                 & 0x3FFFFu;                                            \
+                int c = (int)popcount(v18 & 0x7FFFu);                                   \
+                h[0][r] = c;                                                            \
+                c = c - (int)((v18 >> 0) & 1u) + (int)((v18 >> 15) & 1u);               \
+                h[1][r] = c;                                                            \
             }                                                                           \
-            int cnt = 0;                                                                \
-            _Pragma("unroll")                                                           \
-            for (int r = 0; r < 15; ++r) cnt += h[r];                                   \
-            for (int dz = 0; dz < 4; ++dz) {                                            \
-                const int cz = originZ + 4 * q2 + dz;                                   \
-                if (cz >= azMin && cz <= azMax && cnt >= thr) {                         \
-                    dens_h1_emit(mode, cx, cz, cnt, 15, bucketShift, start2x,           \
-                                 start2z, cutoffD2, hist, hits, counts, counter,        \
-                                 maxHits, lhitX, lhitZ, lhitC, &lcount);                \
+            for (int hx = 0; hx < 2; ++hx) {                                            \
+                const int ax = ax0 + hx;                                                \
+                const int cx = originX + ax;                                            \
+                if (cx < axMin || cx > axMax) continue;                                 \
+                int cnt = 0;                                                            \
+                _Pragma("unroll")                                                       \
+                for (int r = 0; r < 15; ++r) cnt += h[hx][r];                           \
+                for (int dz = 0; dz < 4; ++dz) {                                        \
+                    const int cz = originZ + 4 * q2 + dz;                               \
+                    if (cz >= azMin && cz <= azMax && cnt >= thr) {                     \
+                        dens_h1_emit(mode, cx, cz, cnt, 15, bucketShift, start2x,       \
+                                     start2z, cutoffD2, hist, hits, counts, counter,    \
+                                     maxHits, lhitX, lhitZ, lhitC, &lcount);            \
+                    }                                                                   \
+                    if (dz < 3) cnt += h[hx][15 + dz] - h[hx][dz];                      \
                 }                                                                       \
-                if (dz < 3) cnt += h[15 + dz] - h[dz];                                  \
             }                                                                           \
         }                                                                               \
     } else {                                                                            \
