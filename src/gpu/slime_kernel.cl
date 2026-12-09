@@ -1570,6 +1570,7 @@ __kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
 {
     __local uint bits[(DENS_H1P_BMH + 2) * DENS_H1P_WORDS];
     __local uint blkSum[68 * 68];
+    __local uint pref[69 * 68];
     __local uint lhitX[256];
     __local uint lhitZ[256];
     __local uchar lhitC[256];
@@ -1607,14 +1608,22 @@ __kernel void dens_h1_phase_stage15fast(int tileX, int tileZ, int groupsX,
         blkSum[t] = c;
     }
     barrier(CLK_LOCAL_MEM_FENCE);
+    for (int z = lid; z < 68; z += DENS_H1P_THREADS) {
+        uint s = 0u;
+        pref[z * 69] = 0u;
+        for (int x = 0; x < 68; ++x) {
+            s += blkSum[z * 68 + x];
+            pref[z * 69 + x + 1] = s;
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
     const uint wmask = (1u << 15) - 1u;
     for (int t = lid; t < 64 * 64; t += DENS_H1P_THREADS) {
         const int bx = t % 64;
         const int q = t / 64;
         uint ub = 0u;
         for (int zz = q; zz < q + 5; ++zz)
-            for (int xx = bx; xx < bx + 5; ++xx)
-                ub += blkSum[zz * 68 + xx];
+            ub += pref[zz * 69 + bx + 5] - pref[zz * 69 + bx];
         if (ub < (uint)thr) continue;
         for (int dx = 0; dx < 4; ++dx) {
             const int ax = 4 * bx + dx;
