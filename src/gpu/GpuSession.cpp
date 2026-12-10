@@ -1675,7 +1675,8 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
 bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int cols, int w, int h,
                                int axMin, int axMax, int azMin, int azMax, const uint32_t* enableMasks,
                                const uint32_t* greenMasks, uint32_t maxHits, const std::atomic<bool>& cancel,
-                               std::vector<WindowCountHit>& out, std::string* err, bool* outTruncated)
+                               std::vector<WindowCountHit>& out, std::string* err, bool* outTruncated,
+                               uint32_t* outTotal)
 {
     out.clear();
     if (!m_ready || !m_impl) {
@@ -1687,7 +1688,7 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
         return false;
     }
     if (rows < 1 || rows > 32 || cols < 1 || cols > 32 || w < cols || h < rows || !enableMasks ||
-        !greenMasks || maxHits == 0) {
+        !greenMasks) {
         if (err) *err = "图案流式参数非法";
         return false;
     }
@@ -1702,8 +1703,9 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
     const auto tLock = std::chrono::steady_clock::now();
     cl_kernel k = m_impl->kPatternStream;
     cl_int rc = CL_SUCCESS;
-    cl_mem dHits = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
-                                               static_cast<size_t>(maxHits) * sizeof(cl_int2), nullptr, &rc);
+    cl_mem dHits = m_impl->api.pfnCreateBuffer(
+        m_impl->ctx, CL_MEM_WRITE_ONLY,
+        static_cast<size_t>(maxHits ? maxHits : 1) * sizeof(cl_int2), nullptr, &rc);
     cl_mem dCounter = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, sizeof(cl_uint), nullptr, &rc);
     cl_mem dEn = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
                                              static_cast<size_t>(rows) * sizeof(cl_uint),
@@ -1779,7 +1781,8 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
         if (err) *err = std::string("图案流式内核失败: ") + clErrorText(rc);
         return false;
     }
-    const uint32_t n = (std::min)(total, maxHits);
+    if (outTotal) *outTotal = total;
+    const uint32_t n = (maxHits == 0) ? 0u : (std::min)(total, maxHits);
     out.resize(n);
     if (n > 0) {
         std::vector<cl_int2> pos(n);
@@ -1815,7 +1818,7 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
     m_impl->api.pfnReleaseMemObject(dCounter);
     m_impl->api.pfnReleaseMemObject(dEn);
     m_impl->api.pfnReleaseMemObject(dGr);
-    if (total > maxHits) {
+    if (maxHits != 0 && total > maxHits) {
         if (outTruncated) *outTruncated = true;
         if (err) *err = "GPU hit cap exceeded; quality-truncated";
     }

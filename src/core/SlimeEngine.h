@@ -252,6 +252,8 @@ struct PatternMatchParams {
     const uint32_t* greenMasks = nullptr;    // rows 个：该行要求为史莱姆的列
     int64_t maxResults = 0;                  // 0 = 不限
     bool* outTruncated = nullptr;            // v3.14.2: GPU cap exceeded
+    bool countOnly = false;                  // v3.17.1: count hits without recording positions
+    uint32_t* outTotalHits = nullptr;        // countOnly: exact total hit count
 };
 
 

@@ -1021,6 +1021,26 @@ __kernel void pattern_stream(long worldSeed, int bedrock, int minX, int minZ, in
                 }
             }
         }
+        if (maxHits == 0u) {
+            // count-only: no hit output, no per-hit global atomic
+            const int gz = minZ + oz + az;
+            if (gz >= azMin && gz <= azMax) {
+                const int gxBase = minX + ox + A;
+                int lo = axMin - gxBase;
+                int hi = axMax - gxBase;
+                if (lo < 0) lo = 0;
+                if (hi > 31) hi = 31;
+                const int tileHi = axMaxTile - A;
+                if (hi > tileHi) hi = tileHi;
+                if (lo <= hi) {
+                    uint mask = (hi >= 31) ? 0xFFFFFFFFu : ((1u << (hi + 1)) - 1u);
+                    if (lo > 0) mask &= ~((1u << lo) - 1u);
+                    const uint cnt = (uint)popcount(ok & mask);
+                    if (cnt) atomic_add(&lcount, cnt);
+                }
+            }
+            continue;
+        }
         for (int i = 0; i < 32; ++i) {
             if (((ok >> i) & 1u) == 0u) continue;
             const int ax = A + i;
@@ -1041,6 +1061,10 @@ __kernel void pattern_stream(long worldSeed, int bedrock, int minX, int minZ, in
 
     // v3.10.12.4：每 workgroup 一次块预留，整块写出
     barrier(CLK_LOCAL_MEM_FENCE);
+    if (maxHits == 0u) {
+        if (lid == 0 && lcount > 0u) atomic_add(counter, lcount);
+        return;
+    }
     if (lid == 0) {
         const uint n = (lcount < 256u) ? lcount : 256u;
         lbase = atomic_add(counter, n);

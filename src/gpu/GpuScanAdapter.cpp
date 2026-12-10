@@ -51,11 +51,24 @@ public:
     {
         if (!m_session || !m_session->available()) return false;
         if (p.rows < 1 || p.rows > 32 || p.cols < 1 || p.cols > 32) return false;
-        if (p.maxResults <= 0 || !p.enableMasks || !p.greenMasks) return false;
+        if (!p.enableMasks || !p.greenMasks) return false;
+        if (!p.countOnly && p.maxResults <= 0) return false;
         const int w = static_cast<int>(p.axMax - p.axMin + p.cols);
         const int h = static_cast<int>(p.azMax - p.azMin + p.rows);
         if (w < p.cols || h < p.rows) return false;
         std::vector<slimegpu::GpuSession::WindowCountHit> hits;
+        if (p.countOnly) {
+            if (!p.outTotalHits) return false;
+            if (!m_session->patternStream(p.worldSeed, p.version == slime::Version::Bedrock, p.rows, p.cols,
+                                          w, h, static_cast<int>(p.axMin), static_cast<int>(p.axMax),
+                                          static_cast<int>(p.azMin), static_cast<int>(p.azMax),
+                                          p.enableMasks, p.greenMasks, 0, cancel, hits, err,
+                                          p.outTruncated, p.outTotalHits)) {
+                return false;
+            }
+            out.clear();
+            return true;
+        }
         if (!m_session->patternStream(p.worldSeed, p.version == slime::Version::Bedrock, p.rows, p.cols, w, h,
                                       static_cast<int>(p.axMin), static_cast<int>(p.axMax),
                                       static_cast<int>(p.azMin), static_cast<int>(p.azMax), p.enableMasks,

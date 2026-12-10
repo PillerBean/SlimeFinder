@@ -1361,6 +1361,108 @@ void SlimeEngine::run(const SearchOptions& optIn,
                     int64_t variantBaseGpu = 0;
                     bool allOk = true;
                     bool anyVariant = false;
+                    int64_t forcedFound = -1;
+                    // v3.17.1: dense-pattern recovery. The full-range GPU run counts every
+                    // hit on-device (no host hit array); the exact nearest N are then read
+                    // from a small local window around the start point. A match outside the
+                    // window is at least `boundary` away, so Nth < boundary proves global
+                    // top-N completeness.
+                    auto denseRecover = [&](const PatternMatchParams& base, int64_t anchorCount,
+                                             std::vector<MatchResult>& resultOut) -> bool {
+                        if (!opt.directionLocked) return false;
+                        std::string denseErr;
+                        uint32_t totalHits = 0;
+                        PatternMatchParams cp = base;
+                        cp.maxResults = 1;
+                        cp.countOnly = true;
+                        cp.outTruncated = nullptr;
+                        cp.outTotalHits = &totalHits;
+                        std::vector<MatchResult> dummy;
+                        if (!opt.gpuScan->matchPattern(cp, cancel, dummy, &denseErr)) return false;
+                        if (totalHits == 0 || totalHits == 0xFFFFFFFFu) return false;
+                        const double density =
+                            static_cast<double>(totalHits) / static_cast<double>(anchorCount);
+                        if (!(density > 0.0)) return false;
+                        const double target =
+                            static_cast<double>((std::max)(int64_t{ 1 }, opt.targetCount));
+                        const double needArea = (std::max)(64.0, target * 8.0 / density);
+                        int64_t R = (std::max)(
+                            int64_t{ 32 },
+                            static_cast<int64_t>(std::ceil(std::sqrt(needArea) * 0.5)) +
+                                (std::max)(base.cols, base.rows));
+                        const int64_t spanX = static_cast<int64_t>(base.axMax) - base.axMin + 1;
+                        const int64_t spanZ = static_cast<int64_t>(base.azMax) - base.azMin + 1;
+                        for (int iter = 0; iter < 10; ++iter) {
+                            const int64_t x0 = (std::max)(static_cast<int64_t>(base.axMin),
+                                                          opt.startX - R);
+                            const int64_t x1 = (std::min)(static_cast<int64_t>(base.axMax),
+                                                          opt.startX + R);
+                            const int64_t z0 = (std::max)(static_cast<int64_t>(base.azMin),
+                                                          opt.startZ - R);
+                            const int64_t z1 = (std::min)(static_cast<int64_t>(base.azMax),
+                                                          opt.startZ + R);
+                            if (x0 > x1 || z0 > z1) return false;
+                            const double expected = density * static_cast<double>(x1 - x0 + 1) *
+                                                    static_cast<double>(z1 - z0 + 1);
+                            if (expected > 2'000'000.0) {
+                                R /= 2;
+                                if (R < 8) return false;
+                                continue;
+                            }
+                            const int64_t capLocal = (std::max)(
+                                int64_t{ 4096 },
+                                (std::min)(int64_t{ 4'000'000 },
+                                           static_cast<int64_t>(expected * 8.0) + 1024));
+                            PatternMatchParams lp = base;
+                            lp.axMin = x0;
+                            lp.axMax = x1;
+                            lp.azMin = z0;
+                            lp.azMax = z1;
+                            lp.maxResults = capLocal;
+                            bool localTruncated = false;
+                            lp.outTruncated = &localTruncated;
+                            std::vector<MatchResult> localRes;
+                            if (!opt.gpuScan->matchPattern(lp, cancel, localRes, &denseErr)) return false;
+                            if (localTruncated) return false;
+                            TopNHeap localHeap(opt.targetCount);
+                            for (const MatchResult& m : localRes) {
+                                const int64_t off2x = 2 * static_cast<int64_t>(m.minX) +
+                                                      (base.cols - 1) - 2 * opt.startX;
+                                const int64_t off2z = 2 * static_cast<int64_t>(m.minZ) +
+                                                      (base.rows - 1) - 2 * opt.startZ;
+                                const int64_t d2 = off2x * off2x + off2z * off2z;
+                                if (localHeap.full() && d2 > localHeap.worstD2()) continue;
+                                const int64_t rank =
+                                    (m.minX - base.axMin) * (base.azMax - base.azMin + 1) +
+                                    (m.minZ - base.azMin);
+                                localHeap.push(Scored{ m, 0.5 * std::sqrt(static_cast<double>(d2)),
+                                                       rank, d2 });
+                            }
+                            double boundary = std::numeric_limits<double>::infinity();
+                            const auto upd = [&](double v) {
+                                if (v < boundary) boundary = v;
+                            };
+                            upd(static_cast<double>(opt.startX) -
+                                ((static_cast<double>(x0) - 1.0) + (base.cols - 1) * 0.5));
+                            upd(((static_cast<double>(x1) + 1.0) + (base.cols - 1) * 0.5) -
+                                static_cast<double>(opt.startX));
+                            upd(static_cast<double>(opt.startZ) -
+                                ((static_cast<double>(z0) - 1.0) + (base.rows - 1) * 0.5));
+                            upd(((static_cast<double>(z1) + 1.0) + (base.rows - 1) * 0.5) -
+                                static_cast<double>(opt.startZ));
+                            boundary = (std::max)(0.0, boundary);
+                            if (localHeap.full() && localHeap.worstDist() < boundary - 1e-9) {
+                                resultOut.clear();
+                                for (const Scored& sc : localHeap.sorted())
+                                    resultOut.push_back(sc.m);
+                                forcedFound = static_cast<int64_t>(totalHits);
+                                return true;
+                            }
+                            if (R >= (std::max)(spanX, spanZ)) return false;
+                            R *= 2;
+                        }
+                        return false;
+                    };
                     for (const VariantMasks& vm : gpuVariants) {
                         const int64_t axMaxV = x0p + Wp - vm.cols;
                         const int64_t azMaxV = z0p + Hp - vm.rows;
@@ -1395,8 +1497,19 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         const double mBefore = patMs();
                         bool mOk = opt.gpuScan->matchPattern(pp, cancel, gpuRes, &gerr);
                         if (mOk && gpuTruncated) {
-                            mOk = false;   // exact nearest N cannot be guaranteed from a capped hit set
-                            gerr = "GPU hit cap exceeded; exact mode falls back to CPU";
+                            if (singleVariant && opt.directionLocked) {
+                                std::vector<MatchResult> denseResults;
+                                if (denseRecover(pp, nAxV * nAzV, denseResults)) {
+                                    gpuRes = std::move(denseResults);
+                                    gpuTruncated = false;
+                                } else {
+                                    mOk = false;
+                                    gerr = "GPU hit cap exceeded; exact mode falls back to CPU";
+                                }
+                            } else {
+                                mOk = false;
+                                gerr = "GPU hit cap exceeded; exact mode falls back to CPU";
+                            }
                         }
                         if (mOk && gpuTruncated) out.truncated = true;
                         tMatchMs += patMs() - mBefore;
@@ -1427,6 +1540,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
                             if (seenGpu.find(key) != seenGpu.end()) continue;
                             seenGpu.emplace(key, Scored{ m, dist, rank, d2 });
                         }
+                        if (forcedFound >= 0) foundGpu = forcedFound;
                         variantBaseGpu += nAxV * nAzV;
                     }
                     tDedupeMs = patMs() - tMatchMs - tVariantMs;

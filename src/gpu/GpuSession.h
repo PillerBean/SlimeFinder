@@ -156,7 +156,7 @@ public:
                        int axMax, int azMin, int azMax, const uint32_t* enableMasks,
                        const uint32_t* greenMasks, uint32_t maxHits, const std::atomic<bool>& cancel,
                        std::vector<WindowCountHit>& out, std::string* err,
-                       bool* outTruncated = nullptr);
+                       bool* outTruncated = nullptr, uint32_t* outTotal = nullptr);
 
     bool scanWindowCounts(int64_t worldSeed, bool bedrock, int windowSize, int thr, int w, int h, int axMin,
                             int axMax, int azMin, int azMax, uint32_t maxHits, int64_t startX, int64_t startZ,
