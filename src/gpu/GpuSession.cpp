@@ -1539,7 +1539,9 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
                     }
                     const int64_t fillTasks = static_cast<int64_t>(curBgx) * curBgz *
                                               (kH1PBmh * kH1PWords);
-                    const size_t fillLocal = 64;
+                    const size_t fillLocal = std::getenv("SLIME_H1_FILL_LOCAL")
+                                                 ? static_cast<size_t>(std::atoi(std::getenv("SLIME_H1_FILL_LOCAL")))
+                                                 : 64;
                     const size_t fillGlobal = static_cast<size_t>(
                         ((fillTasks + static_cast<int64_t>(fillLocal) - 1) / static_cast<int64_t>(fillLocal)) *
                         static_cast<int64_t>(fillLocal));
