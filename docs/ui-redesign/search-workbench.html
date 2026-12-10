@@ -193,6 +193,30 @@
   .switch::after { content:''; position:absolute; width:14px; height:14px; border-radius:50%; background:#fff; left:2px; top:2px; box-shadow:0 1px 3px rgba(0,0,0,.22); transition:transform .16s var(--ease); }
   .switch.on { background:var(--brand-600); } .switch.on::after { transform:translateX(14px); }
   .drawer-foot { flex:none; padding:10px 17px 14px; border-top:1px solid var(--line); display:flex; gap:8px; }
+
+  .workspace { position:relative; }
+  .global-progress { position:absolute; left:0; right:0; top:64px; height:2px; z-index:8; pointer-events:none; opacity:0; transition:opacity .16s var(--ease); }
+  .global-progress.show { opacity:1; }
+  .global-progress i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--brand-500),var(--brand-600)); box-shadow:0 0 8px color-mix(in srgb,var(--brand-500) 55%,transparent); transition:width .18s linear; }
+  .sidebar-status { color:#6e8474; font-size:9.5px; padding:0 9px 2px; font-variant-numeric:tabular-nums; }
+  .guide {
+    flex:none; display:flex; align-items:center; gap:9px; padding:7px 11px;
+    border:1px solid color-mix(in srgb,var(--brand-500) 22%,var(--line));
+    background:linear-gradient(90deg,var(--brand-50),var(--surface));
+    border-radius:9px; color:var(--muted); font-size:10.5px;
+    animation:pageIn .25s var(--ease) both;
+  }
+  .guide .g-step { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+  .guide .n { width:16px; height:16px; border-radius:50%; background:var(--brand-100); color:var(--brand-700); display:inline-grid; place-items:center; font-size:9px; font-weight:700; }
+  .guide .spacer { flex:1; }
+  .guide button { border:0; background:transparent; color:var(--brand-700); font-size:10.5px; }
+  .mode-explain { color:var(--muted); font-size:10.5px; }
+  .link { border:0; background:transparent; color:var(--brand-700); padding:0; font-size:10.5px; text-decoration:underline; text-underline-offset:2px; }
+  .results-explain { flex:none; padding:7px 13px 0; color:var(--ink-2); font-size:10.5px; }
+  .results-explain b { color:var(--brand-700); font-weight:600; }
+  .btn.primary.start-cta { padding:9px 18px; font-size:12.5px; }
+  .mini-status { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; }
+  .mini-status .dot { width:6px; height:6px; border-radius:50%; background:var(--brand-500); }
   @keyframes pageIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
   @keyframes cellIn { from { opacity:0; transform:scale(.6); } to { opacity:1; transform:none; } }
   @keyframes markerIn { from { opacity:0; transform:translate(-50%,-50%) scale(.4); } to { opacity:1; transform:translate(-50%,-50%) scale(1); } }
@@ -212,6 +236,7 @@
       <button class="nav-item"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.4 3a7 7 0 0 0-1.7 1L5 6.1 3 9.5 5.1 11a7 7 0 0 0 0 2L3 14.5l2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 3h5l.4-3a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2.1-1.5c.1-.3.1-.7.1-1z"/></svg></span><span class="txt">设置</span></button>
     </nav>
     <div class="sidebar-spacer"></div>
+    <div class="sidebar-status">CPU 0% · GPU 1% · RAM 5%</div>
     <div class="sidebar-foot">
       <button class="side-action" id="themeBtn"><span class="dot"></span><span id="themeText">切换深色主题</span></button>
       <button class="side-action"><span class="dot" style="background:var(--amber);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 15%,transparent)"></span><span>检查更新</span></button>
@@ -223,35 +248,42 @@
       <div class="crumb"><span>工作台</span><span>/</span><b>搜索</b></div>
       <div class="spacer"></div>
       <div class="context"><div class="seg"><button class="on">Java</button><button>基岩</button></div><select class="input"><option>1.21.4</option><option>1.21.3</option></select><input class="input seed" value="12345" aria-label="世界种子"></div>
-      <span class="resources">CPU <b>0%</b> · GPU <b>1%</b> · RAM <b>5%</b></span>
       <button class="icon-btn" title="活动面板" id="activityBtn">⌃</button>
-      <button class="btn primary" id="startBtn">开始搜索</button>
+      <button class="btn primary start-cta" id="startBtn" title="开始搜索 (Ctrl+Enter)">开始搜索</button>
       <button class="btn" id="cancelBtn" disabled>取消</button>
     </header>
+    <div class="global-progress" id="globalProgress"><i></i></div>
     <main class="page">
       <div class="page-head">
-        <div><h1>搜索工作台</h1><p>设定目标、范围和图案；搜索期间可随时查看地图与结果。</p></div>
+        <div><h1>搜索工作台</h1><p>设定目标、范围和图案；搜索期间可随时查看地图与结果。 <button class="link" id="guideToggle">首次使用？3 步开始</button></p></div>
         <div class="spacer"></div>
-        <div class="mode-seg"><button class="on">图案匹配</button><button>农场规划</button></div>
-        <button class="btn" id="advancedBtn">高级设置<span class="tag gray" style="margin-left:7px">6</span></button>
+        <div class="mode-seg"><button class="on">按图案寻找</button><button>规划农场</button></div>
+        <button class="btn" id="advancedBtn">更多选项<span class="tag gray" style="margin-left:7px">6</span></button>
+      </div>
+      <div class="guide" id="guide">
+        <span class="g-step"><span class="n">1</span>填写世界种子</span>
+        <span class="g-step"><span class="n">2</span>选择范围和图案</span>
+        <span class="g-step"><span class="n">3</span>点击右上角开始搜索</span>
+        <button class="link" id="guideClose" style="margin-left:auto">知道了</button>
       </div>
       <div class="content-grid">
         <section class="config-col">
           <div class="card card-pad">
-            <div class="card-head"><h2>图案</h2><span class="tag">5 × 5</span><div class="spacer"></div><button class="help" title="左键切换 灰 / 白 / 绿；右键设为灰">?</button></div>
+            <div class="card-head"><h2>希望出现的图案</h2><span class="tag">5 × 5</span><div class="spacer"></div><button class="help" title="左键切换 灰 / 白 / 绿；右键设为灰">?</button></div>
+            <div class="mode-explain" style="margin-bottom:8px">画出你希望出现的史莱姆排列，地图上会寻找相同布局。</div>
             <div class="pattern-wrap">
               <div class="pattern-grid" id="patternGrid"></div>
               <div class="pattern-side"><div class="pattern-meta" id="patternMeta">5 × 5 · 有效格 7</div><div class="mini-row"><label>行</label><input class="input mini-input" value="5"><label>列</label><input class="input mini-input" value="5"><button class="btn small">应用</button></div><div class="chips"><button class="chip">清空</button><button class="chip">重置</button><button class="chip on">锁定方向</button></div></div>
             </div>
           </div>
           <div class="card card-pad">
-            <div class="card-head"><h2>范围与结果</h2><div class="spacer"></div><button class="help" title="范围与缓存构建页保持同步">?</button></div>
-            <div class="field"><label class="label">搜索半径</label><div class="input-unit"><input class="input" value="131072"><span class="unit">区块</span></div><div class="chips" style="margin-top:6px"><button class="chip">附近</button><button class="chip">局部</button><button class="chip on">全局</button><button class="chip">世界</button></div></div>
-            <div class="two-fields"><div class="field"><label class="label">查询起点 X</label><div class="input-unit"><input class="input" value="0"><span class="unit">方块</span></div></div><div class="field"><label class="label">查询起点 Z</label><div class="input-unit"><input class="input" value="0"><span class="unit">方块</span></div></div></div>
-            <div class="field"><label class="label">目标数量</label><div class="input-unit"><input class="input" value="50"><span class="unit">个</span></div></div>
+            <div class="card-head"><h2>搜索范围</h2><div class="spacer"></div><button class="help" title="范围与缓存构建页保持同步">?</button></div>
+            <div class="field"><label class="label">范围大小</label><div class="input-unit"><input class="input" value="131072"><span class="unit">区块</span></div><div class="chips" style="margin-top:6px"><button class="chip">附近</button><button class="chip">局部</button><button class="chip on">全局</button><button class="chip">世界</button></div></div>
+            <div class="two-fields"><div class="field"><label class="label">从哪附近找 X</label><div class="input-unit"><input class="input" value="0"><span class="unit">方块</span></div></div><div class="field"><label class="label">从哪附近找 Z</label><div class="input-unit"><input class="input" value="0"><span class="unit">方块</span></div></div></div>
+            <div class="field"><label class="label">最多找几个</label><div class="input-unit"><input class="input" value="50"><span class="unit">个</span></div></div>
             <div class="summary-box">预计扫描 <b>68,720,001,025</b> 区块 · 预计耗时 <b>约 6 分 12 秒</b><br>状态：<span class="ok">范围有效，可开始搜索</span></div>
           </div>
-          <button class="advanced-btn" id="advancedBtn2"><span style="color:var(--faint)">⚙</span><span>线程、GPU、缓存与结果选项</span><span class="count">6 项自定义</span><span class="arrow">→</span></button>
+          <button class="advanced-btn" id="advancedBtn2"><span style="color:var(--faint)">⚙</span><span>搜索偏好、性能与缓存</span><span class="count">6 项自定义</span><span class="arrow">→</span></button>
         </section>
         <section class="workspace-col">
           <div class="card map-card">
@@ -268,6 +300,7 @@
           </div>
           <div class="card results-card">
             <div class="results-head"><h2>结果</h2><span class="tag">50 / 50</span><div class="spacer"></div><span class="results-summary">扫描 68.7B · 6 分 12 秒</span><button class="btn small ghost">导出</button><button class="btn small ghost">复制全部 /tp</button></div>
+            <div class="results-explain">找到 <b>50 个</b>符合图案的位置，最近距离 <b>1,402 格</b>。</div>
             <div class="results-scroll"><table class="result-table"><thead><tr><th>#</th><th>建议挂机坐标</th><th>距离</th><th>覆盖率</th><th>操作</th></tr></thead><tbody>
               <tr class="selected"><td class="muted">1</td><td class="num">128, -256</td><td class="muted">1,402</td><td class="num">0.842</td><td><button class="tp-btn">复制 /tp</button></td></tr>
               <tr><td class="muted">2</td><td class="num">-512, 1024</td><td class="muted">2,998</td><td class="num">0.817</td><td><button class="tp-btn">复制 /tp</button></td></tr>
@@ -286,7 +319,7 @@
 </div>
 <div class="drawer-mask" id="drawerMask"></div>
 <aside class="drawer" id="advancedDrawer">
-  <div class="drawer-head"><h2>高级设置</h2><span class="tag gray">自动保存</span><div class="spacer"></div><button class="icon-btn" id="closeDrawer" title="关闭">×</button></div>
+  <div class="drawer-head"><h2>更多选项</h2><span class="tag gray">自动保存</span><div class="spacer"></div><button class="icon-btn" id="closeDrawer" title="关闭">×</button></div>
   <div class="drawer-body">
     <section class="sheet-section"><h3>执行</h3><div class="sheet-row"><span class="label">线程数</span><input class="input" style="width:76px;text-align:right" value="12"><span class="hint">/ 12</span></div><div class="sheet-row"><span class="label">启用 GPU 加速</span><button class="switch on" data-toggle></button></div><div class="sheet-row"><span class="label">图案 GPU 流式匹配</span><button class="switch on" data-toggle></button></div><div class="sheet-row"><span class="label">允许同质化结果</span><button class="switch" data-toggle></button></div></section>
     <section class="sheet-section"><h3>结果</h3><div class="sheet-row"><span class="label">最低覆盖率</span><button class="switch on" data-toggle></button><input class="input" style="width:66px;text-align:right" value="0.300"></div><div class="sheet-row"><span class="label">锁定图案方向</span><button class="switch on" data-toggle></button></div><div class="sheet-row"><span class="label">记录预筛缓存</span><button class="switch on" data-toggle></button></div></section>
@@ -302,7 +335,10 @@ const grid=$('#patternGrid'); pattern.forEach(v=>{const c=document.createElement
 $('#themeBtn').addEventListener('click',()=>{const dark=document.body.dataset.theme!=='dark';document.body.dataset.theme=dark?'dark':'light';$('#themeText').textContent=dark?'切换浅色主题':'切换深色主题';});
 const drawer=$('#advancedDrawer'),mask=$('#drawerMask'); const openDrawer=()=>{drawer.classList.add('open');mask.classList.add('open');}; const closeDrawer=()=>{drawer.classList.remove('open');mask.classList.remove('open');}; $('#advancedBtn').addEventListener('click',openDrawer);$('#advancedBtn2').addEventListener('click',openDrawer);$('#closeDrawer').addEventListener('click',closeDrawer);$('#drawerDone').addEventListener('click',closeDrawer);mask.addEventListener('click',closeDrawer); const hashParts=location.hash.slice(1).split(','); if(hashParts.includes('advanced'))openDrawer(); if(hashParts.includes('dark')){document.body.dataset.theme='dark';$('#themeText').textContent='切换浅色主题';} $$('.switch[data-toggle]').forEach(sw=>sw.addEventListener('click',()=>sw.classList.toggle('on')));
 const activity=$('#activity'); const setActivity=open=>{activity.classList.toggle('open',open);$('#activityToggle').textContent=open?'收起':'展开';}; $('#activityBtn').addEventListener('click',()=>setActivity(!activity.classList.contains('open'))); $('#activityToggle').addEventListener('click',()=>setActivity(!activity.classList.contains('open')));
-const start=$('#startBtn'),cancel=$('#cancelBtn'),bar=$('#runBar');let timer=null,progress=0; const setRunning=on=>{start.disabled=on;cancel.disabled=!on;start.textContent=on?'搜索中…':'开始搜索';$('#activityStatus').textContent=on?'搜索运行中 · 正在扫描':'就绪 · 等待开始';}; start.addEventListener('click',()=>{if(timer)return;progress=0;setRunning(true);setActivity(true);bar.style.width='0%';timer=setInterval(()=>{progress=Math.min(100,progress+1.2);bar.style.width=progress.toFixed(1)+'%';if(progress>=100){clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已完成 · 找到 50 个结果';}},60);}); cancel.addEventListener('click',()=>{if(!timer)return;clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已取消 · 保留部分结果';}); $$('.act-tab').forEach(t=>t.addEventListener('click',()=>$$('.act-tab').forEach(x=>x.classList.toggle('on',x===t))));
+$('#guideClose').addEventListener('click',()=>$('#guide').remove());
+$('#guideToggle').addEventListener('click',()=>{const g=$('#guide'); if(g){g.style.display=g.style.display==='none'?'flex':'none';}});
+const start=$('#startBtn'),cancel=$('#cancelBtn'),bar=$('#runBar'),gbar=$('#globalProgress'),gfill=$('#globalProgress i');let timer=null,progress=0; const setRunning=on=>{start.disabled=on;cancel.disabled=!on;start.textContent=on?'搜索中…':'开始搜索';gbar.classList.toggle('show',on);if(!on){gfill.style.width='0%';}$('#activityStatus').textContent=on?'搜索运行中 · 正在扫描':'就绪 · 等待开始';}; start.addEventListener('click',()=>{if(timer)return;progress=0;setRunning(true);setActivity(true);bar.style.width='0%';gfill.style.width='0%';timer=setInterval(()=>{progress=Math.min(100,progress+1.2);bar.style.width=progress.toFixed(1)+'%';gfill.style.width=progress.toFixed(1)+'%';if(progress>=100){clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已完成 · 找到 50 个结果';}},60);}); cancel.addEventListener('click',()=>{if(!timer)return;clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已取消 · 保留部分结果';}); $$('.act-tab').forEach(t=>t.addEventListener('click',()=>$$('.act-tab').forEach(x=>x.classList.toggle('on',x===t))));
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();start.click();}});
 </script>
 </body>
 </html>
