@@ -680,7 +680,9 @@ void QmlUiBridge::start()
     m_lastError.clear();
     emit lastErrorChanged();
     m_window->startSearch();
+    m_running = m_window->m_running;
     emit runningChanged();
+    emit canStartChanged();
 }
 
 void QmlUiBridge::cancel()
@@ -1240,6 +1242,7 @@ void QmlUiBridge::startCacheBuild()
     emit lastErrorChanged();
     m_window->setBuildModeActive(true);
     m_window->startSearch();
+    m_running = m_window->m_running;
     emit runningChanged();
 }
 

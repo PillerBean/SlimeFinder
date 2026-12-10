@@ -11,7 +11,7 @@ Window {
     minimumWidth: 1000
     minimumHeight: 650
     visible: true
-    title: "SlimeFinder v3.18.0 · QML UI Foundation"
+    title: "SlimeFinder v3.18.0.0"
     color: Theme.paper
 
     property int currentPage: 0
@@ -274,6 +274,7 @@ Window {
                         }
                     }
                     AppButton {
+                        id: startButton
                         text: backend.running
                               ? (root.currentPage === 1 ? "构建中…" : "搜索中…")
                               : (root.currentPage === 1 ? "开始构建" : "开始搜索")

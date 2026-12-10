@@ -12,8 +12,9 @@ cmake --build build --target SlimeFinderQml -j 10
 cmake --build build --target deploy_qml_ui
 ```
 
-`SlimeFinder.exe --qml` delegates to `SlimeFinderQml.exe` when it exists in the
-same directory. The classic Widgets UI remains the default during the parity period.
+`SlimeFinder.exe` launches the QML UI by default when `SlimeFinderQml.exe` exists in
+the same directory. The classic Widgets UI remains available with `SlimeFinder.exe --classic`
+(or `SLIME_UI=classic`).
 
 The target is named `SlimeFinderQml`. It is built only when explicitly requested; release packaging
 continues to use `SlimeFinder`.
@@ -57,9 +58,8 @@ captures the window and exits after one second.
 
 ## Not connected yet
 
-- QML update dialog (help/GPU/about now QML overlays).
+- QML update dialog (native UpdateDialog remains as a small follow-up).
 - Remaining advanced settings fields.
-- Default launcher flip and release packaging.
 - i18n bridge (deliberately deferred).
 
 ## CMake note

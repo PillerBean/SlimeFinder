@@ -51,7 +51,7 @@ Rectangle {
             id: label
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
-            color: root.primary ? "#FFFFFF" : (root.danger ? Theme.danger : Theme.ink2)
+            color: !root.enabled ? Theme.muted : (root.primary ? "#FFFFFF" : (root.danger ? Theme.danger : Theme.ink2))
             font.family: Theme.fontFamily
             font.pixelSize: root.small ? 11 : 12
             font.weight: root.primary ? Font.DemiBold : Font.Normal
