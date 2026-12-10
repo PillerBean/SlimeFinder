@@ -30,6 +30,7 @@
 - 命令面板：[search-workbench.html#command](search-workbench.html#command)，预览：![命令面板](search-workbench-command.png)
 - 1000×650 紧凑布局：![紧凑布局](search-workbench-compact.png)
 - 农场规划：`search-workbench.html#farm` 预览 ![农场规划](search-farm-mode.png)
+- 弹层与反馈规范：[dialogs.html](dialogs.html) 预览 ![弹层与反馈](dialogs.png)
 - 多传送门农场：`search-workbench.html#farm,multi` 预览 ![多传送门农场](search-multi-farm.png)
 
 ---
@@ -441,7 +442,15 @@ SlimeFinder-qml.exe    （新 QML UI，试验）
 - HTML 高保真搜索工作台原型；
 - 功能盘点与 parity 清单。
 
-### M1 QML 基础与壳层
+### M1 全页面 HTML 定稿（已完成）
+
+- 搜索工作台（图案 / 单人农场 / 多传送门农场）
+- 缓存中心（下载、导入、构建、管理）
+- 设置页（5 分类）
+- 活动托盘、命令面板、下载/导入弹窗、弹层与反馈规范
+- 1000×650 紧凑布局
+
+### M2 QML 基础与壳层
 
 - 新构建目标、QML 入口、主题/i18n、Sidebar/TopBar/ActivityDock；
 - 设计 token 与基础组件库；
