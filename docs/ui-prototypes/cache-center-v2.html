@@ -1,0 +1,731 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缓存中心 · UI 重新设计</title>
+<link rel="stylesheet" href="cache-ui.css">
+<style>
+  :root {
+    --cache-left: 344px;
+    --danger-soft: #fff5f5;
+  }
+  html, body { height: 100%; }
+  body { background: #e7ece5; }
+  .app { height: min(900px, calc(100vh - 48px)); min-height: 560px; }
+  .content {
+    min-height: 0;
+    padding: 18px 22px 20px;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .page-head { margin-bottom: 14px; flex: none; }
+  .page-head h1 { font-size: 22px; }
+  .page-head p { margin-top: 2px; }
+
+  .summary-strip {
+    flex: none;
+    padding: 9px 12px;
+    margin-bottom: 14px;
+    gap: 8px;
+    background: #f6f4ec;
+  }
+  .summary-strip .kpi-inline {
+    display: flex; align-items: baseline; gap: 6px;
+    padding: 0 12px; border-right: 1px solid #e4deca;
+  }
+  .summary-strip .kpi-inline:last-child { border-right: 0; }
+  .summary-strip .v { font-size: 14px; font-weight: 700; color: #3e372c; font-variant-numeric: tabular-nums; }
+  .summary-strip .k { font-size: 11px; color: #837965; }
+  .summary-strip .spacer { flex: 1; }
+
+  .cache-body {
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: var(--cache-left) minmax(0, 1fr);
+    gap: 14px;
+    align-items: stretch;
+  }
+  .cache-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .build-card { flex: none; }
+  .build-card .card-head { margin-bottom: 12px; }
+  .build-card .card-head h2 { font-size: 15px; }
+  .build-card .card-head .spacer { flex: 1; }
+
+  .range-block {
+    border: 1px solid #dce7dd;
+    background: linear-gradient(180deg, #f8fbf6, #fff);
+    border-radius: 9px;
+    padding: 9px 11px;
+    margin-bottom: 10px;
+  }
+  .range-block .label { margin: 0 0 4px; }
+  .range-block .coords {
+    font-size: 12px; color: #35433b; font-variant-numeric: tabular-nums;
+    display: flex; gap: 14px; flex-wrap: wrap;
+  }
+  .range-block .coords b { font-weight: 600; }
+  .range-block .hint-line { margin-top: 3px; color: var(--muted); font-size: 11px; }
+
+  .fields { display: flex; flex-direction: column; gap: 9px; }
+  .field-row { display: flex; align-items: center; gap: 8px; }
+  .field-row > label { width: 88px; flex: none; font-size: 12px; color: var(--muted); }
+  .input-unit { position: relative; flex: 1; }
+  .input-unit .input { width: 100%; padding-right: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+  .input-unit .unit {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--muted); font-size: 11px; pointer-events: none;
+  }
+
+  .sync-line {
+    display: flex; align-items: center; gap: 6px;
+    margin: 8px 0 10px; color: var(--green-700); font-size: 11px;
+  }
+  .sync-line .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green-500); flex: none; }
+  .sync-line a { color: var(--green-700); text-decoration: underline; text-underline-offset: 2px; margin-left: auto; }
+
+  .estimate {
+    border: 1px solid #e1e9df;
+    background: #fbfcf9;
+    border-radius: 9px;
+    padding: 10px 11px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .estimate .estimate-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; }
+  .estimate .estimate-row .k { color: var(--muted); }
+  .estimate .estimate-row .v { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .estimate .estimate-row .v.ok { color: var(--green-700); }
+  .estimate .estimate-row .v.warn { color: var(--amber); }
+  .estimate .bar-track { height: 5px; border-radius: 99px; background: #e8eee6; overflow: hidden; }
+  .estimate .bar-track > i { display: block; height: 100%; width: 62%; border-radius: inherit; background: var(--green-500); transition: width .2s; }
+  .estimate .bar-track > i.warn { background: var(--amber); }
+
+  .build-progress { margin-top: 11px; }
+  .build-progress .progress { height: 7px; }
+  .build-progress .progress > i { width: 0; transition: width .18s; }
+  .build-progress .stage-line {
+    display: flex; justify-content: space-between; gap: 8px;
+    margin-top: 5px; font-size: 11px; color: var(--muted);
+  }
+  .build-progress .stage-line b { color: var(--ink); font-weight: 600; }
+  .build-progress .info-line { margin-top: 2px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .build-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .build-actions .btn.primary { flex: 1; }
+  .build-actions .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .storage-card .card-head { margin-bottom: 8px; }
+  .storage-card .path {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px; color: #415247; background: #f7faf5;
+    border: 1px solid #e1e9df; border-radius: 6px; padding: 6px 8px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .storage-card .meta {
+    display: flex; justify-content: space-between; gap: 8px;
+    margin-top: 8px; font-size: 11px; color: var(--muted);
+  }
+  .storage-card .meta b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .storage-card .storage-action { margin-top: 9px; width: 100%; }
+  .budget-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #eef7ef; border: 1px solid #cfe4d3; color: var(--green-700); }
+
+  .manager-card {
+    min-height: 0;
+    height: 100%;
+    max-height: calc(100vh - 285px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+  .manager-head {
+    flex: none;
+    padding: 13px 16px 0;
+  }
+  .manager-head .card-head { margin-bottom: 8px; }
+  .tabbar { margin-bottom: 0; }
+  .tabbar .tab { padding: 8px 12px; font-size: 12px; }
+  .tabbar .tab .count {
+    display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px;
+    border-radius: 999px; background: #edf3ec; color: var(--muted); font-size: 10px;
+    text-align: center; border: 1px solid #dce7dd;
+  }
+  .tabbar .tab.active .count { background: #e6f4e8; color: var(--green-700); border-color: #cfe4d3; }
+
+  .manager-toolbar {
+    flex: none;
+    display: flex; align-items: center; gap: 7px;
+    padding: 10px 16px;
+    border-bottom: 1px solid #edf1ec;
+  }
+  .manager-toolbar .spacer { flex: 1; }
+  .manager-toolbar .filter { width: 176px; padding: 6px 9px; border-radius: 7px; font-size: 12px; }
+  .manager-toolbar .btn.small { padding: 5px 9px; }
+  .manager-toolbar .summary { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+  .tab-panel { flex: 1; min-height: 0; display: none; flex-direction: column; overflow: hidden; }
+  .tab-panel.active { display: flex; }
+  .list-scroll { flex: 1; min-height: 0; overflow: auto; }
+  .pack-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+  .pack-table thead th {
+    position: sticky; top: 0; z-index: 1;
+    background: #fbfcf9;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 12px; text-align: left; font-size: 11px; color: var(--muted); font-weight: 600;
+  }
+  .pack-table tbody td {
+    padding: 9px 12px; border-bottom: 1px solid #eff3ee; font-size: 12px; vertical-align: middle;
+  }
+  .pack-table tbody tr { cursor: default; }
+  .pack-table tbody tr:hover td { background: #f7fbf6; }
+  .pack-table tbody tr.selected td { background: #fff8e8; }
+  .pack-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 #d8a33e; }
+  .pack-table .range { font-variant-numeric: tabular-nums; color: #35433b; white-space: nowrap; }
+  .pack-table .num { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
+  .pack-table .time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pack-table .src { white-space: nowrap; }
+  .pack-table .state { white-space: nowrap; color: var(--green-700); }
+  .pack-table .state.legacy { color: var(--amber); }
+  .pack-table .state.rebuild { color: var(--danger); }
+  .empty-state {
+    flex: 1; display: grid; place-items: center; text-align: center;
+    color: var(--muted); font-size: 12px; padding: 30px;
+  }
+  .empty-state .icon { font-size: 24px; margin-bottom: 6px; opacity: .5; }
+
+  .pack-footer {
+    flex: none; border-top: 1px solid #edf1ec;
+    padding: 7px 16px; color: var(--muted); font-size: 11px;
+    display: flex; justify-content: space-between; gap: 10px;
+  }
+
+  .drawer-mask { position: fixed; inset: 0; background: rgba(20,35,26,.22); display: none; z-index: 20; }
+  .drawer {
+    position: fixed; top: 0; right: 0; width: 360px; height: 100%; z-index: 21;
+    background: var(--paper); border-left: 1px solid #d7dfd5; box-shadow: -16px 0 34px rgba(23,49,32,.14);
+    transform: translateX(100%); transition: transform .18s ease;
+    display: flex; flex-direction: column;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-mask.open { display: block; }
+  .drawer-head { padding: 18px 18px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: center; }
+  .drawer-head h3 { margin: 0; font-size: 15px; }
+  .drawer-head .close { margin-left: auto; }
+  .drawer-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 13px; overflow: auto; }
+  .drawer-body .label { margin-bottom: 4px; }
+  .drawer-body .hint { font-size: 11px; color: var(--muted); line-height: 1.55; }
+  .drawer-body .limit-box { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: #fff; }
+
+  @media (max-width: 1150px) {
+    :root { --cache-left: 300px; }
+    .page-head .toolbar { gap: 5px; }
+    .page-head .toolbar .btn.small { padding: 5px 8px; }
+    .cache-left { overflow-y: auto; padding-right: 2px; }
+    .manager-head .hint { display: none; }
+    .manager-toolbar { padding: 8px 12px; gap: 5px; }
+    .manager-toolbar .summary { display: none; }
+    .manager-toolbar .filter { width: 118px; }
+    .manager-toolbar .btn.small { padding: 5px 7px; white-space: nowrap; }
+    .pack-table thead th, .pack-table tbody td { padding-left: 8px; padding-right: 8px; }
+    .pack-table thead th:nth-child(4), .pack-table tbody td:nth-child(4),
+    .pack-table thead th:nth-child(5), .pack-table tbody td:nth-child(5) { display: none; }
+    .pack-table .num, .pack-table .time { white-space: nowrap; }
+    .summary-strip .kpi-inline { padding: 0 8px; }
+    .summary-strip .kpi-inline:nth-child(4) { display: none; }
+  }
+  @media (max-height: 720px) {
+    .page-head { margin-bottom: 9px; }
+    .summary-strip { margin-bottom: 9px; }
+    .cache-left { overflow-y: auto; padding-right: 2px; }
+  }
+  @media (max-width: 900px) {
+    .cache-body { grid-template-columns: 1fr; overflow: auto; }
+    .cache-left { flex-direction: row; align-items: flex-start; }
+    .build-card { flex: 1; }
+    .manager-card { min-height: 460px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">S</div>
+    <button class="side-item"><span class="ico"></span>搜索</button>
+    <button class="side-item active"><span class="ico"></span>缓存</button>
+    <button class="side-item"><span class="ico"></span>设置</button>
+    <div class="side-spacer"></div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <span class="pill">Java / 基岩版</span>
+      <span class="pill">本地构建 <strong>空闲</strong></span>
+      <span class="pill">GPU <strong>可用</strong></span>
+      <div class="spacer"></div>
+      <span class="tag gray" title="可点击：设置页预览、标签页、开始构建、筛选、选择行删除">原型 · 可交互 · 数据为示例</span>
+      <div class="avatar">S</div>
+    </div>
+
+    <div class="content">
+      <div class="page-head">
+        <div>
+          <h1>缓存中心</h1>
+          <p>构建、导入和管理缓存包；构建范围与搜索页保持同步。</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="toolbar">
+          <button class="btn small" id="openSettingsBtn">设置页预览</button>
+          <button class="btn small">打开缓存目录</button>
+          <button class="btn small">导入网盘缓存</button>
+          <button class="btn small">下载管理</button>
+        </div>
+      </div>
+
+      <div class="summary-strip">
+        <div class="kpi-inline"><span class="v" id="kpiLocalCount">—</span><span class="k">个本地包</span></div>
+        <div class="kpi-inline"><span class="v" id="kpiLocalSize">—</span><span class="k">本地占用</span></div>
+        <div class="kpi-inline"><span class="v" id="kpiDownloadCount">—</span><span class="k">个下载包</span></div>
+        <div class="kpi-inline"><span class="v" id="kpiDownloadSize">—</span><span class="k">下载占用</span></div>
+        <div class="kpi-inline"><span class="v" id="kpiPrescanCount">—</span><span class="k">个预扫描缓存</span></div>
+        <div class="spacer"></div>
+        <span class="small muted" id="topDiskHint">缓存目录：cache/local · 只读下载包不计入本地构建上限</span>
+      </div>
+
+      <div class="cache-body">
+        <section class="cache-left">
+          <div class="card build-card card-pad" style="padding:15px 16px 16px;">
+            <div class="card-head">
+              <h2>构建缓存</h2>
+              <span class="tag">跟随搜索页</span>
+              <div class="spacer"></div>
+              <span class="tag gray" id="buildStateTag">空闲</span>
+            </div>
+
+            <div class="range-block">
+              <div class="label">当前范围</div>
+              <div class="coords">
+                <span>X <b id="rangeX">-131072 ~ 131071</b></span>
+                <span>Z <b id="rangeZ">-131072 ~ 131071</b></span>
+              </div>
+              <div class="hint-line">与搜索页同一份范围；修改半径会同步搜索页。</div>
+            </div>
+
+            <div class="fields">
+              <div class="field-row">
+                <label>范围半径</label>
+                <div class="input-unit">
+                  <input class="input" id="radiusInput" type="number" min="1" max="15000000" step="1024" value="131072">
+                  <span class="unit">区块</span>
+                </div>
+              </div>
+              <div class="field-row">
+                <label>构建大小上限</label>
+                <div class="input-unit">
+                  <input class="input" id="limitInput" type="number" min="64" max="32768" step="64" value="10240">
+                  <span class="unit">MB</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="sync-line">
+              <span class="dot"></span>
+              <span>与设置页缓存上限双向同步</span>
+              <a href="#" id="syncSettingsLink">在设置页查看</a>
+            </div>
+
+            <div class="estimate">
+              <div class="estimate-row">
+                <span class="k">本次预计位图</span>
+                <span class="v" id="estBitmap">8,192.1 MB</span>
+              </div>
+              <div class="estimate-row">
+                <span class="k">当前上限</span>
+                <span class="v" id="estLimit">10,240 MB</span>
+              </div>
+              <div class="bar-track"><i id="estBar"></i></div>
+              <div class="estimate-row">
+                <span class="k">容量检查</span>
+                <span class="v ok" id="estVerdict">在预算内</span>
+              </div>
+            </div>
+
+            <div class="build-progress">
+              <div class="progress"><i id="buildBar"></i></div>
+              <div class="stage-line">
+                <span id="buildStage">尚未开始</span>
+                <span id="buildPct">0%</span>
+              </div>
+              <div class="info-line" id="buildInfo">按段扫描，每段立即写入磁盘，不重写整个缓存。</div>
+            </div>
+
+            <div class="build-actions">
+              <button class="btn primary" id="startBuildBtn">开始构建</button>
+              <button class="btn" id="cancelBuildBtn" disabled>取消</button>
+            </div>
+          </div>
+
+          <div class="card storage-card card-pad" style="padding:13px 16px 14px;">
+            <div class="card-head">
+              <h2 style="font-size:14px;">缓存存储</h2>
+              <span class="tag gray">本地目录</span>
+            </div>
+            <div class="path" title="cache/local">cache/local</div>
+            <div class="meta"><span>本地缓存</span><span><b>865.1 MB</b> / 10,240 MB</span></div>
+            <div class="meta"><span>下载缓存</span><span><b>2.22 GB</b> · 只读</span></div>
+            <button class="btn small storage-action">打开缓存目录</button>
+          </div>
+        </section>
+
+        <section class="card manager-card">
+          <div class="manager-head">
+            <div class="card-head">
+              <h2>缓存管理</h2>
+              <span class="hint">按范围、大小、创建时间查看；列表占满剩余高度。</span>
+              <div class="spacer"></div>
+              <span class="tag gray" id="managerTotal">总计 —</span>
+            </div>
+            <div class="tabbar">
+              <button class="tab active" data-tab="local">本地缓存<span class="count" id="tabLocalCount">0</span></button>
+              <button class="tab" data-tab="downloaded">下载缓存<span class="count" id="tabDownloadCount">0</span></button>
+              <button class="tab" data-tab="prescan">预扫描缓存<span class="count" id="tabPrescanCount">0</span></button>
+            </div>
+          </div>
+
+          <div class="manager-toolbar">
+            <button class="btn small" id="refreshBtn">刷新</button>
+            <button class="btn small danger" id="deleteBtn">删除选中</button>
+            <button class="btn small" id="openDirBtn">打开目录</button>
+            <div class="spacer"></div>
+            <span class="summary" id="tabSummary">—</span>
+            <input class="input filter" id="filterInput" placeholder="筛选范围或文件名…">
+          </div>
+
+          <div class="tab-panel active" data-panel="local">
+            <div class="list-scroll">
+              <table class="pack-table">
+                <thead><tr><th>范围（X / Z）</th><th style="text-align:right">大小</th><th>创建时间</th><th>来源</th><th>状态</th></tr></thead>
+                <tbody id="localBody"></tbody>
+              </table>
+            </div>
+            <div class="pack-footer"><span id="localFooter">—</span><span>双击行可定位文件（示意）</span></div>
+          </div>
+
+          <div class="tab-panel" data-panel="downloaded">
+            <div class="list-scroll">
+              <table class="pack-table">
+                <thead><tr><th>范围（X / Z）</th><th style="text-align:right">大小</th><th>创建时间</th><th>来源</th><th>状态</th></tr></thead>
+                <tbody id="downloadBody"></tbody>
+              </table>
+            </div>
+            <div class="pack-footer"><span id="downloadFooter">—</span><span>下载包只读，不占本地构建上限</span></div>
+          </div>
+
+          <div class="tab-panel" data-panel="prescan">
+            <div class="list-scroll">
+              <table class="pack-table">
+                <thead><tr><th>缓存项</th><th style="text-align:right">大小</th><th>时间</th><th>状态</th></tr></thead>
+                <tbody id="prescanBody"></tbody>
+              </table>
+            </div>
+            <div class="pack-footer"><span id="prescanFooter">—</span><span>预扫描缓存与正式缓存分开管理</span></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="drawer-mask" id="drawerMask"></div>
+<aside class="drawer" id="settingsDrawer">
+  <div class="drawer-head">
+    <h3>设置页 · 缓存</h3>
+    <span class="tag">同一份数据</span>
+    <button class="btn small close" id="closeSettingsBtn">关闭</button>
+  </div>
+  <div class="drawer-body">
+    <div class="limit-box">
+      <label class="label" for="settingsLimit">缓存容量上限</label>
+      <div class="input-unit">
+        <input class="input" id="settingsLimit" type="number" min="64" max="32768" step="64" value="10240">
+        <span class="unit">MB</span>
+      </div>
+      <p class="hint">修改这里会立即同步到缓存中心的「构建大小上限」。缓存中心修改也会反写到这里。</p>
+    </div>
+    <div class="tag" style="align-self:flex-start">双向同步 · 单一数据源</div>
+    <p class="hint">原型仅展示缓存上限的联动。实际实现中，构建范围、预估和进度也会直接读取同一份状态。</p>
+  </div>
+</aside>
+
+<script>
+const state = {
+  tab: 'local',
+  limit: 10240,
+  radius: 131072,
+  filter: '',
+  selected: null,
+  timer: null,
+  progress: 0
+};
+
+const localPacks = [];
+const xSegs = [
+  [-131072, -65537], [-65536, -1], [0, 65535], [65536, 131071], [131072, 132095]
+];
+let stamp = Date.now() / 1000 | 0;
+for (let b = 0; b < 48; b++) {
+  const z0 = -131072 + b * 1024;
+  const z1 = Math.min(131071, z0 + 1023);
+  xSegs.forEach(([x0, x1], i) => {
+    localPacks.push({
+      id: `local/band-${stamp}-${b}-${i}.slmz`,
+      x0, x1, z0, z1,
+      size: i === 4 ? 0.07 : 4.4 + (b % 7) * 0.03,
+      time: new Date((stamp - (47 - b) * 23) * 1000).toISOString().slice(0, 16).replace('T', ' '),
+      source: 'local',
+      state: 'ok'
+    });
+  });
+}
+localPacks.sort((a, b) => b.z0 - a.z0 || a.x0 - b.x0);
+const downloadedPacks = [
+  ['-32768..-1, -32768..-1', 512.4, '2026-12-08 19:20', 'downloaded'],
+  ['0..32767, -32768..-1', 498.8, '2026-12-08 19:21', 'downloaded'],
+  ['-32768..-1, 0..32767', 506.1, '2026-12-08 19:22', 'downloaded'],
+  ['0..32767, 0..32767', 501.7, '2026-12-08 19:22', 'downloaded'],
+  ['-131072..-98305, -131072..-98305', 128.6, '2026-12-09 08:30', 'downloaded'],
+  ['98304..131071, 98304..131071', 129.2, '2026-12-09 08:31', 'downloaded']
+].map(([range, size, time, source], i) => {
+  const [xs, zs] = range.split(', ');
+  const [x0, x1] = xs.split('..').map(Number);
+  const [z0, z1] = zs.split('..').map(Number);
+  return { id: `downloaded/official-${i}.slmz`, x0, x1, z0, z1, size, time, source, state: 'ok' };
+});
+const prescanPacks = Array.from({ length: 7 }, (_, i) => ({
+  id: `prescan/seed-${1000 + i}.bin`,
+  name: `seed-${1000 + i}.bin`,
+  size: 0.8 + i * 0.17,
+  time: `2026-12-0${(i % 9) + 1} 1${i % 8}:2${i}`,
+  state: i === 2 ? 'legacy' : i === 5 ? 'rebuild' : 'ok'
+}));
+
+function fmtMB(v) {
+  if (v >= 1024) return (v / 1024).toFixed(2) + ' GB';
+  return v.toFixed(1) + ' MB';
+}
+function bytesMB(v) { return v; }
+function totalMB(list) { return list.reduce((s, p) => s + p.size, 0); }
+function visible(list) {
+  const q = state.filter.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(p => {
+    const txt = `local downloaded prescan ${p.id || p.name} ${p.x0} ${p.x1} ${p.z0} ${p.z1}`.toLowerCase();
+    return txt.includes(q);
+  });
+}
+function stateText(s) {
+  if (s === 'legacy') return '<span class="state legacy">待迁移</span>';
+  if (s === 'rebuild') return '<span class="state rebuild">需重建</span>';
+  return '<span class="state">可用</span>';
+}
+function rowPack(p) {
+  const range = p.x0 === undefined
+    ? '—'
+    : `${p.x0}..${p.x1}, ${p.z0}..${p.z1}`;
+  return `<tr data-id="${p.id}" data-source="${p.source}">
+    <td class="range">${range}</td>
+    <td class="num">${fmtMB(p.size)}</td>
+    <td class="time">${p.time}</td>
+    <td class="src">${p.source === 'local' ? '本地' : '下载'}</td>
+    <td>${stateText(p.state)}</td>
+  </tr>`;
+}
+function rowPrescan(p) {
+  return `<tr data-id="${p.id}" data-source="prescan">
+    <td class="range">${p.name}</td>
+    <td class="num">${fmtMB(p.size)}</td>
+    <td class="time">${p.time}</td>
+    <td>${stateText(p.state)}</td>
+  </tr>`;
+}
+function render() {
+  const lv = visible(localPacks);
+  const dv = visible(downloadedPacks);
+  const pv = visible(prescanPacks);
+  document.getElementById('localBody').innerHTML = lv.map(rowPack).join('');
+  document.getElementById('downloadBody').innerHTML = dv.map(rowPack).join('');
+  document.getElementById('prescanBody').innerHTML = pv.map(rowPrescan).join('');
+
+  const lt = totalMB(localPacks), dt = totalMB(downloadedPacks);
+  document.getElementById('kpiLocalCount').textContent = localPacks.length;
+  document.getElementById('kpiLocalSize').textContent = fmtMB(lt);
+  document.getElementById('kpiDownloadCount').textContent = downloadedPacks.length;
+  document.getElementById('kpiDownloadSize').textContent = fmtMB(dt);
+  document.getElementById('kpiPrescanCount').textContent = prescanPacks.length;
+  document.getElementById('tabLocalCount').textContent = localPacks.length;
+  document.getElementById('tabDownloadCount').textContent = downloadedPacks.length;
+  document.getElementById('tabPrescanCount').textContent = prescanPacks.length;
+  document.getElementById('managerTotal').textContent = `总计 ${localPacks.length + downloadedPacks.length} 个包`;
+  document.getElementById('localFooter').textContent = `${lv.length} 个包 · 压缩后 ${fmtMB(totalMB(lv))} · 列表可滚动`;
+  document.getElementById('downloadFooter').textContent = `${dv.length} 个包 · 压缩后 ${fmtMB(totalMB(dv))}`;
+  document.getElementById('prescanFooter').textContent = `${pv.length} 个缓存项 · ${pv.reduce((s,p)=>s+p.size,0).toFixed(1)} MB`;
+  updateTabSummary();
+  applySelection();
+}
+function updateTabSummary() {
+  const m = {
+    local: `${localPacks.length} 个本地包 · ${fmtMB(totalMB(localPacks))}`,
+    downloaded: `${downloadedPacks.length} 个下载包 · ${fmtMB(totalMB(downloadedPacks))}`,
+    prescan: `${prescanPacks.length} 个预扫描缓存项`
+  };
+  document.getElementById('tabSummary').textContent = m[state.tab];
+}
+function applySelection() {
+  document.querySelectorAll('.pack-table tbody tr').forEach(tr => {
+    tr.classList.toggle('selected', tr.dataset.id === state.selected);
+  });
+  document.getElementById('deleteBtn').disabled = !state.selected;
+}
+function updateEstimate() {
+  const limit = state.limit;
+  const chunks = Math.pow(state.radius * 2, 2);
+  const bitmapMB = chunks / 8 / 1024 / 1024;
+  const pct = Math.min(100, bitmapMB / limit * 100);
+  const over = bitmapMB > limit;
+  document.getElementById('rangeX').textContent = `${-state.radius} ~ ${state.radius - 1}`;
+  document.getElementById('rangeZ').textContent = `${-state.radius} ~ ${state.radius - 1}`;
+  document.getElementById('estBitmap').textContent = `${bitmapMB.toLocaleString('zh-CN', {maximumFractionDigits:1})} MB`;
+  document.getElementById('estLimit').textContent = `${limit.toLocaleString('zh-CN')} MB`;
+  const verdict = document.getElementById('estVerdict');
+  verdict.textContent = over ? '超出上限，请提高上限或缩小范围' : '在预算内';
+  verdict.className = 'v ' + (over ? 'warn' : 'ok');
+  const bar = document.getElementById('estBar');
+  bar.style.width = pct.toFixed(1) + '%';
+  bar.className = over ? 'warn' : '';
+  document.getElementById('estBar').style.background = over ? 'var(--amber)' : 'var(--green-500)';
+}
+function syncLimit(v, source) {
+  const n = Math.max(64, Math.min(32768, Number(v) || 10240));
+  state.limit = n;
+  const a = document.getElementById('limitInput');
+  const b = document.getElementById('settingsLimit');
+  if (document.activeElement !== a) a.value = n;
+  if (document.activeElement !== b) b.value = n;
+  updateEstimate();
+}
+function setTab(name) {
+  state.tab = name;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
+  state.selected = null;
+  applySelection();
+  updateTabSummary();
+}
+function bindRows(container) {
+  container.addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr) return;
+    state.selected = tr.dataset.id;
+    applySelection();
+  });
+  container.addEventListener('dblclick', e => {
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr) return;
+    document.getElementById('buildInfo').textContent = `已定位：${tr.dataset.id}`;
+  });
+}
+['localBody', 'downloadBody', 'prescanBody'].forEach(id => bindRows(document.getElementById(id)));
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => setTab(t.dataset.tab)));
+document.getElementById('filterInput').addEventListener('input', e => { state.filter = e.target.value; render(); });
+document.getElementById('refreshBtn').addEventListener('click', () => {
+  document.getElementById('buildInfo').textContent = '缓存索引已刷新。';
+  render();
+});
+document.getElementById('deleteBtn').addEventListener('click', () => {
+  if (!state.selected) return;
+  if (!confirm('确定删除选中的缓存包？')) return;
+  for (const list of [localPacks, downloadedPacks, prescanPacks]) {
+    const i = list.findIndex(x => x.id === state.selected);
+    if (i >= 0) list.splice(i, 1);
+  }
+  state.selected = null;
+  render();
+});
+document.getElementById('openDirBtn').addEventListener('click', () => {
+  document.getElementById('buildInfo').textContent = '示意：打开 cache 目录。';
+});
+document.getElementById('radiusInput').addEventListener('input', e => {
+  state.radius = Math.max(1, Number(e.target.value) || 131072);
+  updateEstimate();
+});
+document.getElementById('limitInput').addEventListener('input', e => syncLimit(e.target.value, 'build'));
+document.getElementById('settingsLimit').addEventListener('input', e => syncLimit(e.target.value, 'settings'));
+
+const drawer = document.getElementById('settingsDrawer');
+const mask = document.getElementById('drawerMask');
+function openDrawer() { drawer.classList.add('open'); mask.classList.add('open'); }
+function closeDrawer() { drawer.classList.remove('open'); mask.classList.remove('open'); }
+document.getElementById('openSettingsBtn').addEventListener('click', openDrawer);
+document.getElementById('syncSettingsLink').addEventListener('click', e => { e.preventDefault(); openDrawer(); });
+document.getElementById('closeSettingsBtn').addEventListener('click', closeDrawer);
+mask.addEventListener('click', closeDrawer);
+
+const startBtn = document.getElementById('startBuildBtn');
+const cancelBtn = document.getElementById('cancelBuildBtn');
+const buildBar = document.getElementById('buildBar');
+const buildPct = document.getElementById('buildPct');
+const buildStage = document.getElementById('buildStage');
+const buildInfo = document.getElementById('buildInfo');
+const buildStateTag = document.getElementById('buildStateTag');
+startBtn.addEventListener('click', () => {
+  if (state.timer) return;
+  state.progress = 0;
+  startBtn.disabled = true;
+  cancelBtn.disabled = false;
+  buildStateTag.textContent = '构建中';
+  buildStage.textContent = '扫描第 1 / 48 段';
+  buildInfo.textContent = '当前段完成即写入磁盘；内存只保留当前段。';
+  state.timer = setInterval(() => {
+    state.progress = Math.min(100, state.progress + 1.7);
+    buildBar.style.width = state.progress.toFixed(1) + '%';
+    buildPct.textContent = state.progress.toFixed(0) + '%';
+    const band = Math.min(47, Math.floor(state.progress / 100 * 48));
+    buildStage.textContent = state.progress >= 100 ? '构建完成' : `扫描第 ${band + 1} / 48 段`;
+    if (state.progress >= 100) {
+      clearInterval(state.timer); state.timer = null;
+      startBtn.disabled = false; cancelBtn.disabled = true;
+      buildStateTag.textContent = '已完成';
+      buildInfo.textContent = '已按段写入 48 个缓存包；未发生全量重写。';
+    }
+  }, 70);
+});
+cancelBtn.addEventListener('click', () => {
+  if (!state.timer) return;
+  clearInterval(state.timer); state.timer = null;
+  startBtn.disabled = false; cancelBtn.disabled = true;
+  buildStateTag.textContent = '已取消';
+  buildStage.textContent = '已取消（保留已完成段）';
+  buildInfo.textContent = '已写入的段保留在磁盘，继续构建时会跳过已覆盖段。';
+});
+
+syncLimit(10240);
+render();
+updateEstimate();
+if (location.hash === '#settings') {
+  openDrawer();
+} else if (location.hash === '#downloaded' || location.hash === '#prescan') {
+  setTab(location.hash.slice(1));
+}
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
