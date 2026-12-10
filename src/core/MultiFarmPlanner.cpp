@@ -197,6 +197,8 @@ struct PositionWorkspace {
     std::vector<uint32_t> unionStamp;       // 并集临时掩码的 generation 标记
     std::vector<int> unionTouched;          // 本轮写过的格点下标
     uint32_t unionGeneration = 0;
+    std::vector<int64_t> rowMaxScore;       // v3.17.1: per-row max score scratch
+    std::vector<int> rowOrder;              // v3.17.1: rows sorted by max score
     std::vector<PickedCenter> serialPicks;  // 串行路径的选中点暂存
 };
 
@@ -1175,39 +1177,101 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             ws.candidates.clear();
             ws.candidates.reserve(static_cast<size_t>(poolN) + 1);
             bool sorted = false;
-            int64_t scanned = 0;
-            for (int nz = nMinZ; nz <= nMaxZ; ++nz) {
-                for (int nx = nMinX; nx <= nMaxX; ++nx) {
-                    if ((scanned++ & 1023) == 1023 && abortState.check()) return false;
-                    Candidate c;
-                    c.nx = nx;
-                    c.nz = nz;
-                    c.cx = nx * 8;
-                    c.cz = nz * 8;
-                    if (cpuScoreFrameUsed && nx >= cpuScoreFrame.minNx && nx <= cpuScoreFrame.maxNx &&
-                        nz >= cpuScoreFrame.minNz && nz <= cpuScoreFrame.maxNz) {
-                        c.singleScore =
-                            cpuScoreFrame.scores[static_cast<size_t>(nz - cpuScoreFrame.minNz) *
-                                                     static_cast<size_t>(cpuScoreFrame.nxCount) +
-                                                 static_cast<size_t>(nx - cpuScoreFrame.minNx)];
-                    } else {
-                        c.singleScore = singleWindowScore(c.cx, c.cz);
-                    }
-                    const size_t size = ws.candidates.size();
-                    if (size < static_cast<size_t>(poolN)) {
-                        ws.candidates.push_back(c);
-                        if (size + 1 == static_cast<size_t>(poolN)) {
-                            std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
-                            sorted = true;
+            const bool rowPrune = cpuScoreFrameUsed &&
+                                  nMinX >= cpuScoreFrame.minNx && nMaxX <= cpuScoreFrame.maxNx &&
+                                  nMinZ >= cpuScoreFrame.minNz && nMaxZ <= cpuScoreFrame.maxNz;
+            if (rowPrune) {
+                // v3.17.1: process score-table rows from highest row-max downward.
+                // Row max is an upper bound for all candidates in that row; rows
+                // below the current pool's worst cannot change the top-pool.
+                const int rowCount = nMaxZ - nMinZ + 1;
+                const int colCount = nMaxX - nMinX + 1;
+                ws.rowMaxScore.resize(static_cast<size_t>(rowCount));
+                ws.rowOrder.resize(static_cast<size_t>(rowCount));
+                for (int rz = 0; rz < rowCount; ++rz) {
+                    const int64_t* row =
+                        cpuScoreFrame.scores.data() +
+                        static_cast<size_t>(nMinZ - cpuScoreFrame.minNz + rz) *
+                            static_cast<size_t>(cpuScoreFrame.nxCount) +
+                        static_cast<size_t>(nMinX - cpuScoreFrame.minNx);
+                    int64_t mx = row[0];
+                    for (int rx = 1; rx < colCount; ++rx)
+                        if (row[rx] > mx) mx = row[rx];
+                    ws.rowMaxScore[static_cast<size_t>(rz)] = mx;
+                    ws.rowOrder[static_cast<size_t>(rz)] = rz;
+                }
+                std::sort(ws.rowOrder.begin(), ws.rowOrder.end(), [&](int a, int b) {
+                    const int64_t va = ws.rowMaxScore[static_cast<size_t>(a)];
+                    const int64_t vb = ws.rowMaxScore[static_cast<size_t>(b)];
+                    if (va != vb) return va > vb;
+                    return a < b;
+                });
+                int64_t scanned = 0;
+                for (int oi = 0; oi < rowCount; ++oi) {
+                    const int rz = ws.rowOrder[static_cast<size_t>(oi)];
+                    if (static_cast<int>(ws.candidates.size()) == poolN &&
+                        ws.rowMaxScore[static_cast<size_t>(rz)] <
+                            ws.candidates.back().singleScore)
+                        break;
+                    const int nz = nMinZ + rz;
+                    const int64_t* row =
+                        cpuScoreFrame.scores.data() +
+                        static_cast<size_t>(nz - cpuScoreFrame.minNz) *
+                            static_cast<size_t>(cpuScoreFrame.nxCount) +
+                        static_cast<size_t>(nMinX - cpuScoreFrame.minNx);
+                    for (int rx = 0; rx < colCount; ++rx) {
+                        if ((scanned++ & 1023) == 1023 && abortState.check()) return false;
+                        Candidate c;
+                        c.nx = nMinX + rx;
+                        c.nz = nz;
+                        c.cx = c.nx * 8;
+                        c.cz = c.nz * 8;
+                        c.singleScore = row[rx];
+                        const size_t size = ws.candidates.size();
+                        if (size < static_cast<size_t>(poolN)) {
+                            ws.candidates.push_back(c);
+                            if (size + 1 == static_cast<size_t>(poolN)) {
+                                std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+                                sorted = true;
+                            }
+                        } else if (betterSingle(c, ws.candidates.back())) {
+                            const auto pos = std::upper_bound(
+                                ws.candidates.begin(), ws.candidates.end(), c,
+                                [&](const Candidate& value, const Candidate& element) {
+                                    return betterSingle(value, element);
+                                });
+                            ws.candidates.insert(pos, c);
+                            ws.candidates.pop_back();
                         }
-                    } else if (betterSingle(c, ws.candidates.back())) {
-                        const auto pos = std::upper_bound(
-                            ws.candidates.begin(), ws.candidates.end(), c,
-                            [&](const Candidate& value, const Candidate& element) {
-                                return betterSingle(value, element);
-                            });
-                        ws.candidates.insert(pos, c);
-                        ws.candidates.pop_back();
+                    }
+                }
+            } else {
+                int64_t scanned = 0;
+                for (int nz = nMinZ; nz <= nMaxZ; ++nz) {
+                    for (int nx = nMinX; nx <= nMaxX; ++nx) {
+                        if ((scanned++ & 1023) == 1023 && abortState.check()) return false;
+                        Candidate c;
+                        c.nx = nx;
+                        c.nz = nz;
+                        c.cx = nx * 8;
+                        c.cz = nz * 8;
+                        c.singleScore = singleWindowScore(c.cx, c.cz);
+                        const size_t size = ws.candidates.size();
+                        if (size < static_cast<size_t>(poolN)) {
+                            ws.candidates.push_back(c);
+                            if (size + 1 == static_cast<size_t>(poolN)) {
+                                std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+                                sorted = true;
+                            }
+                        } else if (betterSingle(c, ws.candidates.back())) {
+                            const auto pos = std::upper_bound(
+                                ws.candidates.begin(), ws.candidates.end(), c,
+                                [&](const Candidate& value, const Candidate& element) {
+                                    return betterSingle(value, element);
+                                });
+                            ws.candidates.insert(pos, c);
+                            ws.candidates.pop_back();
+                        }
                     }
                 }
             }
