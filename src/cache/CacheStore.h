@@ -108,6 +108,13 @@ public:
     bool replaceLocalFromCacheManager(const CacheManager& source, std::string* err = nullptr,
                                       SaveProgressFn progress = {});
 
+    // v3.17.2: incremental cache-build persistence. Write only the given scanned
+    // band as new 1024-aligned packs, keeping all previously written packs.
+    // The band bitmap is taken from `source`; coordinates outside the band are
+    // padded with deterministic Bedrock values, matching full-cache saves.
+    bool appendBandFromCacheManager(const CacheManager& source, const Rect& band,
+                                    std::string* err = nullptr, SaveProgressFn progress = {});
+
 private:
     bool ensureDirs(std::string* err);
     std::filesystem::path indexPath() const;

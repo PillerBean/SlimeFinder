@@ -93,6 +93,37 @@ int main()
         }
     }
     srcCm.mergeRaw({ srcRect }, srcSlime);
+    // v3.17.2: incremental band persistence used by cache builds.
+    {
+        const auto root3 = fs::temp_directory_path() / "slime_cache_store_test3";
+        fs::remove_all(root3, ec);
+        slime::cache::CacheStore bandStore(root3);
+        std::string berr;
+        const slime::Rect bandA{ 0, 2047, 0, 1023 };
+        const slime::Rect bandB{ 0, 2047, 1024, 2047 };
+        if (!bandStore.load(&berr, true) ||
+            !bandStore.appendBandFromCacheManager(srcCm, bandA, &berr) ||
+            !bandStore.appendBandFromCacheManager(srcCm, bandB, &berr)) {
+            std::printf("appendBandFromCacheManager failed: %s\n", berr.c_str());
+            return 1;
+        }
+        slime::cache::CacheStore bandReload(root3);
+        slime::CacheManager bandCm;
+        if (!bandReload.load(&berr, true) || !bandReload.fillCacheManager(bandCm, &berr) ||
+            !bandCm.covers(slime::Rect{ 0, 2047, 0, 2047 })) {
+            std::printf("incremental band reload failed: %s\n", berr.c_str());
+            return 1;
+        }
+        for (int z = 0; z < 2048; z += 257) {
+            for (int x = 0; x < 2048; x += 131) {
+                if (bandCm.lookup(x, z) != srcCm.lookup(x, z)) {
+                    std::printf("incremental band bitmap mismatch at %d,%d\n", x, z);
+                    return 1;
+                }
+            }
+        }
+    }
+
     const auto root2 = fs::temp_directory_path() / "slime_cache_store_test2";
     fs::remove_all(root2, ec);
     slime::cache::CacheStore outStore(root2);

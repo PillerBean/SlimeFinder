@@ -12,6 +12,7 @@
 #include "core/CacheManager.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <set>
 #include <cstdlib>
@@ -556,6 +557,140 @@ bool CacheStore::replaceLocalFromCacheManager(const CacheManager& source, std::s
     if (!save(err)) return false;
     if (source.ranges().empty()) return true;
     return writeFromCacheManager(source, err, std::move(progress));
+}
+
+
+bool CacheStore::appendBandFromCacheManager(const CacheManager& source, const Rect& band,
+                                            std::string* err, SaveProgressFn progress)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_mutex);
+    if (!band.valid()) {
+        if (err) *err = "band 范围无效";
+        return false;
+    }
+    if (!ensureDirs(err)) return false;
+    const int64_t bw = static_cast<int64_t>(band.maxX) - band.minX + 1;
+    const int64_t bh = static_cast<int64_t>(band.maxZ) - band.minZ + 1;
+    const int64_t bpr = (bw + 63) / 64;
+    std::vector<uint64_t> bandWords(static_cast<size_t>(bpr * bh), 0ULL);
+    std::vector<uint8_t> rowValid(static_cast<size_t>(bh), 0);
+    const auto& ranges = source.ranges();
+    for (size_t ri = 0; ri < ranges.size(); ++ri) {
+        const Rect& r = ranges[ri];
+        const int64_t z0 = (std::max)(r.minZ, band.minZ);
+        const int64_t z1 = (std::min)(r.maxZ, band.maxZ);
+        if (z0 > z1) continue;
+        int64_t wprC = 0, rowsC = 0;
+        const uint64_t* words = source.rangeBitmap(ri, &wprC, &rowsC);
+        if (!words || wprC <= 0 || rowsC <= 0) continue;
+        if (r.minX == band.minX && r.maxX == band.maxX && wprC == bpr) {
+            for (int64_t z = z0; z <= z1; ++z) {
+                const size_t srcRow = static_cast<size_t>((z - r.minZ) * wprC);
+                const size_t dstRow = static_cast<size_t>((z - band.minZ) * bpr);
+                std::memcpy(bandWords.data() + dstRow, words + srcRow,
+                            static_cast<size_t>(bpr) * sizeof(uint64_t));
+                rowValid[static_cast<size_t>(z - band.minZ)] = 1;
+            }
+            continue;
+        }
+        const int64_t x0 = (std::max)(r.minX, band.minX);
+        const int64_t x1 = (std::min)(r.maxX, band.maxX);
+        for (int64_t z = z0; z <= z1; ++z) {
+            const uint64_t* srcRow = words + static_cast<size_t>((z - r.minZ) * wprC);
+            const int64_t dstRow = z - band.minZ;
+            for (int64_t x = x0; x <= x1; ++x) {
+                const int64_t sx = x - r.minX;
+                if ((srcRow[sx >> 6] >> (sx & 63)) & 1ULL) {
+                    const int64_t dx = x - band.minX;
+                    bandWords[static_cast<size_t>(dstRow * bpr + (dx >> 6))] |=
+                        (1ULL << (dx & 63));
+                }
+                rowValid[static_cast<size_t>(dstRow)] = 1;
+            }
+        }
+    }
+
+    const auto floorDiv64 = [](int64_t v, int64_t d) {
+        int64_t q = v / d;
+        const int64_t r = v % d;
+        if (r != 0 && ((r < 0) != (d < 0))) --q;
+        return q;
+    };
+    const auto ceilDiv64 = [&](int64_t v, int64_t d) { return -floorDiv64(-v, d); };
+    constexpr int64_t kAlign = kPackBlockChunks;         // 1024
+    constexpr int64_t kMaxPackWidth = 64 * kAlign;       // 65536
+    const int64_t ax0 = floorDiv64(band.minX, kAlign) * kAlign;
+    const int64_t ax1 = ceilDiv64(static_cast<int64_t>(band.maxX) + 1, kAlign) * kAlign;
+    const int64_t az0 = floorDiv64(band.minZ, kAlign) * kAlign;
+    const int64_t az1 = ceilDiv64(static_cast<int64_t>(band.maxZ) + 1, kAlign) * kAlign;
+    const int64_t zTiles = (az1 - az0) / kAlign;
+    int64_t xSegments = 0;
+    for (int64_t x = ax0; x < ax1;) {
+        const int64_t w = (std::min)(kMaxPackWidth, ax1 - x);
+        ++xSegments;
+        x += w;
+    }
+    const int64_t totalPacks = (std::max)(int64_t{ 1 }, xSegments * zTiles);
+
+    const auto epoch = nowUnix();
+    int64_t serial = 0;
+    int64_t packIndex = 0;
+    int64_t wrote = 0;
+    for (int64_t tz = az0; tz < az1; tz += kAlign) {
+        for (int64_t tx = ax0; tx < ax1;) {
+            const int64_t pw = (std::min)(kMaxPackWidth, ax1 - tx);
+            const PackRect pr{ static_cast<int32_t>(tx), static_cast<int32_t>(tx + pw - 1),
+                               static_cast<int32_t>(tz), static_cast<int32_t>(tz + kAlign - 1) };
+            std::vector<uint8_t> bits(static_cast<size_t>((pw * kAlign + 7) / 8), 0);
+            for (int64_t row = 0; row < kAlign; ++row) {
+                const int64_t zz = tz + row;
+                const bool inBandZ = zz >= band.minZ && zz <= band.maxZ;
+                const bool validRow = inBandZ && rowValid[static_cast<size_t>(zz - band.minZ)];
+                const uint64_t* srcRow = validRow
+                    ? bandWords.data() + static_cast<size_t>((zz - band.minZ) * bpr)
+                    : nullptr;
+                uint8_t* dst = bits.data() + static_cast<size_t>(row * (pw / 8));
+                for (int64_t col = 0; col < pw;) {
+                    const int64_t xx = tx + col;
+                    const bool canCopy = validRow && xx >= band.minX &&
+                                         xx + 63 <= band.maxX &&
+                                         ((xx - band.minX) & 63) == 0;
+                    if (canCopy) {
+                        const uint64_t v = srcRow[(xx - band.minX) >> 6];
+                        std::memcpy(dst + col / 8, &v, 8);
+                        col += 64;
+                    } else {
+                        const int64_t xbit = tx + col;
+                        if (slime::SlimeEngine::isSlimeChunkBedrockMT(
+                                static_cast<int>(xbit), static_cast<int>(zz))) {
+                            dst[static_cast<size_t>(col / 8)] |=
+                                static_cast<uint8_t>(1u << (col & 7));
+                        }
+                        ++col;
+                    }
+                }
+            }
+            std::string name = "local/band-" + std::to_string(epoch) + "-" +
+                               std::to_string(serial++) + ".slmz";
+            while (std::filesystem::exists(m_root / name)) {
+                name = "local/band-" + std::to_string(epoch) + "-" +
+                       std::to_string(serial++) + ".slmz";
+            }
+            const auto path = m_root / name;
+            if (!writePack(path, pr, bits.data(), bits.size(), err)) return false;
+            PackInfo info;
+            if (!peekPack(path, info, err)) return false;
+            if (!addPack(path, kLocalDir, err, false)) return false;
+            ++wrote;
+            if (progress) progress(++packIndex, totalPacks);
+            tx += pw;
+        }
+    }
+    if (wrote == 0) {
+        if (err) *err = "此段没有可写入的 pack";
+        return false;
+    }
+    return save(err);
 }
 
 const CachePackEntry* CacheStore::findContaining(int32_t x, int32_t z) const noexcept

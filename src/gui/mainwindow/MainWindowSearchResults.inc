@@ -1036,6 +1036,41 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     const bool failed = !out.ok && !cancelled;
     const bool more = !cancelled && !budgetHit && (m_buildBandIndex + 1 < m_buildBands.size());
 
+    // v3.17.2: scan one band, persist one band as independent packs. No
+    // full-cache rewrite is needed after a checkpoint or at final completion.
+    bool incrementalSaved = false;
+    if (!cancelled && out.ok && m_buildBandIndex < m_buildBands.size() && m_cacheStore) {
+        const Rect band = m_buildBands[m_buildBandIndex];
+        if (m_cacheStore->coversRange(band)) {
+            incrementalSaved = true;
+        } else {
+            std::string ierr;
+            int64_t lastDone = -1;
+            auto progress = [this, &lastDone](int64_t done, int64_t total) {
+                if (done == lastDone) return;
+                lastDone = done;
+                if (m_w && m_w->progressStage) {
+                    m_w->progressStage->setText(
+                        QStringLiteral("正在保存本段缓存… %1/%2")
+                            .arg(done)
+                            .arg((std::max)(int64_t{ 1 }, total)));
+                }
+                if ((done & 0x3F) == 0 || done >= total) {
+                    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 2);
+                }
+            };
+            incrementalSaved =
+                m_cacheStore->appendBandFromCacheManager(*m_cache, band, &ierr, progress);
+            if (incrementalSaved) {
+                updateCacheStatusUi();
+            } else {
+                addFeedback(1, QStringLiteral("本段增量缓存保存失败：%1")
+                                   .arg(QString::fromStdString(ierr)));
+                Logger::warning("缓存构建本段增量保存失败: " + ierr);
+            }
+        }
+    }
+
     // v3.13.8: saving the entire cache after EVERY segment is O(segments^2) and freezes the
     // GUI thread. Keep checkpoints (every 5 segments + final/cancel/budget), not every segment.
     // Huge builds must not rewrite the full cache every 5 bands; for 257-band
@@ -1054,13 +1089,13 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     const bool skipCancelSave =
         cancelled &&
         (m_buildBands.size() > 128 || (m_cache && m_cache->entryCount() > 50'000'000));
-    const bool shouldSave = !skipCancelSave &&
+    const bool shouldSave = !incrementalSaved && !skipCancelSave &&
                             (failed || cancelled || budgetHit || !more ||
                              (checkpointEvery > 0 &&
                               ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0)));
     std::string serr;
     const bool selftestMode = !qEnvironmentVariableIsEmpty("SLIME_SELFTEST");
-    bool saved = false;
+    bool saved = incrementalSaved;
     if (shouldSave) {
         saved = selftestMode ? m_cache->saveFile(m_cacheFile, serr) : saveV3Cache();
         if (saved && selftestMode) saveV3Cache();
