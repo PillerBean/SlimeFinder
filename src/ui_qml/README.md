@@ -57,7 +57,7 @@ captures the window and exits after one second.
 
 ## Not connected yet
 
-- QML help/update/GPU/about dialogs.
+- QML update dialog (help/GPU/about now QML overlays).
 - Remaining advanced settings fields.
 - Default launcher flip and release packaging.
 - i18n bridge (deliberately deferred).

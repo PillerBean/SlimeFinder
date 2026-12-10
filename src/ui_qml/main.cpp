@@ -79,6 +79,8 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_ACTIVITY_TAB"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialDownload"),
         qEnvironmentVariableIntValue("SLIME_QML_DOWNLOAD"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialInfo"),
+        qEnvironmentVariableIntValue("SLIME_QML_INFO"));
     engine.loadFromModule("SlimeFinder", "Main");
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "SlimeFinderQml: QML root failed to load";

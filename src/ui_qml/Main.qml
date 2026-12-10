@@ -123,7 +123,54 @@ Window {
                         AppIcon { name: "help"; iconSize: 14; tone: "muted" }
                         Text { text: "帮助与教程"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
-                    MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: backend.openHelp() }
+                    MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: {
+                        infoOverlay.title = "帮助与使用教程"
+                        infoOverlay.subtitle = "面向第一次使用的用户"
+                        infoOverlay.body = backend.helpHtml
+                        infoOverlay.richText = true
+                        infoOverlay.iconName = "help"
+                        infoOverlay.opened = true
+                    } }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; height: 30; radius: 7
+                    color: gpuMouse.containsMouse ? "#1C3324" : "transparent"
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
+                        AppIcon { name: "target"; iconSize: 14; tone: "muted" }
+                        Text { text: "GPU 状态"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                    }
+                    MouseArea {
+                        id: gpuMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            infoOverlay.title = "GPU 加速状态"
+                            infoOverlay.subtitle = "设备、容量与回退说明"
+                            infoOverlay.body = backend.gpuSummary
+                            infoOverlay.richText = false
+                            infoOverlay.iconName = "info"
+                            infoOverlay.opened = true
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; height: 30; radius: 7
+                    color: aboutMouse.containsMouse ? "#1C3324" : "transparent"
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
+                        AppIcon { name: "info"; iconSize: 14; tone: "muted" }
+                        Text { text: "关于 SlimeFinder"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                    }
+                    MouseArea {
+                        id: aboutMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            infoOverlay.title = "关于 SlimeFinder"
+                            infoOverlay.subtitle = "版本与许可"
+                            infoOverlay.body = backend.aboutSummary
+                            infoOverlay.richText = false
+                            infoOverlay.iconName = "info"
+                            infoOverlay.opened = true
+                        }
+                    }
                 }
                 Rectangle {
                     Layout.fillWidth: true; height: 30; radius: 7
@@ -283,6 +330,11 @@ Window {
         }
     }
 
+    InfoOverlay {
+        id: infoOverlay
+        anchors.fill: parent
+    }
+
     function syncTheme() {
         if (backend.settings.theme === "dark") Theme.dark = true
         else if (backend.settings.theme === "light") Theme.dark = false
@@ -295,6 +347,14 @@ Window {
 
     Component.onCompleted: {
         syncTheme()
+        if (typeof initialInfo !== "undefined" && initialInfo > 0) {
+            infoOverlay.title = "帮助与使用教程"
+            infoOverlay.subtitle = "面向第一次使用的用户"
+            infoOverlay.body = backend.helpHtml
+            infoOverlay.richText = true
+            infoOverlay.iconName = "help"
+            infoOverlay.opened = true
+        }
         if (typeof initialPage !== "undefined" && initialPage > 0)
             switchPage(initialPage)
         if (typeof initialActivity !== "undefined" && initialActivity > 0) {

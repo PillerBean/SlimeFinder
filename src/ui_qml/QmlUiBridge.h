@@ -91,6 +91,9 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(double cacheDownloadProgress READ cacheDownloadProgress NOTIFY cacheDownloadChanged)
     Q_PROPERTY(bool cacheDownloadActive READ cacheDownloadActive NOTIFY cacheDownloadChanged)
     Q_PROPERTY(QString resourceText READ resourceText NOTIFY activityChanged)
+    Q_PROPERTY(QString helpHtml READ helpHtml NOTIFY infoChanged)
+    Q_PROPERTY(QString gpuSummary READ gpuSummary NOTIFY infoChanged)
+    Q_PROPERTY(QString aboutSummary READ aboutSummary NOTIFY infoChanged)
 
 public:
     explicit QmlUiBridge(MainWindow* window, QObject* parent = nullptr);
@@ -186,6 +189,9 @@ public:
     double cacheDownloadProgress() const;
     bool cacheDownloadActive() const;
     QString resourceText() const;
+    QString helpHtml() const;
+    QString gpuSummary() const;
+    QString aboutSummary() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void cancel();
@@ -269,6 +275,7 @@ signals:
     void remoteCacheChanged();
     void cacheDownloadChanged();
     void activityChanged();
+    void infoChanged();
 
 private:
     void poll();

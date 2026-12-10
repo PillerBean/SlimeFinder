@@ -29,6 +29,8 @@
 #include <QTextStream>
 #include "MapView.h"
 #include "gui/panels/ProgressStreamPanel.h"
+#include "gui/dialogs/HelpDialog.h"
+#include <QOperatingSystemVersion>
 #include "gui/panels/FeedbackPanel.h"
 #include "gui/panels/LogPanel.h"
 #include <QPlainTextEdit>
@@ -1150,6 +1152,44 @@ QString QmlUiBridge::logText() const
     return m_window && m_window->m_logPanel && m_window->m_logPanel->view()
                ? m_window->m_logPanel->view()->toPlainText()
                : QString();
+}
+
+
+QString QmlUiBridge::helpHtml() const
+{
+    return helpTutorialHtml();
+}
+
+QString QmlUiBridge::gpuSummary() const
+{
+    if (!m_window) return QString();
+    QString out;
+    if (m_window->m_gpuScan) {
+        out += QStringLiteral("状态：可用 · OpenCL 就绪\n");
+        out += QStringLiteral("设备：%1\n").arg(QString::fromStdString(m_window->m_gpuScan->deviceName()));
+        const uint64_t vram = m_window->m_gpuScan->globalMemBytes();
+        if (vram > 0)
+            out += QStringLiteral("显存：%1 GB\n").arg(QString::number(vram / (1024.0 * 1024.0 * 1024.0), 'f', 1));
+        const uint32_t cu = m_window->m_gpuScan->computeUnits();
+        if (cu > 0) out += QStringLiteral("计算单元：%1 CU\n").arg(cu);
+        out += QStringLiteral("\nGPU 不一定比 CPU 快；密集图案、缓存构建或内存不足时会自动回退 CPU，结果不受影响。");
+    } else {
+        out += QStringLiteral("状态：未启用 / 未探测\n\n");
+        if (!m_window->m_gpuProbeReason.empty())
+            out += QStringLiteral("原因：%1\n\n").arg(QString::fromStdString(m_window->m_gpuProbeReason));
+        out += QStringLiteral("可以在「更多选项」或设置中启用 GPU。首次启用会进行可用性探测。");
+    }
+    return out;
+}
+
+QString QmlUiBridge::aboutSummary() const
+{
+    return QStringLiteral("SlimeFinder v3.18.0.0\n\n"
+                          "史莱姆区块查找器\n"
+                          "Java / 基岩版 · C++20 · Qt 6\n\n"
+                          "许可：PolyForm Noncommercial 1.0.0\n"
+                          "发布页：GitHub Releases\n\n"
+                          "本版本为 UI 重构测试版；旧 Widgets 界面仍可通过 --classic 使用。");
 }
 
 QString QmlUiBridge::resourceText() const
