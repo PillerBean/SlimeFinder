@@ -1,0 +1,175 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+
+namespace slime {
+
+class MainWindow;
+
+// Bridges the existing, battle-tested MainWindow core to the QML presentation layer.
+// During the v3.18 migration the Widgets window is kept hidden and acts as the
+// controller/model owner; QML never reaches into Widgets directly.
+class QmlUiBridge : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(int platform READ platform WRITE setPlatform NOTIFY platformChanged)
+    Q_PROPERTY(QString javaVersion READ javaVersion WRITE setJavaVersion NOTIFY javaVersionChanged)
+    Q_PROPERTY(QString bedrockVersion READ bedrockVersion WRITE setBedrockVersion NOTIFY bedrockVersionChanged)
+    Q_PROPERTY(QStringList javaVersions READ javaVersions NOTIFY versionsChanged)
+    Q_PROPERTY(QStringList bedrockVersions READ bedrockVersions NOTIFY versionsChanged)
+    Q_PROPERTY(QString seed READ seed WRITE setSeed NOTIFY seedChanged)
+    Q_PROPERTY(int searchMode READ searchMode WRITE setSearchMode NOTIFY searchModeChanged)
+    Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY radiusChanged)
+    Q_PROPERTY(int startX READ startX WRITE setStartX NOTIFY startXChanged)
+    Q_PROPERTY(int startZ READ startZ WRITE setStartZ NOTIFY startZChanged)
+    Q_PROPERTY(int targetCount READ targetCount WRITE setTargetCount NOTIFY targetCountChanged)
+    Q_PROPERTY(int threads READ threads WRITE setThreads NOTIFY threadsChanged)
+    Q_PROPERTY(bool gpuEnabled READ gpuEnabled WRITE setGpuEnabled NOTIFY gpuEnabledChanged)
+    Q_PROPERTY(bool lockDirection READ lockDirection WRITE setLockDirection NOTIFY lockDirectionChanged)
+    Q_PROPERTY(int patternRows READ patternRows NOTIFY patternChanged)
+    Q_PROPERTY(int patternCols READ patternCols NOTIFY patternChanged)
+    Q_PROPERTY(QVariantList patternCells READ patternCells NOTIFY patternChanged)
+    Q_PROPERTY(bool canStart READ canStart NOTIFY canStartChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(QString stage READ stage NOTIFY stageChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString eta READ eta NOTIFY etaChanged)
+    Q_PROPERTY(QString resultSummary READ resultSummary NOTIFY resultSummaryChanged)
+    Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
+    Q_PROPERTY(int resultCount READ resultCount NOTIFY resultsChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantList cachePacks READ cachePacks NOTIFY cachePacksChanged)
+    Q_PROPERTY(QString cacheRoot READ cacheRoot NOTIFY cachePacksChanged)
+    Q_PROPERTY(QString progressLog READ progressLog NOTIFY activityChanged)
+    Q_PROPERTY(QString feedbackLog READ feedbackLog NOTIFY activityChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY activityChanged)
+
+public:
+    explicit QmlUiBridge(MainWindow* window, QObject* parent = nullptr);
+
+    int platform() const;
+    void setPlatform(int value);
+    QString javaVersion() const;
+    void setJavaVersion(const QString& value);
+    QString bedrockVersion() const;
+    void setBedrockVersion(const QString& value);
+    QStringList javaVersions() const;
+    QStringList bedrockVersions() const;
+    QString seed() const;
+    void setSeed(const QString& value);
+    int searchMode() const;
+    void setSearchMode(int value);
+    int radius() const;
+    void setRadius(int value);
+    int startX() const;
+    void setStartX(int value);
+    int startZ() const;
+    void setStartZ(int value);
+    int targetCount() const;
+    void setTargetCount(int value);
+    int threads() const;
+    void setThreads(int value);
+    bool gpuEnabled() const;
+    void setGpuEnabled(bool value);
+    bool lockDirection() const;
+    void setLockDirection(bool value);
+    int patternRows() const;
+    int patternCols() const;
+    QVariantList patternCells() const;
+    bool canStart() const;
+    bool running() const;
+    double progress() const;
+    QString stage() const;
+    QString status() const;
+    QString eta() const;
+    QString resultSummary() const;
+    QVariantList results() const;
+    int resultCount() const;
+    QString lastError() const;
+    QVariantMap settings() const;
+    QVariantList cachePacks() const;
+    QString cacheRoot() const;
+    QString progressLog() const;
+    QString feedbackLog() const;
+    QString logText() const;
+
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void setPatternCell(int row, int col, int state);
+    Q_INVOKABLE void setPatternSize(int rows, int cols);
+    Q_INVOKABLE void clearPattern();
+    Q_INVOKABLE void applyPreset(int preset);
+    Q_INVOKABLE void copyResultCommand(int index);
+    Q_INVOKABLE void copyAllCommands();
+    Q_INVOKABLE void clearResults();
+    Q_INVOKABLE void clearError();
+    Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
+    Q_INVOKABLE void resetSettings();
+    Q_INVOKABLE void refreshCache();
+    Q_INVOKABLE void startCacheBuild();
+    Q_INVOKABLE void removeCachePack(const QString& file);
+    Q_INVOKABLE void clearCachePacks();
+    Q_INVOKABLE void openCacheDir();
+    Q_INVOKABLE void openCacheDownloadDialog();
+    Q_INVOKABLE void openCacheImportDialog();
+    Q_INVOKABLE QString runCommand(const QString& line);
+    Q_INVOKABLE QStringList commandNames() const;
+    Q_INVOKABLE QString commandHelp(const QString& command) const;
+    Q_INVOKABLE QVariantMap completeCommand(const QString& line, int cursor) const;
+    Q_INVOKABLE QString resultCommand(int index) const;
+
+signals:
+    void platformChanged();
+    void javaVersionChanged();
+    void bedrockVersionChanged();
+    void versionsChanged();
+    void seedChanged();
+    void searchModeChanged();
+    void radiusChanged();
+    void startXChanged();
+    void startZChanged();
+    void targetCountChanged();
+    void threadsChanged();
+    void gpuEnabledChanged();
+    void lockDirectionChanged();
+    void patternChanged();
+    void canStartChanged();
+    void runningChanged();
+    void progressChanged();
+    void stageChanged();
+    void statusChanged();
+    void etaChanged();
+    void resultSummaryChanged();
+    void resultsChanged();
+    void lastErrorChanged();
+    void settingsChanged();
+    void cachePacksChanged();
+    void activityChanged();
+
+private:
+    void poll();
+    void rebuildResults();
+    void setError(const QString& text);
+    void emitIfChanged(const QString& key, const QVariant& value, const char* signal);
+    void emitIfChangedInt(const QString& key, int value, const char* signal);
+    void emitIfChangedBool(const QString& key, bool value, const char* signal);
+
+    QPointer<MainWindow> m_window;
+    QTimer m_timer;
+    QVariantList m_results;
+    QString m_lastResultText;
+    QString m_lastError;
+    QHash<QString, QVariant> m_last;
+    bool m_running = false;
+    bool m_canStart = false;
+};
+
+} // namespace slime

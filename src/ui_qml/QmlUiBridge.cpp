@@ -1,0 +1,856 @@
+﻿#include "QmlUiBridge.h"
+
+#include "gui/mainwindow/MainWindow.h"
+#include "gui/mainwindow/MainWindowWidgets.h"
+#include "gui/widgets/PatternEditorPanel.h"
+#include "core/SlimeEngine.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTextEdit>
+#include <QLabel>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QDateTime>
+#include "gui/panels/ProgressStreamPanel.h"
+#include "gui/panels/FeedbackPanel.h"
+#include "gui/panels/LogPanel.h"
+#include <QPlainTextEdit>
+#include <QRegularExpression>
+#include "gui/dialogs/CacheDownloadDialog.h"
+#include "gui/dialogs/CacheZipImportDialog.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace slime {
+
+namespace {
+
+QString comboCurrentText(QComboBox* box)
+{
+    return box ? box->currentText() : QString();
+}
+
+QStringList comboTexts(QComboBox* box)
+{
+    QStringList out;
+    if (!box) return out;
+    for (int i = 0; i < box->count(); ++i) out << box->itemText(i);
+    return out;
+}
+
+void selectComboText(QComboBox* box, const QString& text)
+{
+    if (!box) return;
+    const int idx = box->findText(text);
+    if (idx >= 0) box->setCurrentIndex(idx);
+}
+
+int cellStateValue(CellState state)
+{
+    return static_cast<int>(state);
+}
+
+} // namespace
+
+QmlUiBridge::QmlUiBridge(MainWindow* window, QObject* parent)
+    : QObject(parent), m_window(window)
+{
+    if (m_window) {
+        // QML has its own validation and feedback surface. Suppress legacy modal
+        // confirmation boxes from the hidden Widgets window during the migration.
+        m_window->m_uiQuiet = true;
+        for (auto* box : { m_window->m_w->bedrockVersionCombo, m_window->m_w->mapVersionCombo }) {
+            if (!box) continue;
+            connect(box, &QComboBox::currentTextChanged, this, [this]() {
+                emit versionsChanged();
+            });
+        }
+    }
+
+    m_timer.setInterval(120);
+    connect(&m_timer, &QTimer::timeout, this, &QmlUiBridge::poll);
+    m_timer.start();
+    poll();
+}
+
+int QmlUiBridge::platform() const
+{
+    if (!m_window || !m_window->m_w) return 0;
+    return m_window->m_w->bedrockRadio->isChecked() ? 1 : 0;
+}
+
+void QmlUiBridge::setPlatform(int value)
+{
+    if (!m_window || !m_window->m_w) return;
+    if (value == 1) m_window->m_w->bedrockRadio->setChecked(true);
+    else m_window->m_w->javaRadio->setChecked(true);
+    emit platformChanged();
+    emit versionsChanged();
+    emit canStartChanged();
+}
+
+QString QmlUiBridge::javaVersion() const
+{
+    return m_window && m_window->m_w ? comboCurrentText(m_window->m_w->mapVersionCombo) : QString();
+}
+
+void QmlUiBridge::setJavaVersion(const QString& value)
+{
+    if (m_window && m_window->m_w) selectComboText(m_window->m_w->mapVersionCombo, value);
+    emit javaVersionChanged();
+}
+
+QString QmlUiBridge::bedrockVersion() const
+{
+    return m_window && m_window->m_w ? comboCurrentText(m_window->m_w->bedrockVersionCombo) : QString();
+}
+
+void QmlUiBridge::setBedrockVersion(const QString& value)
+{
+    if (m_window && m_window->m_w) selectComboText(m_window->m_w->bedrockVersionCombo, value);
+    emit bedrockVersionChanged();
+}
+
+QStringList QmlUiBridge::javaVersions() const
+{
+    return m_window && m_window->m_w ? comboTexts(m_window->m_w->mapVersionCombo) : QStringList();
+}
+
+QStringList QmlUiBridge::bedrockVersions() const
+{
+    return m_window && m_window->m_w ? comboTexts(m_window->m_w->bedrockVersionCombo) : QStringList();
+}
+
+QString QmlUiBridge::seed() const
+{
+    return m_window && m_window->m_w && m_window->m_w->seedEdit
+               ? m_window->m_w->seedEdit->text()
+               : QString();
+}
+
+void QmlUiBridge::setSeed(const QString& value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->seedEdit)
+        m_window->m_w->seedEdit->setText(value);
+    emit seedChanged();
+    emit canStartChanged();
+}
+
+int QmlUiBridge::searchMode() const
+{
+    if (!m_window || !m_window->m_w) return 0;
+    if (m_window->m_w->strictRadio->isChecked()) return 0;
+    if (m_window->m_w->shapeSquareRadio->isChecked()) return 2;
+    return 1;
+}
+
+void QmlUiBridge::setSearchMode(int value)
+{
+    if (!m_window || !m_window->m_w) return;
+    if (value == 0) {
+        m_window->m_w->strictRadio->setChecked(true);
+    } else {
+        m_window->m_w->farmRadio->setChecked(true);
+        if (value == 2) m_window->m_w->shapeSquareRadio->setChecked(true);
+        else m_window->m_w->shapeRingRadio->setChecked(true);
+    }
+    emit searchModeChanged();
+    emit canStartChanged();
+}
+
+int QmlUiBridge::radius() const
+{
+    return m_window && m_window->m_w && m_window->m_w->rangeRadius
+               ? m_window->m_w->rangeRadius->value()
+               : 0;
+}
+
+void QmlUiBridge::setRadius(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->rangeRadius)
+        m_window->m_w->rangeRadius->setValue(value);
+    emit radiusChanged();
+}
+
+int QmlUiBridge::startX() const
+{
+    return m_window && m_window->m_w && m_window->m_w->startX
+               ? m_window->m_w->startX->value()
+               : 0;
+}
+
+void QmlUiBridge::setStartX(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->startX)
+        m_window->m_w->startX->setValue(value);
+    emit startXChanged();
+}
+
+int QmlUiBridge::startZ() const
+{
+    return m_window && m_window->m_w && m_window->m_w->startZ
+               ? m_window->m_w->startZ->value()
+               : 0;
+}
+
+void QmlUiBridge::setStartZ(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->startZ)
+        m_window->m_w->startZ->setValue(value);
+    emit startZChanged();
+}
+
+int QmlUiBridge::targetCount() const
+{
+    return m_window && m_window->m_w && m_window->m_w->targetCount
+               ? m_window->m_w->targetCount->value()
+               : 1;
+}
+
+void QmlUiBridge::setTargetCount(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->targetCount)
+        m_window->m_w->targetCount->setValue(value);
+    emit targetCountChanged();
+}
+
+int QmlUiBridge::threads() const
+{
+    return m_window && m_window->m_w && m_window->m_w->threads
+               ? m_window->m_w->threads->value()
+               : 1;
+}
+
+void QmlUiBridge::setThreads(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->threads)
+        m_window->m_w->threads->setValue(value);
+    emit threadsChanged();
+}
+
+bool QmlUiBridge::gpuEnabled() const
+{
+    return m_window && m_window->m_w && m_window->m_w->gpuCheck
+               ? m_window->m_w->gpuCheck->isChecked()
+               : false;
+}
+
+void QmlUiBridge::setGpuEnabled(bool value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->gpuCheck)
+        m_window->m_w->gpuCheck->setChecked(value);
+    emit gpuEnabledChanged();
+}
+
+bool QmlUiBridge::lockDirection() const
+{
+    return m_window && m_window->m_w && m_window->m_w->lockDir
+               ? m_window->m_w->lockDir->isChecked()
+               : false;
+}
+
+void QmlUiBridge::setLockDirection(bool value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->lockDir)
+        m_window->m_w->lockDir->setChecked(value);
+    emit lockDirectionChanged();
+}
+
+int QmlUiBridge::patternRows() const
+{
+    if (!m_window) return 5;
+    return m_window->m_pattern.empty() ? 5 : m_window->m_pattern.rows();
+}
+
+int QmlUiBridge::patternCols() const
+{
+    if (!m_window) return 5;
+    return m_window->m_pattern.empty() ? 5 : m_window->m_pattern.cols();
+}
+
+QVariantList QmlUiBridge::patternCells() const
+{
+    QVariantList out;
+    const int rows = patternRows();
+    const int cols = patternCols();
+    if (!m_window || m_window->m_pattern.empty()) {
+        for (int i = 0; i < rows * cols; ++i) out << 0;
+        return out;
+    }
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c)
+            out << cellStateValue(m_window->m_pattern.at(r, c));
+    return out;
+}
+
+bool QmlUiBridge::canStart() const
+{
+    if (!m_window || !m_window->m_w) return false;
+    if (running()) return false;
+    if (seed().trimmed().isEmpty()) return false;
+    if (searchMode() == 0) {
+        if (!m_window->m_patternSet || m_window->m_pattern.empty()) return false;
+        if (m_window->m_pattern.activeCount() <= 0) return false;
+    }
+    return true;
+}
+
+bool QmlUiBridge::running() const
+{
+    return m_window && m_window->m_running;
+}
+
+double QmlUiBridge::progress() const
+{
+    if (!m_window || !m_window->m_w || !m_window->m_w->progress) return 0.0;
+    const auto* p = m_window->m_w->progress;
+    if (p->maximum() <= 0) return 0.0;
+    return std::clamp(static_cast<double>(p->value()) / p->maximum(), 0.0, 1.0);
+}
+
+QString QmlUiBridge::stage() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressStage
+               ? m_window->m_w->progressStage->text()
+               : QString();
+}
+
+QString QmlUiBridge::status() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressInfo
+               ? m_window->m_w->progressInfo->text()
+               : QString();
+}
+
+QString QmlUiBridge::eta() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressEta
+               ? m_window->m_w->progressEta->text()
+               : QString();
+}
+
+QString QmlUiBridge::resultSummary() const
+{
+    return m_window && m_window->m_w && m_window->m_w->infoStats
+               ? m_window->m_w->infoStats->text()
+               : QString();
+}
+
+QVariantList QmlUiBridge::results() const
+{
+    return m_results;
+}
+
+int QmlUiBridge::resultCount() const
+{
+    return m_results.size();
+}
+
+QString QmlUiBridge::lastError() const
+{
+    return m_lastError;
+}
+
+QVariantMap QmlUiBridge::settings() const
+{
+    QVariantMap out;
+    if (!m_window) return out;
+    const AppSettings& s = m_window->m_settings;
+    out.insert(QStringLiteral("wheelAdjust"), s.wheelAdjust);
+    out.insert(QStringLiteral("rememberWindow"), s.rememberWindow);
+    out.insert(QStringLiteral("autoRestart"), s.autoRestart);
+    out.insert(QStringLiteral("theme"), s.theme);
+    out.insert(QStringLiteral("language"), s.language);
+    out.insert(QStringLiteral("fullscreenMode"), s.fullscreenMode);
+    out.insert(QStringLiteral("soundOnComplete"), s.soundOnComplete);
+    out.insert(QStringLiteral("soundVolume"), s.soundVolume);
+    out.insert(QStringLiteral("defaultThreads"), s.defaultThreads);
+    out.insert(QStringLiteral("defaultTargetCount"), s.defaultTargetCount);
+    out.insert(QStringLiteral("defaultPreset"), s.defaultPreset);
+    out.insert(QStringLiteral("defaultGpu"), s.defaultGpu);
+    out.insert(QStringLiteral("defaultStopAtTarget"), s.defaultStopAtTarget);
+    out.insert(QStringLiteral("showGpuReminder"), s.showGpuReminder);
+    out.insert(QStringLiteral("largeRangeWarnChunks"), s.largeRangeWarnChunks);
+    out.insert(QStringLiteral("autoLoadCache"), s.autoLoadCache);
+    out.insert(QStringLiteral("cacheDir"), s.cacheDir);
+    out.insert(QStringLiteral("cacheMaxMB"), s.cacheMaxMB);
+    out.insert(QStringLiteral("prescanCacheMaxMB"), s.prescanCacheMaxMB);
+    out.insert(QStringLiteral("logAtStartup"), s.logAtStartup);
+    out.insert(QStringLiteral("logLevel"), s.logLevel);
+    out.insert(QStringLiteral("logSubDir"), s.logSubDir);
+    out.insert(QStringLiteral("logKeepDays"), s.logKeepDays);
+    out.insert(QStringLiteral("logAutoScroll"), s.logAutoScroll);
+    out.insert(QStringLiteral("logMaxLines"), s.logMaxLines);
+    out.insert(QStringLiteral("cpuLimitPercent"), s.cpuLimitPercent);
+    out.insert(QStringLiteral("gpuLimitPercent"), s.gpuLimitPercent);
+    out.insert(QStringLiteral("gpuPatternStream"), s.gpuPatternStream);
+    out.insert(QStringLiteral("memLimitMB"), s.memLimitMB);
+    out.insert(QStringLiteral("allowHomogeneousResults"), s.allowHomogeneousResults);
+    out.insert(QStringLiteral("updateReminderDays"), s.updateReminderDays);
+    out.insert(QStringLiteral("crashDump"), s.crashDump);
+    out.insert(QStringLiteral("debugMode"), s.debugMode);
+    out.insert(QStringLiteral("timingFitEnabled"), s.timingFitEnabled);
+    out.insert(QStringLiteral("bedrockSimulationDistance"), s.bedrockSimulationDistance);
+    out.insert(QStringLiteral("ringCoarseStep"), s.ringCoarseStep);
+    out.insert(QStringLiteral("ringStatBands"), s.ringStatBands);
+    out.insert(QStringLiteral("rateUnit"), s.rateUnit);
+    return out;
+}
+
+void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
+{
+    if (!m_window) return;
+    AppSettings s = m_window->m_settings;
+    const auto b = [&value]() { return value.toBool(); };
+    const auto i = [&value]() { return value.toInt(); };
+    const auto str = [&value]() { return value.toString(); };
+    if (key == QLatin1String("wheelAdjust")) s.wheelAdjust = b();
+    else if (key == QLatin1String("rememberWindow")) s.rememberWindow = b();
+    else if (key == QLatin1String("autoRestart")) s.autoRestart = b();
+    else if (key == QLatin1String("theme")) s.theme = str();
+    else if (key == QLatin1String("fullscreenMode")) s.fullscreenMode = str();
+    else if (key == QLatin1String("soundOnComplete")) s.soundOnComplete = b();
+    else if (key == QLatin1String("soundVolume")) s.soundVolume = i();
+    else if (key == QLatin1String("defaultThreads")) s.defaultThreads = i();
+    else if (key == QLatin1String("defaultTargetCount")) s.defaultTargetCount = i();
+    else if (key == QLatin1String("defaultPreset")) s.defaultPreset = str();
+    else if (key == QLatin1String("defaultGpu")) s.defaultGpu = b();
+    else if (key == QLatin1String("defaultStopAtTarget")) s.defaultStopAtTarget = b();
+    else if (key == QLatin1String("showGpuReminder")) s.showGpuReminder = b();
+    else if (key == QLatin1String("largeRangeWarnChunks")) s.largeRangeWarnChunks = i();
+    else if (key == QLatin1String("autoLoadCache")) s.autoLoadCache = b();
+    else if (key == QLatin1String("cacheDir")) s.cacheDir = str();
+    else if (key == QLatin1String("cacheMaxMB")) s.cacheMaxMB = i();
+    else if (key == QLatin1String("prescanCacheMaxMB")) s.prescanCacheMaxMB = i();
+    else if (key == QLatin1String("logAtStartup")) s.logAtStartup = b();
+    else if (key == QLatin1String("logLevel")) s.logLevel = i();
+    else if (key == QLatin1String("logSubDir")) s.logSubDir = str();
+    else if (key == QLatin1String("logKeepDays")) s.logKeepDays = i();
+    else if (key == QLatin1String("logAutoScroll")) s.logAutoScroll = b();
+    else if (key == QLatin1String("logMaxLines")) s.logMaxLines = i();
+    else if (key == QLatin1String("cpuLimitPercent")) s.cpuLimitPercent = i();
+    else if (key == QLatin1String("gpuLimitPercent")) s.gpuLimitPercent = i();
+    else if (key == QLatin1String("gpuPatternStream")) s.gpuPatternStream = b();
+    else if (key == QLatin1String("memLimitMB")) s.memLimitMB = i();
+    else if (key == QLatin1String("allowHomogeneousResults")) s.allowHomogeneousResults = b();
+    else if (key == QLatin1String("updateReminderDays")) s.updateReminderDays = i();
+    else if (key == QLatin1String("crashDump")) s.crashDump = b();
+    else if (key == QLatin1String("debugMode")) s.debugMode = b();
+    else if (key == QLatin1String("timingFitEnabled")) s.timingFitEnabled = b();
+    else if (key == QLatin1String("bedrockSimulationDistance")) s.bedrockSimulationDistance = i();
+    else if (key == QLatin1String("ringCoarseStep")) s.ringCoarseStep = i();
+    else if (key == QLatin1String("ringStatBands")) s.ringStatBands = i();
+    else if (key == QLatin1String("rateUnit")) s.rateUnit = i();
+    else return;
+    m_window->applyAppSettings(s);
+    emit settingsChanged();
+}
+
+void QmlUiBridge::resetSettings()
+{
+    if (!m_window) return;
+    m_window->applyAppSettings(SettingsDialog::factoryDefaults());
+    emit settingsChanged();
+}
+
+void QmlUiBridge::start()
+{
+    if (!m_window || !m_window->m_w) return;
+    if (seed().trimmed().isEmpty()) {
+        setError(QStringLiteral("璇峰厛濉啓涓栫晫绉嶅瓙"));
+        return;
+    }
+    if (searchMode() == 0 && (!m_window->m_patternSet || m_window->m_pattern.activeCount() <= 0)) {
+        setError(QStringLiteral("鍥炬鑷冲皯瑕佹湁涓€涓豢鑹叉垨鐧借壊鏍煎瓙"));
+        return;
+    }
+    m_lastError.clear();
+    emit lastErrorChanged();
+    m_window->startSearch();
+    emit runningChanged();
+}
+
+void QmlUiBridge::cancel()
+{
+    if (m_window) m_window->cancelSearch();
+    emit runningChanged();
+}
+
+void QmlUiBridge::setPatternCell(int row, int col, int state)
+{
+    if (!m_window) return;
+    Pattern pat = m_window->m_pattern.empty() ? Pattern(patternRows(), patternCols()) : m_window->m_pattern;
+    if (row < 0 || row >= pat.rows() || col < 0 || col >= pat.cols()) return;
+    pat.set(row, col, static_cast<CellState>(std::clamp(state, 0, 2)));
+    if (m_window->m_w && m_window->m_w->inlinePattern)
+        m_window->m_w->inlinePattern->setPattern(pat);
+    else {
+        m_window->m_pattern = pat;
+        m_window->m_patternSet = pat.activeCount() > 0;
+    }
+    emit patternChanged();
+    emit canStartChanged();
+}
+
+void QmlUiBridge::setPatternSize(int rows, int cols)
+{
+    if (!m_window) return;
+    rows = std::clamp(rows, 1, 32);
+    cols = std::clamp(cols, 1, 32);
+    Pattern pat(rows, cols);
+    if (m_window->m_w && m_window->m_w->inlinePattern)
+        m_window->m_w->inlinePattern->setPattern(pat);
+    else {
+        m_window->m_pattern = pat;
+        m_window->m_patternSet = false;
+    }
+    emit patternChanged();
+    emit canStartChanged();
+}
+
+void QmlUiBridge::clearPattern()
+{
+    if (!m_window) return;
+    Pattern pat(patternRows(), patternCols());
+    if (m_window->m_w && m_window->m_w->inlinePattern)
+        m_window->m_w->inlinePattern->setPattern(pat);
+    else {
+        m_window->m_pattern = pat;
+        m_window->m_patternSet = false;
+    }
+    emit patternChanged();
+    emit canStartChanged();
+}
+
+void QmlUiBridge::applyPreset(int preset)
+{
+    if (!m_window || !m_window->m_w) return;
+    QPushButton* button = nullptr;
+    switch (preset) {
+    case 0: button = m_window->m_w->presetNear; break;
+    case 1: button = m_window->m_w->presetLocal; break;
+    case 2: button = m_window->m_w->presetGlobal; break;
+    case 3: button = m_window->m_w->presetWorld; break;
+    case 4: button = m_window->m_w->presetBedrock; break;
+    default: return;
+    }
+    if (button) button->click();
+    emit radiusChanged();
+}
+
+QString QmlUiBridge::resultCommand(int index) const
+{
+    if (!m_window || !m_window->m_hasLastOutcome) return QString();
+    if (index < 0 || index >= static_cast<int>(m_window->m_lastOutcome.results.size())) return QString();
+    return m_window->cacheCommandFor(m_window->m_lastOutcome.results[static_cast<size_t>(index)]);
+}
+
+void QmlUiBridge::copyResultCommand(int index)
+{
+    const QString cmd = resultCommand(index);
+    if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
+}
+
+void QmlUiBridge::copyAllCommands()
+{
+    if (!m_window || !m_window->m_hasLastOutcome) return;
+    QStringList cmds;
+    const size_t shown = std::min<size_t>(m_window->m_lastOutcome.results.size(), 500);
+    for (size_t i = 0; i < shown; ++i)
+        cmds << m_window->cacheCommandFor(m_window->m_lastOutcome.results[i]);
+    QApplication::clipboard()->setText(cmds.join(QLatin1Char('\n')));
+}
+
+void QmlUiBridge::clearResults()
+{
+    if (m_window) m_window->clearResults();
+    m_results.clear();
+    emit resultsChanged();
+}
+
+void QmlUiBridge::clearError()
+{
+    if (m_lastError.isEmpty()) return;
+    m_lastError.clear();
+    emit lastErrorChanged();
+}
+
+
+QVariantList QmlUiBridge::cachePacks() const
+{
+    QVariantList out;
+    if (!m_window || !m_window->m_cacheStore) return out;
+    for (const auto& e : m_window->m_cacheStore->packs()) {
+        QVariantMap row;
+        row.insert(QStringLiteral("file"), QString::fromStdString(e.file));
+        row.insert(QStringLiteral("source"), QString::fromStdString(e.source));
+        row.insert(QStringLiteral("minX"), e.rect.minX);
+        row.insert(QStringLiteral("maxX"), e.rect.maxX);
+        row.insert(QStringLiteral("minZ"), e.rect.minZ);
+        row.insert(QStringLiteral("maxZ"), e.rect.maxZ);
+        row.insert(QStringLiteral("bytes"), static_cast<qulonglong>(e.compressedBytes));
+        row.insert(QStringLiteral("rawBytes"), static_cast<qulonglong>(e.rawBytes));
+        row.insert(QStringLiteral("createdAt"), static_cast<qlonglong>(e.createdAt));
+        out << row;
+    }
+    return out;
+}
+
+QString QmlUiBridge::cacheRoot() const
+{
+    if (!m_window || !m_window->m_cacheStore) return QString();
+    return QString::fromStdWString(m_window->m_cacheStore->root().wstring());
+}
+
+void QmlUiBridge::refreshCache()
+{
+    if (!m_window || !m_window->m_cacheStore) return;
+    if (!m_window->m_running && !m_window->m_buildActive) {
+        m_window->m_cacheStore->load();
+    }
+    emit cachePacksChanged();
+}
+
+
+void QmlUiBridge::openCacheDownloadDialog()
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    CacheDownloadDialog dlg(m_window->m_cacheStore.get(), m_window);
+    dlg.onChanged = [this]() { this->refreshCache(); };
+    dlg.exec();
+    refreshCache();
+}
+
+void QmlUiBridge::openCacheImportDialog()
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    CacheZipImportDialog dlg(m_window->m_cacheStore.get(), m_window);
+    dlg.onImported = [this]() { this->refreshCache(); };
+    dlg.exec();
+    refreshCache();
+}
+
+
+QString QmlUiBridge::progressLog() const
+{
+    return m_window && m_window->m_progressStream ? m_window->m_progressStream->allText() : QString();
+}
+
+QString QmlUiBridge::feedbackLog() const
+{
+    return m_window && m_window->m_feedback ? m_window->m_feedback->allText() : QString();
+}
+
+QString QmlUiBridge::logText() const
+{
+    return m_window && m_window->m_logPanel && m_window->m_logPanel->view()
+               ? m_window->m_logPanel->view()->toPlainText()
+               : QString();
+}
+
+QString QmlUiBridge::runCommand(const QString& line)
+{
+    if (!m_window) return QString();
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty()) return QString();
+    if (trimmed.compare(QLatin1String("clear"), Qt::CaseInsensitive) == 0) return QStringLiteral("__CLEAR__");
+    const QStringList parts = trimmed.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) return QString();
+    return m_window->runCommand(parts.first().toLower(), parts.mid(1));
+}
+
+QStringList QmlUiBridge::commandNames() const
+{
+    return m_window ? m_window->commandNames() : QStringList();
+}
+
+QString QmlUiBridge::commandHelp(const QString& command) const
+{
+    return m_window ? m_window->commandHelp(command) : QString();
+}
+
+QVariantMap QmlUiBridge::completeCommand(const QString& line, int cursor) const
+{
+    QVariantMap out;
+    if (!m_window) return out;
+    const CommandHost::Completion c = m_window->completeCommand(line, cursor);
+    out.insert(QStringLiteral("items"), c.items);
+    out.insert(QStringLiteral("replaceStart"), c.replaceStart);
+    out.insert(QStringLiteral("replaceLength"), c.replaceLength);
+    out.insert(QStringLiteral("appendSpace"), c.appendSpace);
+    return out;
+}
+
+void QmlUiBridge::startCacheBuild()
+{
+    if (!m_window) return;
+    if (m_window->m_running || m_window->m_buildActive) return;
+    m_lastError.clear();
+    emit lastErrorChanged();
+    m_window->setBuildModeActive(true);
+    m_window->startSearch();
+    emit runningChanged();
+}
+
+void QmlUiBridge::removeCachePack(const QString& file)
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    std::string err;
+    m_window->m_cacheStore->removePack(file.toStdString(), &err);
+    if (!err.empty()) setError(QString::fromStdString(err));
+    emit cachePacksChanged();
+}
+
+void QmlUiBridge::clearCachePacks()
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    std::string err;
+    m_window->m_cache->clear();
+    m_window->m_cacheStore->clearAll(&err);
+    if (!err.empty()) setError(QString::fromStdString(err));
+    emit cachePacksChanged();
+}
+
+void QmlUiBridge::openCacheDir()
+{
+    if (!m_window || !m_window->m_cacheStore) return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(m_window->m_cacheStore->root().wstring())));
+}
+
+void QmlUiBridge::setError(const QString& text)
+{
+    if (m_lastError == text) return;
+    m_lastError = text;
+    emit lastErrorChanged();
+}
+
+void QmlUiBridge::emitIfChanged(const QString& key, const QVariant& value, const char* signal)
+{
+    auto it = m_last.constFind(key);
+    if (it != m_last.constEnd() && it.value() == value) return;
+    m_last[key] = value;
+    QMetaObject::invokeMethod(this, signal, Qt::DirectConnection);
+}
+
+void QmlUiBridge::emitIfChangedInt(const QString& key, int value, const char* signal)
+{
+    emitIfChanged(key, QVariant(value), signal);
+}
+
+void QmlUiBridge::emitIfChangedBool(const QString& key, bool value, const char* signal)
+{
+    emitIfChanged(key, QVariant(value), signal);
+}
+
+void QmlUiBridge::poll()
+{
+    if (!m_window || !m_window->m_w) return;
+
+    emitIfChangedInt("platform", platform(), "platformChanged");
+    emitIfChanged("javaVersion", javaVersion(), "javaVersionChanged");
+    emitIfChanged("bedrockVersion", bedrockVersion(), "bedrockVersionChanged");
+    emitIfChanged("seed", seed(), "seedChanged");
+    emitIfChangedInt("searchMode", searchMode(), "searchModeChanged");
+    emitIfChangedInt("radius", radius(), "radiusChanged");
+    emitIfChangedInt("startX", startX(), "startXChanged");
+    emitIfChangedInt("startZ", startZ(), "startZChanged");
+    emitIfChangedInt("targetCount", targetCount(), "targetCountChanged");
+    emitIfChangedInt("threads", threads(), "threadsChanged");
+    emitIfChangedBool("gpu", gpuEnabled(), "gpuEnabledChanged");
+    emitIfChangedBool("lock", lockDirection(), "lockDirectionChanged");
+    emitIfChangedBool("canStart", canStart(), "canStartChanged");
+
+    if (m_running != running()) {
+        m_running = running();
+        emit runningChanged();
+        if (!m_running) {
+            if (m_window->m_buildActive) {
+                m_window->setBuildModeActive(false);
+                emit cachePacksChanged();
+            }
+            poll(); // refresh final labels/results on the next tick
+        }
+    }
+
+    emitIfChanged("progress", progress(), "progressChanged");
+    emitIfChanged("stage", stage(), "stageChanged");
+    emitIfChanged("status", status(), "statusChanged");
+    emitIfChanged("eta", eta(), "etaChanged");
+    emitIfChanged("resultSummary", resultSummary(), "resultSummaryChanged");
+
+    emitIfChanged("progressLog", progressLog(), "activityChanged");
+    emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");
+    emitIfChanged("logText", logText(), "activityChanged");
+
+    if (m_window->m_w->resultView) {
+        const QString text = m_window->m_w->resultView->toPlainText();
+        if (text != m_lastResultText) {
+            m_lastResultText = text;
+            rebuildResults();
+        }
+    }
+}
+
+void QmlUiBridge::rebuildResults()
+{
+    m_results.clear();
+    if (!m_window || !m_window->m_hasLastOutcome) {
+        emit resultsChanged();
+        return;
+    }
+
+    const auto& results = m_window->m_lastOutcome.results;
+    const size_t shown = std::min<size_t>(results.size(), 5000);
+    const bool ring = !m_window->m_lastAfk.empty();
+
+    for (size_t i = 0; i < shown; ++i) {
+        const MatchResult& r = results[i];
+        qlonglong blockX = static_cast<qlonglong>(r.minX + r.maxX + 1) * 8;
+        qlonglong blockZ = static_cast<qlonglong>(r.minZ + r.maxZ + 1) * 8;
+        bool hasY = false;
+        qlonglong blockY = 0;
+        double coverage = 0.0;
+        qlonglong area = 0;
+        if (ring && i < m_window->m_lastAfk.size()) {
+            const auto& afk = m_window->m_lastAfk[i];
+            blockX = afk.x;
+            blockZ = afk.z;
+            coverage = afk.coveragePercent;
+            area = static_cast<qlonglong>(afk.coveredBlocks);
+            if (afk.hasHeight) {
+                hasY = true;
+                blockY = afk.afkBaseY + afk.bestHeight;
+            }
+        }
+        const double distance = std::hypot(
+            static_cast<double>(blockX >> 4) - static_cast<double>(m_window->m_lastInfo.startX),
+            static_cast<double>(blockZ >> 4) - static_cast<double>(m_window->m_lastInfo.startZ));
+
+        QVariantMap row;
+        row.insert(QStringLiteral("index"), static_cast<int>(i + 1));
+        row.insert(QStringLiteral("x"), blockX);
+        row.insert(QStringLiteral("z"), blockZ);
+        row.insert(QStringLiteral("y"), blockY);
+        row.insert(QStringLiteral("hasY"), hasY);
+        row.insert(QStringLiteral("distance"), distance);
+        row.insert(QStringLiteral("coverage"), coverage);
+        row.insert(QStringLiteral("area"), area);
+        row.insert(QStringLiteral("command"), m_window->cacheCommandFor(r));
+        row.insert(QStringLiteral("ring"), ring);
+        m_results << row;
+    }
+    emit resultsChanged();
+}
+
+} // namespace slime
+

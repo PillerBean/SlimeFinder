@@ -87,6 +87,8 @@ namespace gui {
 class TelemetryClient;
 }
 
+class QmlUiBridge;
+
 class MainWindow : public QMainWindow, public CommandHost {
     Q_OBJECT
 public:
@@ -123,6 +125,7 @@ protected:
     void resizeEvent(QResizeEvent* ev) override; // v3.3.0：窗口尺寸变化后重算换行标签高度
 
 private slots:
+    friend class QmlUiBridge;
     void onVersionChanged();
     void onModeChanged();
     void editPattern();

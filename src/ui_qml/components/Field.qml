@@ -10,6 +10,7 @@ ColumnLayout {
     property string placeholder: ""
     property string unit: ""
     property int inputHeight: Theme.controlHeight
+    signal editingFinished()
 
     spacing: 5
     Layout.fillWidth: true
@@ -57,6 +58,7 @@ ColumnLayout {
             font.family: Theme.fontFamily
             font.pixelSize: 12
             clip: true
+            onEditingFinished: root.editingFinished()
         }
 
         Text {

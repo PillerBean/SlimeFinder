@@ -19,7 +19,7 @@ Window {
     property real runProgress: 0.0
     property int searchMode: 0
 
-    Component { id: searchComp; SearchPage { mode: root.searchMode } }
+    Component { id: searchComp; SearchPage {} }
     Component { id: cacheComp; CachePage {} }
     Component { id: settingsComp; SettingsPage {} }
 
@@ -73,9 +73,9 @@ Window {
 
                 Repeater {
                     model: [
-                        { title: "搜索工作台", icon: "⌕" },
-                        { title: "缓存中心", icon: "▤" },
-                        { title: "设置", icon: "⚙" }
+                        { title: "搜索工作台", iconName: "search" },
+                        { title: "缓存中心", iconName: "cache" },
+                        { title: "设置", iconName: "settings" }
                     ]
                     Rectangle {
                         Layout.fillWidth: true
@@ -84,12 +84,12 @@ Window {
                         color: index === root.currentPage ? Theme.brand700 : "transparent"
                         Behavior on color { ColorAnimation { duration: Theme.motionBase } }
 
-                        Text {
-                            anchors.left: parent.left; anchors.leftMargin: 10
+                        AppIcon {
+                            anchors.left: parent.left; anchors.leftMargin: 9
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 20; text: modelData.icon
-                            color: index === root.currentPage ? "#FFFFFF" : "#B9CDBD"
-                            font.pixelSize: 14
+                            name: modelData.iconName || "search"
+                            iconSize: 17
+                            tone: index === root.currentPage ? "white" : "muted"
                         }
                         Text {
                             anchors.left: parent.left; anchors.leftMargin: 38
@@ -166,26 +166,57 @@ Window {
                     }
                     Item { Layout.fillWidth: true }
 
-                    SegmentedControl { width: 112; options: ["Java", "基岩"]; currentIndex: 0 }
-                    Item {
-                        Layout.preferredWidth: 88
-                        height: 32
-                        Field { anchors.fill: parent; text: "1.21.4" }
+                    SegmentedControl {
+                        width: 112
+                        options: ["Java", "基岩"]
+                        currentIndex: backend.platform
+                        onActivated: index => backend.platform = index
+                    }
+                    AppComboBox {
+                        Layout.preferredWidth: 132
+                        model: backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions
+                        currentIndex: Math.max(0, (backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions)
+                                                   .indexOf(backend.platform === 0 ? backend.javaVersion : backend.bedrockVersion))
+                        onActivated: {
+                            if (backend.platform === 0) backend.javaVersion = currentText
+                            else backend.bedrockVersion = currentText
+                        }
                     }
                     Item {
-                        Layout.preferredWidth: 140
+                        Layout.preferredWidth: 148
                         height: 32
-                        Field { anchors.fill: parent; text: "12345"; placeholder: "世界种子" }
+                        Field {
+                            id: seedField
+                            anchors.fill: parent
+                            text: backend.seed
+                            placeholder: "世界种子"
+                            onTextChanged: {
+                                if (text !== backend.seed) backend.seed = text
+                            }
+                        }
+                        Connections {
+                            target: backend
+                            function onSeedChanged() {
+                                if (seedField.text !== backend.seed)
+                                    seedField.text = backend.seed
+                            }
+                        }
                     }
                     AppButton {
-                        text: root.running ? "搜索中…" : "开始搜索"
+                        text: backend.running
+                              ? (root.currentPage === 1 ? "构建中…" : "搜索中…")
+                              : (root.currentPage === 1 ? "开始构建" : "开始搜索")
                         primary: true
-                        onClicked: root.startRun()
+                        enabled: !backend.running
+                        onClicked: {
+                            if (root.currentPage === 1) backend.startCacheBuild()
+                            else backend.start()
+                        }
                     }
                     AppButton {
                         text: "取消"
-                        enabled: root.running
-                        onClicked: root.stopRun()
+                        enabled: backend.running
+                        onClicked: backend.cancel()
                     }
                 }
             }
@@ -195,7 +226,7 @@ Window {
                 Layout.preferredHeight: 2
                 color: Theme.line
                 Rectangle {
-                    width: parent.width * root.runProgress
+                    width: parent.width * (backend.running ? backend.progress : 0)
                     height: parent.height
                     color: Theme.brand500
                     Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -221,37 +252,9 @@ Window {
                 }
             }
 
-            Rectangle {
+            ActivityDock {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 42
-                color: Theme.paper
-                Rectangle {
-                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    height: 1; color: Theme.line
-                }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 18; anchors.rightMargin: 18
-                    spacing: 3
-                    Text {
-                        text: "活动"; color: Theme.faint
-                        font.family: Theme.fontFamily; font.pixelSize: 9; rightPadding: 8
-                    }
-                    Repeater {
-                        model: ["进度", "反馈", "日志", "命令终端"]
-                        Text {
-                            text: modelData
-                            color: index === 0 ? Theme.brand700 : Theme.muted
-                            font.family: Theme.fontFamily; font.pixelSize: 11
-                            padding: 7
-                        }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: root.running ? "运行中 · " + Math.round(root.runProgress * 100) + "%" : "就绪 · 等待开始"
-                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
-                    }
-                }
+                id: activityDock
             }
         }
     }
@@ -259,6 +262,11 @@ Window {
     Component.onCompleted: {
         if (typeof initialPage !== "undefined" && initialPage > 0)
             switchPage(initialPage)
+        if (typeof initialActivity !== "undefined" && initialActivity > 0) {
+            activityDock.expanded = true
+            if (typeof initialActivityTab !== "undefined")
+                activityDock.tab = initialActivityTab
+        }
     }
 
     Timer {

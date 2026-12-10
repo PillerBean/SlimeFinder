@@ -1,0 +1,88 @@
+import QtQuick
+import QtQuick.Controls
+import SlimeFinder
+
+ComboBox {
+    id: root
+
+    implicitWidth: 132
+    implicitHeight: Theme.controlHeight
+    font.family: Theme.fontFamily
+    font.pixelSize: 12
+
+    background: Rectangle {
+        radius: Theme.radiusSmall
+        color: Theme.surface
+        border.width: 1
+        border.color: root.activeFocus ? Theme.brand500 : Theme.line
+    }
+
+    contentItem: Text {
+        leftPadding: 9
+        rightPadding: 22
+        verticalAlignment: Text.AlignVCenter
+        text: root.displayText
+        color: Theme.ink
+        font: root.font
+        elide: Text.ElideRight
+    }
+
+    indicator: AppIcon {
+        x: root.width - width - 9
+        y: (root.height - height) / 2
+        name: "chevron-down"
+        iconSize: 12
+        tone: "muted"
+    }
+
+    popup: Popup {
+        y: root.height + 3
+        width: root.width
+        implicitHeight: Math.min(contentItem.implicitHeight, 280)
+        padding: 4
+        background: Rectangle {
+            radius: Theme.radiusSmall
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.line
+            // shadow substitute: a second faint border
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                z: -1
+                radius: Theme.radiusSmall
+                color: "transparent"
+                border.width: 1
+                border.color: Theme.dark ? "#0B120D" : "#E5EDE2"
+            }
+        }
+        contentItem: ListView {
+            clip: true
+            implicitHeight: contentHeight
+            model: root.popup.visible ? root.delegateModel : null
+            currentIndex: root.highlightedIndex
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        }
+    }
+
+    delegate: ItemDelegate {
+        width: root.width - 8
+        height: 28
+        contentItem: Text {
+            text: modelData
+            color: highlighted ? Theme.brand700 : Theme.ink2
+            font.family: Theme.fontFamily
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 6
+            color: highlighted ? Theme.brand50 : "transparent"
+        }
+        highlighted: root.highlightedIndex === index
+        onClicked: {
+            root.currentIndex = index
+            root.popup.close()
+        }
+    }
+}

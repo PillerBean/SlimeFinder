@@ -1,4 +1,4 @@
-#include <QGuiApplication>
+#include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -8,6 +8,10 @@
 #include <QString>
 #include <QFile>
 #include <QDebug>
+
+#include "gui/mainwindow/MainWindow.h"
+#include "ui_qml/QmlUiBridge.h"
+#include "i18n/UiText.h"
 
 static void slimeQmlMessageHandler(QtMsgType type, const QMessageLogContext&, const QString& msg)
 {
@@ -23,26 +27,57 @@ static void slimeQmlMessageHandler(QtMsgType type, const QMessageLogContext&, co
 
 int main(int argc, char** argv)
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     QCoreApplication::setApplicationName(QStringLiteral("SlimeFinder QML"));
     QCoreApplication::setApplicationVersion(QStringLiteral("3.18.0.0"));
+    app.setQuitOnLastWindowClosed(true);
 
+    slime::ui::initTextCatalog();
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qInstallMessageHandler(slimeQmlMessageHandler);
 
+    // Hidden Widgets window: owns the proven search/cache/settings controllers
+    // during the migration. The QML window is the only visible top-level window.
+    slime::MainWindow legacyWindow;
+    slime::QmlUiBridge bridge(&legacyWindow);
+
+    if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
+        bridge.setSeed(qEnvironmentVariable("SLIME_QML_SEED", QStringLiteral("12345")));
+        bridge.setRadius(qEnvironmentVariableIntValue("SLIME_QML_RADIUS") > 0
+                             ? qEnvironmentVariableIntValue("SLIME_QML_RADIUS")
+                             : 64);
+        bridge.setTargetCount(5);
+        bridge.setPatternSize(5, 5);
+        bridge.setPatternCell(2, 2, 2);
+        bridge.setPatternCell(2, 3, 2);
+        bridge.setPatternCell(3, 2, 2);
+    }
+
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("backend"), &bridge);
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"),
         qEnvironmentVariableIntValue("SLIME_QML_PAGE"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialActivity"),
+        qEnvironmentVariableIntValue("SLIME_QML_ACTIVITY"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialActivityTab"),
+        qEnvironmentVariableIntValue("SLIME_QML_ACTIVITY_TAB"));
     engine.loadFromModule("SlimeFinder", "Main");
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "SlimeFinderQml: QML root failed to load";
         return -1;
     }
 
+    if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
+        QTimer::singleShot(1500, &bridge, [&bridge]() { bridge.start(); });
+    }
+
     const QString shot = qEnvironmentVariable("SLIME_QML_SHOT");
     if (!shot.isEmpty()) {
-        QTimer::singleShot(1000, &app, [&engine, shot]() {
+        const int delay = qEnvironmentVariableIntValue("SLIME_QML_SHOT_DELAY") > 0
+                              ? qEnvironmentVariableIntValue("SLIME_QML_SHOT_DELAY")
+                              : 1000;
+        QTimer::singleShot(delay, &app, [&engine, shot]() {
             if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
                 window->grabWindow().save(shot);
             }

@@ -5,51 +5,83 @@ import SlimeFinder
 Item {
     id: page
 
+    property int tab: 0
+    property int selectedIndex: -1
+
+    function packsForTab() {
+        const src = tab === 0 ? "downloaded" : "local"
+        const out = []
+        const all = backend.cachePacks
+        for (let i = 0; i < all.length; ++i)
+            if (all[i].source === src) out.push(all[i])
+        return out
+    }
+
+    function localMB() {
+        let b = 0
+        const all = backend.cachePacks
+        for (let i = 0; i < all.length; ++i) b += all[i].bytes
+        return (b / 1048576).toFixed(1)
+    }
+
+    function fmtBytes(b) {
+        if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " GB"
+        if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB"
+        return (b / 1024).toFixed(0) + " KB"
+    }
+
+    function rangeText(e) {
+        return e.minX + ".." + e.maxX + ", " + e.minZ + ".." + e.maxZ
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.pageMargin
         spacing: 12
 
-        ColumnLayout {
-            spacing: 2
-            Text {
-                text: "缓存中心"
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: 21
-                font.weight: Font.DemiBold
+        RowLayout {
+            Layout.fillWidth: true
+            ColumnLayout {
+                spacing: 2
+                Text {
+                    text: "缓存中心"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    text: "优先下载官方缓存；也可以按范围本地构建。下载包与本地构建互不覆盖。"
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                }
             }
-            Text {
-                text: "优先下载官方缓存；也可以按范围本地构建。下载包与本地构建互不覆盖。"
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: 11
-            }
+            Item { Layout.fillWidth: true }
+            AppButton { text: "打开缓存目录"; small: true; onClicked: backend.openCacheDir() }
+            AppButton { text: "导入网盘缓存"; small: true; onClicked: backend.openCacheImportDialog() }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 92
-            radius: Theme.radius
+            Layout.preferredHeight: 94
+            radius: 14
             color: Theme.brand50
             border.width: 1
-            border.color: Qt.rgba(Theme.brand500.r, Theme.brand500.g, Theme.brand500.b, 0.3)
+            border.color: Qt.rgba(Theme.brand500.r, Theme.brand500.g, Theme.brand500.b, 0.28)
 
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 16
                 spacing: 13
-
                 Rectangle {
-                    width: 44
-                    height: 44
-                    radius: 13
+                    width: 46; height: 46; radius: 13
                     color: Theme.brand700
-                    Text {
+                    AppIcon {
                         anchors.centerIn: parent
-                        text: "↓"
-                        color: "#FFFFFF"
-                        font.pixelSize: 22
+                        name: "download"
+                        iconSize: 24
+                        tone: "white"
                     }
                 }
                 ColumnLayout {
@@ -76,10 +108,16 @@ Item {
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                     }
+                    Text {
+                        text: "已加载 " + backend.cachePacks.length + " 个缓存包 · " + page.localMB() + " MB"
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                    }
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: "下载官方缓存"; primary: true }
-                AppButton { text: "导入网盘缓存" }
+                AppButton { text: "下载官方缓存"; primary: true; onClicked: backend.openCacheDownloadDialog() }
+                AppButton { text: "导入网盘缓存"; onClicked: backend.openCacheImportDialog() }
             }
         }
 
@@ -88,47 +126,82 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            AppCard {
+            ColumnLayout {
                 Layout.preferredWidth: 340
+                Layout.minimumWidth: 340
+                Layout.maximumWidth: 340
                 Layout.fillHeight: true
-                title: "本地构建"
-                hint: "范围跟随搜索页"
+                spacing: 10
 
-                Field { label: "范围"; text: "131072"; unit: "区块" }
-                Field { label: "构建大小上限"; text: "10240"; unit: "MB" }
-                Rectangle {
+                AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 86
-                    radius: 9
-                    color: Theme.surface2
-                    border.width: 1
-                    border.color: Theme.line
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 9
-                        spacing: 4
-                        RowLayout {
-                            Text { text: "预计位图"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                            Item { Layout.fillWidth: true }
-                            Text { text: "8,192 MB"; color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold }
-                        }
-                        RowLayout {
-                            Text { text: "当前上限"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
-                            Item { Layout.fillWidth: true }
-                            Text { text: "10,240 MB"; color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold }
-                        }
-                        Rectangle {
-                            Layout.fillWidth: true; Layout.preferredHeight: 5; radius: 3; color: Theme.line
-                            Rectangle { width: parent.width * 0.8; height: parent.height; radius: 3; color: Theme.brand500 }
+                    Layout.preferredHeight: 300
+                    title: "本地构建"
+                    hint: "范围跟随搜索页"
+
+                    Field {
+                        id: buildRadius
+                        label: "范围大小"
+                        unit: "区块"
+                        text: String(backend.radius)
+                        onEditingFinished: backend.radius = parseInt(text) || backend.radius
+                    }
+                    Field {
+                        id: buildMax
+                        label: "构建大小上限"
+                        unit: "MB"
+                        text: String(backend.settings.cacheMaxMB)
+                        onEditingFinished: backend.setSetting("cacheMaxMB", parseInt(text) || 5120)
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 90
+                        radius: 9
+                        color: Theme.surface2
+                        border.width: 1
+                        border.color: Theme.line
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 9
+                            spacing: 4
+                            RowLayout {
+                                Text { text: "预计位图"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: "≈ " + Math.max(1, Math.round(backend.radius * backend.radius * 4 / 8 / 1048576)) + " MB"
+                                    color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
+                                }
+                            }
+                            RowLayout {
+                                Text { text: "容量上限"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: backend.settings.cacheMaxMB + " MB"
+                                    color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
+                                }
+                            }
+                            Text {
+                                text: backend.running ? (backend.stage.length > 0 ? backend.stage : "构建中…") : "尚未构建 · 每段完成即写入磁盘"
+                                color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
+                                Layout.fillWidth: true
+                            }
                         }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        AppButton {
+                            text: backend.running ? "构建中…" : "开始构建"
+                            primary: true
+                            enabled: !backend.running
+                            onClicked: backend.startCacheBuild()
+                        }
+                        AppButton { text: "取消"; enabled: backend.running; onClicked: backend.cancel() }
+                        Item { Layout.fillWidth: true }
+                    }
                 }
-                Text {
-                    text: "尚未构建 · 每段完成即写入磁盘"
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 10
-                }
+
+                Item { Layout.fillHeight: true }
             }
 
             AppCard {
@@ -136,29 +209,117 @@ Item {
                 Layout.fillHeight: true
                 title: "缓存管理"
                 hint: "下载包优先，本地构建包独立管理"
-                tag: "总计 246 个包"
+                tag: "总计 " + backend.cachePacks.length + " 个包"
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 16
                     Repeater {
-                        model: ["下载缓存 6", "本地缓存 240", "预扫描缓存 7"]
+                        model: [
+                            { label: "下载缓存", count: page.packsForTabCount("downloaded") },
+                            { label: "本地缓存", count: page.packsForTabCount("local") }
+                        ]
                         Text {
-                            text: modelData
-                            color: index === 0 ? Theme.brand700 : Theme.muted
+                            text: modelData.label + "  " + modelData.count
+                            color: index === page.tab ? Theme.brand700 : Theme.muted
                             font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: index === 0 ? Font.DemiBold : Font.Normal
+                            font.pixelSize: 12
+                            font.weight: index === page.tab ? Font.DemiBold : Font.Normal
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: page.tab = index
+                            }
                         }
                     }
+                    Item { Layout.fillWidth: true }
+                    AppButton { text: "刷新"; small: true; onClicked: backend.refreshCache() }
+                    AppButton {
+                        text: "删除选中"
+                        small: true
+                        enabled: page.selectedIndex >= 0
+                        onClicked: {
+                            const packs = page.packsForTab()
+                            if (page.selectedIndex >= 0 && page.selectedIndex < packs.length)
+                                backend.removeCachePack(packs[page.selectedIndex].file)
+                            page.selectedIndex = -1
+                        }
+                    }
+                    AppButton { text: "清空缓存"; small: true; onClicked: backend.clearCachePacks() }
                 }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
                 Rectangle {
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    radius: 8; color: Theme.surface2; border.width: 1; border.color: Theme.line
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 30
+                    color: Theme.surface2
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10; anchors.rightMargin: 10
+                        Text { text: "范围"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                        Text { text: "大小"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 78 }
+                        Text { text: "创建时间"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 130 }
+                    }
+                }
+
+                ListView {
+                    id: packList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: page.packsForTab()
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: 34
+                        color: index === page.selectedIndex ? Theme.amberSoft : (index % 2 === 0 ? Theme.surface : Theme.surface2)
+                        Rectangle {
+                            visible: index === page.selectedIndex
+                            width: 3; height: parent.height; color: Theme.amber
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10; anchors.rightMargin: 10
+                            Text {
+                                text: page.rangeText(modelData)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: page.fmtBytes(modelData.bytes)
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                Layout.preferredWidth: 78
+                            }
+                            Text {
+                                text: modelData.createdAt > 0
+                                      ? Qt.formatDateTime(new Date(modelData.createdAt * 1000), "yyyy-MM-dd HH:mm")
+                                      : "—"
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                Layout.preferredWidth: 130
+                            }
+                            AppButton {
+                                text: "删除"
+                                small: true
+                                ghost: true
+                                onClicked: backend.removeCachePack(modelData.file)
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: page.selectedIndex = index
+                        }
+                    }
                     Text {
                         anchors.centerIn: parent
-                        text: "下载缓存列表 · 范围 / 大小 / 时间 / 状态\n（QML 表格模型将在 M3 接入）"
-                        horizontalAlignment: Text.AlignHCenter
+                        visible: packList.count === 0
+                        text: page.tab === 0 ? "还没有下载缓存。点击上方“下载官方缓存”。" : "还没有本地构建缓存。"
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -166,5 +327,12 @@ Item {
                 }
             }
         }
+    }
+
+    function packsForTabCount(source) {
+        let n = 0
+        const all = backend.cachePacks
+        for (let i = 0; i < all.length; ++i) if (all[i].source === source) ++n
+        return n
     }
 }
