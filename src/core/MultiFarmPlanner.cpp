@@ -882,6 +882,26 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         if (profile) toolBuildUs += nowUs() - tBuild;
     };
 
+    // v3.17.2: build tool/coverage data only for the final kept plans.
+    // Intermediate best notifications still carry portals/windows (enough for
+    // score/overlay progress); rebuilding tools for every transient best was
+    // pure duplicate work.
+    auto materializeTools = [&](MultiFarmPlan& plan) {
+        std::vector<Candidate> cs;
+        cs.reserve(plan.portals.size());
+        for (const MultiFarmPortal& port : plan.portals) {
+            Candidate c;
+            c.nx = port.netherX;
+            c.nz = port.netherZ;
+            c.cx = port.overX;
+            c.cz = port.overZ;
+            cs.push_back(c);
+        }
+        ScoreMap sm;
+        buildScoreMap(cs, sm);
+        buildTools(sm, plan);
+    };
+
     // ---- 结果归并（只在调用线程/主线程执行，回调天然串行） ----
 
     // v3.15.2（sim-upper）：逐评估位置最优分的流式统计。只在归并线程写入，因此无需加锁。
@@ -1005,9 +1025,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             w.maxZ = c.cz + kWindowHalf - 1;
             plan.windows.push_back(w);
         }
-        ScoreMap sm;
-        buildScoreMap(cs, sm);
-        buildTools(sm, plan);
         result.best.push_back(std::move(plan));
         if (newBest) notifyBest(result.best.back());
     };
@@ -1021,9 +1038,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         if (!acceptScore(plan.scoreScaled, picks.data(), static_cast<int>(picks.size()), &newBest))
             return;
         noteAcceptedScore(plan.scoreScaled); // v3.15.2（brute）：初始可行解即剪枝下界
-        ScoreMap sm;
-        buildScoreMap(cs, sm);
-        buildTools(sm, plan);
         result.best.push_back(plan);
         if (newBest) notifyBest(result.best.back());
     };
@@ -1880,6 +1894,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.prunedPositions = prunedPositions.load(std::memory_order_relaxed);
     result.scoreStats = scoreStats;   // v3.15.2（sim-upper）：最终逐位置得分统计
     if (result.best.empty()) return fail("no feasible plan");
+    for (MultiFarmPlan& plan : result.best) {
+        if (plan.tools.empty()) materializeTools(plan);
+    }
+    // One final progress event after deferred tool materialization: small/fast
+    // searches may finish inside the 50 ms cadence window, so without this the
+    // last progress sample could still be the 0.01 pre-scan event.
+    if (opts.progress) progressNow(1.0);
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
     if (profile) {
