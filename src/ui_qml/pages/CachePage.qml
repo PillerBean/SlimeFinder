@@ -117,7 +117,7 @@ Item {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: "下载官方缓存"; primary: true; onClicked: backend.openCacheDownloadDialog() }
+                AppButton { text: "下载官方缓存"; primary: true; onClicked: downloadOverlay.opened = true }
                 AppButton { text: "导入网盘缓存"; onClicked: zipDialog.open() }
             }
         }
@@ -330,11 +330,21 @@ Item {
         }
     }
 
+    CacheDownloadOverlay {
+        id: downloadOverlay
+        anchors.fill: parent
+    }
+
     FileDialog {
         id: zipDialog
         title: "导入网盘缓存 ZIP"
         nameFilters: ["缓存压缩包 (*.zip)", "所有文件 (*.*)"]
         onAccepted: backend.importCacheZip(selectedFile.toString())
+    }
+
+    Component.onCompleted: {
+        if (typeof initialDownload !== "undefined" && initialDownload > 0)
+            downloadOverlay.opened = true
     }
 
     function packsForTabCount(source) {

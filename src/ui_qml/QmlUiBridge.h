@@ -7,6 +7,11 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QHash>
+#include <QVector>
+#include <memory>
+
+#include "gui/services/CacheDownloadClient.h"
 
 class QQuickItem;
 
@@ -77,6 +82,13 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString progressLog READ progressLog NOTIFY activityChanged)
     Q_PROPERTY(QString feedbackLog READ feedbackLog NOTIFY activityChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY activityChanged)
+
+    Q_PROPERTY(QVariantList remoteCachePacks READ remoteCachePacks NOTIFY remoteCacheChanged)
+    Q_PROPERTY(QString cacheManifestStatus READ cacheManifestStatus NOTIFY remoteCacheChanged)
+    Q_PROPERTY(bool cacheManifestLoading READ cacheManifestLoading NOTIFY remoteCacheChanged)
+    Q_PROPERTY(QString cacheDownloadStatus READ cacheDownloadStatus NOTIFY cacheDownloadChanged)
+    Q_PROPERTY(double cacheDownloadProgress READ cacheDownloadProgress NOTIFY cacheDownloadChanged)
+    Q_PROPERTY(bool cacheDownloadActive READ cacheDownloadActive NOTIFY cacheDownloadChanged)
     Q_PROPERTY(QString resourceText READ resourceText NOTIFY activityChanged)
 
 public:
@@ -164,6 +176,13 @@ public:
     QString progressLog() const;
     QString feedbackLog() const;
     QString logText() const;
+
+    QVariantList remoteCachePacks() const;
+    QString cacheManifestStatus() const;
+    bool cacheManifestLoading() const;
+    QString cacheDownloadStatus() const;
+    double cacheDownloadProgress() const;
+    bool cacheDownloadActive() const;
     QString resourceText() const;
 
     Q_INVOKABLE void start();
@@ -193,6 +212,11 @@ public:
     Q_INVOKABLE void clearCachePacks();
     Q_INVOKABLE void openCacheDir();
     Q_INVOKABLE void openCacheDownloadDialog();
+
+    Q_INVOKABLE void loadCacheManifest();
+    Q_INVOKABLE void cancelCacheManifest();
+    Q_INVOKABLE void downloadCachePacks(const QVariantList& indexes);
+    Q_INVOKABLE void openCacheNetdisk();
     Q_INVOKABLE void openCacheImportDialog();
     Q_INVOKABLE void importCacheZip(const QString& path);
     Q_INVOKABLE QString runCommand(const QString& line);
@@ -234,6 +258,9 @@ signals:
     void lastErrorChanged();
     void settingsChanged();
     void cachePacksChanged();
+
+    void remoteCacheChanged();
+    void cacheDownloadChanged();
     void activityChanged();
 
 private:
@@ -246,6 +273,24 @@ private:
 
     QPointer<MainWindow> m_window;
     QTimer m_timer;
+
+    void fetchManifestUrl(const QUrl& url, bool isFallback);
+    void beginNextCacheDownloads();
+    void finishCacheDownloads();
+    std::unique_ptr<CacheDownloadClient> m_cacheClient;
+    QVector<RemoteCachePack> m_remotePacks;
+    QVariantList m_remoteList;
+    QVector<RemoteCachePack> m_downloadQueue;
+    int m_cacheDone = 0;
+    int m_cacheFailed = 0;
+    int m_cacheActive = 0;
+    int m_cacheTotal = 0;
+    QString m_manifestStatus;
+    bool m_manifestLoading = false;
+    QString m_downloadStatus;
+    double m_downloadProgress = 0.0;
+    bool m_downloadActive = false;
+
     QVariantList m_results;
     QString m_lastResultText;
     QString m_lastError;

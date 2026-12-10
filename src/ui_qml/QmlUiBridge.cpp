@@ -22,6 +22,8 @@
 #include <QUrl>
 #include <QUrl>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include "MapView.h"
 #include "gui/panels/ProgressStreamPanel.h"
 #include "gui/panels/FeedbackPanel.h"
@@ -80,6 +82,7 @@ QmlUiBridge::QmlUiBridge(MainWindow* window, QObject* parent)
         }
     }
 
+    m_cacheClient = std::make_unique<CacheDownloadClient>(this);
     m_timer.setInterval(120);
     connect(&m_timer, &QTimer::timeout, this, &QmlUiBridge::poll);
     m_timer.start();
@@ -858,6 +861,181 @@ void QmlUiBridge::refreshCache()
     emit cachePacksChanged();
 }
 
+
+
+QVariantList QmlUiBridge::remoteCachePacks() const
+{
+    return m_remoteList;
+}
+QString QmlUiBridge::cacheManifestStatus() const
+{
+    return m_manifestStatus;
+}
+bool QmlUiBridge::cacheManifestLoading() const
+{
+    return m_manifestLoading;
+}
+QString QmlUiBridge::cacheDownloadStatus() const
+{
+    return m_downloadStatus;
+}
+double QmlUiBridge::cacheDownloadProgress() const
+{
+    return m_downloadProgress;
+}
+bool QmlUiBridge::cacheDownloadActive() const
+{
+    return m_downloadActive;
+}
+
+void QmlUiBridge::loadCacheManifest()
+{
+    if (!m_cacheClient || m_manifestLoading) return;
+    m_manifestStatus = QStringLiteral("正在获取缓存清单…");
+    m_manifestLoading = true;
+    m_remotePacks.clear();
+    m_remoteList.clear();
+    emit remoteCacheChanged();
+    fetchManifestUrl(QUrl(CacheDownloadClient::primaryManifestUrl()), false);
+}
+
+void QmlUiBridge::fetchManifestUrl(const QUrl& url, bool isFallback)
+{
+    if (!m_cacheClient || url.isEmpty()) {
+        m_manifestLoading = false;
+        m_manifestStatus = QStringLiteral("未配置缓存清单地址");
+        emit remoteCacheChanged();
+        return;
+    }
+    m_cacheClient->fetchManifest(url, [this, isFallback](bool ok, const QString& error,
+                                                         const QVector<RemoteCachePack>& packs) {
+        if (ok && !packs.isEmpty()) {
+            m_remotePacks = packs;
+            m_remoteList.clear();
+            for (int i = 0; i < packs.size(); ++i) {
+                const auto& p = packs[i];
+                QVariantMap row;
+                row.insert(QStringLiteral("index"), i);
+                row.insert(QStringLiteral("file"), p.file);
+                row.insert(QStringLiteral("name"), p.name);
+                row.insert(QStringLiteral("bytes"), static_cast<qlonglong>(p.bytes));
+                row.insert(QStringLiteral("minX"), p.minX);
+                row.insert(QStringLiteral("maxX"), p.maxX);
+                row.insert(QStringLiteral("minZ"), p.minZ);
+                row.insert(QStringLiteral("maxZ"), p.maxZ);
+                m_remoteList << row;
+            }
+            m_manifestLoading = false;
+            m_manifestStatus = QStringLiteral("已获取 %1 个缓存包").arg(packs.size());
+            emit remoteCacheChanged();
+            return;
+        }
+        if (!isFallback && !CacheDownloadClient::fallbackManifestUrl().isEmpty()) {
+            m_manifestStatus = QStringLiteral("主源失败，正在尝试备用源…");
+            emit remoteCacheChanged();
+            fetchManifestUrl(QUrl(CacheDownloadClient::fallbackManifestUrl()), true);
+            return;
+        }
+        m_manifestLoading = false;
+        m_manifestStatus = error.isEmpty() ? QStringLiteral("获取缓存清单失败") : error;
+        emit remoteCacheChanged();
+    });
+}
+
+void QmlUiBridge::cancelCacheManifest()
+{
+    if (!m_cacheClient) return;
+    m_cacheClient->cancelManifestFetch();
+    m_manifestLoading = false;
+    m_manifestStatus = QStringLiteral("已取消获取清单");
+    emit remoteCacheChanged();
+}
+
+void QmlUiBridge::downloadCachePacks(const QVariantList& indexes)
+{
+    if (!m_window || !m_window->m_cacheStore || m_downloadActive || indexes.isEmpty()) return;
+    m_downloadQueue.clear();
+    for (const QVariant& v : indexes) {
+        const int i = v.toInt();
+        if (i >= 0 && i < m_remotePacks.size()) m_downloadQueue << m_remotePacks[i];
+    }
+    if (m_downloadQueue.isEmpty()) return;
+    m_cacheTotal = m_downloadQueue.size();
+    m_cacheDone = 0;
+    m_cacheFailed = 0;
+    m_cacheActive = 0;
+    m_downloadProgress = 0.0;
+    m_downloadActive = true;
+    m_downloadStatus = QStringLiteral("准备下载 %1 个缓存包…").arg(m_cacheTotal);
+    emit cacheDownloadChanged();
+    beginNextCacheDownloads();
+}
+
+void QmlUiBridge::beginNextCacheDownloads()
+{
+    if (!m_window || !m_window->m_cacheStore || !m_cacheClient) return;
+    constexpr int kParallel = 3;
+    while (m_cacheActive < kParallel && !m_downloadQueue.isEmpty()) {
+        const RemoteCachePack pack = m_downloadQueue.takeFirst();
+        const QString name = QFileInfo(pack.file).fileName();
+        if (name.isEmpty() || name.contains(QStringLiteral(".."))) {
+            ++m_cacheFailed;
+            ++m_cacheDone;
+            continue;
+        }
+        QDir().mkpath(QString::fromStdWString((m_window->m_cacheStore->root() / "downloaded").wstring()));
+        const auto destPath = m_window->m_cacheStore->root() / "downloaded" / name.toStdWString();
+        const QString dest = QString::fromStdWString(destPath.wstring());
+        ++m_cacheActive;
+        m_downloadStatus = QStringLiteral("正在下载 %1 / %2 · %3").arg(m_cacheDone + 1).arg(m_cacheTotal).arg(name);
+        emit cacheDownloadChanged();
+        m_cacheClient->downloadPackWithFallback(
+            pack.url, pack.fallbackUrl, pack, dest,
+            [this, name](bool ok, const QString& err) {
+                --m_cacheActive;
+                ++m_cacheDone;
+                if (!ok) {
+                    ++m_cacheFailed;
+                    m_downloadStatus = QStringLiteral("下载失败：%1 · %2").arg(name, err);
+                } else {
+                    std::string addErr;
+                    if (!m_window->m_cacheStore->addPack(
+                            m_window->m_cacheStore->root() / "downloaded" / name.toStdWString(),
+                            slime::cache::CacheStore::kDownloadedDir, &addErr)) {
+                        ++m_cacheFailed;
+                        m_downloadStatus = QStringLiteral("保存失败：%1 · %2").arg(name, QString::fromStdString(addErr));
+                    } else {
+                        m_downloadStatus = QStringLiteral("已下载 %1").arg(name);
+                    }
+                }
+                m_downloadProgress = m_cacheTotal > 0 ? static_cast<double>(m_cacheDone) / m_cacheTotal : 0.0;
+                emit cacheDownloadChanged();
+                beginNextCacheDownloads();
+                if (m_cacheActive == 0 && m_downloadQueue.isEmpty()) finishCacheDownloads();
+            },
+            [this](qint64, qint64 total) {
+                if (total <= 0) return;
+                m_downloadProgress = std::clamp(m_downloadProgress, 0.0, 0.99);
+                emit cacheDownloadChanged();
+            });
+    }
+}
+
+void QmlUiBridge::finishCacheDownloads()
+{
+    m_cacheTotal = 0;
+    m_downloadActive = false;
+    m_downloadProgress = 1.0;
+    m_downloadStatus = QStringLiteral("下载完成：成功 %1 个，失败 %2 个")
+                           .arg(m_cacheDone - m_cacheFailed).arg(m_cacheFailed);
+    refreshCache();
+    emit cacheDownloadChanged();
+}
+
+void QmlUiBridge::openCacheNetdisk()
+{
+    QDesktopServices::openUrl(QUrl(CacheDownloadClient::netdiskUrl()));
+}
 
 void QmlUiBridge::openCacheDownloadDialog()
 {

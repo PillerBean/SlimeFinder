@@ -25,6 +25,7 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/AppComboBox.qml
         src/ui_qml/components/AppIcon.qml
         src/ui_qml/components/ActivityDock.qml
+        src/ui_qml/components/CacheDownloadOverlay.qml
         src/ui_qml/components/AppSwitch.qml
         src/ui_qml/components/SettingsRow.qml
         src/ui_qml/components/Field.qml

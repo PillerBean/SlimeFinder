@@ -49,7 +49,7 @@ captures the window and exits after one second.
 - Custom `AppButton`, `AppCard`, `Field`, `SegmentedControl`, `AppComboBox`, `AppSwitch`, `AppIcon`.
 - Search: real pattern/single-farm/multi-farm runs, live results, map pan/zoom, ring coverage and multi-farm report.
 - Settings: real AppSettings read/write (general/search/cache/log/advanced).
-- Cache: pack list, local build, delete/clear, ZIP import via QML FileDialog, download dialog still legacy.
+- Cache: pack list, local build, delete/clear, ZIP import via QML FileDialog, QML manifest download center with selection/progress.
 - Activity: progress/feedback/log/terminal; commands execute through CommandHost.
 - Map: `MapView` QQuickPaintedItem wrapping MapPreviewWidget; GUI-thread frame cache.
 - Self-authored SVG icons (ink/white/muted variants).
@@ -57,7 +57,6 @@ captures the window and exits after one second.
 
 ## Not connected yet
 
-- QML download-manifest/download-progress UI (legacy dialog remains).
 - QML help/update/GPU/about dialogs.
 - Prescan cache management tab.
 - Remaining advanced settings fields.
