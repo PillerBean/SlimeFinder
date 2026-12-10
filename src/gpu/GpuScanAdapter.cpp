@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <future>
 #include <queue>
 
 namespace slimegpu {
@@ -164,6 +165,16 @@ public:
                 };
                 const int64_t xSlab = 2LL * 131072;        // 2P 个锚点（= 1024 tile）
                 const int64_t zSlab = 15LL * 131072;       // 15P 个锚点（= 7680 tile）
+                // Overlap host-side per-band top-K processing of slab i with the
+                // GPU scan of slab i+1. Keep at most one outstanding job.
+                std::future<void> processPending;
+                const auto submitHits = [&](std::vector<slimegpu::GpuSession::WindowCountHit>&& hv) {
+                    processPending = std::async(std::launch::async, [&, hv = std::move(hv)]() mutable {
+                        for (const auto& hh : hv) {
+                            addBandHit((static_cast<int64_t>(hh.z) - azMin) / bandRows, hh);
+                        }
+                    });
+                };
                 bool phaseFailed = false;
                 for (int64_t z0 = azMin; z0 <= azMax && !phaseFailed; z0 += zSlab) {
                     const int64_t z1 = (std::min)(azMax, z0 + zSlab - 1);
@@ -198,11 +209,11 @@ public:
                             phaseFailed = true;
                             break;
                         }
-                        for (const auto& hh : hits) {
-                            addBandHit((static_cast<int64_t>(hh.z) - azMin) / bandRows, hh);
-                        }
+                        if (processPending.valid()) processPending.get();
+                        submitHits(std::move(hits));
                     }
                 }
+                if (processPending.valid()) processPending.get();
                 if (!phaseFailed) {
                     for (auto& bandHits : perBand) {
                         if (bandHits.empty()) continue;
