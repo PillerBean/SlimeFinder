@@ -1041,7 +1041,11 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     // Huge builds must not rewrite the full cache every 5 bands; for 257-band
     // builds that was 52 full saves and looked like a freeze. Keep checkpoints
     // for normal builds, use a much wider interval for very large ones.
-    const int checkpointEvery = (m_buildBands.size() > 128) ? 128
+    // Huge builds: no periodic full-cache rewrite at all.  Each rewrite can
+    // take minutes / hundreds of MB; mid-build freezes were observed even with
+    // a 128-band interval. Save once at final/budget/cancel (cancel is skipped
+    // for huge builds below), keeping the scan itself uninterrupted.
+    const int checkpointEvery = (m_buildBands.size() > 128) ? 0
                                 : (m_buildBands.size() > 64) ? 32
                                                              : 5;
     // v3.17.2: cancellation must return promptly. For very large builds a
@@ -1052,7 +1056,8 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
         (m_buildBands.size() > 128 || (m_cache && m_cache->entryCount() > 50'000'000));
     const bool shouldSave = !skipCancelSave &&
                             (failed || cancelled || budgetHit || !more ||
-                             ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0));
+                             (checkpointEvery > 0 &&
+                              ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0)));
     std::string serr;
     const bool selftestMode = !qEnvironmentVariableIsEmpty("SLIME_SELFTEST");
     bool saved = false;
