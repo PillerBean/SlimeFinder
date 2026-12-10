@@ -572,6 +572,35 @@ int main(int argc, char** argv)
                         rg.results.size(), eq ? "YES" : "NO", rg.gpuMatchUsed ? 1 : 0);
             if (!eq) ++failCount;
         }
+        {
+            slime::SearchOptions base;
+            base.version = slime::Version::Bedrock;
+            base.worldSeed = 0;
+            base.minX = -4096; base.maxX = 4095; base.minZ = -4096; base.maxZ = 4095;
+            base.pattern = slime::Pattern(1, 1);
+            base.pattern.set(0, 0, slime::CellState::Green);
+            base.directionLocked = true;
+            base.targetCount = 50;
+            base.threads = 0;
+            slime::SearchOptions g = base;
+            g.gpuScan = engineGpu.get();
+            slime::SearchOutcome rc = runOnce2(base);
+            slime::SearchOutcome rg = runOnce2(g);
+            bool eq = rc.ok && rg.ok && rc.results.size() == rg.results.size() &&
+                      rc.totalFound == rg.totalFound;
+            if (eq) {
+                for (size_t i = 0; i < rc.results.size(); ++i) {
+                    const auto& a = rc.results[i];
+                    const auto& b = rg.results[i];
+                    if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ ||
+                        a.maxZ != b.maxZ) { eq = false; break; }
+                }
+            }
+            std::printf("[ENGINE] dense Bedrock 1x1 8192x8192: CPU total=%lld GPU total=%lld results=%zu eq=%s gpuMatch=%d\n",
+                        static_cast<long long>(rc.totalFound), static_cast<long long>(rg.totalFound),
+                        rg.results.size(), eq ? "YES" : "NO", rg.gpuMatchUsed ? 1 : 0);
+            if (!eq) ++failCount;
+        }
         _putenv_s("SLIME_GPU_PATTERN", "0");
         compareEngine("Java tiny 9x9 scan", slime::Version::Java, 42, -4, -4, 9, 9, false);
         compareEngine("Bedrock tiny 9x9 scan", slime::Version::Bedrock, 0, -4, -4, 9, 9, false);
