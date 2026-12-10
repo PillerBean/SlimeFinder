@@ -1116,6 +1116,7 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     }
 
     if (failed) {
+        if (m_cache) m_cache->clear();
         m_buildActive = false;
         m_running = false;
         setRunningUi(false);
@@ -1145,6 +1146,7 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     }
 
     // 收尾
+    if (m_cache) m_cache->clear(); // release any cancelled/budget partial band
     m_buildActive = false;
     m_running = false;
     setRunningUi(false);
