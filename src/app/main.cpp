@@ -4,6 +4,8 @@
 // - 静态初始化：崩溃转储、日志
 // - 启动主窗口
 #include <QApplication>
+#include <QProcess>
+#include <QFile>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFont>
@@ -263,6 +265,29 @@ int main(int argc, char* argv[])
         }
     }
     QApplication app(argc, argv);
+
+    // v3.18 QML migration launcher: explicit opt-in while the old Widgets UI
+    // remains the default during the parity period.
+    {
+        const QStringList args = QCoreApplication::arguments();
+        const bool qmlRequested = args.contains(QStringLiteral("--qml")) ||
+                                  qEnvironmentVariable("SLIME_UI") == QStringLiteral("qml");
+        const bool specialMode = qEnvironmentVariableIsSet("SLIME_SELFTEST") ||
+                                 qEnvironmentVariableIsSet("SLIME_MULTI_PROBE") ||
+                                 qEnvironmentVariableIsSet("SLIME_RING_PROBE") ||
+                                 qEnvironmentVariableIsSet("SLIME_CRASH_TEST");
+        if (qmlRequested && !specialMode) {
+            const QString qmlExe = QDir(QCoreApplication::applicationDirPath())
+                                       .filePath(QStringLiteral("SlimeFinderQml.exe"));
+            if (QFile::exists(qmlExe)) {
+                QStringList forwarded = args;
+                forwarded.removeAll(QStringLiteral("--qml"));
+                if (QProcess::startDetached(qmlExe, forwarded)) return 0;
+            }
+            std::fprintf(stderr, "[launcher] SlimeFinderQml.exe not found; falling back to classic UI\n");
+        }
+    }
+
     // v3.15.x（用户要求：永远不让程序有托盘形式）：关闭主窗口即退出进程，绝不驻留托盘。
     app.setQuitOnLastWindowClosed(true);
     slime::ui::initTextCatalog();
