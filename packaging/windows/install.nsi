@@ -21,7 +21,7 @@ Unicode true
 
 !define APP_NAME "史莱姆区块查找器"
 !define APP_KEY "SlimeFinder"
-!define APP_VERSION "3.17.0.0"
+!define APP_VERSION "3.17.1.0"
 !define APP_EXE "SlimeFinder.exe"
 ; v3.15.5: 给 Setup.exe 写入文件版本属性，避免“应用和功能/文件属性”缺版本信息
 VIProductVersion "${APP_VERSION}"

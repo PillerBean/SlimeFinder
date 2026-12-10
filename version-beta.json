@@ -1,16 +1,16 @@
 {
-  "version": "3.17.0.0",
-  "tag": "v3.17.0.0",
-  "notes": "# SlimeFinder v3.17.0.0（测试版）\n\n> 本版完成搜索页 UX 重构、预筛缓存管理与构建流程隔离，并修复关闭后进程残留等问题。\n\n## 本版重点\n\n- 搜索页改为「必填 + 高级设置」，高级模式改为底部按钮；\n- 移除结果方案下拉、提前停止、智能范围、CPU/GPU 占用上限；\n- 新增预筛缓存 v2：平台-种子目录、版本清理、容量上限与缓存管理；\n- 起始点改为方块坐标填写，内部自动换算区块；\n- 最低密度改为开关，默认关闭；\n- 缓存构建与搜索页设置彻底隔离；\n- 修复关闭后后台进程残留；\n- 缓存页改为标签式布局（覆盖地图/本地缓存/预筛缓存）。\n\n## 验证\n\n```text\nslime_tests --unit：通过\ncheck_ui_text：通过\nGUI offscreen（GPU 关/开）：[UI315] ALL PASS\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- 本测试版为 `3.17.0.0`，GitHub Pre-release；\n- 安装包无代码签名；\n- 自 v3.12.3 起只提示新版本，需手动下载安装。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.17.0.0-Setup.exe`\n- 校验文件：`SHA256SUMS-3.17.0.0.txt`\n",
+  "version": "3.17.1.0",
+  "tag": "v3.17.1.0",
+  "notes": "# SlimeFinder v3.17.1.0（测试版）\n\n> 本版在 3.17.0.0 的搜索页 UX / 预筛缓存 / 构建隔离基础上，完成了一轮 **GPU H1 全图预筛提速**。\n> 质量保持不变，未使用预筛结果缓存或种子缓存冒充搜索。\n\n## 本版重点\n\n- GPU H1 全图预筛冷启动从约 **64.9 s** 降到约 **47.5 s**（本机 RX 6750 GRE / 18 CU，约 **26.8%**）；\n- 新增 compact H1 bitmap：15 union plane + 1 parity plane；\n- H1 stage A 使用 64-bit pair popcount + ring 滑动窗口；\n- 修复 stage A ring LDS bank 冲突；\n- stage B 改为 2-dx 批处理；\n- fill 本地工作组调优为 32；\n- 跳过完全落在扫描范围外的 H1 相位 tile；\n- host 侧 per-band Top-K 改为堆选择，并与下一 slab 的 GPU 扫描重叠；\n- Java rare 扫描继续使用并行实现。\n\n## 质量结果\n\n冷启动统一参数：\n\n```text\nJava / ±1,875,000 / mode 3 / target 50 / 12 threads\n```\n\n| seed | 最优 | 覆盖 |\n|---|---|---|\n| 52 | (-1713468,22521168) | 14152 |\n| 42 | (10476860,-10796519) | 14115 |\n| 777 | (20034374,-5196414) | 14364 |\n\n与 3.17.0.0 的完整结果一致；预筛缓存与种子缓存均未命中复用。\n\n## 验证\n\n```text\n完整构建：通过\nslime_ocl_probe：PASS\nslime_tests --unit：通过\n三 seed GPU 全图冷启动：结果一致\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- OpenCL 1.2（GPU 路径）；\n- 本测试版为 `3.17.1.0`，GitHub Pre-release；\n- 安装包无代码签名；\n- 自 v3.12.3 起只提示新版本，需手动下载安装；\n- 本版性能数据来自 18 CU / 64 KB LDS / 10 GB 显存档位的 AMD GPU，其他 GPU 会有差异；显存容量不是主要依赖，峰值约 110 MB。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.17.1.0-Setup.exe`\n- 校验文件：`SHA256SUMS-3.17.1.0.txt`",
   "assets": [
     {
-      "name": "SlimeFinder-3.17.0.0-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.0.0/SlimeFinder-3.17.0.0-Setup.exe",
-      "size": 19067521
+      "name": "SlimeFinder-3.17.1.0-Setup.exe",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.1.0/SlimeFinder-3.17.1.0-Setup.exe",
+      "size": 19098282
     },
     {
-      "name": "SHA256SUMS-3.17.0.0.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.0.0/SHA256SUMS-3.17.0.0.txt",
+      "name": "SHA256SUMS-3.17.1.0.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.1.0/SHA256SUMS-3.17.1.0.txt",
       "size": 206
     }
   ]
