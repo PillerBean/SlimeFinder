@@ -1142,9 +1142,20 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             pick = (std::min)(opts.portalCount, static_cast<int>(ws.candidates.size()));
             poolN = (std::min)(static_cast<int>(ws.candidates.size()),
                                (std::max)(pick + 8, pick * 4));
+            const int frameNxc = cpuScoreFrame.nxCount;
             for (int i = 0; i < static_cast<int>(ws.candidates.size()); ++i) {
                 Candidate& c = ws.candidates[static_cast<size_t>(i)];
-                c.singleScore = singleWindowScore(c.cx, c.cz);
+                if (cpuScoreFrameUsed && c.nx >= cpuScoreFrame.minNx && c.nx <= cpuScoreFrame.maxNx &&
+                    c.nz >= cpuScoreFrame.minNz && c.nz <= cpuScoreFrame.maxNz) {
+                    // 候选点阵与窗口得分表同一坐标系：直接索引，省去每点
+                    // cx/8、contains 与 lambda 调用开销（结果逐位相同）。
+                    c.singleScore =
+                        cpuScoreFrame.scores[static_cast<size_t>(c.nz - cpuScoreFrame.minNz) *
+                                                 static_cast<size_t>(frameNxc) +
+                                             static_cast<size_t>(c.nx - cpuScoreFrame.minNx)];
+                } else {
+                    c.singleScore = singleWindowScore(c.cx, c.cz);
+                }
                 if ((i & 1023) == 1023 && abortState.check()) return false;
             }
             if (poolN < static_cast<int>(ws.candidates.size())) {
@@ -1173,7 +1184,15 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     c.nz = nz;
                     c.cx = nx * 8;
                     c.cz = nz * 8;
-                    c.singleScore = singleWindowScore(c.cx, c.cz);
+                    if (cpuScoreFrameUsed && nx >= cpuScoreFrame.minNx && nx <= cpuScoreFrame.maxNx &&
+                        nz >= cpuScoreFrame.minNz && nz <= cpuScoreFrame.maxNz) {
+                        c.singleScore =
+                            cpuScoreFrame.scores[static_cast<size_t>(nz - cpuScoreFrame.minNz) *
+                                                     static_cast<size_t>(cpuScoreFrame.nxCount) +
+                                                 static_cast<size_t>(nx - cpuScoreFrame.minNx)];
+                    } else {
+                        c.singleScore = singleWindowScore(c.cx, c.cz);
+                    }
                     const size_t size = ws.candidates.size();
                     if (size < static_cast<size_t>(poolN)) {
                         ws.candidates.push_back(c);
