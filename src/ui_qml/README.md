@@ -9,7 +9,11 @@ while the QML pages are migrated.
 ```bat
 cmake -S . -B build -G Ninja
 cmake --build build --target SlimeFinderQml -j 10
+cmake --build build --target deploy_qml_ui
 ```
+
+`SlimeFinder.exe --qml` delegates to `SlimeFinderQml.exe` when it exists in the
+same directory. The classic Widgets UI remains the default during the parity period.
 
 The target is named `SlimeFinderQml`. It is built only when explicitly requested; release packaging
 continues to use `SlimeFinder`.
@@ -42,17 +46,23 @@ captures the window and exits after one second.
 
 - App shell with sidebar, top bar, page Loader, activity strip.
 - Theme singleton with light/dark tokens and motion tokens.
-- Custom `AppButton`, `AppCard`, `Field`, `SegmentedControl`.
-- Search page visual shell; Cache/Settings page placeholders.
-- Page transitions and running progress animation.
+- Custom `AppButton`, `AppCard`, `Field`, `SegmentedControl`, `AppComboBox`, `AppSwitch`, `AppIcon`.
+- Search: real pattern/single-farm/multi-farm runs, live results, map pan/zoom, ring coverage and multi-farm report.
+- Settings: real AppSettings read/write (general/search/cache/log/advanced).
+- Cache: pack list, local build, delete/clear, ZIP import via QML FileDialog, download dialog still legacy.
+- Activity: progress/feedback/log/terminal; commands execute through CommandHost.
+- Map: `MapView` QQuickPaintedItem wrapping MapPreviewWidget; GUI-thread frame cache.
+- Self-authored SVG icons (ink/white/muted variants).
+- Standalone deployment works with `windeployqt`.
 
 ## Not connected yet
 
-- SlimeEngine / SearchTask / CacheStore / CommandHost.
-- QAbstractItemModel-backed tables.
-- Real settings persistence and i18n bridge.
-- Map renderer (`QQuickPaintedItem` wrapping the existing painter comes in M4).
-- Menu/dialog/terminal overlays beyond the HTML specification.
+- QML download-manifest/download-progress UI (legacy dialog remains).
+- QML help/update/GPU/about dialogs.
+- Prescan cache management tab.
+- Remaining advanced settings fields.
+- Default launcher flip and release packaging.
+- i18n bridge (deliberately deferred).
 
 ## CMake note
 
