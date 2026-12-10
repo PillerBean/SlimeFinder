@@ -199,6 +199,9 @@ struct PositionWorkspace {
     uint32_t unionGeneration = 0;
     std::vector<int64_t> rowMaxScore;       // v3.17.1: per-row max score scratch
     std::vector<int> rowOrder;              // v3.17.1: rows sorted by max score
+    std::vector<int> candRowLo;             // v3.17.2: selected candidate x interval low
+    std::vector<int> candRowHi;             // v3.17.2: selected candidate x interval high
+    std::vector<Candidate> boundaryScratch; // v3.17.2: distance-threshold boundary
     std::vector<PickedCenter> serialPicks;  // 串行路径的选中点暂存
 };
 
@@ -1167,43 +1170,208 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         int poolN = 0;
         if (totalCandidates > kMaxCandidates) {
             // 候选很多时按与搜索中心的距离预筛（与原实现一致），再对窗口分数排序。
-            candidateCenters(small, ws.candidates);
-            std::sort(ws.candidates.begin(), ws.candidates.end(),
-                      [&](const Candidate& a, const Candidate& b) {
-                          const int64_t da = (int64_t)(a.cx - opts.centerX) * (a.cx - opts.centerX) +
-                                             (int64_t)(a.cz - opts.centerZ) * (a.cz - opts.centerZ);
-                          const int64_t db = (int64_t)(b.cx - opts.centerX) * (b.cx - opts.centerX) +
-                                             (int64_t)(b.cz - opts.centerZ) * (b.cz - opts.centerZ);
-                          if (da != db) return da < db;
-                          if (a.nz != b.nz) return a.nz < b.nz;
-                          return a.nx < b.nx;
-                      });
-            ws.candidates.resize(kMaxCandidates);
-            pick = (std::min)(opts.portalCount, static_cast<int>(ws.candidates.size()));
-            poolN = (std::min)(static_cast<int>(ws.candidates.size()),
-                               (std::max)(pick + 8, pick * 4));
-            const int frameNxc = cpuScoreFrame.nxCount;
-            for (int i = 0; i < static_cast<int>(ws.candidates.size()); ++i) {
-                Candidate& c = ws.candidates[static_cast<size_t>(i)];
-                if (cpuScoreFrameUsed && c.nx >= cpuScoreFrame.minNx && c.nx <= cpuScoreFrame.maxNx &&
-                    c.nz >= cpuScoreFrame.minNz && c.nz <= cpuScoreFrame.maxNz) {
-                    // 候选点阵与窗口得分表同一坐标系：直接索引，省去每点
-                    // cx/8、contains 与 lambda 调用开销（结果逐位相同）。
-                    c.singleScore =
-                        cpuScoreFrame.scores[static_cast<size_t>(c.nz - cpuScoreFrame.minNz) *
-                                                 static_cast<size_t>(frameNxc) +
-                                             static_cast<size_t>(c.nx - cpuScoreFrame.minNx)];
-                } else {
-                    c.singleScore = singleWindowScore(c.cx, c.cz);
+            // v3.17.2: totalCandidates > kMaxCandidates. The old path materialized
+            // and sorted the whole candidate lattice, then kept the kMax nearest
+            // centers. Select those kMax centers by distance without sorting the
+            // lattice: binary-search the k-th squared distance, enumerate the
+            // < threshold rows as intervals, and take only the boundary ties in
+            // (nz asc, nx asc) order. Then the top-pool score selection reuses the
+            // row RMQ (exact max per interval) and stops early.
+            const int rows = nMaxZ - nMinZ + 1;
+            const int cols = nMaxX - nMinX + 1;
+            const int64_t kWant = (std::min<int64_t>)(kMaxCandidates,
+                                                      static_cast<int64_t>(rows) * cols);
+            const int64_t cxCenter = opts.centerX;
+            const int64_t czCenter = opts.centerZ;
+            const auto dist2For = [&](int nx, int nz) {
+                const int64_t dx = static_cast<int64_t>(nx) * 8 - cxCenter;
+                const int64_t dz = static_cast<int64_t>(nz) * 8 - czCenter;
+                return dx * dx + dz * dz;
+            };
+            int64_t maxD2 = 0;
+            for (int nz : { nMinZ, nMaxZ })
+                for (int nx : { nMinX, nMaxX }) maxD2 = (std::max)(maxD2, dist2For(nx, nz));
+            const auto countWithin = [&](int64_t d2Limit) -> int64_t {
+                if (d2Limit < 0) return 0;
+                int64_t count = 0;
+                for (int nz = nMinZ; nz <= nMaxZ; ++nz) {
+                    const int64_t dz = static_cast<int64_t>(nz) * 8 - czCenter;
+                    const int64_t rem = d2Limit - dz * dz;
+                    if (rem < 0) continue;
+                    int64_t dxMax = static_cast<int64_t>(std::sqrt(static_cast<double>(rem)));
+                    while ((dxMax + 1) * (dxMax + 1) <= rem) ++dxMax;
+                    while (dxMax > 0 && dxMax * dxMax > rem) --dxMax;
+                    int nxLo = static_cast<int>(ceilDiv(cxCenter - dxMax, 8));
+                    int nxHi = static_cast<int>(floorDiv(cxCenter + dxMax, 8));
+                    nxLo = (std::max)(nxLo, nMinX);
+                    nxHi = (std::min)(nxHi, nMaxX);
+                    if (nxHi >= nxLo) count += nxHi - nxLo + 1;
                 }
-                if ((i & 1023) == 1023 && abortState.check()) return false;
+                return count;
+            };
+            int64_t loD = -1;
+            int64_t hiD = maxD2;
+            while (loD + 1 < hiD) {
+                const int64_t mid = loD + (hiD - loD) / 2;
+                if (countWithin(mid) >= kWant) hiD = mid;
+                else loD = mid;
             }
-            if (poolN < static_cast<int>(ws.candidates.size())) {
-                std::partial_sort(ws.candidates.begin(), ws.candidates.begin() + poolN,
-                                  ws.candidates.end(), betterSingle);
-                ws.candidates.resize(static_cast<size_t>(poolN));
+            const int64_t threshold = hiD;
+            const int64_t countLess = countWithin(threshold - 1);
+            int64_t boundaryNeed = kWant - countLess;
+            ws.candRowLo.assign(static_cast<size_t>(rows), 0);
+            ws.candRowHi.assign(static_cast<size_t>(rows), -1);
+            ws.boundaryScratch.clear();
+            int64_t interiorCount = 0;
+            for (int rz = 0; rz < rows; ++rz) {
+                const int nz = nMinZ + rz;
+                const int64_t dz = static_cast<int64_t>(nz) * 8 - czCenter;
+                const int64_t rem = (threshold - 1) - dz * dz;
+                if (rem < 0) continue;
+                int64_t dxMax = static_cast<int64_t>(std::sqrt(static_cast<double>(rem)));
+                while ((dxMax + 1) * (dxMax + 1) <= rem) ++dxMax;
+                while (dxMax > 0 && dxMax * dxMax > rem) --dxMax;
+                int nxLo = static_cast<int>(ceilDiv(cxCenter - dxMax, 8));
+                int nxHi = static_cast<int>(floorDiv(cxCenter + dxMax, 8));
+                nxLo = (std::max)(nxLo, nMinX);
+                nxHi = (std::min)(nxHi, nMaxX);
+                if (nxHi >= nxLo) {
+                    ws.candRowLo[static_cast<size_t>(rz)] = nxLo;
+                    ws.candRowHi[static_cast<size_t>(rz)] = nxHi;
+                    interiorCount += nxHi - nxLo + 1;
+                }
+            }
+            (void)interiorCount;
+            if (boundaryNeed > 0) {
+                for (int rz = 0; rz < rows; ++rz) {
+                    const int nz = nMinZ + rz;
+                    const int64_t dz = static_cast<int64_t>(nz) * 8 - czCenter;
+                    const int64_t rem = threshold - dz * dz;
+                    if (rem < 0) continue;
+                    int64_t dxMax = static_cast<int64_t>(std::sqrt(static_cast<double>(rem)));
+                    while ((dxMax + 1) * (dxMax + 1) <= rem) ++dxMax;
+                    while (dxMax > 0 && dxMax * dxMax > rem) --dxMax;
+                    for (int side = -1; side <= 1; side += 2) {
+                        const int64_t target = (side < 0) ? cxCenter - dxMax : cxCenter + dxMax;
+                        int nx = (side < 0) ? static_cast<int>(ceilDiv(target, 8))
+                                            : static_cast<int>(floorDiv(target, 8));
+                        if (nx < nMinX || nx > nMaxX) continue;
+                        if (dist2For(nx, nz) != threshold) continue;
+                        Candidate c;
+                        c.nx = nx;
+                        c.nz = nz;
+                        c.cx = nx * 8;
+                        c.cz = nz * 8;
+                        ws.boundaryScratch.push_back(c);
+                    }
+                }
+                std::sort(ws.boundaryScratch.begin(), ws.boundaryScratch.end(),
+                          [](const Candidate& a, const Candidate& b) {
+                              if (a.nz != b.nz) return a.nz < b.nz;
+                              return a.nx < b.nx;
+                          });
+                if (static_cast<int64_t>(ws.boundaryScratch.size()) > boundaryNeed)
+                    ws.boundaryScratch.resize(static_cast<size_t>(boundaryNeed));
+                for (const Candidate& c : ws.boundaryScratch) {
+                    const int rz = c.nz - nMinZ;
+                    if (ws.candRowHi[static_cast<size_t>(rz)] < ws.candRowLo[static_cast<size_t>(rz)]) {
+                        ws.candRowLo[static_cast<size_t>(rz)] = c.nx;
+                        ws.candRowHi[static_cast<size_t>(rz)] = c.nx;
+                    } else {
+                        ws.candRowLo[static_cast<size_t>(rz)] =
+                            (std::min)(ws.candRowLo[static_cast<size_t>(rz)], c.nx);
+                        ws.candRowHi[static_cast<size_t>(rz)] =
+                            (std::max)(ws.candRowHi[static_cast<size_t>(rz)], c.nx);
+                    }
+                }
+            }
+            pick = (std::min)(opts.portalCount, static_cast<int>(kWant));
+            poolN = (std::min)(static_cast<int>(kWant),
+                               (std::max)(pick + 8, pick * 4));
+            ws.candidates.clear();
+            ws.candidates.reserve(static_cast<size_t>(poolN) + 1);
+            if (cpuScoreFrameUsed) {
+                ws.rowMaxScore.resize(static_cast<size_t>(rows));
+                ws.rowOrder.clear();
+                ws.rowOrder.reserve(static_cast<size_t>(rows));
+                for (int rz = 0; rz < rows; ++rz) {
+                    if (ws.candRowHi[static_cast<size_t>(rz)] <
+                        ws.candRowLo[static_cast<size_t>(rz)])
+                        continue;
+                    ws.rowMaxScore[static_cast<size_t>(rz)] = scoreRowMax(
+                        nMinZ - cpuScoreFrame.minNz + rz,
+                        ws.candRowLo[static_cast<size_t>(rz)] - cpuScoreFrame.minNx,
+                        ws.candRowHi[static_cast<size_t>(rz)] - cpuScoreFrame.minNx);
+                    ws.rowOrder.push_back(rz);
+                }
+                std::sort(ws.rowOrder.begin(), ws.rowOrder.end(), [&](int a, int b) {
+                    const int64_t va = ws.rowMaxScore[static_cast<size_t>(a)];
+                    const int64_t vb = ws.rowMaxScore[static_cast<size_t>(b)];
+                    if (va != vb) return va > vb;
+                    return a < b;
+                });
+                bool sorted = false;
+                for (int rz : ws.rowOrder) {
+                    if (static_cast<int>(ws.candidates.size()) == poolN &&
+                        ws.rowMaxScore[static_cast<size_t>(rz)] <
+                            ws.candidates.back().singleScore)
+                        break;
+                    const int nz = nMinZ + rz;
+                    const int64_t* row =
+                        cpuScoreFrame.scores.data() +
+                        static_cast<size_t>(nz - cpuScoreFrame.minNz) *
+                            static_cast<size_t>(cpuScoreFrame.nxCount) +
+                        static_cast<size_t>(ws.candRowLo[static_cast<size_t>(rz)] -
+                                            cpuScoreFrame.minNx);
+                    const int rowW = ws.candRowHi[static_cast<size_t>(rz)] -
+                                     ws.candRowLo[static_cast<size_t>(rz)] + 1;
+                    for (int rx = 0; rx < rowW; ++rx) {
+                        Candidate c;
+                        c.nx = ws.candRowLo[static_cast<size_t>(rz)] + rx;
+                        c.nz = nz;
+                        c.cx = c.nx * 8;
+                        c.cz = c.nz * 8;
+                        c.singleScore = row[rx];
+                        const size_t size = ws.candidates.size();
+                        if (size < static_cast<size_t>(poolN)) {
+                            ws.candidates.push_back(c);
+                            if (size + 1 == static_cast<size_t>(poolN)) {
+                                std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+                                sorted = true;
+                            }
+                        } else if (betterSingle(c, ws.candidates.back())) {
+                            const auto pos = std::upper_bound(
+                                ws.candidates.begin(), ws.candidates.end(), c,
+                                [&](const Candidate& value, const Candidate& element) {
+                                    return betterSingle(value, element);
+                                });
+                            ws.candidates.insert(pos, c);
+                            ws.candidates.pop_back();
+                        }
+                    }
+                }
+                if (!sorted) std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
             } else {
+                // No exact frame: fall back to the old selected-candidate materialization.
+                ws.boundaryScratch.clear();
+                for (int rz = 0; rz < rows; ++rz) {
+                    if (ws.candRowHi[static_cast<size_t>(rz)] <
+                        ws.candRowLo[static_cast<size_t>(rz)])
+                        continue;
+                    for (int nx = ws.candRowLo[static_cast<size_t>(rz)];
+                         nx <= ws.candRowHi[static_cast<size_t>(rz)]; ++nx) {
+                        Candidate c;
+                        c.nx = nx;
+                        c.nz = nMinZ + rz;
+                        c.cx = nx * 8;
+                        c.cz = c.nz * 8;
+                        c.singleScore = singleWindowScore(c.cx, c.cz);
+                        ws.candidates.push_back(c);
+                    }
+                }
                 std::sort(ws.candidates.begin(), ws.candidates.end(), betterSingle);
+                if (static_cast<int>(ws.candidates.size()) > poolN)
+                    ws.candidates.resize(static_cast<size_t>(poolN));
             }
         } else {
             // v3.15.x（perf-multi-farm）：直接在点阵上在线筛选单窗口分数最高的 poolN 个候选，
