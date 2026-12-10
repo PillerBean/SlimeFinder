@@ -342,7 +342,9 @@ void MainWindow::startSearch()
         const int estThreads = (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
         estOk = slime::SlimeEngine::estimateSearch(opt, estThreads, est) && est.ok;
         const bool tooLong = largeRangeNeedsConfirm(total0, estOk, est.totalSec, warnAt);
-        if (tooLong) {
+        // 构建缓存模式下，范围/容量确认统一由 prepareBuildRun() 负责；
+        // 这里再弹搜索式的“范围较大”确认会让每次构建都多一层无关弹窗。
+        if (tooLong && !buildModeActive()) {
             m_largeRangeWarned = true; // 自检据此断言该分支确实被走到
             Logger::info(std::string("大范围搜索确认：范围 ") + std::to_string(total0) + " 区块，" +
                          (estOk ? ("预计耗时 " + std::to_string(static_cast<int64_t>(est.totalSec)) + " 秒")
