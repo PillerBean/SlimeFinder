@@ -270,8 +270,9 @@ int main(int argc, char* argv[])
     // remains the default during the parity period.
     {
         const QStringList args = QCoreApplication::arguments();
-        const bool qmlRequested = args.contains(QStringLiteral("--qml")) ||
-                                  qEnvironmentVariable("SLIME_UI") == QStringLiteral("qml");
+        const bool classicRequested = args.contains(QStringLiteral("--classic")) ||
+                                      qEnvironmentVariable("SLIME_UI") == QStringLiteral("classic");
+        const bool qmlRequested = !classicRequested;
         const bool specialMode = qEnvironmentVariableIsSet("SLIME_SELFTEST") ||
                                  qEnvironmentVariableIsSet("SLIME_MULTI_PROBE") ||
                                  qEnvironmentVariableIsSet("SLIME_RING_PROBE") ||
@@ -282,6 +283,7 @@ int main(int argc, char* argv[])
             if (QFile::exists(qmlExe)) {
                 QStringList forwarded = args;
                 forwarded.removeAll(QStringLiteral("--qml"));
+                forwarded.removeAll(QStringLiteral("--classic"));
                 if (QProcess::startDetached(qmlExe, forwarded)) return 0;
             }
             std::fprintf(stderr, "[launcher] SlimeFinderQml.exe not found; falling back to classic UI\n");

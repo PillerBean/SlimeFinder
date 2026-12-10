@@ -162,6 +162,15 @@ Item {
                                 onToggled: backend.setSetting("soundOnComplete", checked)
                             }
                         }
+                        SettingsRow {
+                            title: "提示音音量"
+                            hint: "0–100%"
+                            Field {
+                                width: 90
+                                text: String(backend.settings.soundVolume)
+                                onEditingFinished: backend.setSetting("soundVolume", parseInt(text) || 70)
+                            }
+                        }
                     }
 
                     AppCard {
@@ -186,6 +195,28 @@ Item {
                                 width: 100
                                 text: String(backend.settings.defaultTargetCount)
                                 onEditingFinished: backend.setSetting("defaultTargetCount", parseInt(text) || 1)
+                            }
+                        }
+                        SettingsRow {
+                            title: "默认范围预设"
+                            hint: "新搜索开始时套用"
+                            AppComboBox {
+                                width: 140
+                                model: ["不预设", "附近", "局部", "全局", "世界"]
+                                currentIndex: backend.settings.defaultPreset === "near" ? 1
+                                             : backend.settings.defaultPreset === "local" ? 2
+                                             : backend.settings.defaultPreset === "global" ? 3
+                                             : backend.settings.defaultPreset === "world" ? 4 : 0
+                                onActivated: backend.setSetting("defaultPreset",
+                                    index === 1 ? "near" : index === 2 ? "local" : index === 3 ? "global" : index === 4 ? "world" : "none")
+                            }
+                        }
+                        SettingsRow {
+                            title: "默认即时反馈"
+                            hint: "达到目标数量后尽早停止"
+                            AppSwitch {
+                                checked: backend.settings.defaultStopAtTarget
+                                onToggled: backend.setSetting("defaultStopAtTarget", checked)
                             }
                         }
                         SettingsRow {
@@ -300,6 +331,23 @@ Item {
                             }
                         }
                         SettingsRow {
+                            title: "日志子目录"
+                            hint: "相对程序目录"
+                            Field {
+                                width: 220
+                                text: backend.settings.logSubDir
+                                onEditingFinished: backend.setSetting("logSubDir", text)
+                            }
+                        }
+                        SettingsRow {
+                            title: "日志自动滚动"
+                            hint: "新增日志时跟随到底部"
+                            AppSwitch {
+                                checked: backend.settings.logAutoScroll
+                                onToggled: backend.setSetting("logAutoScroll", checked)
+                            }
+                        }
+                        SettingsRow {
                             title: "保留天数"
                             hint: "自动清理旧日志"
                             Field {
@@ -350,6 +398,50 @@ Item {
                                 width: 100
                                 text: String(backend.settings.memLimitMB)
                                 onEditingFinished: backend.setSetting("memLimitMB", parseInt(text) || 0)
+                            }
+                        }
+                        SettingsRow {
+                            title: "允许相似位置"
+                            hint: "允许同密度、不同距离的结果"
+                            AppSwitch {
+                                checked: backend.settings.allowHomogeneousResults
+                                onToggled: backend.setSetting("allowHomogeneousResults", checked)
+                            }
+                        }
+                        SettingsRow {
+                            title: "调试模式"
+                            hint: "输出更多诊断信息"
+                            AppSwitch {
+                                checked: backend.settings.debugMode
+                                onToggled: backend.setSetting("debugMode", checked)
+                            }
+                        }
+                        SettingsRow {
+                            title: "环形粗扫步长"
+                            hint: "越大越快，精度越低"
+                            Field {
+                                width: 90
+                                text: String(backend.settings.ringCoarseStep)
+                                onEditingFinished: backend.setSetting("ringCoarseStep", parseInt(text) || 4)
+                            }
+                        }
+                        SettingsRow {
+                            title: "统计行带数"
+                            hint: "环形统计窗口条带数"
+                            Field {
+                                width: 90
+                                text: String(backend.settings.ringStatBands)
+                                onEditingFinished: backend.setSetting("ringStatBands", parseInt(text) || 4)
+                            }
+                        }
+                        SettingsRow {
+                            title: "速度单位"
+                            hint: "自动 / 万 / 亿"
+                            AppComboBox {
+                                width: 120
+                                model: ["自动", "每秒", "万/秒", "亿/秒"]
+                                currentIndex: backend.settings.rateUnit
+                                onActivated: backend.setSetting("rateUnit", index)
                             }
                         }
                         SettingsRow {

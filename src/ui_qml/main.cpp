@@ -81,6 +81,10 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_DOWNLOAD"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialInfo"),
         qEnvironmentVariableIntValue("SLIME_QML_INFO"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialWidth"),
+        qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),
+        qEnvironmentVariableIntValue("SLIME_QML_HEIGHT"));
     engine.loadFromModule("SlimeFinder", "Main");
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "SlimeFinderQml: QML root failed to load";

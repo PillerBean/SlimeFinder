@@ -346,6 +346,8 @@ Window {
     }
 
     Component.onCompleted: {
+        if (typeof initialWidth !== "undefined" && initialWidth > 0) width = initialWidth
+        if (typeof initialHeight !== "undefined" && initialHeight > 0) height = initialHeight
         syncTheme()
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = "帮助与使用教程"
