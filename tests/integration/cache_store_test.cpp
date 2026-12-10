@@ -117,8 +117,20 @@ int main()
         return 1;
     }
     const size_t beforeReplace = reloadStore.packs().size();
-    if (!reloadStore.replaceLocalFromCacheManager(srcCm, &err) || reloadStore.packs().size() != beforeReplace) {
+    int saveProgressCalls = 0;
+    int64_t lastSaveDone = -1;
+    if (!reloadStore.replaceLocalFromCacheManager(
+            srcCm, &err,
+            [&](int64_t done, int64_t) {
+                ++saveProgressCalls;
+                lastSaveDone = done;
+            }) ||
+        reloadStore.packs().size() != beforeReplace) {
         std::printf("replaceLocalFromCacheManager failed: %s\n", err.c_str());
+        return 1;
+    }
+    if (saveProgressCalls <= 0 || lastSaveDone < 0) {
+        std::printf("replaceLocalFromCacheManager progress callback not called\n");
         return 1;
     }
     // v3.12.3：同范围副本去重 + 手动放入 local 的包自动扫描入索引
