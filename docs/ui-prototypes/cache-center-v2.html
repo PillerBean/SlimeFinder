@@ -115,19 +115,43 @@
   .build-actions { display: flex; gap: 8px; margin-top: 12px; }
   .build-actions .btn.primary { flex: 1; }
   .build-actions .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .storage-card .card-head { margin-bottom: 8px; }
-  .storage-card .path {
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11px; color: #415247; background: #f7faf5;
-    border: 1px solid #e1e9df; border-radius: 6px; padding: 6px 8px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+
+  .download-hero {
+    margin-bottom: 14px;
+    padding: 13px 16px;
+    gap: 13px;
+    border-color: #bcd8c1;
+    background: linear-gradient(135deg, #eef8ed, #fbfcf8 46%, #eaf5ea);
   }
-  .storage-card .meta {
-    display: flex; justify-content: space-between; gap: 8px;
-    margin-top: 8px; font-size: 11px; color: var(--muted);
+  .download-hero .icon {
+    width: 44px; height: 44px; border-radius: 13px;
+    font-size: 21px; box-shadow: 0 4px 12px rgba(50,115,75,.16);
   }
-  .storage-card .meta b { color: var(--ink); font-variant-numeric: tabular-nums; }
-  .storage-card .storage-action { margin-top: 9px; width: 100%; }
+  .hero-title-line { display: flex; align-items: center; gap: 8px; }
+  .download-hero h2 { font-size: 17px; }
+  .download-hero p { max-width: 700px; }
+  .hero-stats { display: flex; align-items: center; gap: 14px; margin-top: 5px; font-size: 11px; color: #5b6b5e; }
+  .hero-stats b { color: var(--green-800); font-variant-numeric: tabular-nums; }
+  .hero-stats .hero-muted { color: #8c9a8e; }
+  .hero-actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; }
+  .hero-actions .btn.primary { padding: 10px 18px; }
+  .download-hero { padding: 11px 14px; margin-bottom: 12px; }
+  .hero-link { display: none; }
+  .hero-link:hover { text-decoration: underline; }
+  @media (max-width: 900px) {
+    .download-hero { align-items: flex-start; }
+    .hero-actions { min-width: 150px; }
+    .download-hero p { max-width: none; }
+  }
+
+  .storage-line {
+    flex: none; display: flex; align-items: center; gap: 9px;
+    border: 1px solid var(--line); border-radius: 9px; background: #fff;
+    padding: 7px 10px; font-size: 11px; color: var(--muted);
+  }
+  .storage-line .storage-path { color: #415247; font-family: Consolas, monospace; }
+  .storage-line .storage-stat { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .storage-line .btn.small { flex: none; padding: 3px 8px; }
   .budget-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #eef7ef; border: 1px solid #cfe4d3; color: var(--green-700); }
 
   .manager-card {
@@ -318,19 +342,28 @@
         <div class="toolbar">
           <button class="btn small" id="openSettingsBtn">设置页预览</button>
           <button class="btn small">打开缓存目录</button>
-          <button class="btn small">导入网盘缓存</button>
-          <button class="btn small">下载管理</button>
         </div>
       </div>
 
-      <div class="summary-strip">
-        <div class="kpi-inline"><span class="v" id="kpiLocalCount">—</span><span class="k">个本地包</span></div>
-        <div class="kpi-inline"><span class="v" id="kpiLocalSize">—</span><span class="k">本地占用</span></div>
-        <div class="kpi-inline"><span class="v" id="kpiDownloadCount">—</span><span class="k">个下载包</span></div>
-        <div class="kpi-inline"><span class="v" id="kpiDownloadSize">—</span><span class="k">下载占用</span></div>
-        <div class="kpi-inline"><span class="v" id="kpiPrescanCount">—</span><span class="k">个预扫描缓存</span></div>
-        <div class="spacer"></div>
-        <span class="small muted" id="topDiskHint">缓存目录：cache/local · 只读下载包不计入本地构建上限</span>
+      <div class="download-hero" id="downloadHero">
+        <div class="icon">↓</div>
+        <div>
+          <div class="hero-title-line">
+            <h2>下载官方缓存</h2>
+            <span class="tag">优先推荐</span>
+          </div>
+          <p>优先使用官方或网盘缓存，免扫描、免等待；下载包独立存放，不占本地构建上限。</p>
+          <div class="hero-stats">
+            <span>已下载 <b id="heroDownloadCount">0</b> 个包</span>
+            <span>占用 <b id="heroDownloadSize">0 MB</b></span>
+            <span class="hero-muted">只读缓存</span>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" id="downloadHeroBtn">下载官方缓存</button>
+          <button class="btn" id="importHeroBtn">导入网盘缓存</button>
+          <a href="#" class="hero-link" id="viewDownloadList">查看下载列表 →</a>
+        </div>
       </div>
 
       <div class="cache-body">
@@ -406,15 +439,10 @@
             </div>
           </div>
 
-          <div class="card storage-card card-pad" style="padding:13px 16px 14px;">
-            <div class="card-head">
-              <h2 style="font-size:14px;">缓存存储</h2>
-              <span class="tag gray">本地目录</span>
-            </div>
-            <div class="path" title="cache/local">cache/local</div>
-            <div class="meta"><span>本地缓存</span><span><b>865.1 MB</b> / 10,240 MB</span></div>
-            <div class="meta"><span>下载缓存</span><span><b>2.22 GB</b> · 只读</span></div>
-            <button class="btn small storage-action">打开缓存目录</button>
+          <div class="storage-line">
+            <span class="storage-path">cache/local</span>
+            <span class="storage-stat">本地 865.1 MB / 10,240 MB</span>
+            <button class="btn small" id="openStorageBtn">打开目录</button>
           </div>
         </section>
 
@@ -427,8 +455,8 @@
               <span class="tag gray" id="managerTotal">总计 —</span>
             </div>
             <div class="tabbar">
-              <button class="tab active" data-tab="local">本地缓存<span class="count" id="tabLocalCount">0</span></button>
-              <button class="tab" data-tab="downloaded">下载缓存<span class="count" id="tabDownloadCount">0</span></button>
+              <button class="tab active" data-tab="downloaded">下载缓存<span class="count" id="tabDownloadCount">0</span></button>
+              <button class="tab" data-tab="local">本地缓存<span class="count" id="tabLocalCount">0</span></button>
               <button class="tab" data-tab="prescan">预扫描缓存<span class="count" id="tabPrescanCount">0</span></button>
             </div>
           </div>
@@ -442,17 +470,7 @@
             <input class="input filter" id="filterInput" placeholder="筛选范围或文件名…">
           </div>
 
-          <div class="tab-panel active" data-panel="local">
-            <div class="list-scroll">
-              <table class="pack-table">
-                <thead><tr><th>范围（X / Z）</th><th style="text-align:right">大小</th><th>创建时间</th><th>来源</th><th>状态</th></tr></thead>
-                <tbody id="localBody"></tbody>
-              </table>
-            </div>
-            <div class="pack-footer"><span id="localFooter">—</span><span>双击行可定位文件（示意）</span></div>
-          </div>
-
-          <div class="tab-panel" data-panel="downloaded">
+          <div class="tab-panel active" data-panel="downloaded">
             <div class="list-scroll">
               <table class="pack-table">
                 <thead><tr><th>范围（X / Z）</th><th style="text-align:right">大小</th><th>创建时间</th><th>来源</th><th>状态</th></tr></thead>
@@ -460,6 +478,16 @@
               </table>
             </div>
             <div class="pack-footer"><span id="downloadFooter">—</span><span>下载包只读，不占本地构建上限</span></div>
+          </div>
+
+          <div class="tab-panel" data-panel="local">
+            <div class="list-scroll">
+              <table class="pack-table">
+                <thead><tr><th>范围（X / Z）</th><th style="text-align:right">大小</th><th>创建时间</th><th>来源</th><th>状态</th></tr></thead>
+                <tbody id="localBody"></tbody>
+              </table>
+            </div>
+            <div class="pack-footer"><span id="localFooter">—</span><span>双击行可定位文件（示意）</span></div>
           </div>
 
           <div class="tab-panel" data-panel="prescan">
@@ -500,7 +528,7 @@
 
 <script>
 const state = {
-  tab: 'local',
+  tab: 'downloaded',
   limit: 10240,
   radius: 131072,
   filter: '',
@@ -598,11 +626,10 @@ function render() {
   document.getElementById('prescanBody').innerHTML = pv.map(rowPrescan).join('');
 
   const lt = totalMB(localPacks), dt = totalMB(downloadedPacks);
-  document.getElementById('kpiLocalCount').textContent = localPacks.length;
-  document.getElementById('kpiLocalSize').textContent = fmtMB(lt);
-  document.getElementById('kpiDownloadCount').textContent = downloadedPacks.length;
-  document.getElementById('kpiDownloadSize').textContent = fmtMB(dt);
-  document.getElementById('kpiPrescanCount').textContent = prescanPacks.length;
+  const hdCount = document.getElementById('heroDownloadCount');
+  if (hdCount) hdCount.textContent = downloadedPacks.length;
+  const hdSize = document.getElementById('heroDownloadSize');
+  if (hdSize) hdSize.textContent = fmtMB(totalMB(downloadedPacks));
   document.getElementById('tabLocalCount').textContent = localPacks.length;
   document.getElementById('tabDownloadCount').textContent = downloadedPacks.length;
   document.getElementById('tabPrescanCount').textContent = prescanPacks.length;
@@ -711,6 +738,22 @@ document.getElementById('openSettingsBtn').addEventListener('click', openDrawer)
 document.getElementById('syncSettingsLink').addEventListener('click', e => { e.preventDefault(); openDrawer(); });
 document.getElementById('closeSettingsBtn').addEventListener('click', closeDrawer);
 mask.addEventListener('click', closeDrawer);
+
+document.getElementById('downloadHeroBtn').addEventListener('click', () => {
+  document.getElementById('buildInfo').textContent = '示意：打开下载中心，选择官方缓存并下载。';
+});
+document.getElementById('importHeroBtn').addEventListener('click', () => {
+  document.getElementById('buildInfo').textContent = '示意：打开网盘缓存导入窗口。';
+});
+document.getElementById('viewDownloadList').addEventListener('click', e => {
+  e.preventDefault();
+  setTab('downloaded');
+  document.querySelector('.manager-card').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+});
+
+document.getElementById('openStorageBtn')?.addEventListener('click', () => {
+  document.getElementById('buildInfo').textContent = '示意：打开缓存目录 cache/local。';
+});
 
 const startBtn = document.getElementById('startBuildBtn');
 const cancelBtn = document.getElementById('cancelBuildBtn');
