@@ -1055,7 +1055,7 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
                             .arg(done)
                             .arg((std::max)(int64_t{ 1 }, total)));
                 }
-                if ((done & 0x3F) == 0 || done >= total) {
+                if (done > 0) {
                     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 2);
                 }
             };

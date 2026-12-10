@@ -75,7 +75,7 @@ bool getBit(const std::vector<uint8_t>& bits, size_t index)
 } // namespace
 
 bool writePack(const std::filesystem::path& path, const PackRect& rect, const uint8_t* bitmap,
-               size_t bitmapBytes, std::string* err)
+               size_t bitmapBytes, std::string* err, int compressionLevel)
 {
     const auto fail = [&](const std::string& msg) {
         if (err) *err = msg;
@@ -100,20 +100,24 @@ bool writePack(const std::filesystem::path& path, const PackRect& rect, const ui
 
     for (uint64_t bz = 0; bz < blocksZ; ++bz) {
         for (uint64_t bx = 0; bx < blocksX; ++bx) {
+            // Pack rows are 1024 bits = 128 bytes and both the source row and
+            // the block x offset are byte-aligned for valid pack rects. Copy the
+            // row directly instead of testing every bit (this dominated cache
+            // saves for multi-hundred-million-chunk bands).
             std::fill(raw.begin(), raw.end(), 0);
+            const size_t srcStride = static_cast<size_t>((rect.width() + 7) / 8);
+            const size_t blockBytes = static_cast<size_t>(kPackBlockChunks / 8);
+            const size_t blockXByte = static_cast<size_t>(bx) * blockBytes;
             for (int row = 0; row < kPackBlockChunks; ++row) {
-                const int64_t zRel = static_cast<int64_t>(bz) * kPackBlockChunks + row;
-                const int64_t xRelBase = static_cast<int64_t>(bx) * kPackBlockChunks;
-                for (int col = 0; col < kPackBlockChunks; ++col) {
-                    const size_t src = static_cast<size_t>((zRel * rect.width()) + xRelBase + col);
-                    if ((bitmap[src / 8] >> (src % 8)) & 1u) {
-                        setBit(raw, static_cast<size_t>(row) * kPackBlockChunks + col, true);
-                    }
-                }
+                const size_t zRel = static_cast<size_t>(bz) * kPackBlockChunks +
+                                    static_cast<size_t>(row);
+                std::memcpy(raw.data() + static_cast<size_t>(row) * blockBytes,
+                            bitmap + zRel * srcStride + blockXByte, blockBytes);
             }
 
             std::vector<uint8_t> comp(ZSTD_compressBound(raw.size()));
-            const size_t z = ZSTD_compress(comp.data(), comp.size(), raw.data(), raw.size(), 9);
+            const size_t z = ZSTD_compress(comp.data(), comp.size(), raw.data(), raw.size(),
+                                           static_cast<int>((std::max)(1, (std::min)(19, compressionLevel))));
             BlockRecord rec;
             rec.rawBytes = static_cast<uint32_t>(raw.size());
             if (ZSTD_isError(z) || z >= raw.size()) {

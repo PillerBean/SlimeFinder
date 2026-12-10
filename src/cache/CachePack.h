@@ -45,7 +45,8 @@ struct PackInfo {
 // 写出一个 pack。bitmap 为整个 rect 的位图（行主序，1=史莱姆区块），
 // 长度必须 >= ceil(area/8)。rect 的宽高必须是 1024 的整数倍。
 bool writePack(const std::filesystem::path& path, const PackRect& rect,
-               const uint8_t* bitmap, std::size_t bitmapBytes, std::string* err = nullptr);
+               const uint8_t* bitmap, std::size_t bitmapBytes, std::string* err = nullptr,
+               int compressionLevel = 9);
 
 // 读取 pack；out 为还原后的行主序位图，长度 ceil(area/8)。
 bool readPack(const std::filesystem::path& path, PackInfo& info, std::vector<uint8_t>& out,

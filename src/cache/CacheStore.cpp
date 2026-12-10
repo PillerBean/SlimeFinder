@@ -516,7 +516,9 @@ bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* 
                 }
                 const auto path = m_root / name;
                 if (progress) progress(serial, (std::max)(int64_t{ 1 }, totalTiles));
-                if (!writePack(path, pr, bits.data(), bits.size(), err)) return false;
+                // Incremental build packs favor write speed; they are transient
+            // checkpoints and the final cache can still be re-packed later.
+            if (!writePack(path, pr, bits.data(), bits.size(), err, 1)) return false;
                 PackInfo info;
                 if (!peekPack(path, info, err)) return false;
                 CachePackEntry e;

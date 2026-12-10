@@ -3,6 +3,7 @@
 
 #include "core/CacheManager.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <random>
@@ -122,6 +123,54 @@ int main()
                 }
             }
         }
+    }
+
+    // v3.17.2: realistic full-width band (262145 x 1024) used by world builds.
+    {
+        constexpr int64_t kWide = 262145;
+        constexpr int64_t kRows = 1024;
+        constexpr int64_t kWpr = (kWide + 63) / 64;
+        std::vector<uint64_t> wideWords(static_cast<size_t>(kWpr * kRows), 0);
+        for (size_t i = 0; i < wideWords.size(); ++i) {
+            wideWords[i] = (static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ULL) ^
+                           (static_cast<uint64_t>(i) >> 7);
+        }
+        slime::CacheManager wideCm;
+        const slime::Rect wideBand{ -131072, 131072, 0, 1023 };
+        if (!wideCm.addPackedWords(wideBand, wideWords.data(), wideWords.size())) {
+            std::printf("wide band addPackedWords failed\n");
+            return 1;
+        }
+        const auto wideRoot = fs::temp_directory_path() / "slime_cache_store_test_wide";
+        fs::remove_all(wideRoot, ec);
+        slime::cache::CacheStore wideStore(wideRoot);
+        const auto tw0 = std::chrono::steady_clock::now();
+        if (!wideStore.load(&err, true) ||
+            !wideStore.appendBandFromCacheManager(wideCm, wideBand, &err)) {
+            std::printf("wide band append failed: %s\n", err.c_str());
+            return 1;
+        }
+        const double wideMs = std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - tw0).count();
+        slime::cache::CacheStore wideReload(wideRoot);
+        slime::CacheManager wideCheck;
+        if (!wideReload.load(&err, true) || !wideReload.fillCacheManager(wideCheck, &err) ||
+            !wideCheck.covers(wideBand)) {
+            std::printf("wide band reload failed: %s\n", err.c_str());
+            return 1;
+        }
+        for (int64_t z = 0; z < kRows; z += 337) {
+            for (int64_t x = -131072; x <= 131072; x += 8191) {
+                if (wideCheck.lookup(static_cast<int>(x), static_cast<int>(z)) !=
+                    wideCm.lookup(static_cast<int>(x), static_cast<int>(z))) {
+                    std::printf("wide band mismatch at %lld,%lld\n",
+                                static_cast<long long>(x), static_cast<long long>(z));
+                    return 1;
+                }
+            }
+        }
+        std::printf("wide band incremental save: %.1f ms, packs=%zu\n", wideMs,
+                    wideReload.packs().size());
     }
 
     const auto root2 = fs::temp_directory_path() / "slime_cache_store_test2";
