@@ -29,6 +29,8 @@
 - 活动托盘：[search-workbench.html#activity](search-workbench.html#activity)，预览：![活动托盘](search-workbench-activity.png)
 - 命令面板：[search-workbench.html#command](search-workbench.html#command)，预览：![命令面板](search-workbench-command.png)
 - 1000×650 紧凑布局：![紧凑布局](search-workbench-compact.png)
+- 农场规划：`search-workbench.html#farm` 预览 ![农场规划](search-farm-mode.png)
+- 多传送门农场：`search-workbench.html#farm,multi` 预览 ![多传送门农场](search-multi-farm.png)
 
 ---
 
