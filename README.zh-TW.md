@@ -109,7 +109,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.15.6.1**；最新測試版：**v3.17.1.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 目前正式版：**v3.15.6.1**；最新測試版：**v3.17.2.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
 
 ## 快速開始
 
@@ -161,7 +161,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `v3.17.1.0`）；詳見 [docs/versioning.md](docs/versioning.md)；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `v3.17.2.0`）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；
