@@ -290,20 +290,91 @@ void MainWindow::maybeAutoCheckGpuAtStartup()
     if (!m_w || !m_w->gpuCheck) return;
     const bool enabled = m_w->gpuCheck->isChecked();
     if (enabled) {
-        // 之前检测过且失败时强制重试一次（驱动偶发失败不应让本次会话永久卡在不可用）。
-        const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
-        Logger::info(retryFailedProbe ? "启动时 GPU 已启用：重新检测可用性（上次检测失败）…"
-                                      : "启动时 GPU 已启用：自动检测可用性…");
-        ensureGpuScanOnce(retryFailedProbe);   // 失败/不可用都会写状态与日志（内部防崩兜底）
-        updateGpuStatusUi();
+        // v3.17.2: do not block the first paint/event loop on OpenCL driver
+        // initialization. The explicit UI self-test still uses the synchronous
+        // path so its startup assertions stay deterministic.
+        if (qEnvironmentVariableIntValue("SLIME_UI315_GPU") == 1) {
+            const bool retryFailedProbe = m_gpuProbeDone && !m_gpuAvailable;
+            Logger::info(retryFailedProbe ? "启动时 GPU 已启用：重新检测可用性（上次检测失败）…"
+                                          : "启动时 GPU 已启用：自动检测可用性…");
+            ensureGpuScanOnce(retryFailedProbe);
+            updateGpuStatusUi();
+            const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
+            addFeedback(2, slime::ui::tr(slime::ui::t("ui.6c72f02735ba")).arg(st));
+            slime::IncidentLog::note("启动检测 GPU（已启用）：" + st.toStdString());
+            return;
+        }
+        startGpuProbeAsync();
+        return;
+    }
+    updateGpuStatusUi();   // 「GPU：未启用」；不再用「未检测」冒充已恢复状态
+    Logger::info("启动时 GPU 未启用（不探测 OpenCL；勾选「启用 GPU 加速」时即时检测）");
+    slime::IncidentLog::note("启动检测 GPU：未启用（跳过探测）");
+}
+
+void MainWindow::startGpuProbeAsync()
+{
+    if (m_gpuProbeFuture.valid()) return;
+    if (!m_w || !m_w->gpuCheck || !m_w->gpuCheck->isChecked()) return;
+    m_gpuProbeDone = false;
+    m_gpuAvailable = false;
+    m_gpuProbeReason.clear();
+    if (m_w->gpuStatus) m_w->gpuStatus->setText(slime::ui::t("ui.1410899e1131"));
+    updateGpuStatusUi();
+    QApplication::processEvents(QEventLoop::AllEvents, 20);
+    Logger::info("GPU 后台检测中（界面不阻塞；无驱动将自动回退 CPU）…");
+    m_gpuProbeFuture = std::async(std::launch::async, []() {
+        std::string err;
+        std::unique_ptr<slime::GpuScan> scan = slimegpu::createGpuScanAdapter(&err);
+        return std::make_pair(std::shared_ptr<slime::GpuScan>(std::move(scan)), err);
+    });
+    if (!m_gpuProbePoll) {
+        m_gpuProbePoll = new QTimer(this);
+        m_gpuProbePoll->setInterval(50);
+        connect(m_gpuProbePoll, &QTimer::timeout, this, &MainWindow::pollGpuProbeAsync);
+    }
+    m_gpuProbePoll->start();
+}
+
+void MainWindow::pollGpuProbeAsync()
+{
+    if (!m_gpuProbeFuture.valid()) {
+        if (m_gpuProbePoll) m_gpuProbePoll->stop();
+        return;
+    }
+    if (m_gpuProbeFuture.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return;
+    finishGpuProbeAsync();
+}
+
+void MainWindow::finishGpuProbeAsync()
+{
+    if (!m_gpuProbeFuture.valid()) return;
+    auto result = m_gpuProbeFuture.get();
+    if (m_gpuProbePoll) m_gpuProbePoll->stop();
+    m_gpuProbeDone = true;
+    m_gpuScan = std::move(result.first);
+    m_gpuAvailable = static_cast<bool>(m_gpuScan) && m_gpuScan->available();
+    m_gpuProbeReason = std::move(result.second);
+    if (!m_gpuAvailable) m_gpuScan.reset();
+    if (m_gpuAvailable) {
+        Logger::info("GPU 可用性检测结果：可用（OpenCL 就绪）");
+    } else {
+        Logger::info("GPU 可用性检测结果：不可用，将使用纯 CPU 路径" +
+                     (m_gpuProbeReason.empty() ? std::string() : "：" + m_gpuProbeReason));
+    }
+    applyGpuRuntimeTuningEnv();
+    updateGpuStatusUi();
+    updateGpuSecondaryEnabled();
+    if (m_w && m_w->gpuCheck && m_w->gpuCheck->isChecked()) {
         const QString st = m_w->gpuStatus ? m_w->gpuStatus->text() : QString();
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.6c72f02735ba")).arg(st));
         slime::IncidentLog::note("启动检测 GPU（已启用）：" + st.toStdString());
-    } else {
-        updateGpuStatusUi();   // 「GPU：未启用」；不再用「未检测」冒充已恢复状态
-        Logger::info("启动时 GPU 未启用（不探测 OpenCL；勾选「启用 GPU 加速」时即时检测）");
-        slime::IncidentLog::note("启动检测 GPU：未启用（跳过探测）");
     }
+}
+
+void MainWindow::waitForGpuProbe()
+{
+    if (m_gpuProbeFuture.valid()) finishGpuProbeAsync();
 }
 
 // v3.6.2：GPU 驱动冲突兜底 —— 用标记文件检测「上次是不是死在 GPU 路径上」。
@@ -368,6 +439,7 @@ void MainWindow::checkGpuCrashLoopOnStartup()
 
 void MainWindow::ensureGpuScanOnce(bool forceRetry)
 {
+    waitForGpuProbe();
     // v3.15.4（GPU 开关审计）：主开关未启用时绝不探测 OpenCL（关闭 = 不碰 GPU，含初始化）。
     //   探测入口只允许来自「勾选动作 / 启动时已启用 / 搜索路径 gpuScanForNewRun()」。
     if (!gpuAccelerationEnabled()) return;
@@ -410,6 +482,7 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
 void MainWindow::onGpuCheckChanged(Qt::CheckState state)
 {
     if (m_loadingConfig) return;
+    waitForGpuProbe();
     const bool on = (state == Qt::Checked);
     if (!on) {
         // v3.15.4（GPU 开关审计）：取消勾选必须是**全局、立即、可持久**的关闭：
@@ -620,15 +693,11 @@ void MainWindow::buildMenus()
         setStatus(slime::ui::tr(slime::ui::t("ui.27af72f30925")));
     });
     // v3.5.2（任务 1）：挂机点（环形覆盖）—— 按 1/16 区块精度给出「站哪里刷怪面积最大」
-    QAction* aAfk = m_menuTools->addAction(slime::ui::t("ui.e4469ceb9f33"));
-    aAfk->setShortcut(QKeySequence(QStringLiteral("Ctrl+G")));
-    connect(aAfk, &QAction::triggered, this, &MainWindow::showAfkDialog);
-    // v3.5.2（任务 2）：地图预览
+    // v3.17.2: 按用户要求移除「挂机点（环形覆盖）」与「独立地图窗口」两个
+    // Tools 菜单入口；地图预览开关仍保留。核心算法与命令终端入口不变。
     QAction* aMap = m_menuTools->addAction(slime::ui::t("ui.f9524bdc88f1"));
     aMap->setShortcut(QKeySequence(QStringLiteral("Ctrl+M")));
     connect(aMap, &QAction::triggered, this, [this]() { toggleMapPanel(); });
-    QAction* aMapDlg = m_menuTools->addAction(slime::ui::t("ui.4b1166ff90c5"));
-    connect(aMapDlg, &QAction::triggered, this, &MainWindow::showMapDialog);
     m_menuTools->addSeparator();
     // v3.3.5 Bug 5：日志菜单项动态切换「启用日志…/关闭日志」
     m_actLogToggle = m_menuTools->addAction(slime::ui::t("ui.80005af43eec"));

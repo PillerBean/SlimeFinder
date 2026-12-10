@@ -12,6 +12,7 @@
 #include "cache/CachePack.h"
 
 #include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <list>
 #include <memory>
@@ -98,11 +99,14 @@ public:
 
     // 把现有 CacheManager 的完整 1024 对齐子区域写成 local packs。
     // 未对齐/不足一个 1024 块的边缘不会被写入（避免把未计算区域声明为已覆盖）。
-    bool writeFromCacheManager(const CacheManager& source, std::string* err = nullptr);
+    using SaveProgressFn = std::function<void(int64_t done, int64_t total)>;
+    bool writeFromCacheManager(const CacheManager& source, std::string* err = nullptr,
+                               SaveProgressFn progress = {});
 
     // 用当前 CacheManager 全量替换 local packs（下载包不动）。
     // 用于构建保存：避免每次保存都追加重复 pack。
-    bool replaceLocalFromCacheManager(const CacheManager& source, std::string* err = nullptr);
+    bool replaceLocalFromCacheManager(const CacheManager& source, std::string* err = nullptr,
+                                      SaveProgressFn progress = {});
 
 private:
     bool ensureDirs(std::string* err);

@@ -33,6 +33,7 @@ class QToolButton;     // v3.4.1：左导航（上图案下文字）
 
 #include <atomic>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -299,6 +300,12 @@ private:
     bool gpuEnabledFromConfig() const;          // 读取 config.json 的 gpu.enabled（缺省 false）
     void saveGpuEnabledToConfig(bool enabled);  // 写回 config.json
     void ensureGpuScanOnce(bool forceRetry = false); // 勾选时初始化并检测一次；forceRetry 允许失败后重试
+    // v3.17.2: startup OpenCL probing runs on a worker thread; the window and
+    // event loop stay responsive while the driver initializes.
+    void startGpuProbeAsync();
+    void pollGpuProbeAsync();
+    void finishGpuProbeAsync();
+    void waitForGpuProbe();
     void onGpuCheckChanged(Qt::CheckState state);
     // v3.15.4（GPU 开关审计）：主开关的**运行时**实时判定 —— 所有注入点必须走这里，
     //   不能因为「曾经检测成功」(m_gpuScan/m_gpuAvailable) 就在取消勾选后继续使用 GPU。
@@ -327,6 +334,8 @@ private:
     bool darkTheme() const;           // v3.3.6：当前是否深色（少数内联状态色据此切换）
     void applyInlineThemeColors();    // v3.3.6：主题切换后刷新这些内联状态色
     std::shared_ptr<slime::GpuScan> m_gpuScan;  // 检测成功后的提供者（可为空）
+    std::future<std::pair<std::shared_ptr<slime::GpuScan>, std::string>> m_gpuProbeFuture;
+    QTimer* m_gpuProbePoll = nullptr;
     bool m_loadingConfig = false;               // 载入 config 时抑制复选框写回
     bool m_gpuProbeDone = false;                // 是否已检测（成功/失败均为最终状态）
     bool m_gpuAvailable = false;                // 最近一次检测结果

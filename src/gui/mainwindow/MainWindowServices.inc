@@ -756,7 +756,22 @@ bool MainWindow::saveV3Cache()
     // 自检会反复创建/删除旧缓存，不把自检数据写入 v3 正式目录。
     if (!qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) return true;
     std::string err;
-    if (!m_cacheStore->replaceLocalFromCacheManager(*m_cache, &err)) {
+    // v3.17.2: a huge build cache can take minutes to write. Keep the window
+    // painting and show pack progress instead of appearing frozen; user input
+    // remains excluded while the synchronous save owns the cache store.
+    int64_t lastSaveDone = -1;
+    auto saveProgress = [this, &lastSaveDone](int64_t done, int64_t total) {
+        if (done == lastSaveDone) return;
+        lastSaveDone = done;
+        if (m_w && m_w->progressStage) {
+            m_w->progressStage->setText(
+                QStringLiteral("正在保存缓存… %1/%2").arg(done).arg((std::max)(int64_t{ 1 }, total)));
+        }
+        if ((done & 7) == 0 || done >= total) {
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 5);
+        }
+    };
+    if (!m_cacheStore->replaceLocalFromCacheManager(*m_cache, &err, saveProgress)) {
         Logger::warning("v3 local 缓存保存失败: " + err);
         return false;
     }

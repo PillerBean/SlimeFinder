@@ -442,7 +442,8 @@ bool CacheStore::removePack(const std::string& file, std::string* err)
     return save(err);
 }
 
-bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* err)
+bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* err,
+                                       SaveProgressFn progress)
 {
     std::lock_guard<std::recursive_mutex> lk(m_mutex);
     packCacheClearLocked();
@@ -456,6 +457,19 @@ bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* 
     const auto epoch = nowUnix();
     int64_t serial = 0;
     bool wrote = false;
+    constexpr int64_t kTile = kPackTileChunks;
+    int64_t totalTiles = 0;
+    for (const Rect& r : ranges) {
+        const int64_t tileX0 = (static_cast<int64_t>(r.minX) >= 0)
+            ? (static_cast<int64_t>(r.minX) / kTile) * kTile
+            : -(((-static_cast<int64_t>(r.minX)) + kTile - 1) / kTile) * kTile;
+        const int64_t tileZ0 = (static_cast<int64_t>(r.minZ) >= 0)
+            ? (static_cast<int64_t>(r.minZ) / kTile) * kTile
+            : -(((-static_cast<int64_t>(r.minZ)) + kTile - 1) / kTile) * kTile;
+        const int64_t tileX1 = ((static_cast<int64_t>(r.maxX) + 1 + kTile - 1) / kTile) * kTile;
+        const int64_t tileZ1 = ((static_cast<int64_t>(r.maxZ) + 1 + kTile - 1) / kTile) * kTile;
+        totalTiles += ((tileX1 - tileX0) / kTile) * ((tileZ1 - tileZ0) / kTile);
+    }
     for (size_t ri = 0; ri < ranges.size(); ++ri) {
         const Rect& r = ranges[ri];
         int64_t wpr = 0, rows = 0;
@@ -463,7 +477,6 @@ bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* 
         if (!words || wpr <= 0 || rows <= 0) continue;
         // 统一向外扩到 8192 对齐：边缘不足 8192 的部分用 Bedrock 判定补齐。
         // pack 覆盖范围固定 8192×8192（内部仍是 64 个 1024×1024 zstd block）。
-        constexpr int64_t kTile = kPackTileChunks;
         const int64_t tileX0 = (static_cast<int64_t>(r.minX) >= 0)
             ? (static_cast<int64_t>(r.minX) / kTile) * kTile
             : -(((-static_cast<int64_t>(r.minX)) + kTile - 1) / kTile) * kTile;
@@ -501,6 +514,7 @@ bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* 
                     name = "local/pack-" + std::to_string(epoch) + "-" + std::to_string(serial++) + ".slmz";
                 }
                 const auto path = m_root / name;
+                if (progress) progress(serial, (std::max)(int64_t{ 1 }, totalTiles));
                 if (!writePack(path, pr, bits.data(), bits.size(), err)) return false;
                 PackInfo info;
                 if (!peekPack(path, info, err)) return false;
@@ -523,7 +537,8 @@ bool CacheStore::writeFromCacheManager(const CacheManager& source, std::string* 
     return save(err);
 }
 
-bool CacheStore::replaceLocalFromCacheManager(const CacheManager& source, std::string* err)
+bool CacheStore::replaceLocalFromCacheManager(const CacheManager& source, std::string* err,
+                                              SaveProgressFn progress)
 {
     std::lock_guard<std::recursive_mutex> lk(m_mutex);
     packCacheClearLocked();
@@ -540,7 +555,7 @@ bool CacheStore::replaceLocalFromCacheManager(const CacheManager& source, std::s
     }
     if (!save(err)) return false;
     if (source.ranges().empty()) return true;
-    return writeFromCacheManager(source, err);
+    return writeFromCacheManager(source, err, std::move(progress));
 }
 
 const CachePackEntry* CacheStore::findContaining(int32_t x, int32_t z) const noexcept

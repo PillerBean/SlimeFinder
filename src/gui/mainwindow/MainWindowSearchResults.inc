@@ -1038,7 +1038,14 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
 
     // v3.13.8: saving the entire cache after EVERY segment is O(segments^2) and freezes the
     // GUI thread. Keep checkpoints (every 5 segments + final/cancel/budget), not every segment.
-    const bool shouldSave = failed || cancelled || budgetHit || !more || ((m_buildBandIndex + 1) % 5 == 0);
+    // Huge builds must not rewrite the full cache every 5 bands; for 257-band
+    // builds that was 52 full saves and looked like a freeze. Keep checkpoints
+    // for normal builds, use a much wider interval for very large ones.
+    const int checkpointEvery = (m_buildBands.size() > 128) ? 128
+                                : (m_buildBands.size() > 64) ? 32
+                                                             : 5;
+    const bool shouldSave = failed || cancelled || budgetHit || !more ||
+                            ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0);
     std::string serr;
     const bool selftestMode = !qEnvironmentVariableIsEmpty("SLIME_SELFTEST");
     bool saved = false;

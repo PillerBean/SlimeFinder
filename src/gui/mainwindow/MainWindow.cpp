@@ -1220,6 +1220,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
+    // v3.17.2: join a pending startup GPU probe before QObject/member teardown.
+    if (m_gpuProbePoll) {
+        m_gpuProbePoll->stop();
+        m_gpuProbePoll = nullptr;
+    }
+    if (m_gpuProbeFuture.valid()) {
+        try {
+            m_gpuProbeFuture.wait();
+        } catch (...) {
+        }
+    }
     // v3.15.4：先让仍在后台的 GPU 基准停止发起新的 GPU 测量（线程 detach，但按值持有会话/中止标志）。
     if (m_gpuBenchAbort) m_gpuBenchAbort->store(true, std::memory_order_relaxed);
     if (m_gpuBenchThread.joinable()) m_gpuBenchThread.join();
