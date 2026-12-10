@@ -830,7 +830,12 @@ static int runGpuScanStage(const SearchOptions& opt,
     //   改为不读缓存：collectNew 会退化成「整区未覆盖」⇒ 全量重算（结果正确，只是不用缓存捷径）。
     const bool useCache = (opt.version == Version::Bedrock) && opt.useCache &&
                           (opt.cache != nullptr) && (opt.cacheReadMu == nullptr);
-    const bool collectNew = useCache && !opt.cache->covers(opt.region());
+    // v3.17.2: build mode must emit new cache entries from the GPU bitmap.
+    // Build deliberately runs without cache reads (cacheReadMu != nullptr), so
+    // tie collection to cacheWrite rather than to read-cache availability.
+    const bool collectNew = opt.buildMode
+                                ? (opt.cacheWrite != nullptr && !opt.cacheWriteDisabled)
+                                : (useCache && !opt.cache->covers(opt.region()));
 
     // v3.12.1：缓存已经完整覆盖时不需要 GPU 重新判定；直接让经典 CPU 路径
     //   走「缓存位图填充」快路径（实测 4.19M 区块约 0.2 ms 扫描，而不是 GPU 重算）。
@@ -928,7 +933,9 @@ static int runGpuScanStage(const SearchOptions& opt,
             ++ci;
         }
         // collectNew 第二遍（仅在需要时）：compute 段逐块检查字节
-        if (collectNew) {
+        const bool collectThisRow =
+            collectNew && !(opt.buildMode && absZ >= opt.collectSkipZ0 && absZ <= opt.collectSkipZ1);
+        if (collectThisRow) {
             rx = relA;
             ci = 0;
             while (rx < relB) {
@@ -1792,7 +1799,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     // v3.16.x: GPU 主开关开启且 GPU 可用时，不再按区域大小/是否更快自动切 CPU。
     // 是否真正执行仍由 GPU 可用性、缓存复用和构建模式保护决定。
     std::vector<uint8_t> gpuCompletedRows;
-    if (!bitmapReused && !opt.buildMode && opt.gpuScan && opt.gpuScan->available()) {
+    if (!bitmapReused && opt.gpuScan && opt.gpuScan->available()) {
         gpuStage = runGpuScanStage(opt, cancel, scanEm, grid, threadNew[0], gpuCompletedRows, gpuStageErr);
         if (gpuStage == 0 && std::getenv("SLIME_DEBUG")) {
             std::fprintf(stderr, "[engine] GPU 扫描不可用，回退 CPU：%s\n", gpuStageErr.c_str());

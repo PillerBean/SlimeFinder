@@ -1044,8 +1044,15 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
     const int checkpointEvery = (m_buildBands.size() > 128) ? 128
                                 : (m_buildBands.size() > 64) ? 32
                                                              : 5;
-    const bool shouldSave = failed || cancelled || budgetHit || !more ||
-                            ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0);
+    // v3.17.2: cancellation must return promptly. For very large builds a
+    // full-cache save can take minutes and was the observed "cancel hang";
+    // keep the last completed checkpoint instead of rewriting the whole cache.
+    const bool skipCancelSave =
+        cancelled &&
+        (m_buildBands.size() > 128 || (m_cache && m_cache->entryCount() > 50'000'000));
+    const bool shouldSave = !skipCancelSave &&
+                            (failed || cancelled || budgetHit || !more ||
+                             ((m_buildBandIndex + 1) % static_cast<size_t>(checkpointEvery) == 0));
     std::string serr;
     const bool selftestMode = !qEnvironmentVariableIsEmpty("SLIME_SELFTEST");
     bool saved = false;
@@ -1133,7 +1140,9 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
                  std::to_string(m_cache->ranges().size()) + " 区域 / " +
                  std::to_string(m_cache->entryCount()) + " 区块 | " +
                  slime::IncidentLog::memorySummary());
-    if (!saved) {
+    if (skipCancelSave) {
+        addFeedback(1, QStringLiteral("已取消：大范围构建的未保存进度未写入磁盘（上次检查点仍保留）"));
+    } else if (!saved) {
         addFeedback(1, slime::ui::tr(slime::ui::t("ui.37d56173be95"))
                            .arg(QString::fromStdString(serr)));
     }

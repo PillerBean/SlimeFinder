@@ -6,6 +6,7 @@
 //   3. 性能基准：GPU（纯内核 / 含回读端到端）vs CPU 单核 vs CPU 多核
 //   4. 汇总 PASS/FAIL（退出码 0/1）
 #include "core/SlimeEngine.h"
+#include "core/CacheManager.h"
 #include "core/JavaRare.h"
 #include "gpu/GpuScanAdapter.h"
 #include "gpu/GpuSession.h"
@@ -630,6 +631,59 @@ int main(int argc, char** argv)
                         rg.results.size(), eq ? "YES" : "NO", rg.gpuMatchUsed ? 1 : 0);
             if (!eq) ++failCount;
         }
+        // v3.17.2: cache-build mode must produce the same CacheManager entries
+        // on CPU and GPU (GPU scans the bitmap, host emits newCacheChunks).
+        _putenv_s("SLIME_FORCE_CHUNKED", "1");
+        {
+            const auto cpuBuild = [&]() {
+                slime::CacheManager cm;
+                slime::SearchOptions o;
+                o.version = slime::Version::Bedrock;
+                o.pattern = slime::Pattern(1, 1);
+                o.pattern.set(0, 0, slime::CellState::Green);
+                o.directionLocked = true;
+                o.minX = -2048; o.maxX = 2047; o.minZ = -512; o.maxZ = 511;
+                o.worldSeed = 0; o.targetCount = 1; o.stopAtTarget = false;
+                o.threads = 4;
+                o.useCache = true; o.cache = &cm; o.cacheWrite = &cm;
+                o.buildMode = true; o.cacheBudgetBytes = 0;
+                return std::make_pair(runOnce2(o), cm);
+            };
+            const auto tCpu0 = Clock::now();
+            auto cpu = cpuBuild();
+            const double cpuMs = std::chrono::duration<double, std::milli>(Clock::now() - tCpu0).count();
+            // Build GPU options with an external cache manager (avoid self-pointer lifetime).
+            slime::CacheManager gcm;
+            slime::SearchOptions go;
+            go.version = slime::Version::Bedrock;
+            go.pattern = slime::Pattern(1, 1);
+            go.pattern.set(0, 0, slime::CellState::Green);
+            go.directionLocked = true;
+            go.minX = -2048; go.maxX = 2047; go.minZ = -512; go.maxZ = 511;
+            go.worldSeed = 0; go.targetCount = 1; go.stopAtTarget = false;
+            go.threads = 4;
+            go.useCache = true; go.cache = &gcm; go.cacheWrite = &gcm;
+            go.buildMode = true; go.cacheBudgetBytes = 0;
+            go.gpuScan = engineGpu.get();
+            const auto tGpu0 = Clock::now();
+            slime::SearchOutcome gr = runOnce2(go);
+            const double gpuMs = std::chrono::duration<double, std::milli>(Clock::now() - tGpu0).count();
+            bool eq = cpu.first.ok && gr.ok && cpu.second.entryCount() == gcm.entryCount();
+            if (eq) {
+                for (int z = -512; z <= 511; ++z) {
+                    for (int x = -2048; x <= 2047; ++x) {
+                        if (cpu.second.lookup(x, z) != gcm.lookup(x, z)) { eq = false; break; }
+                    }
+                    if (!eq) break;
+                }
+            }
+            std::printf("[ENGINE] cache build CPU/GPU: entries=%lld/%lld eq=%s gpuScan=%d cpu=%.1fms gpu=%.1fms\n",
+                        static_cast<long long>(cpu.second.entryCount()),
+                        static_cast<long long>(gcm.entryCount()), eq ? "YES" : "NO",
+                        gr.gpuScanUsed ? 1 : 0, cpuMs, gpuMs);
+            if (!eq) ++failCount;
+        }
+        _putenv_s("SLIME_FORCE_CHUNKED", "");
         _putenv_s("SLIME_GPU_PATTERN", "0");
         compareEngine("Java tiny 9x9 scan", slime::Version::Java, 42, -4, -4, 9, 9, false);
         compareEngine("Bedrock tiny 9x9 scan", slime::Version::Bedrock, 0, -4, -4, 9, 9, false);
