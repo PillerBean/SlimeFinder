@@ -17,6 +17,15 @@
 
 打开方式：浏览器打开 `search-workbench.html`；`#advanced` 直接展开高级设置，`#dark` 直接进入深色主题。
 
+全页面原型：
+
+- 搜索工作台：[search-workbench.html](search-workbench.html)
+- 缓存中心：[cache-center.html](cache-center.html)（含下载弹窗，`#download` 直接打开）
+- 设置页：[settings.html](settings.html)
+- 缓存中心预览：![缓存中心](cache-center.png)
+- 设置页预览：![设置页](settings.png)
+- 下载弹窗预览：![下载弹窗](cache-download.png)
+
 ---
 
 ## 0. 核心决策
