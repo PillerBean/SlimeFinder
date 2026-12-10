@@ -218,7 +218,8 @@ Item {
                     Repeater {
                         model: [
                             { label: "下载缓存", count: page.packsForTabCount("downloaded") },
-                            { label: "本地缓存", count: page.packsForTabCount("local") }
+                            { label: "本地缓存", count: page.packsForTabCount("local") },
+                            { label: "预扫描缓存", count: backend.prescanCaches.length }
                         ]
                         Text {
                             text: modelData.label + "  " + modelData.count
@@ -234,10 +235,14 @@ Item {
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    AppButton { text: "刷新"; small: true; onClicked: backend.refreshCache() }
+                    AppButton {
+                        text: "刷新"; small: true
+                        onClicked: page.tab === 2 ? backend.refreshPrescan() : backend.refreshCache()
+                    }
                     AppButton {
                         text: "删除选中"
                         small: true
+                        visible: page.tab !== 2
                         enabled: page.selectedIndex >= 0
                         onClicked: {
                             const packs = page.packsForTab()
@@ -246,7 +251,19 @@ Item {
                             page.selectedIndex = -1
                         }
                     }
-                    AppButton { text: "清空缓存"; small: true; onClicked: backend.clearCachePacks() }
+                    AppButton {
+                        text: "清空缓存"; small: true
+                        visible: page.tab !== 2
+                        onClicked: backend.clearCachePacks()
+                    }
+                    AppButton {
+                        text: "打开目录"; small: true; visible: page.tab === 2
+                        onClicked: backend.openPrescanDir()
+                    }
+                    AppButton {
+                        text: "清空预扫描"; small: true; visible: page.tab === 2
+                        onClicked: backend.clearPrescanCaches()
+                    }
                 }
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
@@ -258,7 +275,7 @@ Item {
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
-                        Text { text: "范围"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                        Text { text: page.tab === 2 ? "文件 / 版本" : "范围"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                         Text { text: "大小"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 78 }
                         Text { text: "创建时间"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 130 }
                     }
@@ -269,6 +286,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
+                    visible: page.tab !== 2
                     model: page.packsForTab()
                     delegate: Rectangle {
                         width: ListView.view.width
@@ -321,6 +339,73 @@ Item {
                         anchors.centerIn: parent
                         visible: packList.count === 0
                         text: page.tab === 0 ? "还没有下载缓存。点击上方“下载官方缓存”。" : "还没有本地构建缓存。"
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                    }
+                }
+
+                ListView {
+                    id: prescanList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    visible: page.tab === 2
+                    model: backend.prescanCaches
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: 38
+                        color: index % 2 === 0 ? Theme.surface : Theme.surface2
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 8
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text {
+                                    text: modelData.name
+                                    color: Theme.ink2
+                                    font.family: "Consolas"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: (modelData.appVersion ? "v" + modelData.appVersion : "未知版本") +
+                                          (modelData.gameVersion ? " · " + modelData.gameVersion : "")
+                                    color: Theme.faint
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                }
+                            }
+                            Text {
+                                text: page.fmtBytes(modelData.bytes)
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                Layout.preferredWidth: 78
+                            }
+                            Text {
+                                text: modelData.modified > 0
+                                      ? Qt.formatDateTime(new Date(modelData.modified * 1000), "yyyy-MM-dd HH:mm")
+                                      : "—"
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                Layout.preferredWidth: 130
+                            }
+                            AppButton {
+                                text: "删除"; small: true; ghost: true
+                                onClicked: backend.deletePrescan(modelData.file)
+                            }
+                        }
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: prescanList.count === 0
+                        text: "没有预扫描缓存。"
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 11

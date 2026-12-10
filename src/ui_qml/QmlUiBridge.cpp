@@ -24,6 +24,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
+#include <QDirIterator>
+#include <QTextStream>
 #include "MapView.h"
 #include "gui/panels/ProgressStreamPanel.h"
 #include "gui/panels/FeedbackPanel.h"
@@ -850,6 +853,71 @@ QString QmlUiBridge::cacheRoot() const
 {
     if (!m_window || !m_window->m_cacheStore) return QString();
     return QString::fromStdWString(m_window->m_cacheStore->root().wstring());
+}
+
+
+QVariantList QmlUiBridge::prescanCaches() const
+{
+    QVariantList out;
+    if (!m_window || !m_window->m_cacheStore) return out;
+    const QString root = QString::fromStdWString((m_window->m_cacheStore->root() / "prescan_cache").wstring());
+    QDirIterator it(root, {QStringLiteral("*.bin")}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QFileInfo info(path);
+        QVariantMap row;
+        row.insert(QStringLiteral("file"), path);
+        row.insert(QStringLiteral("name"), info.fileName());
+        row.insert(QStringLiteral("bytes"), static_cast<qlonglong>(info.size()));
+        row.insert(QStringLiteral("modified"), static_cast<qlonglong>(info.lastModified().toSecsSinceEpoch()));
+        const QString metaPath = path.left(path.size() - 4) + ".meta";
+        QFile meta(metaPath);
+        if (meta.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString text = QString::fromUtf8(meta.readAll());
+            for (const QString& line : text.split('\n')) {
+                const int eq = line.indexOf('=');
+                if (eq < 0) continue;
+                const QString k = line.left(eq).trimmed();
+                const QString v = line.mid(eq + 1).trimmed();
+                if (k == "appVersion") row.insert(QStringLiteral("appVersion"), v);
+                else if (k == "gameVersion") row.insert(QStringLiteral("gameVersion"), v);
+                else if (k == "key") row.insert(QStringLiteral("key"), v);
+            }
+        }
+        out << row;
+    }
+    return out;
+}
+
+void QmlUiBridge::refreshPrescan()
+{
+    emit prescanChanged();
+}
+
+void QmlUiBridge::deletePrescan(const QString& file)
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    QFile::remove(file);
+    QString meta = file;
+    if (meta.endsWith(QStringLiteral(".bin"))) meta.chop(4);
+    meta += QStringLiteral(".meta");
+    QFile::remove(meta);
+    emit prescanChanged();
+}
+
+void QmlUiBridge::clearPrescanCaches()
+{
+    if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
+    QDir root(QString::fromStdWString((m_window->m_cacheStore->root() / "prescan_cache").wstring()));
+    if (root.exists()) root.removeRecursively();
+    emit prescanChanged();
+}
+
+void QmlUiBridge::openPrescanDir()
+{
+    if (!m_window || !m_window->m_cacheStore) return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(
+        QString::fromStdWString((m_window->m_cacheStore->root() / "prescan_cache").wstring())));
 }
 
 void QmlUiBridge::refreshCache()

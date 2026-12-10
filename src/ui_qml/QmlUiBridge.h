@@ -78,6 +78,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList cachePacks READ cachePacks NOTIFY cachePacksChanged)
+    Q_PROPERTY(QVariantList prescanCaches READ prescanCaches NOTIFY prescanChanged)
     Q_PROPERTY(QString cacheRoot READ cacheRoot NOTIFY cachePacksChanged)
     Q_PROPERTY(QString progressLog READ progressLog NOTIFY activityChanged)
     Q_PROPERTY(QString feedbackLog READ feedbackLog NOTIFY activityChanged)
@@ -172,6 +173,7 @@ public:
     QString lastError() const;
     QVariantMap settings() const;
     QVariantList cachePacks() const;
+    QVariantList prescanCaches() const;
     QString cacheRoot() const;
     QString progressLog() const;
     QString feedbackLog() const;
@@ -207,6 +209,10 @@ public:
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();
+    Q_INVOKABLE void refreshPrescan();
+    Q_INVOKABLE void deletePrescan(const QString& file);
+    Q_INVOKABLE void clearPrescanCaches();
+    Q_INVOKABLE void openPrescanDir();
     Q_INVOKABLE void startCacheBuild();
     Q_INVOKABLE void removeCachePack(const QString& file);
     Q_INVOKABLE void clearCachePacks();
@@ -258,6 +264,7 @@ signals:
     void lastErrorChanged();
     void settingsChanged();
     void cachePacksChanged();
+    void prescanChanged();
 
     void remoteCacheChanged();
     void cacheDownloadChanged();
