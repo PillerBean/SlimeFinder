@@ -587,6 +587,44 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     // v3.15.2（brute）：满覆盖区域上界前缀和（剪枝用）。任意位置的 K 个窗口并集 ⊆ 小方形
     // 外扩 128 的区域 R，故并集得分 ≤ 256·Σ_{chunk∈R} v_chunk；v_chunk 用与搜索一致的
     // 「史莱姆区块 × 1e9 定点权重」。二维前缀和让每个位置 O(1) 得到该上界。
+
+    // Exact 1D range-max over every score-table row. The candidate selector
+    // needs each row's max on an arbitrary x interval; an RMQ avoids scanning
+    // the whole interval for every candidate row.
+    int scoreSegN = 0;
+    std::vector<int64_t> scoreRowSeg;
+    if (cpuScoreFrameUsed) {
+        scoreSegN = 1;
+        while (scoreSegN < cpuScoreFrame.nxCount) scoreSegN <<= 1;
+        scoreRowSeg.assign(static_cast<size_t>(cpuScoreFrame.nzCount) *
+                               static_cast<size_t>(scoreSegN * 2),
+                           std::numeric_limits<int64_t>::min());
+        for (int iz = 0; iz < cpuScoreFrame.nzCount; ++iz) {
+            int64_t* tree = scoreRowSeg.data() +
+                            static_cast<size_t>(iz) * static_cast<size_t>(scoreSegN * 2);
+            const int64_t* row = cpuScoreFrame.scores.data() +
+                                 static_cast<size_t>(iz) * static_cast<size_t>(cpuScoreFrame.nxCount);
+            for (int ix = 0; ix < cpuScoreFrame.nxCount; ++ix)
+                tree[scoreSegN + ix] = row[ix];
+            for (int i = scoreSegN - 1; i >= 1; --i)
+                tree[i] = (std::max)(tree[i * 2], tree[i * 2 + 1]);
+        }
+    }
+    auto scoreRowMax = [&](int frameRow, int lx, int rx) -> int64_t {
+        if (scoreRowSeg.empty() || lx > rx) return std::numeric_limits<int64_t>::min();
+        const int64_t* tree = scoreRowSeg.data() +
+                              static_cast<size_t>(frameRow) * static_cast<size_t>(scoreSegN * 2);
+        int64_t m = std::numeric_limits<int64_t>::min();
+        int l = lx + scoreSegN;
+        int r = rx + scoreSegN;
+        while (l <= r) {
+            if (l & 1) m = (std::max)(m, tree[l++]);
+            if (!(r & 1)) m = (std::max)(m, tree[r--]);
+            l >>= 1;
+            r >>= 1;
+        }
+        return m;
+    };
     multifarm::ChunkWeightPrefix fullCoverPrefix;
     bool fullCoverBoundEnabled = false;
     if (pruneEnabled) {
@@ -1189,15 +1227,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 ws.rowMaxScore.resize(static_cast<size_t>(rowCount));
                 ws.rowOrder.resize(static_cast<size_t>(rowCount));
                 for (int rz = 0; rz < rowCount; ++rz) {
-                    const int64_t* row =
-                        cpuScoreFrame.scores.data() +
-                        static_cast<size_t>(nMinZ - cpuScoreFrame.minNz + rz) *
-                            static_cast<size_t>(cpuScoreFrame.nxCount) +
-                        static_cast<size_t>(nMinX - cpuScoreFrame.minNx);
-                    int64_t mx = row[0];
-                    for (int rx = 1; rx < colCount; ++rx)
-                        if (row[rx] > mx) mx = row[rx];
-                    ws.rowMaxScore[static_cast<size_t>(rz)] = mx;
+                    ws.rowMaxScore[static_cast<size_t>(rz)] =
+                        scoreRowMax(nMinZ - cpuScoreFrame.minNz + rz,
+                                    nMinX - cpuScoreFrame.minNx, nMaxX - cpuScoreFrame.minNx);
                     ws.rowOrder[static_cast<size_t>(rz)] = rz;
                 }
                 std::sort(ws.rowOrder.begin(), ws.rowOrder.end(), [&](int a, int b) {
