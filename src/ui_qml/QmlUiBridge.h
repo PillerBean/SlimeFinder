@@ -56,6 +56,16 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(double multiTimeHours READ multiTimeHours WRITE setMultiTimeHours NOTIFY multiChanged)
     Q_PROPERTY(bool multiInfiniteTime READ multiInfiniteTime WRITE setMultiInfiniteTime NOTIFY multiChanged)
     Q_PROPERTY(int multiMode READ multiMode WRITE setMultiMode NOTIFY multiChanged)
+
+    Q_PROPERTY(QString multiEstimate READ multiEstimate NOTIFY multiChanged)
+    Q_PROPERTY(QString multiHint READ multiHint NOTIFY multiChanged)
+    Q_PROPERTY(double multiSimQ READ multiSimQ WRITE setMultiSimQ NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimUpper READ multiSimUpper NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimRatio READ multiSimRatio NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimPrevious READ multiSimPrevious NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimGap READ multiSimGap NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimWarning READ multiSimWarning NOTIFY multiSimChanged)
+    Q_PROPERTY(QString multiSimModel READ multiSimModel NOTIFY multiSimChanged)
     Q_PROPERTY(QString resultReport READ resultReport NOTIFY resultReportChanged)
     Q_PROPERTY(QString resultSummary READ resultSummary NOTIFY resultSummaryChanged)
     Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
@@ -132,6 +142,17 @@ public:
     void setMultiInfiniteTime(bool value);
     int multiMode() const;
     void setMultiMode(int value);
+
+    QString multiEstimate() const;
+    QString multiHint() const;
+    double multiSimQ() const;
+    void setMultiSimQ(double value);
+    QString multiSimUpper() const;
+    QString multiSimRatio() const;
+    QString multiSimPrevious() const;
+    QString multiSimGap() const;
+    QString multiSimWarning() const;
+    QString multiSimModel() const;
     QString resultReport() const;
     QString resultSummary() const;
     QVariantList results() const;
@@ -173,6 +194,7 @@ public:
     Q_INVOKABLE void openCacheDir();
     Q_INVOKABLE void openCacheDownloadDialog();
     Q_INVOKABLE void openCacheImportDialog();
+    Q_INVOKABLE void importCacheZip(const QString& path);
     Q_INVOKABLE QString runCommand(const QString& line);
     Q_INVOKABLE QStringList commandNames() const;
     Q_INVOKABLE QString commandHelp(const QString& command) const;
@@ -205,6 +227,7 @@ signals:
     void coverageChanged();
     void bedrockSimDistanceChanged();
     void multiChanged();
+    void multiSimChanged();
     void resultReportChanged();
     void resultSummaryChanged();
     void resultsChanged();

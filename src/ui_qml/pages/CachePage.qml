@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import SlimeFinder
 
 Item {
@@ -59,7 +60,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             AppButton { text: "打开缓存目录"; small: true; onClicked: backend.openCacheDir() }
-            AppButton { text: "导入网盘缓存"; small: true; onClicked: backend.openCacheImportDialog() }
+            AppButton { text: "导入网盘缓存"; small: true; onClicked: zipDialog.open() }
         }
 
         Rectangle {
@@ -117,7 +118,7 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 AppButton { text: "下载官方缓存"; primary: true; onClicked: backend.openCacheDownloadDialog() }
-                AppButton { text: "导入网盘缓存"; onClicked: backend.openCacheImportDialog() }
+                AppButton { text: "导入网盘缓存"; onClicked: zipDialog.open() }
             }
         }
 
@@ -327,6 +328,13 @@ Item {
                 }
             }
         }
+    }
+
+    FileDialog {
+        id: zipDialog
+        title: "导入网盘缓存 ZIP"
+        nameFilters: ["缓存压缩包 (*.zip)", "所有文件 (*.*)"]
+        onAccepted: backend.importCacheZip(selectedFile.toString())
     }
 
     function packsForTabCount(source) {

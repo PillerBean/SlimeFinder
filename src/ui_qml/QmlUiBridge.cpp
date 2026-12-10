@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QUrl>
 #include <QDateTime>
 #include "MapView.h"
 #include "gui/panels/ProgressStreamPanel.h"
@@ -474,6 +475,59 @@ void QmlUiBridge::setMultiMode(int value)
         m_window->m_w->multiMode->setCurrentIndex(value);
     emit multiChanged();
 }
+
+QString QmlUiBridge::multiEstimate() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiEstimate
+               ? m_window->m_w->multiEstimate->text() : QString();
+}
+QString QmlUiBridge::multiHint() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiHint
+               ? m_window->m_w->multiHint->text() : QString();
+}
+double QmlUiBridge::multiSimQ() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimQ
+               ? m_window->m_w->multiSimQ->value() : 5.0;
+}
+void QmlUiBridge::setMultiSimQ(double value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiSimQ)
+        m_window->m_w->multiSimQ->setValue(value);
+    emit multiSimChanged();
+}
+QString QmlUiBridge::multiSimUpper() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimUpper
+               ? m_window->m_w->multiSimUpper->text() : QString();
+}
+QString QmlUiBridge::multiSimRatio() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimRatio
+               ? m_window->m_w->multiSimRatio->text() : QString();
+}
+QString QmlUiBridge::multiSimPrevious() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimPrevious
+               ? m_window->m_w->multiSimPrevious->text() : QString();
+}
+QString QmlUiBridge::multiSimGap() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimGap
+               ? m_window->m_w->multiSimGap->text() : QString();
+}
+QString QmlUiBridge::multiSimWarning() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimWarning
+               ? m_window->m_w->multiSimWarning->text() : QString();
+}
+QString QmlUiBridge::multiSimModel() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSimModel
+               ? m_window->m_w->multiSimModel->text() : QString();
+}
+
 QString QmlUiBridge::resultReport() const
 {
     return m_window && m_window->m_w && m_window->m_w->resultView
@@ -814,6 +868,17 @@ void QmlUiBridge::openCacheDownloadDialog()
     refreshCache();
 }
 
+void QmlUiBridge::importCacheZip(const QString& path)
+{
+    if (!m_window) return;
+    QString local = path;
+    if (local.startsWith(QStringLiteral("file:")))
+        local = QUrl(local).toLocalFile();
+    if (local.isEmpty()) return;
+    m_window->importCacheFromPath(local, false, false);
+    refreshCache();
+}
+
 void QmlUiBridge::openCacheImportDialog()
 {
     if (!m_window || !m_window->m_cacheStore || m_window->m_running || m_window->m_buildActive) return;
@@ -990,6 +1055,15 @@ void QmlUiBridge::poll()
     emitIfChanged("multiTimeHours", multiTimeHours(), "multiChanged");
     emitIfChangedBool("multiInfiniteTime", multiInfiniteTime(), "multiChanged");
     emitIfChangedInt("multiMode", multiMode(), "multiChanged");
+    emitIfChanged("multiEstimate", multiEstimate(), "multiChanged");
+    emitIfChanged("multiHint", multiHint(), "multiChanged");
+    emitIfChanged("multiSimQ", multiSimQ(), "multiSimChanged");
+    emitIfChanged("multiSimUpper", multiSimUpper(), "multiSimChanged");
+    emitIfChanged("multiSimRatio", multiSimRatio(), "multiSimChanged");
+    emitIfChanged("multiSimPrevious", multiSimPrevious(), "multiSimChanged");
+    emitIfChanged("multiSimGap", multiSimGap(), "multiSimChanged");
+    emitIfChanged("multiSimWarning", multiSimWarning(), "multiSimChanged");
+    emitIfChanged("multiSimModel", multiSimModel(), "multiSimChanged");
 
     emitIfChanged("progressLog", progressLog(), "activityChanged");
     emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");

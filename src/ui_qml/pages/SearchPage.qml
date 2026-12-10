@@ -8,6 +8,10 @@ Item {
     id: page
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
+    function simPercent() {
+        const n = parseFloat(backend.multiSimRatio)
+        return isNaN(n) ? 0 : Math.max(0, Math.min(100, n))
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -173,7 +177,7 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: backend.searchMode === 2 ? 590 : 396
+                    Layout.preferredHeight: backend.searchMode === 2 ? 790 : 396
                     visible: backend.searchMode > 0
                     title: "农场规划"
                     tag: backend.searchMode === 2 ? "多传送门" : "单人农场"
@@ -310,6 +314,95 @@ Item {
                             color: Theme.muted; wrapMode: Text.WordWrap
                             font.family: Theme.fontFamily; font.pixelSize: 11
                             Layout.fillWidth: true
+                        }
+                        Text {
+                            text: backend.multiEstimate
+                            color: Theme.muted; wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily; font.pixelSize: 10
+                            Layout.fillWidth: true
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 152
+                            radius: 9
+                            color: Theme.surface2
+                            border.width: 1
+                            border.color: Theme.line
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 9
+                                spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "预计上限（估算）"; color: Theme.ink2
+                                        font.family: Theme.fontFamily; font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: "未标定"; color: Theme.faint
+                                        font.family: Theme.fontFamily; font.pixelSize: 9
+                                    }
+                                    Field {
+                                        width: 62
+                                        text: backend.multiSimQ.toFixed(2)
+                                        onEditingFinished: backend.setMultiSimQ(parseFloat(text) || 5.0)
+                                    }
+                                    Text {
+                                        text: "% q"; color: Theme.faint
+                                        font.family: Theme.fontFamily; font.pixelSize: 9
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "上界"; color: Theme.muted
+                                        font.family: Theme.fontFamily; font.pixelSize: 9
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: backend.multiSimUpper.length > 0 ? backend.multiSimUpper : "—"
+                                        color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 11
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 5
+                                    radius: 3
+                                    color: Theme.line
+                                    Rectangle {
+                                        width: parent.width * page.simPercent() / 100
+                                        height: parent.height
+                                        radius: 3
+                                        color: Theme.brand500
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "当前 / 上界 " + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
+                                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: backend.multiSimGap
+                                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                                    }
+                                }
+                                Text {
+                                    text: backend.multiSimPrevious
+                                    color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    visible: backend.multiSimWarning.length > 0
+                                    text: backend.multiSimWarning
+                                    color: Theme.amber; wrapMode: Text.WordWrap
+                                    font.family: Theme.fontFamily; font.pixelSize: 9
+                                    Layout.fillWidth: true
+                                }
+                            }
                         }
                     }
                 }
