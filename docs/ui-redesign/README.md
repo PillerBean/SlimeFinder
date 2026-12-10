@@ -292,6 +292,18 @@
 - 设置项按“常用 → 高级”分层，高级项默认收起；
 - 顶部只保留一个主操作：开始/取消。
 
+## 3.10 QML 基础实现（M2 已开始）
+
+- 新目标：`SlimeFinderQml`，入口 `src/ui_qml/main.cpp`，QML 模块 `SlimeFinder`。
+- 已实现：壳层、侧栏、顶栏、页面 Loader、主题 token、自定义按钮/卡片/输入/分段控件、页面切换动画、运行进度条。
+- 搜索页已有视觉骨架；缓存/设置页为待接控制器的占位页。
+- 旧 Widgets UI 仍是默认产物；QML 目标只按需构建。
+- 运行/截图说明：[src/ui_qml/README.md](../../src/ui_qml/README.md)
+
+![QML foundation 搜索页](qml-foundation.png)
+![QML foundation 缓存页](qml-foundation-cache.png)
+![QML foundation 设置页](qml-foundation-settings.png)
+
 ## 4. 动画系统
 
 目标：有生命感，但不拖慢操作；所有动画可统一关闭。
@@ -450,9 +462,10 @@ SlimeFinder-qml.exe    （新 QML UI，试验）
 - 活动托盘、命令面板、下载/导入弹窗、弹层与反馈规范
 - 1000×650 紧凑布局
 
-### M2 QML 基础与壳层
+### M2 QML 基础与壳层（进行中）
 
-- 新构建目标、QML 入口、主题/i18n、Sidebar/TopBar/ActivityDock；
+- 已建立新构建目标、QML 入口、主题 token、壳层与基础组件；
+- 下一步：i18n、真实 ActivityDock、页面桥接；
 - 设计 token 与基础组件库；
 - 动画系统。
 

@@ -17,10 +17,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Quick QuickControls2 QuickLayouts Svg)
 find_package(OpenMP REQUIRED)
 
 # ---------------------------------------------------------------- 核心引擎（Qt 无关）
 
 # v3.12.0：目标定义在 cmake/Targets.cmake
 include(cmake/Targets.cmake)
+
+# v3.18.0: Qt Quick/QML presentation-layer prototype (opt-in target during migration).
+include(cmake/QmlUi.cmake)
