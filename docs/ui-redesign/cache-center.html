@@ -435,6 +435,24 @@
 </div>
 
 <div class="modal-mask" id="modalMask"></div>
+<div class="download-modal" id="importModal" style="width:min(680px,calc(100vw - 56px));height:min(500px,calc(100vh - 90px))">
+  <div class="modal-head"><h2>导入网盘缓存</h2><span class="tag">ZIP</span><div class="spacer"></div><button class="icon-btn" id="importClose">×</button></div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
+    <div style="border:1px dashed var(--line-strong);border-radius:12px;padding:26px;text-align:center;background:var(--surface-2);color:var(--muted);font-size:11.5px">
+      <div style="font-size:24px;opacity:.45;margin-bottom:6px">⬆</div>
+      拖拽 ZIP 到这里，或 <button class="link" id="chooseZip">选择 ZIP 文件…</button><br>
+      <span style="font-size:10px">只导入缓存包，不改变本地构建和搜索结果</span>
+    </div>
+    <div class="modal-list">
+      <div class="modal-row head"><span>#</span><span>文件</span><span class="size">包数</span><span>状态</span></div>
+      <div class="modal-row"><span>1</span><span>official-1.21-near.zip</span><span class="size">4</span><span class="hint">待校验</span></div>
+      <div class="modal-row"><span>2</span><span>official-1.21-far.zip</span><span class="size">2</span><span class="hint">待校验</span></div>
+    </div>
+    <div class="modal-progress"><i id="importProgress"></i></div>
+    <div class="hint" id="importStatus">选择文件后开始校验并导入</div>
+  </div>
+  <div class="modal-footer"><span>导入后的缓存包为只读，可随时整包删除</span><div class="spacer"></div><button class="btn" id="importCancel">取消</button><button class="btn primary" id="importStart">开始导入</button></div>
+</div>
 <div class="download-modal" id="downloadModal">
   <div class="modal-head"><h2>下载缓存</h2><span class="tag">官方 R2 / 网盘</span><div class="spacer"></div><button class="icon-btn" id="modalClose">×</button></div>
   <div class="modal-tabs"><button class="active" data-mtab="r2">可下载（R2）</button><button data-mtab="netdisk">网盘</button><button data-mtab="downloaded">已下载</button></div>
@@ -475,12 +493,14 @@ $('#deleteBtn').addEventListener('click',()=>{const s=$('.pack-table tbody tr.se
 $('#openDirBtn').addEventListener('click',()=>alert('示意：打开缓存目录 cache/'));
 $('#openManagerDir').addEventListener('click',()=>$('#openDirBtn').click());
 $('#storageBtn').addEventListener('click',()=>$('#openDirBtn').click());
-$('#importBtn').addEventListener('click',()=>alert('示意：打开网盘缓存 ZIP 导入窗口'));
+$('#importBtn').addEventListener('click',()=>{importModal.classList.add('open');modalMask.classList.add('open');});
 $('#importHeroBtn').addEventListener('click',()=>$('#importBtn').click());
-const modal=$('#downloadModal'),mask=$('#modalMask');const openModal=()=>{modal.classList.add('open');mask.classList.add('open');};const closeModal=()=>{modal.classList.remove('open');mask.classList.remove('open');};$('#downloadBtn').addEventListener('click',openModal);$('#modalClose').addEventListener('click',closeModal);$('#modalCancel').addEventListener('click',closeModal);mask.addEventListener('click',closeModal);
+const modal=$('#downloadModal'),mask=$('#modalMask'),importModal=$('#importModal');const openModal=()=>{modal.classList.add('open');mask.classList.add('open');};const closeModal=()=>{modal.classList.remove('open');mask.classList.remove('open');};$('#downloadBtn').addEventListener('click',openModal);$('#modalClose').addEventListener('click',closeModal);$('#modalCancel').addEventListener('click',closeModal);mask.addEventListener('click',closeModal);
 $$('.modal-tabs button').forEach(t=>t.addEventListener('click',()=>$$('.modal-tabs button').forEach(x=>x.classList.toggle('active',x===t))));
 $('#manifestBtn').addEventListener('click',()=>{$('#manifestStatus').textContent='清单已加载 · 4 个可下载包';});
 $('#downloadStart').addEventListener('click',()=>{let p=0;const bar=$('#downloadProgress');$('#downloadStatus').textContent='下载中…';const id=setInterval(()=>{p=Math.min(100,p+3);bar.style.width=p+'%';if(p>=100){clearInterval(id);$('#downloadStatus').textContent='下载完成 · 4 个包已加入缓存';}},80);});
+$('#importClose').addEventListener('click',()=>{importModal.classList.remove('open');mask.classList.remove('open');});$('#importCancel').addEventListener('click',()=>{importModal.classList.remove('open');mask.classList.remove('open');});$('#chooseZip').addEventListener('click',()=>alert('示意：选择 ZIP 文件'));$('#importStart').addEventListener('click',()=>{let p=0;const status=$('#importStatus'),bar=$('#importProgress');status.textContent='校验并导入中…';const id=setInterval(()=>{p=Math.min(100,p+2.5);bar.style.width=p+'%';if(p>=100){clearInterval(id);status.textContent='导入完成 · 6 个包已加入缓存索引';}},70);});
+if(location.hash==='#import'){importModal.classList.add('open');mask.classList.add('open');}
 const activity=$('#activity');const setActivity=open=>{activity.classList.toggle('open',open);$('#activityToggle').textContent=open?'收起':'展开';};$('#activityBtn').addEventListener('click',()=>setActivity(!activity.classList.contains('open')));$('#activityToggle').addEventListener('click',()=>setActivity(!activity.classList.contains('open')));
 const build=$('#buildBtn'),cancel=$('#buildCancel'),bar=$('#runBar'),gfill=$('#globalProgress i'),gp=$('#globalProgress');let timer=null,p=0;const setRunning=on=>{build.disabled=on;cancel.disabled=!on;build.textContent=on?'构建中…':'开始构建';gp.classList.toggle('show',on);$('#activityStatus').textContent=on?'构建运行中 · 正在扫描并写入':'就绪 · 等待开始';};build.addEventListener('click',()=>{if(timer)return;p=0;setRunning(true);setActivity(true);$('#buildState').textContent='构建中 · 第 1 / 48 段';timer=setInterval(()=>{p=Math.min(100,p+1.6);bar.style.width=p+'%';gfill.style.width=p+'%';if(p>=100){clearInterval(timer);timer=null;setRunning(false);$('#buildState').textContent='构建完成 · 已写入 48 个段';$('#activityStatus').textContent='构建完成';}},70);});cancel.addEventListener('click',()=>{if(!timer)return;clearInterval(timer);timer=null;setRunning(false);$('#buildState').textContent='已取消 · 已完成段保留';$('#activityStatus').textContent='已取消';});
 if(location.hash==='#download')openModal();

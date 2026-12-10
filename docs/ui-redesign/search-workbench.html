@@ -30,7 +30,7 @@
   body { background:var(--canvas); color:var(--ink); font:13px/1.5 "Microsoft YaHei UI","Microsoft YaHei","Segoe UI",system-ui,sans-serif; overflow:hidden; transition:background .18s var(--ease),color .18s var(--ease); }
   button,input,select { font:inherit; color:inherit; }
   button { cursor:pointer; }
-  .app { height:calc(100vh - 32px); min-height:660px; width:min(1440px,calc(100vw - 32px)); margin:16px auto; display:grid; grid-template-columns:var(--sidebar) minmax(0,1fr); background:var(--paper); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-md); overflow:hidden; }
+  .app { height:calc(100vh - 32px); min-height:600px; width:min(1440px,calc(100vw - 32px)); margin:16px auto; display:grid; grid-template-columns:var(--sidebar) minmax(0,1fr); background:var(--paper); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-md); overflow:hidden; }
   .sidebar { background:var(--brand-950); color:#dceade; padding:14px 12px; display:flex; flex-direction:column; min-height:0; }
   .brand { display:flex; align-items:center; gap:9px; padding:4px 8px 16px; }
   .brand-mark { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:linear-gradient(145deg,var(--brand-500),var(--brand-700)); color:#fff; font-size:17px; font-weight:800; box-shadow:0 4px 12px rgba(85,169,107,.28); }
@@ -217,12 +217,79 @@
   .btn.primary.start-cta { padding:9px 18px; font-size:12.5px; }
   .mini-status { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; }
   .mini-status .dot { width:6px; height:6px; border-radius:50%; background:var(--brand-500); }
+
+  .act-pane { display:none; height:100%; }
+  .act-pane.active { display:block; }
+  .act-pane .pane-toolbar { display:flex; align-items:center; gap:7px; margin-bottom:7px; color:var(--muted); font-size:10px; }
+  .act-pane .pane-toolbar .spacer { flex:1; }
+  .feedback-row { display:flex; gap:9px; align-items:flex-start; padding:4px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent); font-family:"Microsoft YaHei UI",sans-serif; font-size:10.5px; }
+  .feedback-row .badge-msg { flex:none; width:16px; text-align:center; }
+  .feedback-row .time { color:var(--faint); flex:none; }
+  .feedback-row.warn { color:var(--amber); } .feedback-row.err { color:var(--danger); }
+  .log-line { font-family:Consolas,"Cascadia Mono",monospace; font-size:10px; line-height:1.75; white-space:nowrap; }
+  .log-line .lt { color:var(--faint); } .log-line .lv { color:var(--info); } .log-line .lm { color:var(--muted); }
+  .term { display:flex; flex-direction:column; height:100%; font-family:Consolas,"Cascadia Mono",monospace; }
+  .term-out { flex:1; overflow:auto; font-size:10.5px; line-height:1.8; }
+  .term-out .prompt { color:var(--brand-600); }
+  .term-input { flex:none; display:flex; align-items:center; gap:7px; border-top:1px solid var(--line); padding-top:6px; }
+  .term-input .caret { color:var(--brand-600); }
+  .term-input input { flex:1; border:0; outline:0; background:transparent; color:var(--ink); font:inherit; padding:2px 0; }
+  .term-input kbd { font-size:9px; color:var(--faint); border:1px solid var(--line); border-radius:4px; padding:1px 4px; }
+  .cmd-popup { display:flex; gap:8px; flex-wrap:wrap; margin-top:5px; color:var(--muted); font-size:9.5px; }
+  .cmd-popup span { border:1px solid var(--line); background:var(--surface); border-radius:5px; padding:2px 6px; }
+  .palette-mask { position:fixed; inset:0; background:rgba(12,24,16,.28); opacity:0; pointer-events:none; transition:opacity .18s var(--ease); z-index:40; }
+  .palette-mask.open { opacity:1; pointer-events:auto; }
+  .palette { position:fixed; z-index:41; top:15%; left:50%; width:min(590px,calc(100vw - 42px)); transform:translateX(-50%) translateY(-8px); opacity:0; pointer-events:none; background:var(--paper); border:1px solid var(--line); border-radius:15px; box-shadow:var(--shadow-md); transition:opacity .18s var(--ease),transform .18s var(--ease); overflow:hidden; }
+  .palette.open { opacity:1; pointer-events:auto; transform:translateX(-50%) translateY(0); }
+  .palette-head { display:flex; align-items:center; gap:9px; padding:12px 14px; border-bottom:1px solid var(--line); }
+  .palette-head .icon { color:var(--brand-600); font-size:16px; }
+  .palette-head input { flex:1; border:0; outline:0; background:transparent; color:var(--ink); font-size:13px; }
+  .palette-list { max-height:330px; overflow:auto; padding:6px; }
+  .palette-group { color:var(--faint); font-size:9.5px; letter-spacing:.08em; padding:7px 8px 4px; }
+  .palette-item { width:100%; border:0; background:transparent; border-radius:7px; display:flex; align-items:center; gap:9px; padding:8px 9px; color:var(--ink-2); font-size:11.5px; text-align:left; }
+  .palette-item:hover, .palette-item.on { background:var(--brand-50); color:var(--brand-700); }
+  .palette-item .sc { margin-left:auto; color:var(--faint); font-size:9.5px; }
+  .palette-foot { display:flex; gap:12px; padding:8px 14px; border-top:1px solid var(--line); color:var(--faint); font-size:9.5px; }
+  .palette-foot kbd { border:1px solid var(--line); border-radius:4px; padding:0 4px; }
   @keyframes pageIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
   @keyframes cellIn { from { opacity:0; transform:scale(.6); } to { opacity:1; transform:none; } }
   @keyframes markerIn { from { opacity:0; transform:translate(-50%,-50%) scale(.4); } to { opacity:1; transform:translate(-50%,-50%) scale(1); } }
   @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.55;transform:scale(.82)} }
   @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
-  @media (max-width:1100px) { :root { --sidebar:192px; } .content-grid{grid-template-columns:316px minmax(0,1fr)} .resources{display:none} .seed{width:112px} }
+
+  @media (max-width:1100px) {
+    .page-head p { display:none; }
+    .page-head h1 { font-size:19px; }
+    .mode-seg button { padding:5px 8px; font-size:10.5px; }
+    .topbar .crumb { display:none; }
+    .topbar { gap:7px; }
+    .seed { width:118px; }
+    .resources { display:none; }
+    .pattern-grid { grid-template-columns:repeat(5,22px); grid-template-rows:repeat(5,22px); gap:2px; padding:5px; }
+    .pattern-wrap { gap:8px; }
+    .result-table th:nth-child(3), .result-table td:nth-child(3),
+    .result-table th:nth-child(4), .result-table td:nth-child(4) { display:none; }
+    .result-table th, .result-table td { padding-left:7px; padding-right:7px; }
+    .results-summary { display:none; }
+    .results-head { gap:5px; }
+    .results-head h2, .results-head .tag { flex:none; }
+    .results-head .btn.ghost { padding-left:5px; padding-right:5px; }
+    .results-head .btn.ghost:nth-of-type(1) { display:none; }
+    .results-explain { font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .page-head .mode-seg button { padding:5px 7px; font-size:10px; }
+    .page-head .btn { white-space:nowrap; padding:6px 9px; font-size:11px; }
+    .activity-status { display:none; }
+    .drawer { right:8px; top:8px; bottom:8px; width:min(360px,calc(100vw - 24px)); }
+    .guide { gap:6px; font-size:10px; padding:6px 8px; }
+    .guide .g-step { gap:3px; }
+  }
+  @media (max-height:720px) {
+    .guide { display:none; }
+    .build-progress { margin-top:7px; }
+    .card-pad { padding:10px 12px; }
+    .page { padding-top:10px; gap:8px; }
+  }
+
 </style>
 </head>
 <body data-theme="light">
@@ -313,10 +380,34 @@
     </main>
     <section class="activity" id="activity">
       <div class="activity-head"><span class="activity-title">活动</span><button class="act-tab on">进度</button><button class="act-tab">反馈</button><button class="act-tab">日志</button><button class="act-tab">命令终端</button><div class="spacer"></div><span class="activity-status"><span class="pulse"></span><span id="activityStatus">就绪 · 等待开始</span></span><button class="btn small ghost" id="activityToggle">展开</button></div>
-      <div class="activity-body"><div class="progress-line"><i id="runBar"></i></div><div class="l"><span class="t">[21:12:08]</span><span class="ok">已加载缓存索引：240 个本地包 / 6 个下载包</span></div><div class="l"><span class="t">[21:12:08]</span><span>就绪。设置范围后点击「开始搜索」。</span></div><div class="l"><span class="t">[21:12:09]</span><span class="info">提示：高级设置中的 GPU 开关默认关闭，首次启用会进行可用性探测。</span></div></div>
+      <div class="activity-body">
+        <div class="act-pane active" data-pane="progress"><div class="progress-line"><i id="runBar"></i></div><div class="l"><span class="t">[21:12:08]</span><span class="ok">已加载缓存索引：240 个本地包 / 6 个下载包</span></div><div class="l"><span class="t">[21:12:08]</span><span>就绪。设置范围后点击「开始搜索」。</span></div><div class="l"><span class="t">[21:12:09]</span><span class="info">提示：更多选项中的 GPU 开关默认关闭，首次启用会进行可用性探测。</span></div></div>
+        <div class="act-pane" data-pane="feedback"><div class="pane-toolbar"><span>最新在下 · 共 3 条</span><div class="spacer"></div><button class="btn small ghost">清空</button><button class="btn small ghost">复制全部</button></div><div class="feedback-row"><span class="badge-msg">ℹ</span><span class="time">21:12:08</span><span>程序已启动，配置读取完成。</span></div><div class="feedback-row"><span class="badge-msg">ℹ</span><span class="time">21:12:09</span><span>缓存索引已加载：240 个本地包 / 6 个下载包。</span></div><div class="feedback-row warn"><span class="badge-msg">⚠</span><span class="time">21:12:10</span><span>GPU 尚未启用；如果预计耗时较长，可以在“更多选项”中开启。</span></div></div>
+        <div class="act-pane" data-pane="log"><div class="pane-toolbar"><select class="input" style="padding:2px 6px;font-size:10px"><option>全部级别</option><option>INFO</option><option>WARN</option><option>ERROR</option></select><span>自动滚动</span><div class="spacer"></div><button class="btn small ghost">清空</button><button class="btn small ghost">复制全部</button></div><div class="log-line"><span class="lt">21:12:08.112</span> <span class="lv">INFO</span> <span class="lm">启动完成，配置加载成功</span></div><div class="log-line"><span class="lt">21:12:08.140</span> <span class="lv">INFO</span> <span class="lm">缓存索引：240 local / 6 downloaded</span></div><div class="log-line"><span class="lt">21:12:09.002</span> <span class="lv">INFO</span> <span class="lm">开始搜索：Java 1.21.4 seed=12345</span></div></div>
+        <div class="act-pane" data-pane="command"><div class="pane-toolbar"><span>SlimeFinder 命令终端</span><div class="spacer"></div><span>↑↓ 历史 · Tab 补全</span></div><div class="term"><div class="term-out"><div><span class="prompt">›</span> status</div><div>就绪 · 当前页面 搜索工作台 · 线程 12 · GPU 未启用</div><div><span class="prompt">›</span> help search</div><div>search start | cancel | status | estimate</div><div><span class="prompt">›</span> <span class="caret">|</span></div></div><div class="term-input"><span class="caret">›</span><input value="sea" aria-label="命令输入"><kbd>Tab</kbd><kbd>Enter</kbd></div><div class="cmd-popup"><span>search start</span><span>search cancel</span><span>search status</span><span>search estimate</span></div></div></div>
+      </div>
     </section>
   </div>
 </div>
+
+<div class="palette-mask" id="paletteMask"></div>
+<div class="palette" id="palette">
+  <div class="palette-head"><span class="icon">⌕</span><input id="paletteInput" placeholder="搜索页面、操作或设置…" aria-label="命令面板"></div>
+  <div class="palette-list">
+    <div class="palette-group">页面</div>
+    <button class="palette-item on" data-go="search"><span>打开 搜索工作台</span><span class="sc">Ctrl+1</span></button>
+    <button class="palette-item" data-go="cache"><span>打开 缓存中心</span><span class="sc">Ctrl+2</span></button>
+    <button class="palette-item" data-go="settings"><span>打开 设置</span><span class="sc">Ctrl+3</span></button>
+    <div class="palette-group">操作</div>
+    <button class="palette-item" data-go="start"><span>开始搜索</span><span class="sc">Ctrl+Enter</span></button>
+    <button class="palette-item" data-go="advanced"><span>打开 更多选项</span><span class="sc">Ctrl+,</span></button>
+    <button class="palette-item" data-go="activity"><span>展开活动托盘</span><span class="sc">Ctrl+`</span></button>
+    <div class="palette-group">设置</div>
+    <button class="palette-item"><span>切换深色 / 浅色主题</span><span class="sc">T</span></button>
+  </div>
+  <div class="palette-foot"><span><kbd>↑↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Esc</kbd> 关闭</span></div>
+</div>
+
 <div class="drawer-mask" id="drawerMask"></div>
 <aside class="drawer" id="advancedDrawer">
   <div class="drawer-head"><h2>更多选项</h2><span class="tag gray">自动保存</span><div class="spacer"></div><button class="icon-btn" id="closeDrawer" title="关闭">×</button></div>
@@ -333,12 +424,25 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelecto
 const pattern=[0,0,1,0,0,0,1,1,0,0,0,0,1,1,0,0,0,0,1,0,0,0,0,0,0];
 const grid=$('#patternGrid'); pattern.forEach(v=>{const c=document.createElement('button');c.className='cell '+(v?'g':'');c.title='左键切换 / 右键设为灰';c.addEventListener('click',()=>{const n=((Number(c.dataset.state||v))+1)%3;c.dataset.state=n;c.className='cell '+(n===1?'g':n===2?'w':'');$('#patternMeta').textContent='5 × 5 · 有效格 '+( $$('.cell.g',grid).length+$$('.cell.w',grid).length);});c.addEventListener('contextmenu',e=>{e.preventDefault();c.dataset.state=0;c.className='cell';});grid.appendChild(c);});
 $('#themeBtn').addEventListener('click',()=>{const dark=document.body.dataset.theme!=='dark';document.body.dataset.theme=dark?'dark':'light';$('#themeText').textContent=dark?'切换浅色主题':'切换深色主题';});
-const drawer=$('#advancedDrawer'),mask=$('#drawerMask'); const openDrawer=()=>{drawer.classList.add('open');mask.classList.add('open');}; const closeDrawer=()=>{drawer.classList.remove('open');mask.classList.remove('open');}; $('#advancedBtn').addEventListener('click',openDrawer);$('#advancedBtn2').addEventListener('click',openDrawer);$('#closeDrawer').addEventListener('click',closeDrawer);$('#drawerDone').addEventListener('click',closeDrawer);mask.addEventListener('click',closeDrawer); const hashParts=location.hash.slice(1).split(','); if(hashParts.includes('advanced'))openDrawer(); if(hashParts.includes('dark')){document.body.dataset.theme='dark';$('#themeText').textContent='切换浅色主题';} $$('.switch[data-toggle]').forEach(sw=>sw.addEventListener('click',()=>sw.classList.toggle('on')));
+const drawer=$('#advancedDrawer'),mask=$('#drawerMask'); const openDrawer=()=>{drawer.classList.add('open');mask.classList.add('open');}; const closeDrawer=()=>{drawer.classList.remove('open');mask.classList.remove('open');}; $('#advancedBtn').addEventListener('click',openDrawer);$('#advancedBtn2').addEventListener('click',openDrawer);$('#closeDrawer').addEventListener('click',closeDrawer);$('#drawerDone').addEventListener('click',closeDrawer);mask.addEventListener('click',closeDrawer); $$('.switch[data-toggle]').forEach(sw=>sw.addEventListener('click',()=>sw.classList.toggle('on')));
 const activity=$('#activity'); const setActivity=open=>{activity.classList.toggle('open',open);$('#activityToggle').textContent=open?'收起':'展开';}; $('#activityBtn').addEventListener('click',()=>setActivity(!activity.classList.contains('open'))); $('#activityToggle').addEventListener('click',()=>setActivity(!activity.classList.contains('open')));
 $('#guideClose').addEventListener('click',()=>$('#guide').remove());
 $('#guideToggle').addEventListener('click',()=>{const g=$('#guide'); if(g){g.style.display=g.style.display==='none'?'flex':'none';}});
-const start=$('#startBtn'),cancel=$('#cancelBtn'),bar=$('#runBar'),gbar=$('#globalProgress'),gfill=$('#globalProgress i');let timer=null,progress=0; const setRunning=on=>{start.disabled=on;cancel.disabled=!on;start.textContent=on?'搜索中…':'开始搜索';gbar.classList.toggle('show',on);if(!on){gfill.style.width='0%';}$('#activityStatus').textContent=on?'搜索运行中 · 正在扫描':'就绪 · 等待开始';}; start.addEventListener('click',()=>{if(timer)return;progress=0;setRunning(true);setActivity(true);bar.style.width='0%';gfill.style.width='0%';timer=setInterval(()=>{progress=Math.min(100,progress+1.2);bar.style.width=progress.toFixed(1)+'%';gfill.style.width=progress.toFixed(1)+'%';if(progress>=100){clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已完成 · 找到 50 个结果';}},60);}); cancel.addEventListener('click',()=>{if(!timer)return;clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已取消 · 保留部分结果';}); $$('.act-tab').forEach(t=>t.addEventListener('click',()=>$$('.act-tab').forEach(x=>x.classList.toggle('on',x===t))));
+const start=$('#startBtn'),cancel=$('#cancelBtn'),bar=$('#runBar'),gbar=$('#globalProgress'),gfill=$('#globalProgress i');let timer=null,progress=0; const setRunning=on=>{start.disabled=on;cancel.disabled=!on;start.textContent=on?'搜索中…':'开始搜索';gbar.classList.toggle('show',on);if(!on){gfill.style.width='0%';}$('#activityStatus').textContent=on?'搜索运行中 · 正在扫描':'就绪 · 等待开始';}; start.addEventListener('click',()=>{if(timer)return;progress=0;setRunning(true);setActivity(true);bar.style.width='0%';gfill.style.width='0%';timer=setInterval(()=>{progress=Math.min(100,progress+1.2);bar.style.width=progress.toFixed(1)+'%';gfill.style.width=progress.toFixed(1)+'%';if(progress>=100){clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已完成 · 找到 50 个结果';}},60);}); cancel.addEventListener('click',()=>{if(!timer)return;clearInterval(timer);timer=null;setRunning(false);$('#activityStatus').textContent='已取消 · 保留部分结果';}); $$('.act-tab').forEach(t=>t.addEventListener('click',()=>{$$('.act-tab').forEach(x=>x.classList.toggle('on',x===t));const pane=t.textContent.trim()==='进度'?'progress':t.textContent.trim()==='反馈'?'feedback':t.textContent.trim()==='日志'?'log':'command';$$('.act-pane').forEach(p=>p.classList.toggle('active',p.dataset.pane===pane));}));
+const palette=$('#palette'),pMask=$('#paletteMask'),pInput=$('#paletteInput');
+const openPalette=()=>{palette.classList.add('open');pMask.classList.add('open');pInput.value='';pInput.focus();};
+const closePalette=()=>{palette.classList.remove('open');pMask.classList.remove('open');};
+const runPalette=(go)=>{closePalette();if(go==='search')location.href='search-workbench.html';else if(go==='cache')location.href='cache-center.html';else if(go==='settings')location.href='settings.html';else if(go==='start')start.click();else if(go==='advanced')openDrawer();else if(go==='activity')setActivity(true);};
+$$('.palette-item').forEach(b=>b.addEventListener('click',()=>runPalette(b.dataset.go)));
+pMask.addEventListener('click',closePalette);
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();palette.classList.contains('open')?closePalette():openPalette();return;}
+  if(e.key==='Escape'){closePalette();closeDrawer();}
+  if(e.ctrlKey||e.metaKey){if(e.key==='1'){e.preventDefault();location.href='search-workbench.html';}if(e.key==='2'){e.preventDefault();location.href='cache-center.html';}if(e.key==='3'){e.preventDefault();location.href='settings.html';}}
+});
+pInput.addEventListener('input',()=>{const q=pInput.value.trim();$$('.palette-item').forEach(b=>b.style.display=b.textContent.toLowerCase().includes(q.toLowerCase())?'':'none');});
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();start.click();}});
+const hashParts=location.hash.slice(1).split(','); if(hashParts.includes('advanced'))openDrawer(); if(hashParts.includes('dark')){document.body.dataset.theme='dark';$('#themeText').textContent='切换浅色主题';} if(hashParts.includes('activity'))setActivity(true); if(hashParts.includes('command'))openPalette();
 </script>
 </body>
 </html>

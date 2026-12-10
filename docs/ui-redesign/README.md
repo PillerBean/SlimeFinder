@@ -25,6 +25,10 @@
 - 缓存中心预览：![缓存中心](cache-center.png)
 - 设置页预览：![设置页](settings.png)
 - 下载弹窗预览：![下载弹窗](cache-download.png)
+- 网盘导入弹窗：[cache-center.html#import](cache-center.html#import)，预览：![导入弹窗](cache-import.png)
+- 活动托盘：[search-workbench.html#activity](search-workbench.html#activity)，预览：![活动托盘](search-workbench-activity.png)
+- 命令面板：[search-workbench.html#command](search-workbench.html#command)，预览：![命令面板](search-workbench-command.png)
+- 1000×650 紧凑布局：![紧凑布局](search-workbench-compact.png)
 
 ---
 
