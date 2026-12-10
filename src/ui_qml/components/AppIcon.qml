@@ -12,12 +12,13 @@ Item {
     implicitWidth: iconSize
     implicitHeight: iconSize
 
-    readonly property string folder: tone === "white" ? "icons-white"
-                                       : (tone === "muted" ? "icons-muted" : "icons")
+    readonly property string resolvedTone: tone === "auto" ? (Theme.dark ? "white" : "ink") : tone
+    readonly property string folder: resolvedTone === "white" ? "icons-white"
+                                       : (resolvedTone === "muted" ? "icons-muted" : "icons")
 
     Image {
         anchors.fill: parent
-        source: "qrc:/" + root.folder + "/" + root.name + ".svg"
+        source: root.name.length > 0 ? "qrc:/" + root.folder + "/" + root.name + ".svg" : ""
         fillMode: Image.PreserveAspectFit
         smooth: true
         sourceSize.width: root.iconSize * 2

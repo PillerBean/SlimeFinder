@@ -55,10 +55,12 @@ int main(int argc, char** argv)
                              ? qEnvironmentVariableIntValue("SLIME_QML_RADIUS")
                              : 64);
         bridge.setTargetCount(5);
-        bridge.setPatternSize(5, 5);
-        bridge.setPatternCell(2, 2, 2);
-        bridge.setPatternCell(2, 3, 2);
-        bridge.setPatternCell(3, 2, 2);
+        if (bridge.searchMode() == 0) {
+            bridge.setPatternSize(5, 5);
+            bridge.setPatternCell(2, 2, 2);
+            bridge.setPatternCell(2, 3, 2);
+            bridge.setPatternCell(3, 2, 2);
+        }
     }
 
     QQmlApplicationEngine engine;
@@ -77,6 +79,12 @@ int main(int argc, char** argv)
 
     if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
         QTimer::singleShot(1500, &bridge, [&bridge]() { bridge.start(); });
+    }
+    if (qEnvironmentVariableIsSet("SLIME_QML_AUTOBUILD")) {
+        bridge.setRadius(qEnvironmentVariableIntValue("SLIME_QML_RADIUS") > 0
+                             ? qEnvironmentVariableIntValue("SLIME_QML_RADIUS")
+                             : 16);
+        QTimer::singleShot(1500, &bridge, [&bridge]() { bridge.startCacheBuild(); });
     }
 
     const QString shot = qEnvironmentVariable("SLIME_QML_SHOT");

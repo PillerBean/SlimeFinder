@@ -5,13 +5,14 @@ Rectangle {
     id: root
 
     property string text: ""
+    property string iconName: ""
     property bool primary: false
     property bool ghost: false
     property bool danger: false
     property bool small: false
     signal clicked()
 
-    implicitWidth: Math.max(64, label.implicitWidth + (small ? 18 : 26))
+    implicitWidth: Math.max(iconName.length > 0 && text.length === 0 ? (small ? 26 : 34) : 64, row.implicitWidth + (small ? 18 : 26))
     implicitHeight: small ? 26 : 34
     radius: Theme.radiusSmall
     color: {
@@ -33,14 +34,28 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Theme.motionFast } }
     Behavior on scale { NumberAnimation { duration: 80 } }
 
-    Text {
-        id: label
+    Row {
+        id: row
         anchors.centerIn: parent
-        text: root.text
-        color: root.primary ? "#FFFFFF" : (root.danger ? Theme.danger : Theme.ink2)
-        font.family: Theme.fontFamily
-        font.pixelSize: root.small ? 11 : 12
-        font.weight: root.primary ? Font.DemiBold : Font.Normal
+        spacing: 5
+
+        AppIcon {
+            visible: root.iconName.length > 0
+            name: root.iconName
+            iconSize: root.small ? 12 : 14
+            tone: root.primary ? "white" : "auto"
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Text {
+            id: label
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.text
+            color: root.primary ? "#FFFFFF" : (root.danger ? Theme.danger : Theme.ink2)
+            font.family: Theme.fontFamily
+            font.pixelSize: root.small ? 11 : 12
+            font.weight: root.primary ? Font.DemiBold : Font.Normal
+        }
     }
 
     MouseArea {

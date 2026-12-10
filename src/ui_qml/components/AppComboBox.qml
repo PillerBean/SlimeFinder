@@ -32,7 +32,7 @@ ComboBox {
         y: (root.height - height) / 2
         name: "chevron-down"
         iconSize: 12
-        tone: "muted"
+        tone: "auto"
     }
 
     popup: Popup {

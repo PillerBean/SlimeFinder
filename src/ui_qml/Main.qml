@@ -117,6 +117,26 @@ Window {
 
                 Rectangle {
                     Layout.fillWidth: true; height: 30; radius: 7
+                    color: helpMouse.containsMouse ? "#1C3324" : "transparent"
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
+                        AppIcon { name: "help"; iconSize: 14; tone: "muted" }
+                        Text { text: "帮助与教程"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                    }
+                    MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: backend.openHelp() }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; height: 30; radius: 7
+                    color: updateMouse.containsMouse ? "#1C3324" : "transparent"
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
+                        AppIcon { name: "update"; iconSize: 14; tone: "muted" }
+                        Text { text: "检查更新"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                    }
+                    MouseArea { id: updateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: backend.openUpdate() }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; height: 30; radius: 7
                     color: themeMouse.containsMouse ? "#1C3324" : "transparent"
                     Text {
                         anchors.left: parent.left; anchors.leftMargin: 9
@@ -188,6 +208,7 @@ Window {
                     Item {
                         Layout.preferredWidth: 148
                         height: 32
+                        visible: root.currentPage !== 1
                         Field {
                             id: seedField
                             anchors.fill: parent

@@ -121,3 +121,15 @@ add_custom_command(TARGET SlimeFinderQml POST_BUILD
             $<TARGET_FILE_DIR:SlimeFinderQml>/assets/prescan)
 
 
+
+# Optional local deployment for a standalone QML UI build tree.
+find_program(SLIME_WINDEPLOYQT windeployqt HINTS "${Qt6_DIR}/../../../bin")
+if(WIN32 AND SLIME_WINDEPLOYQT)
+    add_custom_target(deploy_qml_ui
+        COMMAND ${SLIME_WINDEPLOYQT}
+                --qmldir ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml
+                --release --no-translations --no-compiler-runtime
+                $<TARGET_FILE:SlimeFinderQml>
+        COMMENT "Deploying Qt Quick runtime for SlimeFinderQml"
+        VERBATIM)
+endif()

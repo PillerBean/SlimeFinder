@@ -724,6 +724,36 @@ void QmlUiBridge::clearResults()
     emit resultsChanged();
 }
 
+
+void QmlUiBridge::openHelp()
+{
+    if (m_window && m_window->m_w && m_window->m_w->helpBtn) m_window->m_w->helpBtn->click();
+}
+void QmlUiBridge::openUpdate()
+{
+    if (m_window) m_window->openReleasePage();
+}
+void QmlUiBridge::openGpuStatus()
+{
+    if (m_window) m_window->showGpuStatus();
+}
+void QmlUiBridge::openAbout()
+{
+    if (m_window) m_window->showAboutDialog();
+}
+void QmlUiBridge::openContact()
+{
+    if (m_window) m_window->showContact();
+}
+void QmlUiBridge::openCredits()
+{
+    if (m_window) m_window->showCredits();
+}
+void QmlUiBridge::openTelemetryInfo()
+{
+    if (m_window) m_window->showTelemetryDialog();
+}
+
 void QmlUiBridge::attachMapItem(QQuickItem* item)
 {
     if (!m_window || !item) return;
@@ -808,6 +838,13 @@ QString QmlUiBridge::logText() const
 {
     return m_window && m_window->m_logPanel && m_window->m_logPanel->view()
                ? m_window->m_logPanel->view()->toPlainText()
+               : QString();
+}
+
+QString QmlUiBridge::resourceText() const
+{
+    return m_window && m_window->m_w && m_window->m_w->resourceMonitor
+               ? m_window->m_w->resourceMonitor->text()
                : QString();
 }
 
@@ -957,6 +994,7 @@ void QmlUiBridge::poll()
     emitIfChanged("progressLog", progressLog(), "activityChanged");
     emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");
     emitIfChanged("logText", logText(), "activityChanged");
+    emitIfChanged("resourceText", resourceText(), "activityChanged");
 
     if (m_window->m_w->resultView) {
         const QString text = m_window->m_w->resultView->toPlainText();

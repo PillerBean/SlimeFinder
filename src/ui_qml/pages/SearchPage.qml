@@ -61,8 +61,9 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 9
                 anchors.rightMargin: 7
+                AppIcon { name: "warning"; iconSize: 13; tone: "auto" }
                 Text {
-                    text: "⚠ " + backend.lastError
+                    text: backend.lastError
                     color: Theme.amber
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -482,9 +483,9 @@ Item {
                                 anchors.bottom: parent.bottom
                                 anchors.margins: 10
                                 spacing: 5
-                                AppButton { text: "−"; small: true; onClicked: mapView.zoomOut() }
-                                AppButton { text: "+"; small: true; onClicked: mapView.zoomIn() }
-                                AppButton { text: "适配"; small: true; onClicked: mapView.resetView() }
+                                AppButton { iconName: "minus"; small: true; onClicked: mapView.zoomOut() }
+                                AppButton { iconName: "plus"; small: true; onClicked: mapView.zoomIn() }
+                                AppButton { iconName: "fit"; small: true; onClicked: mapView.resetView() }
                             }
                         }
                     }

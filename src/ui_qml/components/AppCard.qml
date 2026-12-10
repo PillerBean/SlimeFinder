@@ -64,6 +64,7 @@ Rectangle {
             id: contentColumn
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.alignment: Qt.AlignTop
             spacing: 8
         }
     }

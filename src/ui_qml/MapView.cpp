@@ -15,46 +15,20 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
     setAntialiasing(true);
 
     auto* refresh = new QTimer(this);
-    refresh->setInterval(350);
-    connect(refresh, &QTimer::timeout, this, [this]() {
-        if (m_widget) update();
-    });
+    refresh->setInterval(220);
+    connect(refresh, &QTimer::timeout, this, [this]() { rebuildFrame(); });
     refresh->start();
 }
 
 void MapView::setMapWidget(MapPreviewWidget* widget)
 {
     m_widget = widget;
-    update();
+    rebuildFrame();
 }
 
-void MapView::zoomIn()
+void MapView::rebuildFrame()
 {
     if (!m_widget) return;
-    m_widget->zoomAt(1.22, QPoint(static_cast<int>(width() / 2), static_cast<int>(height() / 2)));
-    update();
-}
-
-void MapView::zoomOut()
-{
-    if (!m_widget) return;
-    m_widget->zoomAt(1.0 / 1.22, QPoint(static_cast<int>(width() / 2), static_cast<int>(height() / 2)));
-    update();
-}
-
-void MapView::resetView()
-{
-    if (!m_widget) return;
-    m_widget->resetView();
-    update();
-}
-
-void MapView::paint(QPainter* painter)
-{
-    if (!m_widget) {
-        painter->fillRect(QRectF(0, 0, width(), height()), Qt::transparent);
-        return;
-    }
     const QSize target = size().toSize();
     if (target.isEmpty()) return;
     if (m_widget->size() != target) m_widget->resize(target);
@@ -66,7 +40,38 @@ void MapView::paint(QPainter* painter)
         m_widget->render(&widgetPainter, QPoint(), QRegion(),
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
-    painter->drawImage(QPoint(0, 0), image);
+    m_frame = image;
+    update();
+}
+
+void MapView::paint(QPainter* painter)
+{
+    if (m_frame.isNull()) {
+        painter->fillRect(QRectF(0, 0, width(), height()), Qt::transparent);
+        return;
+    }
+    painter->drawImage(QRectF(0, 0, width(), height()), m_frame);
+}
+
+void MapView::zoomIn()
+{
+    if (!m_widget) return;
+    m_widget->zoomAt(1.22, QPoint(static_cast<int>(width() / 2), static_cast<int>(height() / 2)));
+    rebuildFrame();
+}
+
+void MapView::zoomOut()
+{
+    if (!m_widget) return;
+    m_widget->zoomAt(1.0 / 1.22, QPoint(static_cast<int>(width() / 2), static_cast<int>(height() / 2)));
+    rebuildFrame();
+}
+
+void MapView::resetView()
+{
+    if (!m_widget) return;
+    m_widget->resetView();
+    rebuildFrame();
 }
 
 void MapView::mousePressEvent(QMouseEvent* event)
@@ -88,7 +93,7 @@ void MapView::mouseMoveEvent(QMouseEvent* event)
     if (scale > 0.0) {
         const QPointF c = m_widget->centerBlock();
         m_widget->setView(c.x() - delta.x() / scale, c.y() - delta.y() / scale, scale);
-        update();
+        rebuildFrame();
     }
     event->accept();
 }
@@ -103,9 +108,7 @@ void MapView::mouseReleaseEvent(QMouseEvent* event)
 
 void MapView::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (!m_widget) return;
-    m_widget->resetView();
-    update();
+    resetView();
     event->accept();
 }
 
@@ -116,6 +119,6 @@ void MapView::wheelEvent(QWheelEvent* event)
     if (delta == 0.0) return;
     const double factor = delta > 0 ? 1.18 : 1.0 / 1.18;
     m_widget->zoomAt(factor, event->position().toPoint());
-    update();
+    rebuildFrame();
     event->accept();
 }

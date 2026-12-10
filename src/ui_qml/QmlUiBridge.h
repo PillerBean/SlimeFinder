@@ -67,6 +67,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString progressLog READ progressLog NOTIFY activityChanged)
     Q_PROPERTY(QString feedbackLog READ feedbackLog NOTIFY activityChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY activityChanged)
+    Q_PROPERTY(QString resourceText READ resourceText NOTIFY activityChanged)
 
 public:
     explicit QmlUiBridge(MainWindow* window, QObject* parent = nullptr);
@@ -142,6 +143,7 @@ public:
     QString progressLog() const;
     QString feedbackLog() const;
     QString logText() const;
+    QString resourceText() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void cancel();
@@ -155,6 +157,13 @@ public:
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void attachMapItem(QQuickItem* item);
+    Q_INVOKABLE void openHelp();
+    Q_INVOKABLE void openUpdate();
+    Q_INVOKABLE void openGpuStatus();
+    Q_INVOKABLE void openAbout();
+    Q_INVOKABLE void openContact();
+    Q_INVOKABLE void openCredits();
+    Q_INVOKABLE void openTelemetryInfo();
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();

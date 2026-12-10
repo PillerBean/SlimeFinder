@@ -3,6 +3,7 @@
 #include <QQuickPaintedItem>
 #include <QPointer>
 #include <QPointF>
+#include <QImage>
 
 #include "gui/widgets/MapPreviewWidget.h"
 
@@ -35,4 +36,8 @@ private:
     QPointer<MapPreviewWidget> m_widget;
     QPointF m_lastPos;
     bool m_dragging = false;
+    QImage m_frame;
+
+private:
+    void rebuildFrame();
 };
