@@ -304,6 +304,20 @@
 ![QML foundation 缓存页](qml-foundation-cache.png)
 ![QML foundation 设置页](qml-foundation-settings.png)
 
+### 实现进度（M2 进行中）
+
+- 搜索工作台：图案编辑、图案/单人/多人农场切换、范围/起点/目标、开始/取消、真实搜索、结果表、地图渲染与缩放/平移。
+- 设置页：通用/搜索/缓存/日志/高级分组，真实读写 AppSettings。
+- 缓存中心：缓存包列表、本地构建、删除、清空、下载/导入入口。
+- 活动托盘：进度/反馈/日志/命令终端，命令执行走现有 CommandHost。
+- 主题：浅色/深色跟随设置，地图控件同步。
+- 自制图标：35 个 SVG 图标，按 ink/white/muted 三色变体打包进资源。
+- 独立运行：`SlimeFinderQml.exe` 已通过 windeployqt 本地部署测试。
+
+![QML 搜索 + 地图](qml-functional-search.png)
+![QML 单人农场](qml-functional-farm.png)
+![QML 缓存中心](qml-functional-cache.png)
+
 ## 4. 动画系统
 
 目标：有生命感，但不拖慢操作；所有动画可统一关闭。
