@@ -428,6 +428,7 @@ private:
     size_t m_buildBandIndex = 0;
     int64_t m_buildDoneChunks = 0;   // 已完成分段累计（引擎口径，含块间重叠）
     int64_t m_buildSkippedTotal = 0; // 已完成分段里「因缓存已覆盖而跳过」的区块数
+    int64_t m_buildSavedEntries = 0; // 增量建缓存已写入磁盘的去重条目累计
     qint64 m_buildStartMs = 0;
 
     Widgets* m_w = nullptr;

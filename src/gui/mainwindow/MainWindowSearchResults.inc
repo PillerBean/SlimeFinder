@@ -824,21 +824,9 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     }
     const double bitmapMB = static_cast<double>(total) / 8.0 / (1024.0 * 1024.0);
     const double legacyMB = static_cast<double>(total) * 0.1 * 8.0 / (1024.0 * 1024.0);
-    // v3.13.8: build mode reads/writes the in-memory CacheManager. It must start from the
-    // existing local packs, otherwise the first save deletes the previous session's cache
-    // and every restart re-scans the whole region.
-    if (m_cacheStore && m_cache && m_cache->ranges().empty()) {
-        std::string hydrateErr;
-        if (!m_cacheStore->fillCacheManagerRange(*m_cache, opt.region(), &hydrateErr) && !hydrateErr.empty()) {
-            Logger::warning("构建前加载本地缓存失败: " + hydrateErr);
-            QMessageBox::warning(this, slime::ui::t("ui.3e64edf2ea33"),
-                                 QString::fromStdString("构建前加载本地缓存失败：" + hydrateErr));
-            return false;
-        }
-        Logger::info("构建前已加载本地缓存：" + std::to_string(m_cache->ranges().size()) + " 区域 / " +
-                     std::to_string(m_cache->entryCount()) + " 区块");
-    }
-    // ① 构建前预估（任务书 1.1）：范围面积 × 密度 10% × 每区块字节数（旧口径）+ 位图口径
+    // v3.17.2: build mode no longer hydrates the whole cache into RAM. Each
+    // band is loaded from its packs on demand in launchBuildBand() and released
+    // after its incremental save, keeping peak memory at one band.
     const int64_t capMB = cacheMaxBytes() / (1024 * 1024);
     const bool overCap = cacheMaxBytes() > 0 && bitmapMB > static_cast<double>(capMB);
     if (!m_uiQuiet) {
@@ -885,18 +873,33 @@ bool MainWindow::prepareBuildRun(SearchOptions& opt, RunInfo& info)
     const int64_t minX = m_w->minX->value();
     const int64_t maxX = m_w->maxX->value();
     const int64_t w = maxX - minX + 1;
+    // Large builds are extended to 1024-row boundaries so every cache pack is
+    // complete and no huge padding-row computation is needed at the end.
+    int64_t buildMinZ = minZ;
+    int64_t buildMaxZ = maxZ;
+    if (total > (1LL << 20)) {
+        const auto floorDiv = [](int64_t v, int64_t d) {
+            int64_t q = v / d;
+            if (v % d != 0 && ((v < 0) != (d < 0))) --q;
+            return q;
+        };
+        const auto ceilDiv = [&](int64_t v, int64_t d) { return -floorDiv(-v, d); };
+        buildMinZ = floorDiv(minZ, 1024) * 1024;
+        buildMaxZ = ceilDiv(maxZ + 1, 1024) * 1024 - 1;
+    }
     // 目标：单段 ≈ 20~60 秒（按 50 万区块/秒的保守速率 + 头开销估算），并保证位图占用有界
     int64_t rowsPerBand = (std::max)(int64_t(1024), (int64_t(8) * 1024 * 1024) / (std::max)(int64_t(1), w));
     rowsPerBand = (std::min)(rowsPerBand, maxZ - minZ + 1);
     m_buildBands.clear();
-    for (int64_t z = minZ; z <= maxZ; z += rowsPerBand) {
-        const int64_t zEnd = (std::min)(maxZ, z + rowsPerBand - 1);
+    for (int64_t z = buildMinZ; z <= buildMaxZ; z += rowsPerBand) {
+        const int64_t zEnd = (std::min)(buildMaxZ, z + rowsPerBand - 1);
         m_buildBands.push_back(Rect{ static_cast<int>(minX), static_cast<int>(maxX),
                                      static_cast<int>(z), static_cast<int>(zEnd) });
     }
     m_buildBandIndex = 0;
     m_buildDoneChunks = 0;
     m_buildSkippedTotal = 0;
+    m_buildSavedEntries = 0;
     m_buildActive = true;
     m_buildStartMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
@@ -947,6 +950,14 @@ void MainWindow::launchBuildBand()
     opt.maxZ = band.maxZ;
     opt.minX = band.minX;
     opt.maxX = band.maxX;
+    // Load only this band's existing packs, then release it after incremental save.
+    if (m_cache && m_cacheStore) {
+        m_cache->clear();
+        std::string hErr;
+        if (!m_cacheStore->fillCacheManagerRange(*m_cache, band, &hErr) && !hErr.empty()) {
+            Logger::warning("构建分段加载缓存失败: " + hErr);
+        }
+    }
     const RunInfo info = m_buildRunInfo;
     const auto postToUi = [this](auto fn) {
         QMetaObject::invokeMethod(this, [fn = std::move(fn)]() { fn(); }, Qt::QueuedConnection);
@@ -1062,6 +1073,8 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
             incrementalSaved =
                 m_cacheStore->appendBandFromCacheManager(*m_cache, band, &ierr, progress);
             if (incrementalSaved) {
+                m_buildSavedEntries += m_cache->entryCount();
+                m_cache->clear(); // release this band's bitmap; packs are on disk
                 updateCacheStatusUi();
             } else {
                 addFeedback(1, QStringLiteral("本段增量缓存保存失败：%1")
@@ -1173,12 +1186,13 @@ void MainWindow::handleBuildBandFinished(const SearchOutcome& out, int runId)
                                             .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))
                                             .arg(result));
     }
+    const size_t savedPacks = m_cacheStore ? m_cacheStore->packs().size() : 0;
     addFeedback(2, result + slime::ui::t("ui.ed6566f75a34")
-                           .arg(m_cache->ranges().size())
-                           .arg(m_cache->entryCount()));
+                           .arg(savedPacks)
+                           .arg(m_buildSavedEntries));
     Logger::info("缓存构建结束：" + result.toStdString() + " | 缓存 " +
-                 std::to_string(m_cache->ranges().size()) + " 区域 / " +
-                 std::to_string(m_cache->entryCount()) + " 区块 | " +
+                 std::to_string(savedPacks) + " 个 pack / " +
+                 std::to_string(m_buildSavedEntries) + " 区块 | " +
                  slime::IncidentLog::memorySummary());
     if (skipCancelSave) {
         addFeedback(1, QStringLiteral("已取消：大范围构建的未保存进度未写入磁盘（上次检查点仍保留）"));
