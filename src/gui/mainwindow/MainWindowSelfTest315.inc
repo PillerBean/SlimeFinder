@@ -2434,7 +2434,8 @@ int MainWindow::runRingProbe()
             m_pattern = probePattern;
             m_patternSet = true;
             // 方向锁定 = 单变体，图案 GPU 流式只在该模式启用（与产品默认一致地可测）。
-            if (m_w->lockDir) m_w->lockDir->setChecked(true);
+            const bool unlockProbe = qEnvironmentVariableIsSet("SLIME_PROBE_UNLOCK");
+            if (m_w->lockDir) m_w->lockDir->setChecked(!unlockProbe);
         } else if (m_w->farmRadio) {
             m_w->farmRadio->setChecked(true);
         }

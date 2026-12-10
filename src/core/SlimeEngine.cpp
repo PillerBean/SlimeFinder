@@ -1338,6 +1338,29 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         gpuVariants.push_back(makeVariant(rotated));
                     }
                 }
+                // v3.17.2: a symmetric pattern produces identical rotation variants.
+                // Drop exact duplicates before dispatch so a 1x1 (or square-symmetric)
+                // pattern is treated as a single variant; its dense recovery then also
+                // applies when the user has not locked direction.
+                {
+                    const auto sameVariant = [](const VariantMasks& a, const VariantMasks& b) {
+                        return a.rows == b.rows && a.cols == b.cols &&
+                               a.allIgnore == b.allIgnore && a.enf == b.enf && a.grn == b.grn;
+                    };
+                    std::vector<VariantMasks> unique;
+                    unique.reserve(gpuVariants.size());
+                    for (const VariantMasks& vm : gpuVariants) {
+                        bool dup = false;
+                        for (const VariantMasks& u : unique) {
+                            if (sameVariant(vm, u)) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) unique.push_back(vm);
+                    }
+                    gpuVariants.swap(unique);
+                }
                 tVariantMs = patMs();
                 bool usable = !gpuVariants.empty();
                 for (const VariantMasks& vm : gpuVariants) {
@@ -1369,7 +1392,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
                     // top-N completeness.
                     auto denseRecover = [&](const PatternMatchParams& base, int64_t anchorCount,
                                              std::vector<MatchResult>& resultOut) -> bool {
-                        if (!opt.directionLocked) return false;
+                        if (!singleVariant) return false;
                         std::string denseErr;
                         uint32_t totalHits = 0;
                         PatternMatchParams cp = base;
@@ -1497,7 +1520,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         const double mBefore = patMs();
                         bool mOk = opt.gpuScan->matchPattern(pp, cancel, gpuRes, &gerr);
                         if (mOk && gpuTruncated) {
-                            if (singleVariant && opt.directionLocked) {
+                            if (singleVariant) {
                                 std::vector<MatchResult> denseResults;
                                 if (denseRecover(pp, nAxV * nAzV, denseResults)) {
                                     gpuRes = std::move(denseResults);

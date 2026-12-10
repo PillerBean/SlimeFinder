@@ -574,6 +574,35 @@ int main(int argc, char** argv)
         }
         {
             slime::SearchOptions base;
+            base.version = slime::Version::Java;
+            base.worldSeed = 42;
+            base.minX = -4096; base.maxX = 4095; base.minZ = -4096; base.maxZ = 4095;
+            base.pattern = slime::Pattern(1, 1);
+            base.pattern.set(0, 0, slime::CellState::Green);
+            base.directionLocked = false;   // all four rotations are identical
+            base.targetCount = 50;
+            base.threads = 0;
+            slime::SearchOptions g = base;
+            g.gpuScan = engineGpu.get();
+            slime::SearchOutcome rc = runOnce2(base);
+            slime::SearchOutcome rg = runOnce2(g);
+            bool eq = rc.ok && rg.ok && rc.results.size() == rg.results.size() &&
+                      rc.totalFound == rg.totalFound;
+            if (eq) {
+                for (size_t i = 0; i < rc.results.size(); ++i) {
+                    const auto& a = rc.results[i];
+                    const auto& b = rg.results[i];
+                    if (a.minX != b.minX || a.maxX != b.maxX || a.minZ != b.minZ ||
+                        a.maxZ != b.maxZ) { eq = false; break; }
+                }
+            }
+            std::printf("[ENGINE] dense 1x1 unlocked 8192x8192: CPU total=%lld GPU total=%lld results=%zu eq=%s gpuMatch=%d\n",
+                        static_cast<long long>(rc.totalFound), static_cast<long long>(rg.totalFound),
+                        rg.results.size(), eq ? "YES" : "NO", rg.gpuMatchUsed ? 1 : 0);
+            if (!eq) ++failCount;
+        }
+        {
+            slime::SearchOptions base;
             base.version = slime::Version::Bedrock;
             base.worldSeed = 0;
             base.minX = -4096; base.maxX = 4095; base.minZ = -4096; base.maxZ = 4095;
