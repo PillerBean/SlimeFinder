@@ -8,6 +8,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+class QQuickItem;
+
 namespace slime {
 
 class MainWindow;
@@ -41,6 +43,20 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString stage READ stage NOTIFY stageChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString eta READ eta NOTIFY etaChanged)
+
+    Q_PROPERTY(int ringScanMode READ ringScanMode WRITE setRingScanMode NOTIFY ringScanModeChanged)
+    Q_PROPERTY(bool minCoverageEnabled READ minCoverageEnabled WRITE setMinCoverageEnabled NOTIFY coverageChanged)
+    Q_PROPERTY(double minCoverage READ minCoverage WRITE setMinCoverage NOTIFY coverageChanged)
+    Q_PROPERTY(int bedrockSimDistance READ bedrockSimDistance WRITE setBedrockSimDistance NOTIFY bedrockSimDistanceChanged)
+    Q_PROPERTY(int multiCenterX READ multiCenterX WRITE setMultiCenterX NOTIFY multiChanged)
+    Q_PROPERTY(int multiCenterZ READ multiCenterZ WRITE setMultiCenterZ NOTIFY multiChanged)
+    Q_PROPERTY(int multiSearchHalf READ multiSearchHalf WRITE setMultiSearchHalf NOTIFY multiChanged)
+    Q_PROPERTY(int multiScatterHalf READ multiScatterHalf WRITE setMultiScatterHalf NOTIFY multiChanged)
+    Q_PROPERTY(int multiPortalCount READ multiPortalCount WRITE setMultiPortalCount NOTIFY multiChanged)
+    Q_PROPERTY(double multiTimeHours READ multiTimeHours WRITE setMultiTimeHours NOTIFY multiChanged)
+    Q_PROPERTY(bool multiInfiniteTime READ multiInfiniteTime WRITE setMultiInfiniteTime NOTIFY multiChanged)
+    Q_PROPERTY(int multiMode READ multiMode WRITE setMultiMode NOTIFY multiChanged)
+    Q_PROPERTY(QString resultReport READ resultReport NOTIFY resultReportChanged)
     Q_PROPERTY(QString resultSummary READ resultSummary NOTIFY resultSummaryChanged)
     Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
     Q_PROPERTY(int resultCount READ resultCount NOTIFY resultsChanged)
@@ -90,6 +106,32 @@ public:
     QString stage() const;
     QString status() const;
     QString eta() const;
+
+    int ringScanMode() const;
+    void setRingScanMode(int value);
+    bool minCoverageEnabled() const;
+    void setMinCoverageEnabled(bool value);
+    double minCoverage() const;
+    void setMinCoverage(double value);
+    int bedrockSimDistance() const;
+    void setBedrockSimDistance(int value);
+    int multiCenterX() const;
+    void setMultiCenterX(int value);
+    int multiCenterZ() const;
+    void setMultiCenterZ(int value);
+    int multiSearchHalf() const;
+    void setMultiSearchHalf(int value);
+    int multiScatterHalf() const;
+    void setMultiScatterHalf(int value);
+    int multiPortalCount() const;
+    void setMultiPortalCount(int value);
+    double multiTimeHours() const;
+    void setMultiTimeHours(double value);
+    bool multiInfiniteTime() const;
+    void setMultiInfiniteTime(bool value);
+    int multiMode() const;
+    void setMultiMode(int value);
+    QString resultReport() const;
     QString resultSummary() const;
     QVariantList results() const;
     int resultCount() const;
@@ -108,9 +150,11 @@ public:
     Q_INVOKABLE void clearPattern();
     Q_INVOKABLE void applyPreset(int preset);
     Q_INVOKABLE void copyResultCommand(int index);
+    Q_INVOKABLE void focusResult(int index);
     Q_INVOKABLE void copyAllCommands();
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void attachMapItem(QQuickItem* item);
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();
@@ -147,6 +191,12 @@ signals:
     void stageChanged();
     void statusChanged();
     void etaChanged();
+
+    void ringScanModeChanged();
+    void coverageChanged();
+    void bedrockSimDistanceChanged();
+    void multiChanged();
+    void resultReportChanged();
     void resultSummaryChanged();
     void resultsChanged();
     void lastErrorChanged();

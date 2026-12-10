@@ -1,6 +1,8 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import SlimeFinder
+import SlimeFinder.Native
 
 Item {
     id: page
@@ -85,12 +87,19 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            ColumnLayout {
+            Flickable {
                 Layout.preferredWidth: 340
                 Layout.minimumWidth: 340
                 Layout.maximumWidth: 340
                 Layout.fillHeight: true
-                spacing: 10
+                clip: true
+                contentHeight: configColumn.height
+                flickableDirection: Flickable.VerticalFlick
+
+                ColumnLayout {
+                    id: configColumn
+                    width: parent.width
+                    spacing: 10
 
                 AppCard {
                     Layout.fillWidth: true
@@ -163,10 +172,10 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 300
+                    Layout.preferredHeight: backend.searchMode === 2 ? 590 : 396
                     visible: backend.searchMode > 0
                     title: "农场规划"
-                    tag: "按结果找位置"
+                    tag: backend.searchMode === 2 ? "多传送门" : "单人农场"
                     hint: "先选类型，再设定范围"
 
                     SegmentedControl {
@@ -175,17 +184,133 @@ Item {
                         currentIndex: backend.searchMode === 2 ? 1 : 0
                         onActivated: index => backend.searchMode = index === 0 ? 1 : 2
                     }
-                    Text {
-                        text: backend.searchMode === 1
-                              ? "寻找有效面积最大的单人挂机区域。"
-                              : "同时规划多个农场与传送门；搜索中心与半区在更多选项中设置。"
-                        color: Theme.muted
-                        wrapMode: Text.WordWrap
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
+
+                    ColumnLayout {
+                        visible: backend.searchMode === 1
                         Layout.fillWidth: true
+                        spacing: 8
+                        AppComboBox {
+                            Layout.fillWidth: true
+                            model: ["快速预览", "平衡", "精确"]
+                            currentIndex: backend.ringScanMode
+                            onActivated: backend.ringScanMode = index
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: "有效面积下限"; color: Theme.ink2
+                                font.family: Theme.fontFamily; font.pixelSize: 11
+                                Layout.fillWidth: true
+                            }
+                            AppSwitch {
+                                checked: backend.minCoverageEnabled
+                                onToggled: backend.setMinCoverageEnabled(checked)
+                            }
+                            Field {
+                                width: 92
+                                text: backend.minCoverage.toFixed(2)
+                                onEditingFinished: backend.setMinCoverage(parseFloat(text) || 0.0)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: "基岩模拟距离"; color: Theme.ink2
+                                font.family: Theme.fontFamily; font.pixelSize: 11
+                                Layout.fillWidth: true
+                            }
+                            Field {
+                                width: 82
+                                text: String(backend.bedrockSimDistance)
+                                onEditingFinished: backend.setBedrockSimDistance(parseInt(text) || 8)
+                            }
+                            Text {
+                                text: "区块"; color: Theme.faint
+                                font.family: Theme.fontFamily; font.pixelSize: 10
+                            }
+                        }
+                        Text {
+                            text: "寻找有效面积最大的单人挂机区域；结果会标出建议挂机点与 Y 高度。"
+                            color: Theme.muted; wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily; font.pixelSize: 11
+                            Layout.fillWidth: true
+                        }
                     }
-                    Item { Layout.fillHeight: true }
+
+                    ColumnLayout {
+                        visible: backend.searchMode === 2
+                        Layout.fillWidth: true
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Field {
+                                label: "搜索中心 X"; unit: "区块"
+                                text: String(backend.multiCenterX)
+                                onEditingFinished: backend.setMultiCenterX(parseInt(text) || 0)
+                            }
+                            Field {
+                                label: "搜索中心 Z"; unit: "区块"
+                                text: String(backend.multiCenterZ)
+                                onEditingFinished: backend.setMultiCenterZ(parseInt(text) || 0)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Field {
+                                label: "搜索半区"; unit: "区块"
+                                text: String(backend.multiSearchHalf)
+                                onEditingFinished: backend.setMultiSearchHalf(parseInt(text) || 128)
+                            }
+                            Field {
+                                label: "收集半区"; unit: "地狱格"
+                                text: String(backend.multiScatterHalf)
+                                onEditingFinished: backend.setMultiScatterHalf(parseInt(text) || 64)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Field {
+                                label: "传送门数量"; unit: "个"
+                                text: String(backend.multiPortalCount)
+                                onEditingFinished: backend.setMultiPortalCount(parseInt(text) || 4)
+                            }
+                            Field {
+                                label: "时间预算"; unit: "小时"
+                                text: backend.multiTimeHours.toFixed(2)
+                                onEditingFinished: backend.setMultiTimeHours(parseFloat(text) || 0.5)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: "无限时间"; color: Theme.ink2
+                                font.family: Theme.fontFamily; font.pixelSize: 11
+                                Layout.fillWidth: true
+                            }
+                            AppSwitch {
+                                checked: backend.multiInfiniteTime
+                                onToggled: backend.setMultiInfiniteTime(checked)
+                            }
+                        }
+                        AppComboBox {
+                            Layout.fillWidth: true
+                            model: ["全量精确", "快速全图"]
+                            currentIndex: backend.multiMode
+                            onActivated: backend.multiMode = index
+                        }
+                        Text {
+                            text: "同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。"
+                            color: Theme.muted; wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily; font.pixelSize: 11
+                            Layout.fillWidth: true
+                        }
+                    }
                 }
 
                 AppCard {
@@ -281,7 +406,7 @@ Item {
                     }
                 }
 
-                Item { Layout.fillHeight: true }
+                }
             }
 
             ColumnLayout {
@@ -321,67 +446,45 @@ Item {
                             Item { Layout.fillWidth: true }
                             AppButton { text: "适配"; ghost: true; small: true }
                         }
-                        Rectangle {
+                        Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            color: Theme.dark ? "#142019" : "#F1F7EC"
-                            border.width: 1
-                            border.color: Theme.line
                             clip: true
 
-                            Repeater {
-                                model: [
-                                    {x: 0.00, y: 0.08, s: 0.38, c: "#CFE3C2"},
-                                    {x: 0.32, y: -0.06, s: 0.36, c: "#E6E8C6"},
-                                    {x: 0.62, y: 0.20, s: 0.42, c: "#CFE3D5"},
-                                    {x: 0.12, y: 0.62, s: 0.44, c: "#E8E0C3"}
-                                ]
-                                Rectangle {
-                                    x: parent.width * modelData.x
-                                    y: parent.height * modelData.y
-                                    width: parent.width * modelData.s
-                                    height: parent.width * modelData.s
-                                    radius: width / 2
-                                    color: modelData.c
-                                    opacity: Theme.dark ? 0.14 : 0.5
-                                }
+                            MapView {
+                                id: mapView
+                                anchors.fill: parent
+                                Component.onCompleted: backend.attachMapItem(mapView)
                             }
-                            Repeater {
-                                model: [
-                                    {x: 0.20, y: 0.25}, {x: 0.25, y: 0.25}, {x: 0.30, y: 0.25},
-                                    {x: 0.25, y: 0.31}, {x: 0.33, y: 0.36},
-                                    {x: 0.58, y: 0.60}, {x: 0.63, y: 0.60}, {x: 0.68, y: 0.60},
-                                    {x: 0.63, y: 0.66}
-                                ]
-                                Rectangle {
-                                    x: parent.width * modelData.x
-                                    y: parent.height * modelData.y
-                                    width: 16; height: 16; radius: 4
-                                    color: Qt.rgba(Theme.brand600.r, Theme.brand600.g, Theme.brand600.b, 0.55)
-                                    border.width: 1
-                                    border.color: Theme.brand700
-                                }
-                            }
-                            Repeater {
-                                model: [{x: 0.28, y: 0.43}, {x: 0.60, y: 0.38}, {x: 0.74, y: 0.72}]
-                                Rectangle {
-                                    x: parent.width * modelData.x
-                                    y: parent.height * modelData.y
-                                    width: 22; height: 22; radius: 11
-                                    color: Theme.amber
-                                    border.width: 3
-                                    border.color: Theme.surface
-                                    transform: Translate { x: -11; y: -11 }
-                                }
-                            }
-                            Text {
+
+                            Rectangle {
                                 anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.margins: 10
+                                height: 22
+                                radius: 6
+                                color: Theme.surface
+                                border.width: 1
+                                border.color: Theme.line
+                                Text {
+                                    anchors.centerIn: parent
+                                    leftPadding: 7
+                                    rightPadding: 7
+                                    text: "滚轮缩放 · 拖动平移 · 双击重置"
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                }
+                            }
+
+                            RowLayout {
+                                anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.margins: 10
-                                text: "地图交互桥接将在下一步接入"
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
+                                spacing: 5
+                                AppButton { text: "−"; small: true; onClicked: mapView.zoomOut() }
+                                AppButton { text: "+"; small: true; onClicked: mapView.zoomIn() }
+                                AppButton { text: "适配"; small: true; onClicked: mapView.resetView() }
                             }
                         }
                     }
@@ -436,15 +539,29 @@ Item {
                             Layout.fillHeight: true
                             Text {
                                 anchors.centerIn: parent
-                                visible: resultList.count === 0
+                                visible: resultList.count === 0 && backend.searchMode !== 2
                                 text: "填写种子并开始搜索后，结果会显示在这里。"
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 11
                             }
+                        TextArea {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            visible: backend.searchMode === 2
+                            readOnly: true
+                            text: backend.resultReport.length > 0 ? backend.resultReport : "多人农场方案会显示在这里。"
+                            color: Theme.muted
+                            selectionColor: Theme.brand100
+                            wrapMode: TextArea.WrapAnywhere
+                            font.family: "Consolas"
+                            font.pixelSize: 10
+                            background: null
+                        }
                         ListView {
                             id: resultList
                             anchors.fill: parent
+                            visible: backend.searchMode !== 2
                             clip: true
                             model: backend.results
                             delegate: Rectangle {
@@ -493,7 +610,7 @@ Item {
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: backend.copyResultCommand(index)
+                                    onClicked: backend.focusResult(index)
                                 }
                             }
                         }

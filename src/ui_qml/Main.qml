@@ -129,7 +129,10 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Theme.dark = !Theme.dark
+                        onClicked: {
+                            Theme.dark = !Theme.dark
+                            backend.setSetting("theme", Theme.dark ? "dark" : "light")
+                        }
                     }
                 }
                 Text {
@@ -259,7 +262,18 @@ Window {
         }
     }
 
+    function syncTheme() {
+        if (backend.settings.theme === "dark") Theme.dark = true
+        else if (backend.settings.theme === "light") Theme.dark = false
+    }
+
+    Connections {
+        target: backend
+        function onSettingsChanged() { root.syncTheme() }
+    }
+
     Component.onCompleted: {
+        syncTheme()
         if (typeof initialPage !== "undefined" && initialPage > 0)
             switchPage(initialPage)
         if (typeof initialActivity !== "undefined" && initialActivity > 0) {

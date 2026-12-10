@@ -11,6 +11,8 @@
 
 #include "gui/mainwindow/MainWindow.h"
 #include "ui_qml/QmlUiBridge.h"
+#include "ui_qml/MapView.h"
+#include <QtQml>
 #include "i18n/UiText.h"
 
 static void slimeQmlMessageHandler(QtMsgType type, const QMessageLogContext&, const QString& msg)
@@ -34,6 +36,7 @@ int main(int argc, char** argv)
     app.setQuitOnLastWindowClosed(true);
 
     slime::ui::initTextCatalog();
+    qmlRegisterType<MapView>("SlimeFinder.Native", 1, 0, "MapView");
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qInstallMessageHandler(slimeQmlMessageHandler);
 
@@ -41,6 +44,10 @@ int main(int argc, char** argv)
     // during the migration. The QML window is the only visible top-level window.
     slime::MainWindow legacyWindow;
     slime::QmlUiBridge bridge(&legacyWindow);
+
+    if (qEnvironmentVariableIsSet("SLIME_QML_MODE")) {
+        bridge.setSearchMode(qEnvironmentVariableIntValue("SLIME_QML_MODE"));
+    }
 
     if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
         bridge.setSeed(qEnvironmentVariable("SLIME_QML_SEED", QStringLiteral("12345")));

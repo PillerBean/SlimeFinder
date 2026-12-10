@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QLineEdit>
@@ -20,6 +21,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QDateTime>
+#include "MapView.h"
 #include "gui/panels/ProgressStreamPanel.h"
 #include "gui/panels/FeedbackPanel.h"
 #include "gui/panels/LogPanel.h"
@@ -339,6 +341,145 @@ QString QmlUiBridge::eta() const
                : QString();
 }
 
+
+int QmlUiBridge::ringScanMode() const
+{
+    return m_window && m_window->m_w && m_window->m_w->ringScanCombo
+               ? m_window->m_w->ringScanCombo->currentIndex() : 0;
+}
+void QmlUiBridge::setRingScanMode(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->ringScanCombo)
+        m_window->m_w->ringScanCombo->setCurrentIndex(value);
+    emit ringScanModeChanged();
+}
+bool QmlUiBridge::minCoverageEnabled() const
+{
+    return m_window && m_window->m_w && m_window->m_w->minCoverageEnabled
+               ? m_window->m_w->minCoverageEnabled->isChecked() : false;
+}
+void QmlUiBridge::setMinCoverageEnabled(bool value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->minCoverageEnabled)
+        m_window->m_w->minCoverageEnabled->setChecked(value);
+    emit coverageChanged();
+}
+double QmlUiBridge::minCoverage() const
+{
+    return m_window && m_window->m_w && m_window->m_w->minCoverage
+               ? m_window->m_w->minCoverage->value() : 0.0;
+}
+void QmlUiBridge::setMinCoverage(double value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->minCoverage)
+        m_window->m_w->minCoverage->setValue(value);
+    emit coverageChanged();
+}
+int QmlUiBridge::bedrockSimDistance() const
+{
+    return m_window && m_window->m_w && m_window->m_w->simDistance
+               ? m_window->m_w->simDistance->value() : 8;
+}
+void QmlUiBridge::setBedrockSimDistance(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->simDistance)
+        m_window->m_w->simDistance->setValue(value);
+    emit bedrockSimDistanceChanged();
+}
+int QmlUiBridge::multiCenterX() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiCenterX
+               ? m_window->m_w->multiCenterX->value() : 0;
+}
+void QmlUiBridge::setMultiCenterX(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiCenterX)
+        m_window->m_w->multiCenterX->setValue(value);
+    emit multiChanged();
+}
+int QmlUiBridge::multiCenterZ() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiCenterZ
+               ? m_window->m_w->multiCenterZ->value() : 0;
+}
+void QmlUiBridge::setMultiCenterZ(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiCenterZ)
+        m_window->m_w->multiCenterZ->setValue(value);
+    emit multiChanged();
+}
+int QmlUiBridge::multiSearchHalf() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiSearchHalf
+               ? m_window->m_w->multiSearchHalf->value() : 128;
+}
+void QmlUiBridge::setMultiSearchHalf(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiSearchHalf)
+        m_window->m_w->multiSearchHalf->setValue(value);
+    emit multiChanged();
+}
+int QmlUiBridge::multiScatterHalf() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiScatterHalf
+               ? m_window->m_w->multiScatterHalf->value() : 64;
+}
+void QmlUiBridge::setMultiScatterHalf(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiScatterHalf)
+        m_window->m_w->multiScatterHalf->setValue(value);
+    emit multiChanged();
+}
+int QmlUiBridge::multiPortalCount() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiPortalCount
+               ? m_window->m_w->multiPortalCount->value() : 4;
+}
+void QmlUiBridge::setMultiPortalCount(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiPortalCount)
+        m_window->m_w->multiPortalCount->setValue(value);
+    emit multiChanged();
+}
+double QmlUiBridge::multiTimeHours() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiTimeHours
+               ? m_window->m_w->multiTimeHours->value() : 0.5;
+}
+void QmlUiBridge::setMultiTimeHours(double value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiTimeHours)
+        m_window->m_w->multiTimeHours->setValue(value);
+    emit multiChanged();
+}
+bool QmlUiBridge::multiInfiniteTime() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiInfiniteTime
+               ? m_window->m_w->multiInfiniteTime->isChecked() : false;
+}
+void QmlUiBridge::setMultiInfiniteTime(bool value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiInfiniteTime)
+        m_window->m_w->multiInfiniteTime->setChecked(value);
+    emit multiChanged();
+}
+int QmlUiBridge::multiMode() const
+{
+    return m_window && m_window->m_w && m_window->m_w->multiMode
+               ? m_window->m_w->multiMode->currentIndex() : 0;
+}
+void QmlUiBridge::setMultiMode(int value)
+{
+    if (m_window && m_window->m_w && m_window->m_w->multiMode)
+        m_window->m_w->multiMode->setCurrentIndex(value);
+    emit multiChanged();
+}
+QString QmlUiBridge::resultReport() const
+{
+    return m_window && m_window->m_w && m_window->m_w->resultView
+               ? m_window->m_w->resultView->toPlainText() : QString();
+}
+
 QString QmlUiBridge::resultSummary() const
 {
     return m_window && m_window->m_w && m_window->m_w->infoStats
@@ -555,6 +696,11 @@ QString QmlUiBridge::resultCommand(int index) const
     return m_window->cacheCommandFor(m_window->m_lastOutcome.results[static_cast<size_t>(index)]);
 }
 
+void QmlUiBridge::focusResult(int index)
+{
+    if (m_window) m_window->activateResultRow(index);
+}
+
 void QmlUiBridge::copyResultCommand(int index)
 {
     const QString cmd = resultCommand(index);
@@ -576,6 +722,13 @@ void QmlUiBridge::clearResults()
     if (m_window) m_window->clearResults();
     m_results.clear();
     emit resultsChanged();
+}
+
+void QmlUiBridge::attachMapItem(QQuickItem* item)
+{
+    if (!m_window || !item) return;
+    if (auto* view = qobject_cast<MapView*>(item))
+        view->setMapWidget(m_window->m_map);
 }
 
 void QmlUiBridge::clearError()
@@ -787,6 +940,19 @@ void QmlUiBridge::poll()
     emitIfChanged("status", status(), "statusChanged");
     emitIfChanged("eta", eta(), "etaChanged");
     emitIfChanged("resultSummary", resultSummary(), "resultSummaryChanged");
+    emitIfChanged("resultReport", resultReport(), "resultReportChanged");
+    emitIfChangedInt("ringScanMode", ringScanMode(), "ringScanModeChanged");
+    emitIfChangedBool("minCoverageEnabled", minCoverageEnabled(), "coverageChanged");
+    emitIfChanged("minCoverage", minCoverage(), "coverageChanged");
+    emitIfChangedInt("bedrockSimDistance", bedrockSimDistance(), "bedrockSimDistanceChanged");
+    emitIfChangedInt("multiCenterX", multiCenterX(), "multiChanged");
+    emitIfChangedInt("multiCenterZ", multiCenterZ(), "multiChanged");
+    emitIfChangedInt("multiSearchHalf", multiSearchHalf(), "multiChanged");
+    emitIfChangedInt("multiScatterHalf", multiScatterHalf(), "multiChanged");
+    emitIfChangedInt("multiPortalCount", multiPortalCount(), "multiChanged");
+    emitIfChanged("multiTimeHours", multiTimeHours(), "multiChanged");
+    emitIfChangedBool("multiInfiniteTime", multiInfiniteTime(), "multiChanged");
+    emitIfChangedInt("multiMode", multiMode(), "multiChanged");
 
     emitIfChanged("progressLog", progressLog(), "activityChanged");
     emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");

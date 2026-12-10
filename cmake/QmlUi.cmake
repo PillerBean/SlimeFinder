@@ -6,6 +6,8 @@ qt_add_executable(SlimeFinderQml WIN32
     src/ui_qml/main.cpp
     src/ui_qml/QmlUiBridge.cpp
     src/ui_qml/QmlUiBridge.h
+    src/ui_qml/MapView.cpp
+    src/ui_qml/MapView.h
 )
 
 qt_add_qml_module(SlimeFinderQml
