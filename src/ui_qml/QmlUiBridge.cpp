@@ -721,6 +721,16 @@ void QmlUiBridge::start()
         setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
     }
+    // The exact ring mode builds a full occupancy grid and has a hard 4M-cell
+    // planner limit.  Refuse the run up-front instead of silently sampling or
+    // flashing an unrelated result list.
+    if (ringScanMode() == 2) {
+        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
+        if (span * span > 4000000LL) {
+            setError(QStringLiteral("精确模式最多扫描 400 万区块，请缩小范围或改用平衡/快速"));
+            return;
+        }
+    }
     m_lastError.clear();
     emit lastErrorChanged();
     // Make sure the hidden controller's X/Z range matches the QML radius before

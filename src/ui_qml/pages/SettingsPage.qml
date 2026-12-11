@@ -367,7 +367,7 @@ Item {
                                 width: 112
                                 model: ["简要", "详细"]
                                 currentIndex: backend.settings.logLevel
-                                onActivated: backend.setSetting("logLevel", index)
+                                onActivated: function(index) { backend.setSetting("logLevel", index) }
                             }
                         }
                         SettingsRow {
@@ -503,7 +503,7 @@ Item {
                                 width: 120
                                 model: ["自动", "万/秒", "亿/秒", "K/M/B/秒"]
                                 currentIndex: backend.settings.rateUnit
-                                onActivated: backend.setSetting("rateUnit", index)
+                                onActivated: function(index) { backend.setSetting("rateUnit", index) }
                             }
                         }
                         SettingsRow {

@@ -205,7 +205,7 @@ Item {
                     Layout.fillWidth: true
                     options: ["快速", "平衡", "精确"]
                     currentIndex: backend.ringScanMode
-                    onActivated: backend.ringScanMode = index
+                    onActivated: function(index) { backend.ringScanMode = index }
                 }
                 Text {
                     text: backend.ringScanMode === 0
@@ -326,7 +326,7 @@ Item {
                     Layout.fillWidth: true
                     model: ["全量精确", "快速全图"]
                     currentIndex: backend.multiMode
-                    onActivated: backend.multiMode = index
+                    onActivated: function(index) { backend.multiMode = index }
                 }
                 Text {
                     text: "同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。"

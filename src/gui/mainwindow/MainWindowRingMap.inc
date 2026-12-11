@@ -288,14 +288,28 @@ void MainWindow::runRingSearch()
     // v3.6.0：目标数量较大时放宽最小间距（24 → 8 区块），否则密集区域挑不出足够多结果
     o.minSeparation = (requestedTopN > 8) ? 8 : 24;
     o.coarseStep = std::clamp(m_settings.ringCoarseStep, 1, 64);
-    // v3.10.3：超大范围自动加大粗扫步长 —— 保持「粗扫 ≤ ~512² 个采样中心」，
-    //   否则全图级环形搜索会跑几个数量级太久（表现为界面像卡死）。
+    // v3.10.3 / v3.18.x：只有「快速」允许无上限抽样；平衡限制粗扫强度，
+    //   精确不使用自动粗扫（由 scanStride=1 逐区块处理）。
     {
+        const int coarseMode = m_w->ringScanCombo ? m_w->ringScanCombo->currentData().toInt() : 0;
         const int64_t spanBlocks = static_cast<int64_t>((std::max)(spanX, spanZ)) * 16;
-        const int64_t autoStep = std::clamp<int64_t>(spanBlocks / 512, 1, 1 << 20);
+        int64_t autoStep = 1;
+        int maxStep = 1;
+        if (coarseMode == 1) {
+            // 精确：强制 1 格粗扫，不再沿用设置里的 4 格
+            o.coarseStep = 1;
+            autoStep = 1;
+        } else if (coarseMode == 3) {
+            // 平衡：保持有限粗筛，避免大范围退化成和快速档一样稀
+            autoStep = std::clamp<int64_t>(spanBlocks / 4096, 1, 32);
+            maxStep = 32;
+        } else {
+            autoStep = std::clamp<int64_t>(spanBlocks / 512, 1, 1 << 20);
+            maxStep = 1 << 20;
+        }
         if (autoStep > o.coarseStep) {
-            std::fprintf(stderr, "[环形] 范围极大：粗扫步长 %d → %lld（结果仍精确到格）\n", o.coarseStep,
-                         static_cast<long long>(autoStep));
+            std::fprintf(stderr, "[环形] 精度档位=%d：粗扫步长 %d → %lld（上限 %d）\n",
+                         coarseMode, o.coarseStep, static_cast<long long>(autoStep), maxStep);
             o.coarseStep = static_cast<int>(autoStep);
         }
     }
