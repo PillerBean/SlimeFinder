@@ -27,7 +27,8 @@ Rectangle {
         color: Theme.surface
         border.width: 1
         border.color: Theme.line
-        visible: currentItem !== null
+        visible: currentItem !== undefined && currentItem !== null
+        opacity: visible ? 1 : 0
         Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     }

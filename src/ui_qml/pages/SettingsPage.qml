@@ -408,8 +408,9 @@ Item {
                                     onToggled: backend.gpuEnabled = checked
                                 }
                                 AppButton {
-                                    text: "检测"
+                                    text: backend.gpuProbing ? "检测中…" : "检测"
                                     small: true
+                                    busy: backend.gpuProbing
                                     onClicked: backend.probeGpu()
                                 }
                             }

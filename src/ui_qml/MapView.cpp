@@ -13,6 +13,7 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
     setAcceptHoverEvents(true);
     setOpaquePainting(true);
     setAntialiasing(true);
+    setPerformanceHint(QQuickPaintedItem::FastFBOResizing);
 
     auto* refresh = new QTimer(this);
     refresh->setInterval(220);
@@ -34,7 +35,7 @@ void MapView::rebuildFrame()
     if (m_widget->size() != target) m_widget->resize(target);
 
     QImage image(target, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
+    image.fill(m_backgroundColor);
     {
         QPainter widgetPainter(&image);
         m_widget->render(&widgetPainter, QPoint(), QRegion(),
@@ -47,10 +48,18 @@ void MapView::rebuildFrame()
 void MapView::paint(QPainter* painter)
 {
     if (m_frame.isNull()) {
-        painter->fillRect(QRectF(0, 0, width(), height()), Qt::transparent);
+        painter->fillRect(QRectF(0, 0, width(), height()), m_backgroundColor);
         return;
     }
     painter->drawImage(QRectF(0, 0, width(), height()), m_frame);
+}
+
+void MapView::setBackgroundColor(const QColor& color)
+{
+    if (!color.isValid() || color == m_backgroundColor) return;
+    m_backgroundColor = color;
+    emit backgroundColorChanged();
+    rebuildFrame();
 }
 
 void MapView::zoomIn()

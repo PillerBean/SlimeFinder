@@ -95,6 +95,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString gpuSummary READ gpuSummary NOTIFY infoChanged)
     Q_PROPERTY(QString aboutSummary READ aboutSummary NOTIFY infoChanged)
     Q_PROPERTY(bool gpuAvailable READ gpuAvailable NOTIFY gpuProbeChanged)
+    Q_PROPERTY(bool gpuProbing READ gpuProbing NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuStatusText READ gpuStatusText NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuDevice READ gpuDevice NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuVram READ gpuVram NOTIFY gpuProbeChanged)
@@ -198,6 +199,7 @@ public:
     QString gpuSummary() const;
     QString aboutSummary() const;
     bool gpuAvailable() const;
+    bool gpuProbing() const { return m_gpuProbing; }
     QString gpuStatusText() const;
     QString gpuDevice() const;
     QString gpuVram() const;
@@ -322,6 +324,7 @@ private:
     QString m_lastError;
     QHash<QString, QVariant> m_last;
     bool m_running = false;
+    bool m_gpuProbing = false;
     bool m_canStart = false;
 };
 

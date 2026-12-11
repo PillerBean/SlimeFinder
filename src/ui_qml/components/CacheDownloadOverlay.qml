@@ -91,6 +91,7 @@ Item {
                     text: backend.cacheManifestLoading ? "获取中…" : "获取清单"
                     iconName: "refresh"
                     small: true
+                    busy: backend.cacheManifestLoading
                     enabled: !backend.cacheManifestLoading
                     onClicked: backend.loadCacheManifest()
                 }
@@ -166,9 +167,10 @@ Item {
                             Layout.alignment: Qt.AlignHCenter
                             spacing: 8
                             AppButton {
-                                text: "获取清单"
+                                text: backend.cacheManifestLoading ? "获取中…" : "获取清单"
                                 primary: true
                                 iconName: "refresh"
+                                busy: backend.cacheManifestLoading
                                 enabled: !backend.cacheManifestLoading
                                 onClicked: backend.loadCacheManifest()
                             }

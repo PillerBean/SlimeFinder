@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QPointF>
 #include <QImage>
+#include <QColor>
 
 #include "gui/widgets/MapPreviewWidget.h"
 
@@ -18,6 +19,11 @@ public:
 
     void setMapWidget(MapPreviewWidget* widget);
     MapPreviewWidget* mapWidget() const { return m_widget; }
+
+    Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
+
+    QColor backgroundColor() const { return m_backgroundColor; }
+    void setBackgroundColor(const QColor& color);
 
     Q_INVOKABLE void zoomIn();
     Q_INVOKABLE void zoomOut();
@@ -37,7 +43,11 @@ private:
     QPointF m_lastPos;
     bool m_dragging = false;
     QImage m_frame;
+    QColor m_backgroundColor = QColor(24, 32, 26);
 
 private:
     void rebuildFrame();
+
+signals:
+    void backgroundColorChanged();
 };

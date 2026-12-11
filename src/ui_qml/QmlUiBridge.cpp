@@ -1225,13 +1225,20 @@ QString QmlUiBridge::gpuStatusText() const
 
 void QmlUiBridge::probeGpu()
 {
-    if (!m_window) return;
-    // Manual detection always goes through the user-initiated path so the same
-    // crash-safe guard applies: enable the hidden GPU checkbox first.
-    if (m_window->m_w && m_window->m_w->gpuCheck && !m_window->m_w->gpuCheck->isChecked())
-        m_window->m_w->gpuCheck->setChecked(true);
-    m_window->ensureGpuScanOnce(true);
+    if (!m_window || m_gpuProbing) return;
+    m_gpuProbing = true;
     emit gpuProbeChanged();
+    // Give QML one frame to show the spinner before the synchronous OpenCL probe.
+    QTimer::singleShot(60, this, [this]() {
+        if (!m_window) return;
+        // Manual detection always goes through the user-initiated path so the same
+        // crash-safe guard applies: enable the hidden GPU checkbox first.
+        if (m_window->m_w && m_window->m_w->gpuCheck && !m_window->m_w->gpuCheck->isChecked())
+            m_window->m_w->gpuCheck->setChecked(true);
+        m_window->ensureGpuScanOnce(true);
+        m_gpuProbing = false;
+        emit gpuProbeChanged();
+    });
 }
 
 QString QmlUiBridge::aboutSummary() const

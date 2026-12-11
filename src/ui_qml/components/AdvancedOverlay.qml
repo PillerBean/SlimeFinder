@@ -80,7 +80,12 @@ Item {
                     checked: backend.gpuEnabled
                     onToggled: backend.gpuEnabled = checked
                 }
-                AppButton { text: "检测 GPU"; small: true; onClicked: backend.probeGpu() }
+                AppButton {
+                    text: backend.gpuProbing ? "检测中…" : "检测 GPU"
+                    small: true
+                    busy: backend.gpuProbing
+                    onClicked: backend.probeGpu()
+                }
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }

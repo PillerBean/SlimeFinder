@@ -10,13 +10,15 @@ Rectangle {
     property bool ghost: false
     property bool danger: false
     property bool small: false
+    property bool hovered: mouse.containsMouse
+    property bool busy: false
     signal clicked()
 
     implicitWidth: Math.max(iconName.length > 0 && text.length === 0 ? (small ? 26 : 34) : 64, row.implicitWidth + (small ? 18 : 26))
     implicitHeight: small ? 26 : 34
     radius: Theme.radiusSmall
     color: {
-        if (!root.enabled) return Theme.surface2
+        if (!root.enabled || root.busy) return Theme.surface2
         if (root.primary) return mouse.containsMouse ? Theme.brand800 : Theme.brand700
         if (root.ghost) return mouse.containsMouse ? Theme.surfaceHover : "transparent"
         if (root.danger) return mouse.containsMouse ? Theme.amberSoft : Theme.surface
@@ -28,8 +30,8 @@ Rectangle {
         if (root.danger) return Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.35)
         return Theme.line
     }
-    opacity: root.enabled ? 1.0 : 0.48
-    scale: mouse.pressed && root.enabled ? 0.985 : 1.0
+    opacity: (root.enabled && !root.busy) ? 1.0 : 0.55
+    scale: mouse.pressed && root.enabled && !root.busy ? 0.985 : 1.0
 
     Behavior on color { ColorAnimation { duration: Theme.motionFast } }
     Behavior on scale { NumberAnimation { duration: 80 } }
@@ -40,11 +42,18 @@ Rectangle {
         spacing: 5
 
         AppIcon {
-            visible: root.iconName.length > 0
-            name: root.iconName
+            id: leadingIcon
+            visible: root.busy || root.iconName.length > 0
+            name: root.busy ? "refresh" : root.iconName
             iconSize: root.small ? 12 : 14
             tone: root.primary ? "white" : "auto"
             anchors.verticalCenter: parent.verticalCenter
+            RotationAnimator on rotation {
+                from: 0; to: 360
+                duration: 700
+                loops: Animation.Infinite
+                running: root.busy
+            }
         }
 
         Text {
@@ -62,8 +71,8 @@ Rectangle {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        enabled: root.enabled
-        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        enabled: root.enabled && !root.busy
+        cursorShape: (root.enabled && !root.busy) ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.clicked()
     }
 }

@@ -103,10 +103,16 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            Flickable {
+            ColumnLayout {
                 Layout.preferredWidth: 340
                 Layout.minimumWidth: 340
                 Layout.maximumWidth: 340
+                Layout.fillHeight: true
+                spacing: 8
+
+            Flickable {
+                id: configFlick
+                Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 contentHeight: configColumn.height
@@ -197,7 +203,7 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: backend.searchMode === 2 ? 790 : 396
+                    Layout.preferredHeight: 300
                     visible: backend.searchMode > 0
                     title: "农场规划"
                     tag: backend.searchMode === 2 ? "多传送门" : "单人农场"
@@ -209,6 +215,16 @@ Item {
                         currentIndex: backend.searchMode === 2 ? 1 : 0
                         onActivated: index => backend.searchMode = index === 0 ? 1 : 2
                     }
+
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 8
 
                     ColumnLayout {
                         visible: backend.searchMode === 1
@@ -238,6 +254,8 @@ Item {
                             font.family: Theme.fontFamily
                             font.pixelSize: 9
                             Layout.fillWidth: true
+                            Layout.preferredHeight: 26
+                            verticalAlignment: Text.AlignTop
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -452,6 +470,8 @@ Item {
                             }
                         }
                     }
+                        }
+                    }
                 }
 
                 AppCard {
@@ -548,6 +568,25 @@ Item {
                 }
 
                 }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                AppButton {
+                    Layout.fillWidth: true
+                    text: backend.running ? "搜索中…" : "开始搜索"
+                    primary: true
+                    busy: backend.running
+                    enabled: !backend.running
+                    onClicked: backend.start()
+                }
+                AppButton {
+                    text: "取消"
+                    enabled: backend.running
+                    onClicked: backend.cancel()
+                }
+            }
             }
 
             ColumnLayout {

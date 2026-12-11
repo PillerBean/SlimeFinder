@@ -69,7 +69,12 @@ Item {
                     font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: "检测一次"; small: true; primary: true; onClicked: backend.probeGpu() }
+                AppButton {
+                    text: backend.gpuProbing ? "检测中…" : "检测一次"
+                    small: true; primary: true
+                    busy: backend.gpuProbing
+                    onClicked: backend.probeGpu()
+                }
             }
 
             Rectangle {

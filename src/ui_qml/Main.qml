@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls
 import QtQuick.Layouts
 import SlimeFinder
 
@@ -129,19 +130,6 @@ Window {
 
                 Rectangle {
                     Layout.fillWidth: true; height: 30; radius: 7
-                    color: activityMouse.containsMouse ? "#1C3324" : "transparent"
-                    RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
-                        AppIcon { name: "terminal"; iconSize: 14; tone: "muted" }
-                        Text { text: "活动与日志"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
-                    }
-                    MouseArea {
-                        id: activityMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: activityDock.expanded = !activityDock.expanded
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true; height: 30; radius: 7
                     color: helpMouse.containsMouse ? "#1C3324" : "transparent"
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
@@ -247,6 +235,14 @@ Window {
                     }
                     Item { Layout.fillWidth: true }
 
+                    AppButton {
+                        iconName: "terminal"
+                        small: true
+                        ghost: true
+                        onClicked: activityDock.expanded = !activityDock.expanded
+                        ToolTip.visible: hovered
+                        ToolTip.text: "活动与日志（Ctrl+`）"
+                    }
                     SegmentedControl {
                         width: 112
                         opacity: root.currentPage === 0 ? 1 : 0
@@ -294,6 +290,7 @@ Window {
                     }
                     AppButton {
                         id: startButton
+                        busy: backend.running
                         opacity: root.currentPage === 0 ? 1 : 0
                         enabled: root.currentPage === 0 && !backend.running
                         Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
