@@ -50,9 +50,6 @@ int main(int argc, char** argv)
     if (qEnvironmentVariableIsSet("SLIME_QML_MODE")) {
         bridge.setSearchMode(qEnvironmentVariableIntValue("SLIME_QML_MODE"));
     }
-    if (qEnvironmentVariableIsSet("SLIME_QML_RING_MODE")) {
-        bridge.setRingScanMode(qEnvironmentVariableIntValue("SLIME_QML_RING_MODE"));
-    }
 
     if (qEnvironmentVariableIsSet("SLIME_QML_PATTERN_GREEN")) {
         bridge.setPatternSize(5, 5);
