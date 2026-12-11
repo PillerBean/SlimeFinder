@@ -22,6 +22,12 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
         width: 520
         height: 410
         radius: 16
@@ -65,7 +71,7 @@ Item {
                 Layout.fillWidth: true
             }
             Text {
-                text: "UI 重构测试版 · 旧 Widgets 界面可通过 --classic 启动"
+                text: "Minecraft 史莱姆区块查找与农场规划工具"
                 color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true
             }

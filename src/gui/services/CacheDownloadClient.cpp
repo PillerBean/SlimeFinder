@@ -202,6 +202,7 @@ void CacheDownloadClient::fetchManifest(const QUrl& manifestUrl, ManifestCallbac
     // 避免两套超时竞争（不同 Qt 版本 transfer timeout 的错误码不一致，可能触发不必要的重试）。
     req.setTransferTimeout(0);
     auto* reply = m_net->get(req);
+    m_activeReplies.insert(reply);
     m_manifestReply = reply;
     const QPointer<QNetworkReply> replyGuard(reply);
 
@@ -457,8 +458,13 @@ void CacheDownloadClient::downloadPack(const QUrl& packUrl, const RemoteCachePac
                          [progress](qint64 got, qint64 total) { progress(got, total); });
     }
     QObject::connect(reply, &QNetworkReply::finished, this,
-                     [reply, partPath, destPath, pack, offset, done]() {
+                     [this, reply, partPath, destPath, pack, offset, done]() {
+                         m_activeReplies.remove(reply);
                          reply->deleteLater();
+                         if (m_downloadCancelled) {
+                             done(false, QStringLiteral("已取消"));
+                             return;
+                         }
                          if (reply->error() != QNetworkReply::NoError) {
                              // 保留 .part，下一次可继续断点下载。
                              done(false, normalizedError(reply));
@@ -517,6 +523,21 @@ void CacheDownloadClient::downloadPack(const QUrl& packUrl, const RemoteCachePac
                          done(true, {});
                      });
 
+}
+
+void CacheDownloadClient::cancelAllDownloads()
+{
+    m_downloadCancelled = true;
+    const auto replies = m_activeReplies;
+    for (QNetworkReply* reply : replies) {
+        if (reply) reply->abort();
+    }
+    m_activeReplies.clear();
+}
+
+void CacheDownloadClient::resetDownloadCancellation()
+{
+    m_downloadCancelled = false;
 }
 
 void CacheDownloadClient::downloadPackWithFallback(const QUrl& packUrl, const QUrl& fallbackUrl,

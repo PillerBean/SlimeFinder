@@ -10,6 +10,7 @@ Item {
         anchors.fill: parent
         z: -1
         onClicked: page.forceActiveFocus()
+        onWheel: wheel.accepted = false
     }
 
     property int tab: 0
@@ -301,6 +302,7 @@ Item {
 
                 ListView {
                     highlightFollowsCurrentItem: false
+            highlightRangeMode: ListView.NoHighlightRange
                     highlightMoveDuration: 0
                     id: packList
                     Layout.fillWidth: true

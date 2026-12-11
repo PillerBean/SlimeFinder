@@ -74,6 +74,8 @@ ComboBox {
             clip: true
             highlightFollowsCurrentItem: false
             highlightMoveDuration: 0
+            highlightRangeMode: ListView.NoHighlightRange
+            currentIndex: -1
             implicitHeight: contentHeight
             model: root.popup.visible ? root.delegateModel : null
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

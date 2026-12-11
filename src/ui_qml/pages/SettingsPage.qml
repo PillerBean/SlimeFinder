@@ -10,6 +10,7 @@ Item {
         anchors.fill: parent
         z: -1
         onClicked: page.forceActiveFocus()
+        onWheel: wheel.accepted = false
     }
 
     property int section: 0
@@ -127,6 +128,16 @@ Item {
                             }
                         }
                         SettingsRow {
+                            title: "界面语言"
+                            hint: "多语言将在后续版本开放"
+                            AppComboBox {
+                                width: 150
+                                enabled: false
+                                model: ["简体中文", "English（暂未开放）"]
+                                currentIndex: 0
+                            }
+                        }
+                        SettingsRow {
                             title: "全屏方式"
                             hint: "F11 切换全屏时使用的显示方式"
                             AppComboBox {
@@ -161,7 +172,7 @@ Item {
                         visible: page.section === 0
                         Layout.fillWidth: true
                         title: "外观"
-                        hint: "主题切换有 180ms 过渡"
+                        hint: "浅色 / 深色 / 跟随系统"
 
                         SettingsRow {
                             title: "主题"
@@ -179,19 +190,23 @@ Item {
                         }
                         SettingsRow {
                             title: "完成后提示音"
-                            hint: "搜索或构建完成时播放短提示音"
-                            AppSwitch {
-                                checked: backend.settings.soundOnComplete
-                                onToggled: backend.setSetting("soundOnComplete", checked)
-                            }
-                        }
-                        SettingsRow {
-                            title: "提示音音量"
-                            hint: "0–100%"
-                            Field {
-                                width: 90
-                                text: String(backend.settings.soundVolume)
-                                onEditingFinished: backend.setSetting("soundVolume", parseInt(text) || 70)
+                            hint: "开关与音量在同一行设置"
+                            RowLayout {
+                                spacing: 7
+                                AppSwitch {
+                                    checked: backend.settings.soundOnComplete
+                                    onToggled: backend.setSetting("soundOnComplete", checked)
+                                }
+                                Field {
+                                    width: 68
+                                    text: String(backend.settings.soundVolume)
+                                    enabled: backend.settings.soundOnComplete
+                                    onEditingFinished: backend.setSetting("soundVolume", parseInt(text) || 70)
+                                }
+                                Text {
+                                    text: "%"; color: Theme.faint
+                                    font.family: Theme.fontFamily; font.pixelSize: 9
+                                }
                             }
                         }
                     }
@@ -278,7 +293,8 @@ Item {
                             title: "大范围搜索提醒阈值"
                             hint: "超过该区块数时提示预计耗时"
                             Field {
-                                width: 150
+                                width: 170
+                                unit: "区块"
                                 text: String(backend.settings.largeRangeWarnChunks)
                                 onEditingFinished: backend.setSetting("largeRangeWarnChunks", parseInt(text) || 100000000)
                             }

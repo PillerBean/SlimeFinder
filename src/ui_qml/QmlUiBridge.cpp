@@ -699,11 +699,11 @@ void QmlUiBridge::start()
 {
     if (!m_window || !m_window->m_w) return;
     if (seed().trimmed().isEmpty()) {
-        setError(QStringLiteral("璇峰厛濉啓涓栫晫绉嶅瓙"));
+        setError(QStringLiteral("请先填写世界种子"));
         return;
     }
     if (searchMode() == 0 && (!m_window->m_patternSet || m_window->m_pattern.activeCount() <= 0)) {
-        setError(QStringLiteral("鍥炬鑷冲皯瑕佹湁涓€涓豢鑹叉垨鐧借壊鏍煎瓙"));
+        setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
     }
     m_lastError.clear();
@@ -1043,6 +1043,17 @@ void QmlUiBridge::fetchManifestUrl(const QUrl& url, bool isFallback)
     });
 }
 
+void QmlUiBridge::cancelCacheDownloads()
+{
+    if (!m_downloadActive && m_downloadQueue.isEmpty()) return;
+    if (m_cacheClient) m_cacheClient->cancelAllDownloads();
+    m_downloadQueue.clear();
+    m_downloadActive = false;
+    m_cacheActive = 0;
+    m_downloadStatus = QStringLiteral("已取消下载");
+    emit cacheDownloadChanged();
+}
+
 void QmlUiBridge::cancelCacheManifest()
 {
     if (!m_cacheClient) return;
@@ -1067,6 +1078,7 @@ void QmlUiBridge::downloadCachePacks(const QVariantList& indexes)
     m_cacheActive = 0;
     m_downloadProgress = 0.0;
     m_downloadActive = true;
+    if (m_cacheClient) m_cacheClient->resetDownloadCancellation();
     m_downloadStatus = QStringLiteral("准备下载 %1 个缓存包…").arg(m_cacheTotal);
     emit cacheDownloadChanged();
     beginNextCacheDownloads();
@@ -1074,6 +1086,7 @@ void QmlUiBridge::downloadCachePacks(const QVariantList& indexes)
 
 void QmlUiBridge::beginNextCacheDownloads()
 {
+    if (!m_downloadActive) return;
     if (!m_window || !m_window->m_cacheStore || !m_cacheClient) return;
     constexpr int kParallel = 3;
     while (m_cacheActive < kParallel && !m_downloadQueue.isEmpty()) {
@@ -1093,6 +1106,7 @@ void QmlUiBridge::beginNextCacheDownloads()
         m_cacheClient->downloadPackWithFallback(
             pack.url, pack.fallbackUrl, pack, dest,
             [this, name](bool ok, const QString& err) {
+                if (!m_downloadActive) return;
                 --m_cacheActive;
                 ++m_cacheDone;
                 if (!ok) {

@@ -108,7 +108,15 @@ int main(int argc, char** argv)
         qWarning() << "SlimeFinderQml: QML root failed to load";
         return -1;
     }
+    if (auto* quick = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst()))
+        quick->setIcon(QIcon(QStringLiteral(":/icons/brand-mark.png")));
     if (qEnvironmentVariableIsSet("SLIME_QML_FULLSCREEN")) bridge.applyFullscreen(true);
+    if (qEnvironmentVariableIsSet("SLIME_QML_ERROR_TEST")) {
+        QTimer::singleShot(400, &bridge, [&bridge]() {
+            bridge.setProperty("seed", QString());
+            bridge.start();
+        });
+    }
     auto* fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), qApp);
     fullscreenShortcut->setContext(Qt::ApplicationShortcut);
     QObject::connect(fullscreenShortcut, &QShortcut::activated, &bridge, [&bridge]() {

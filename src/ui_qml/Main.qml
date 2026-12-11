@@ -220,7 +220,7 @@ Window {
                     }
                 }
                 Text {
-                    text: "v3.18.0 · QML foundation"
+                    text: "v3.18.0"
                     color: "#6E8474"; font.family: Theme.fontFamily; font.pixelSize: 9
                     leftPadding: 8
                 }

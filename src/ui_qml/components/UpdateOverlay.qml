@@ -28,6 +28,12 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
         width: 470
         height: 330
         radius: 16

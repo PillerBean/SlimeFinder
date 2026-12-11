@@ -32,6 +32,11 @@ Item {
         selected = copy
     }
     function clearSelection() { selected = ({}) }
+    function closeOverlay() {
+        if (backend.cacheDownloadActive) backend.cancelCacheDownloads()
+        if (backend.cacheManifestLoading) backend.cancelCacheManifest()
+        opened = false
+    }
     function fmtBytes(b) {
         if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " GB"
         if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB"
@@ -45,11 +50,17 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "#00000066"
-        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+        MouseArea { anchors.fill: parent; onClicked: root.closeOverlay() }
     }
 
     Rectangle {
         anchors.centerIn: parent
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
         width: Math.min(880, parent.width - 40)
         height: Math.min(620, parent.height - 40)
         radius: 16
@@ -78,7 +89,7 @@ Item {
                 AppButton {
                     iconName: "close"
                     small: true
-                    onClicked: root.opened = false
+                    onClicked: root.closeOverlay()
                 }
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
@@ -116,6 +127,7 @@ Item {
 
             ListView {
                 highlightFollowsCurrentItem: false
+            highlightRangeMode: ListView.NoHighlightRange
                 highlightMoveDuration: 0
                 id: remoteList
                 Layout.fillWidth: true
@@ -293,7 +305,7 @@ Item {
                     }
                     AppButton {
                         text: "关闭"
-                        onClicked: root.opened = false
+                        onClicked: root.closeOverlay()
                     }
                 }
             }

@@ -11,6 +11,7 @@ Item {
         anchors.fill: parent
         z: -1
         onClicked: page.forceActiveFocus()
+        onWheel: wheel.accepted = false
     }
 
     property int activeResultIndex: -1
@@ -49,42 +50,6 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            height: 30
-            visible: opacity > 0.001
-            opacity: backend.lastError.length > 0 ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-            radius: 8
-            color: Theme.amberSoft
-            border.width: 1
-            border.color: Qt.rgba(Theme.amber.r, Theme.amber.g, Theme.amber.b, 0.35)
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 9
-                anchors.rightMargin: 7
-                AppIcon { name: "warning"; iconSize: 13; tone: "auto" }
-                Text {
-                    text: backend.lastError
-                    color: Theme.amber
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 10
-                    Layout.fillWidth: true
-                }
-                Text {
-                    text: "知道了"
-                    color: Theme.amber
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 10
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: backend.clearError()
-                    }
-                }
-            }
         }
 
         RowLayout {
@@ -181,14 +146,6 @@ Item {
                     tag: backend.patternRows + " × " + backend.patternCols
                     hint: "有效格 " + page.activeCells()
 
-                    Text {
-                        text: "图案编辑已改为独立窗口，避免大尺寸网格溢出到搜索页外。"
-                        color: Theme.muted
-                        wrapMode: Text.WordWrap
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 10
-                        Layout.fillWidth: true
-                    }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -210,10 +167,10 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 300
+                    Layout.preferredHeight: 245
                     visible: backend.searchMode > 0
                     title: "农场规划"
-                    tag: backend.searchMode === 2 ? "多传送门" : "单人农场"
+                    tag: backend.searchMode === 2 ? "多传送门 · BETA" : "单人农场"
                     hint: "先选类型，再设定范围"
 
                     SegmentedControl {
@@ -295,6 +252,14 @@ Item {
                         visible: backend.searchMode === 2
                         Layout.fillWidth: true
                         spacing: 8
+                        Text {
+                            text: "BETA · 多人传送门农场仍在测试，请以游戏内实际结果校验。"
+                            color: Theme.amber
+                            wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            Layout.fillWidth: true
+                        }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
@@ -813,6 +778,7 @@ Item {
                         }
                         ListView {
                             highlightFollowsCurrentItem: false
+            highlightRangeMode: ListView.NoHighlightRange
                             highlightMoveDuration: 0
                             id: resultList
                             anchors.fill: parent
@@ -893,6 +859,13 @@ Item {
     PatternEditorOverlay {
         id: patternEditor
         anchors.fill: parent
+    }
+
+    ChatToast {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 16
+        message: backend.lastError
     }
 
     Component.onCompleted: {

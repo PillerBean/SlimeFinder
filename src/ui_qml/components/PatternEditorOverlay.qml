@@ -48,6 +48,12 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
         width: Math.min(760, parent.width - 40)
         height: Math.min(650, parent.height - 40)
         radius: 16
@@ -118,7 +124,10 @@ Item {
                     text: "清空"
                     small: true
                     ghost: true
-                    onClicked: backend.clearPattern()
+                    onClicked: {
+                        root.cells = []
+                        backend.clearPattern()
+                    }
                 }
             }
 
@@ -153,7 +162,7 @@ Item {
                                 radius: Math.max(2, Math.min(5, width / 6))
                                 color: state === 2 ? Theme.brand500
                                        : (state === 1 ? Theme.surface
-                                                      : (Theme.dark ? "#2D3D33" : "#D5DFD2"))
+                                                      : (Theme.dark ? "#34463A" : "#B7C4B4"))
                                 border.width: 1
                                 border.color: state === 2 ? Theme.brand600
                                               : (state === 1 ? Theme.line
@@ -166,7 +175,6 @@ Item {
                                     onClicked: {
                                         const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
                                         root.applyingLocal = true
-                                        state = next
                                         const c = root.cells.slice()
                                         c[index] = next
                                         root.cells = c

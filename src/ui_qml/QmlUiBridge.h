@@ -261,6 +261,7 @@ public:
 
     Q_INVOKABLE void loadCacheManifest();
     Q_INVOKABLE void cancelCacheManifest();
+    Q_INVOKABLE void cancelCacheDownloads();
     Q_INVOKABLE void downloadCachePacks(const QVariantList& indexes);
     Q_INVOKABLE void openCacheNetdisk();
     Q_INVOKABLE void openCacheImportDialog();

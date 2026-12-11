@@ -15,12 +15,13 @@ Rectangle {
     border.width: 1
     border.color: Theme.line
     implicitWidth: 240
-    implicitHeight: 140
+    implicitHeight: Math.max(140, headerRow.implicitHeight + contentColumn.implicitHeight + 9 + 28)
 
     MouseArea {
         anchors.fill: parent
         z: -1
         onClicked: parent.forceActiveFocus()
+        onWheel: wheel.accepted = false
     }
 
     ColumnLayout {
@@ -29,6 +30,7 @@ Rectangle {
         spacing: 9
 
         RowLayout {
+            id: headerRow
             Layout.fillWidth: true
             spacing: 7
 

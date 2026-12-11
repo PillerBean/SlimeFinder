@@ -46,14 +46,15 @@ void MapView::rebuildFrame()
     }
     m_frame = image;
     ++m_renderCount;
-    if (!m_frameReady && m_renderCount >= 2) {
+    if (!m_frameReady && m_renderCount >= 3) {
         m_frameReady = true;
         emit frameReadyChanged();
     }
-    if (m_renderCount == 1) {
-        // First frame after a page reload can contain driver/size-transition
-        // artifacts.  Warm up a second frame before we fade the item in.
-        QTimer::singleShot(80, this, [this]() { if (m_widget) rebuildFrame(); });
+    if (m_renderCount == 1 || m_renderCount == 2) {
+        // Warm up several frames after a page reload: the map's tile/cache layers
+        // can still be incomplete on the first paint, which used to show black
+        // patches through the QML item.
+        QTimer::singleShot(110, this, [this]() { if (m_widget) rebuildFrame(); });
     }
     update();
 }

@@ -8,6 +8,7 @@ qt_add_executable(SlimeFinderQml WIN32
     src/ui_qml/QmlUiBridge.h
     src/ui_qml/MapView.cpp
     src/ui_qml/MapView.h
+    src/platform/windows/app.rc
 )
 
 qt_add_qml_module(SlimeFinderQml
@@ -31,6 +32,7 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/AdvancedOverlay.qml
         src/ui_qml/components/GpuOverlay.qml
         src/ui_qml/components/PatternEditorOverlay.qml
+        src/ui_qml/components/ChatToast.qml
         src/ui_qml/components/UpdateOverlay.qml
         src/ui_qml/components/AppSwitch.qml
         src/ui_qml/components/SettingsRow.qml
@@ -41,6 +43,11 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/pages/SettingsPage.qml
 )
 
+
+if(WIN32)
+    set_source_files_properties(src/platform/windows/app.rc PROPERTIES COMPILE_FLAGS
+        "/I\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
+endif()
 
 # The QML executable links the same legacy GUI sources during the migration;
 # the hidden Widgets MainWindow remains the controller/model owner until each
