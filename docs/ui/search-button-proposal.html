@@ -144,12 +144,61 @@
     animation: sheen 2.1s ease-in-out infinite;
   }
   @keyframes sheen { 60%,100% { transform: translateX(120%); } }
-  .search-btn.is-determinate .content { color: #fff; }
-  .search-btn.is-determinate .labels,
-  .search-btn.is-determinate .meta,
-  .search-btn.is-determinate .icon { opacity: 0; }
-  .search-btn.is-determinate .speed { opacity: 1; margin-left: auto; }
-  .search-btn.is-determinate .icon { width: 0; flex-basis: 0; opacity: 0; }
+  .search-btn.is-determinate .content { opacity: 0; pointer-events: none; }
+  .search-btn.is-determinate .cancel-layer { z-index: 9; }
+
+  /* 百分比数字 + 速度都居中，放在整块填充动画之上 */
+  .search-btn .determinate-center {
+    position: absolute; inset: 0; z-index: 6; display: none;
+    align-items: center; justify-content: center; flex-direction: column; gap: 6px;
+    color: #f6fff8; text-shadow: 0 1px 3px rgba(0,0,0,.55);
+  }
+  .search-btn.is-determinate .determinate-center { display: flex; }
+  .determinate-center .pct {
+    font-size: 27px; line-height: 1; font-weight: 750; letter-spacing: .02em;
+    font-variant-numeric: tabular-nums; padding: 4px 14px 5px; border-radius: 10px;
+    background: rgba(7, 25, 15, .52); border: 1px solid rgba(255,255,255,.16);
+    box-shadow: 0 3px 12px rgba(0,0,0,.22); color: #ffffff;
+  }
+  html[data-theme="light"] .determinate-center .pct {
+    background: rgba(9, 31, 19, .74); color: #ffffff;
+  }
+  .determinate-center .speed {
+    margin: 0; background: rgba(7, 25, 15, .50);
+    border-color: rgba(255,255,255,.16); color: #f7fff9;
+    text-shadow: 0 1px 2px rgba(0,0,0,.45);
+  }
+  html[data-theme="light"] .determinate-center .speed {
+    background: rgba(9, 31, 19, .68); color: #f7fff9;
+  }
+
+  /* 空结果：红色严重状态 */
+  .search-btn.is-empty {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 88%, #27100d),
+                                        color-mix(in srgb, var(--danger) 62%, #140b09));
+    border: 1px solid color-mix(in srgb, var(--danger) 62%, #000);
+    box-shadow: 0 12px 28px color-mix(in srgb, var(--danger) 24%, transparent);
+    color: #fff;
+  }
+  .search-btn.is-empty .labels strong { font-size: 16px; }
+  .search-btn.is-empty .labels small { color: rgba(255,255,255,.78); opacity: 1; }
+  .search-btn.is-empty .meta { color: rgba(255,255,255,.82); opacity: 1; }
+  .search-btn.is-empty .icon { color: #fff; }
+
+  /* 取消请求已发出，但引擎尚未停下 */
+  .search-btn .cancelling-layer {
+    position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; gap: 10px;
+    background: color-mix(in srgb, var(--amber) 86%, #241407);
+    color: #fff; font-size: 14px; font-weight: 650; letter-spacing: .04em;
+    opacity: 0; pointer-events: none; transition: opacity .12s ease;
+  }
+  .search-btn.is-cancelling .cancelling-layer { opacity: 1; }
+  .search-btn .cancelling-layer .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,.35); border-top-color: #fff;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
   /* busy / indeterminate: animation across the entire button background */
   .search-btn.is-busy {
@@ -268,7 +317,7 @@
     <div class="card">
       <div class="eyebrow">Design principle</div>
       <h2>只有真实百分比才画满背景</h2>
-      <p>禁止把“不确定/忙碌”伪装成百分比。能持续读取准确进度时，用整块背景填充表达；读不到时用跨整块背景的循环扫光 + 已耗时。单位速度仅在引擎提供平均值时出现。</p>
+      <p>禁止把“不确定/忙碌”伪装成百分比。能持续读取准确进度时，用整块背景填充，并在中心显示百分比数字与可用速度；读不到时用跨整块背景的循环扫光 + 已耗时。单位速度仅在引擎提供平均值时出现。</p>
       <div class="metrics" style="margin-top:14px">
         <div class="metric"><b>整块背景</b><span>动画覆盖按钮全部面积</span></div>
         <div class="metric"><b>无假进度</b><span>GPU 忙碌阶段不算百分比</span></div>
@@ -312,15 +361,27 @@
               <span id="btnSpeedText">0 区块/秒</span>
             </span>
           </span>
+          <span class="determinate-center" id="determinateCenter">
+            <span class="pct" id="btnPct">42%</span>
+            <span class="speed" id="btnPctSpeed" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 6-8 3 4"/></svg>
+              <span id="btnPctSpeedText">0 区块/秒</span>
+            </span>
+          </span>
           <span class="cancel-layer">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             <span>取消</span>
+          </span>
+          <span class="cancelling-layer">
+            <span class="spinner"></span>
+            <span>正在取消中…</span>
           </span>
         </button>
 
         <div class="controls">
           <label><input type="checkbox" id="hoverToggle"> 模拟悬停</label>
           <label><input type="checkbox" id="disabledToggle"> 未就绪</label>
+          <label><input type="checkbox" id="emptyToggle"> 无结果</label>
           <label>模拟百分比 <input type="range" id="pctRange" min="0" max="100" value="42"></label>
           <button class="btn-small" id="runningToggle" type="button">切换 搜索中 / 空闲</button>
           <button class="btn-small" id="resetBtn" type="button">重置</button>
@@ -358,7 +419,7 @@
   <div class="split">
     <section class="card">
       <div class="eyebrow">States</div>
-      <h2>五种核心外观</h2>
+      <h2>七种核心外观</h2>
       <div class="gallery">
         <div class="state-card">
           <div class="label">01 · 空闲 / 可开始</div>
@@ -375,10 +436,14 @@
           </button>
         </div>
         <div class="state-card">
-          <div class="label">03 · 准确进度：整块背景填充，无数字</div>
+          <div class="label">03 · 准确进度：整块填充 + 居中百分比/速度</div>
           <button class="search-btn is-determinate is-running" type="button" style="--pct:63%">
             <span class="fill"></span>
-            <span class="content"><span class="icon"></span><span class="labels"><strong></strong><small></small></span><span class="meta"></span><span class="speed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 6-8 3 4"/></svg><span>1,284 万区块/秒</span></span></span>
+            <span class="content"><span class="icon"></span><span class="labels"><strong></strong><small></small></span><span class="meta"></span></span>
+            <span class="determinate-center">
+              <span class="pct">63%</span>
+              <span class="speed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 6-8 3 4"/></svg><span>1,284 万区块/秒</span></span>
+            </span>
           </button>
         </div>
         <div class="state-card">
@@ -398,6 +463,21 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
               <span>取消</span>
             </span>
+          </button>
+        </div>
+        <div class="state-card">
+          <div class="label">06 · 搜索完成但没有结果：红色严重状态</div>
+          <button class="search-btn is-empty" type="button">
+            <span class="content"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 17H3L12 3z"/><path d="M12 9v5M12 17h.01"/></svg></span>
+            <span class="labels"><strong>没有找到结果</strong><small>图案搜索 · CPU</small></span><span class="meta">0 结果</span></span>
+          </button>
+        </div>
+        <div class="state-card">
+          <div class="label">07 · 已请求取消，引擎尚未停下：正在取消中</div>
+          <button class="search-btn is-busy is-running is-cancelling" type="button">
+            <span class="sweep"></span>
+            <span class="content"></span>
+            <span class="cancelling-layer"><span class="spinner"></span><span>正在取消中…</span></span>
           </button>
         </div>
         <p style="margin-top:10px">悬停态不单独占一张图：任意搜索中状态在鼠标进入按钮时，整块背景切换为琥珀色“取消”，离开后回到原动画，不中断搜索。</p>
@@ -425,9 +505,9 @@
 <script>
 const presets = [
   { id: 'pattern-cpu', name: '图案 · CPU', label: '图案搜索 · CPU', pct: 'yes', speed: 'yes', elapsed: 'yes',
-    note: '扫描阶段有准确百分比和 cps，适合整块填充；不显示百分比数字。' },
+    note: '扫描阶段有准确百分比和 cps：整块背景填充 + 居中百分比 + 居中速度。' },
   { id: 'pattern-gpu', name: '图案 · GPU', label: '图案搜索 · GPU', pct: 'cond', speed: 'cond', elapsed: 'yes',
-    note: 'GPU 单次派发阶段没有可靠逐段百分比，按钮应自动切为整块扫光；回到 CPU 扫描/匹配时再切回填充。' },
+    note: 'GPU 单次派发阶段没有可靠逐段百分比，按钮切为整块扫光 + 已耗时；回到 CPU 扫描/匹配时再切回填充。' },
   { id: 'farm-fast', name: '单人 · 快速', label: '单人农场 · 快速', pct: 'no', speed: 'no', elapsed: 'yes',
     note: '快速模式是抽样搜索，没有连续准确进度；使用整块扫光 + 已耗时，不显示速度。' },
   { id: 'farm-balanced', name: '单人 · 平衡', label: '单人农场 · 平衡', pct: 'no', speed: 'no', elapsed: 'yes',
@@ -437,34 +517,36 @@ const presets = [
   { id: 'multi', name: '多人农场', label: '多人农场', pct: 'cond', speed: 'no', elapsed: 'cond',
     note: 'worker 消息里存在 permille 百分比，但当前没有接到 progressPercent；设计上先保持整块扫光，接入后再升级。' },
   { id: 'cache', name: '缓存构建', label: '缓存构建', pct: 'yes', speed: 'yes', elapsed: 'yes',
-    note: '构建有真实百分比、万区块/秒和累计耗时，适合整块填充 + 速度胶囊。' }
+    note: '构建有真实百分比、万区块/秒和累计耗时：整块填充 + 居中百分比 + 居中速度。' }
 ];
 
 let preset = presets[0];
 let running = false;
 let hovered = false;
 let disabled = false;
+let empty = false;
+let cancelling = false;
 let pct = 42;
 let seconds = 0;
 let timer = null;
+let cancelTimer = null;
 
 const $ = (id) => document.getElementById(id);
 const btn = $('searchBtn');
 
-function speedAvailable() {
-  return preset.speed === 'yes' || preset.speed === 'cond';
-}
-function percentAvailable() {
-  return preset.pct === 'yes';
-}
+const searchSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="5.7"/><path d="M15 15l4.8 4.8"/></svg>';
+const spinnerSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>';
+const warningSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 17H3L12 3z"/><path d="M12 9v5M12 17h.01"/></svg>';
+
+function speedAvailable() { return preset.speed === 'yes' || preset.speed === 'cond'; }
+function percentAvailable() { return preset.pct === 'yes'; }
 function calcSpeed() {
   if (!speedAvailable()) return '';
   const base = preset.id === 'cache' ? 1284000 : 918000;
   return Math.round(base * (0.7 + pct / 180)).toLocaleString('en-US') + ' 区块/秒';
 }
 function formatTime(s) {
-  const m = Math.floor(s / 60);
-  const r = s % 60;
+  const m = Math.floor(s / 60), r = s % 60;
   return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
 }
 function setAvailability() {
@@ -473,88 +555,74 @@ function setAvailability() {
   $('avPct').innerHTML = mark(preset.pct);
   $('avSpeed').innerHTML = mark(preset.speed);
   $('avElapsed').innerHTML = mark(preset.elapsed);
-  $('avShape').textContent = !running ? '空闲' : (percentAvailable() ? '整块填充' : '整块扫光');
+  $('avShape').textContent = !running ? (empty ? '空结果' : '空闲')
+    : (cancelling ? '正在取消' : (percentAvailable() ? '整块填充' : '整块扫光'));
   $('presetNote').textContent = preset.note;
 }
-function setTextElapsed() {
-  $('btnElapsed').textContent = '已用 ' + formatTime(seconds);
-  $('btnElapsed').hidden = !running || percentAvailable();
+function setSpeed(id, textId) {
+  const show = speedAvailable();
+  $(id).hidden = !show;
+  if (show) $(textId).textContent = calcSpeed();
 }
-function render() {
-  btn.classList.remove('is-determinate', 'is-busy', 'is-running', 'show-cancel');
-  btn.style.setProperty('--pct', pct + '%');
-  $('btnSpeed').hidden = true;
-  $('btnElapsed').hidden = true;
+function resetContent() {
+  btn.classList.remove('is-determinate', 'is-busy', 'is-running', 'show-cancel', 'is-empty', 'is-cancelling');
+  $('btnTitle').parentElement.style.display = '';
   $('btnTitle').textContent = '';
   $('btnSub').textContent = '';
   $('btnMeta').textContent = '';
+  $('btnElapsed').hidden = true;
+  $('btnSpeed').hidden = true;
+  $('btnPctSpeed').hidden = true;
   $('btnTitle').parentElement.style.display = '';
+  $('btnIcon').innerHTML = searchSvg;
+}
+function render() {
+  resetContent();
+  btn.style.setProperty('--pct', pct + '%');
+  btn.disabled = !running && disabled;
 
-  if (!running) {
-    btn.disabled = disabled;
-    if (disabled) {
-      $('btnTitle').textContent = '暂不可搜索';
-      $('btnSub').textContent = '请填写种子或图案';
-      $('btnMeta').textContent = '未就绪';
+  if (running) {
+    btn.classList.add('is-running');
+    if (percentAvailable()) {
+      btn.classList.add('is-determinate');
+      $('btnPct').textContent = Math.round(pct) + '%';
+      setSpeed('btnPctSpeed', 'btnPctSpeedText');
     } else {
-      $('btnTitle').textContent = '开始搜索';
+      btn.classList.add('is-busy');
+      $('btnIcon').innerHTML = spinnerSvg;
+      $('btnTitle').textContent = '正在搜索';
       $('btnSub').textContent = preset.label;
-      $('btnMeta').textContent = '就绪';
+      $('btnElapsed').hidden = false;
+      $('btnElapsed').textContent = '已用 ' + formatTime(seconds);
+      setSpeed('btnSpeed', 'btnSpeedText');
     }
-    btn.classList.remove('is-running');
-    // 取消遮罩只属于运行中的搜索；空闲态悬停不改变按钮。
-    $('btnElapsed').hidden = true;
-    $('btnSpeed').hidden = true;
-    setAvailability();
-    return;
-  }
-
-  btn.disabled = false;
-  btn.classList.add('is-running');
-  if (percentAvailable()) {
-    btn.classList.add('is-determinate');
-    // 用户规则：百分比阶段只保留整块背景动画，不显示文字数字。
-    $('btnTitle').textContent = '';
-    $('btnSub').textContent = '';
-    $('btnMeta').textContent = '';
-    $('btnTitle').parentElement.style.display = 'none';
+    if (cancelling) btn.classList.add('is-cancelling');
+    else if (hovered) btn.classList.add('show-cancel');
+  } else if (empty) {
+    btn.classList.add('is-empty');
+    $('btnIcon').innerHTML = warningSvg;
+    $('btnTitle').textContent = '没有找到结果';
+    $('btnSub').textContent = preset.label + ' · 0 项';
+    $('btnMeta').textContent = '0 结果';
+  } else if (disabled) {
+    $('btnTitle').textContent = '暂不可搜索';
+    $('btnSub').textContent = '请填写种子或图案';
+    $('btnMeta').textContent = '未就绪';
   } else {
-    btn.classList.add('is-busy');
-    $('btnTitle').textContent = '正在搜索';
+    $('btnTitle').textContent = '开始搜索';
     $('btnSub').textContent = preset.label;
-    $('btnMeta').textContent = '';
-    $('btnTitle').parentElement.style.display = '';
-    $('btnElapsed').hidden = false;
-    setTextElapsed();
-  }
-
-  if (speedAvailable()) {
-    $('btnSpeed').hidden = false;
-    $('btnSpeedText').textContent = calcSpeed();
-  } else {
-    $('btnSpeed').hidden = true;
-  }
-  if (hovered) {
-    btn.classList.add('show-cancel');
+    $('btnMeta').textContent = '就绪';
   }
   setAvailability();
 }
 function tick() {
-  if (!running) return;
-  if (percentAvailable()) {
-    pct = Math.min(99, pct + Math.max(0.8, (100 - pct) * 0.018));
-  } else {
-    seconds += 1;
-  }
+  if (!running || cancelling) return;
+  if (percentAvailable()) pct = Math.min(99, pct + Math.max(0.8, (100 - pct) * 0.018));
+  else seconds += 1;
   render();
 }
-function startTimer() {
-  stopTimer();
-  timer = setInterval(tick, 750);
-}
-function stopTimer() {
-  if (timer) { clearInterval(timer); timer = null; }
-}
+function startTimer() { stopTimer(); timer = setInterval(tick, 750); }
+function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
 const presetWrap = $('presets');
 presets.forEach((p, i) => {
@@ -563,9 +631,7 @@ presets.forEach((p, i) => {
   b.type = 'button';
   b.textContent = p.name;
   b.onclick = () => {
-    preset = p;
-    pct = 42;
-    seconds = 0;
+    preset = p; pct = 42; seconds = 0; empty = false; cancelling = false;
     document.querySelectorAll('.preset').forEach(el => el.classList.remove('active'));
     b.classList.add('active');
     render();
@@ -573,10 +639,32 @@ presets.forEach((p, i) => {
   presetWrap.appendChild(b);
 });
 
+btn.onclick = () => {
+  if (disabled) return;
+  if (running) {
+    if (cancelling) return;
+    cancelling = true;
+    render();
+    clearTimeout(cancelTimer);
+    cancelTimer = setTimeout(() => {
+      running = false; cancelling = false; seconds = 0; stopTimer();
+      render();
+    }, 1800);
+    return;
+  }
+  empty = false; running = true; pct = percentAvailable() ? 3 : 0; seconds = 0;
+  startTimer(); render();
+};
+
 $('hoverToggle').onchange = (e) => { hovered = e.target.checked; render(); };
 $('disabledToggle').onchange = (e) => {
   disabled = e.target.checked;
-  if (disabled) { running = false; stopTimer(); }
+  if (disabled) { running = false; cancelling = false; empty = false; stopTimer(); }
+  render();
+};
+$('emptyToggle').onchange = (e) => {
+  empty = e.target.checked;
+  if (empty) { running = false; cancelling = false; stopTimer(); }
   render();
 };
 $('pctRange').oninput = (e) => {
@@ -585,25 +673,26 @@ $('pctRange').oninput = (e) => {
 };
 $('runningToggle').onclick = () => {
   if (disabled) return;
-  running = !running;
   if (running) {
-    pct = percentAvailable() ? Math.max(3, pct || 3) : 0;
-    seconds = 0;
-    startTimer();
+    running = false; cancelling = false; stopTimer();
   } else {
-    stopTimer();
+    empty = false;
+    running = true;
+    pct = percentAvailable() ? Math.max(3, pct || 3) : 0;
+    seconds = 0; startTimer();
   }
   render();
 };
 $('resetBtn').onclick = () => {
-  running = false; hovered = false; disabled = false; pct = 42; seconds = 0;
-  stopTimer();
+  running = false; hovered = false; disabled = false; empty = false; cancelling = false;
+  pct = 42; seconds = 0;
+  clearTimeout(cancelTimer); stopTimer();
   $('hoverToggle').checked = false;
   $('disabledToggle').checked = false;
+  $('emptyToggle').checked = false;
   $('pctRange').value = '42';
   render();
 };
-
 $('themeDark').onclick = () => {
   document.documentElement.dataset.theme = 'dark';
   $('themeDark').classList.add('active'); $('themeLight').classList.remove('active');
@@ -615,6 +704,13 @@ $('themeLight').onclick = () => {
 
 render();
 setAvailability();
+
+// 支持 ?theme=light / ?theme=dark 直接预览两种主题
+const queryTheme = new URLSearchParams(location.search).get('theme');
+if (queryTheme === 'light') {
+  document.documentElement.dataset.theme = 'light';
+  $('themeLight').classList.add('active'); $('themeDark').classList.remove('active');
+}
 </script>
 </body>
 </html>
