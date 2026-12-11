@@ -8,6 +8,7 @@ Item {
 
     property bool opened: false
     property var cells: []
+    property int brush: 2
 
     anchors.fill: parent
     visible: opened || opacity > 0.001
@@ -69,7 +70,7 @@ Item {
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "大尺寸图案自动缩小显示；左键灰→白→绿，右键清灰。"; color: Theme.muted
+                        text: "大尺寸图案自动缩小显示；先选画笔颜色再点格子，右键清灰。"; color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
@@ -105,6 +106,22 @@ Item {
                             Math.max(1, Math.min(64, parseInt(rowsField.text) || 5)),
                             Math.max(1, Math.min(64, parseInt(colsField.text) || 5)))
                         root.sync()
+                    }
+                }
+                Text { text: "画笔"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                Repeater {
+                    model: [0, 1, 2]
+                    Rectangle {
+                        width: 18; height: 18; radius: 4
+                        color: modelData === 2 ? Theme.brand500
+                               : (modelData === 1 ? Theme.surface : (Theme.dark ? "#34463A" : "#B7C4B4"))
+                        border.width: root.brush === modelData ? 2 : 1
+                        border.color: root.brush === modelData ? Theme.brand700 : Theme.line
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.brush = modelData
+                        }
                     }
                 }
                 Item { Layout.fillWidth: true }
@@ -189,7 +206,7 @@ Item {
                             if (mouse.x > cellX + cs || mouse.y > cellY + cs) return
                             const index = row * cols + col
                             const current = (index < root.cells.length ? root.cells[index] : backend.patternCells[index]) || 0
-                            const next = mouse.button === Qt.RightButton ? 0 : (current + 1) % 3
+                            const next = mouse.button === Qt.RightButton ? 0 : root.brush
                             const c = root.cells.slice()
                             c[index] = next
                             root.cells = c
