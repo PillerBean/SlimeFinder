@@ -17,6 +17,12 @@ Rectangle {
     implicitWidth: 240
     implicitHeight: 140
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: parent.forceActiveFocus()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 14

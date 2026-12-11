@@ -6,7 +6,26 @@ import SlimeFinder
 Item {
     id: page
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: page.forceActiveFocus()
+    }
+
     property int section: 0
+
+    onSectionChanged: {
+        settingsScroll.opacity = 0
+        sectionFade.restart()
+    }
+    NumberAnimation {
+        id: sectionFade
+        target: settingsScroll
+        property: "opacity"
+        to: 1
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -81,6 +100,7 @@ Item {
             }
 
             Flickable {
+                id: settingsScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true

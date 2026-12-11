@@ -96,6 +96,9 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString aboutSummary READ aboutSummary NOTIFY infoChanged)
     Q_PROPERTY(bool gpuAvailable READ gpuAvailable NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuStatusText READ gpuStatusText NOTIFY gpuProbeChanged)
+    Q_PROPERTY(QString gpuDevice READ gpuDevice NOTIFY gpuProbeChanged)
+    Q_PROPERTY(QString gpuVram READ gpuVram NOTIFY gpuProbeChanged)
+    Q_PROPERTY(QString gpuCompute READ gpuCompute NOTIFY gpuProbeChanged)
 
 public:
     explicit QmlUiBridge(MainWindow* window, QObject* parent = nullptr);
@@ -196,6 +199,9 @@ public:
     QString aboutSummary() const;
     bool gpuAvailable() const;
     QString gpuStatusText() const;
+    QString gpuDevice() const;
+    QString gpuVram() const;
+    QString gpuCompute() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void cancel();

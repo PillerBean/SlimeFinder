@@ -13,7 +13,12 @@ Item {
     property bool richText: true
     property string iconName: "info"
 
-    visible: opened
+    visible: opened || opacity > 0.001
+    enabled: opened
+    opacity: opened ? 1 : 0
+    scale: opened ? 1 : 0.985
+    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     z: 120
 
     Rectangle {

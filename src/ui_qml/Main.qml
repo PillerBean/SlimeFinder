@@ -27,12 +27,6 @@ Window {
         anchors.fill: parent
         color: Theme.paper
 
-        MouseArea {
-            anchors.fill: parent
-            z: -1
-            onClicked: root.contentItem.forceActiveFocus()
-        }
-
         Rectangle {
             id: sidebar
             width: 232
@@ -81,16 +75,13 @@ Window {
                     model: [
                         { title: "搜索工作台", iconName: "search" },
                         { title: "缓存中心", iconName: "cache" },
-                        { title: "设置", iconName: "settings" },
-                        { title: "活动", iconName: "feedback" }
+                        { title: "设置", iconName: "settings" }
                     ]
                     Rectangle {
                         Layout.fillWidth: true
                         height: 36
                         radius: 8
-                        color: index === 3
-                               ? (activityDock.expanded ? Theme.brand700 : "transparent")
-                               : (index === root.currentPage ? Theme.brand700 : "transparent")
+                        color: index === root.currentPage ? Theme.brand700 : "transparent"
                         Behavior on color { ColorAnimation { duration: Theme.motionBase } }
 
                         AppIcon {
@@ -98,23 +89,19 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             name: modelData.iconName || "search"
                             iconSize: 17
-                            tone: (index === 3 ? activityDock.expanded : index === root.currentPage) ? "white" : "muted"
+                            tone: index === root.currentPage ? "white" : "muted"
                         }
                         Text {
                             anchors.left: parent.left; anchors.leftMargin: 38
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.title
-                            color: (index === 3 ? activityDock.expanded : index === root.currentPage)
-                                   ? "#FFFFFF" : "#B9CDBD"
+                            color: index === root.currentPage ? "#FFFFFF" : "#B9CDBD"
                             font.family: Theme.fontFamily; font.pixelSize: 12
                         }
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (index === 3) activityDock.expanded = !activityDock.expanded
-                                else root.switchPage(index)
-                            }
+                            onClicked: root.switchPage(index)
                         }
                     }
                 }
@@ -128,6 +115,19 @@ Window {
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: "#2B4936" }
 
+                Rectangle {
+                    Layout.fillWidth: true; height: 30; radius: 7
+                    color: activityMouse.containsMouse ? "#1C3324" : "transparent"
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
+                        AppIcon { name: "terminal"; iconSize: 14; tone: "muted" }
+                        Text { text: "活动与日志"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                    }
+                    MouseArea {
+                        id: activityMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: activityDock.expanded = !activityDock.expanded
+                    }
+                }
                 Rectangle {
                     Layout.fillWidth: true; height: 30; radius: 7
                     color: helpMouse.containsMouse ? "#1C3324" : "transparent"
@@ -155,14 +155,7 @@ Window {
                     }
                     MouseArea {
                         id: gpuMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            infoOverlay.title = "GPU 加速状态"
-                            infoOverlay.subtitle = "设备、容量与回退说明"
-                            infoOverlay.body = backend.gpuSummary
-                            infoOverlay.richText = false
-                            infoOverlay.iconName = "info"
-                            infoOverlay.opened = true
-                        }
+                        onClicked: gpuOverlay.opened = true
                     }
                 }
                 Rectangle {
@@ -244,14 +237,18 @@ Window {
 
                     SegmentedControl {
                         width: 112
-                        visible: root.currentPage === 0
+                        opacity: root.currentPage === 0 ? 1 : 0
+                        enabled: root.currentPage === 0
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                         options: ["Java", "基岩"]
                         currentIndex: backend.platform
                         onActivated: index => backend.platform = index
                     }
                     AppComboBox {
                         Layout.preferredWidth: 132
-                        visible: root.currentPage === 0
+                        opacity: root.currentPage === 0 ? 1 : 0
+                        enabled: root.currentPage === 0
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                         model: backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions
                         currentIndex: Math.max(0, (backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions)
                                                    .indexOf(backend.platform === 0 ? backend.javaVersion : backend.bedrockVersion))
@@ -263,7 +260,9 @@ Window {
                     Item {
                         Layout.preferredWidth: 148
                         height: 32
-                        visible: root.currentPage === 0
+                        opacity: root.currentPage === 0 ? 1 : 0
+                        enabled: root.currentPage === 0
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                         Field {
                             id: seedField
                             anchors.fill: parent
@@ -283,21 +282,23 @@ Window {
                     }
                     AppButton {
                         id: startButton
-                        visible: root.currentPage === 0
+                        opacity: root.currentPage === 0 ? 1 : 0
+                        enabled: root.currentPage === 0 && !backend.running
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                         text: backend.running
                               ? (root.currentPage === 1 ? "构建中…" : "搜索中…")
                               : (root.currentPage === 1 ? "开始构建" : "开始搜索")
                         primary: true
-                        enabled: !backend.running
                         onClicked: {
                             if (root.currentPage === 1) backend.startCacheBuild()
                             else backend.start()
                         }
                     }
                     AppButton {
-                        visible: root.currentPage === 0
+                        opacity: root.currentPage === 0 ? 1 : 0
+                        enabled: root.currentPage === 0 && backend.running
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                         text: "取消"
-                        enabled: backend.running
                         onClicked: backend.cancel()
                     }
                 }
@@ -333,11 +334,6 @@ Window {
                     NumberAnimation { target: pageOffset; property: "y"; to: 0; duration: Theme.motionBase; easing.type: Easing.OutCubic }
                 }
             }
-
-            ActivityDock {
-                Layout.fillWidth: true
-                id: activityDock
-            }
         }
     }
 
@@ -349,6 +345,22 @@ Window {
     AboutOverlay {
         id: aboutOverlay
         anchors.fill: parent
+    }
+
+    GpuOverlay {
+        id: gpuOverlay
+    }
+
+    ActivityDock {
+        id: activityDock
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+    }
+
+    Shortcut {
+        sequence: "Ctrl+`"
+        onActivated: activityDock.expanded = !activityDock.expanded
     }
 
     function syncTheme() {
@@ -367,6 +379,8 @@ Window {
         syncTheme()
         if (typeof initialAbout !== "undefined" && initialAbout > 0)
             aboutOverlay.opened = true
+        if (typeof initialGpu !== "undefined" && initialGpu > 0)
+            gpuOverlay.opened = true
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = "帮助与使用教程"
             infoOverlay.subtitle = "面向第一次使用的用户"

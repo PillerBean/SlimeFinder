@@ -13,7 +13,7 @@ ComboBox {
     background: Rectangle {
         id: bg
         radius: Theme.radiusSmall
-        color: hover.hovered ? Theme.surface2 : Theme.surface
+        color: hover.hovered ? Theme.surfaceHover : Theme.surface
         border.width: 1
         border.color: root.activeFocus ? Theme.brand500 : Theme.line
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
@@ -62,6 +62,14 @@ ComboBox {
                 border.color: Theme.dark ? "#0B120D" : "#E5EDE2"
             }
         }
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "y"; from: root.height; to: root.height + 3; duration: 140; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90; easing.type: Easing.OutCubic }
+        }
+
         contentItem: ListView {
             clip: true
             implicitHeight: contentHeight

@@ -49,6 +49,12 @@ int main(int argc, char** argv)
         bridge.setSearchMode(qEnvironmentVariableIntValue("SLIME_QML_MODE"));
     }
 
+    if (qEnvironmentVariableIsSet("SLIME_QML_PATTERN_GREEN")) {
+        bridge.setPatternSize(5, 5);
+        bridge.setPatternCell(0, 0, 2);
+        bridge.setPatternCell(0, 1, 1);
+    }
+
     if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
         bridge.setSeed(qEnvironmentVariable("SLIME_QML_SEED", QStringLiteral("12345")));
         bridge.setRadius(qEnvironmentVariableIntValue("SLIME_QML_RADIUS") > 0
@@ -85,6 +91,8 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_ADVANCED"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialAbout"),
         qEnvironmentVariableIntValue("SLIME_QML_ABOUT"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialGpu"),
+        qEnvironmentVariableIntValue("SLIME_QML_GPU"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialWidth"),
         qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),

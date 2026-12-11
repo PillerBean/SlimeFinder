@@ -6,8 +6,26 @@ import SlimeFinder
 Item {
     id: page
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: page.forceActiveFocus()
+    }
+
     property int tab: 0
     property int selectedIndex: -1
+
+    onTabChanged: {
+        packList.opacity = 0
+        prescanList.opacity = 0
+        tabFade.restart()
+    }
+
+    ParallelAnimation {
+        id: tabFade
+        NumberAnimation { target: packList; property: "opacity"; to: 1; duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { target: prescanList; property: "opacity"; to: 1; duration: 180; easing.type: Easing.OutCubic }
+    }
 
     function packsForTab() {
         const src = tab === 0 ? "downloaded" : "local"
@@ -287,6 +305,9 @@ Item {
                     clip: true
                     visible: page.tab !== 2
                     model: page.packsForTab()
+                    add: Transition {
+                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
+                    }
                     delegate: Rectangle {
                         width: ListView.view.width
                         height: 34
@@ -351,6 +372,9 @@ Item {
                     clip: true
                     visible: page.tab === 2
                     model: backend.prescanCaches
+                    add: Transition {
+                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
+                    }
                     delegate: Rectangle {
                         width: ListView.view.width
                         height: 38

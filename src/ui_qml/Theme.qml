@@ -10,6 +10,7 @@ QtObject {
     readonly property color paper: dark ? "#121B15" : "#FBFCF8"
     readonly property color surface: dark ? "#17231B" : "#FFFFFF"
     readonly property color surface2: dark ? "#1C2A21" : "#F5F8F3"
+    readonly property color surfaceHover: dark ? "#263A2C" : "#E7EFE4"
     readonly property color ink: dark ? "#E8F0E9" : "#23302A"
     readonly property color ink2: dark ? "#C9D9CC" : "#35443B"
     readonly property color muted: dark ? "#93A697" : "#6D7B72"

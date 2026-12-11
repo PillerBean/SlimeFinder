@@ -18,9 +18,9 @@ Rectangle {
     color: {
         if (!root.enabled) return Theme.surface2
         if (root.primary) return mouse.containsMouse ? Theme.brand800 : Theme.brand700
-        if (root.ghost) return mouse.containsMouse ? Theme.surface2 : "transparent"
+        if (root.ghost) return mouse.containsMouse ? Theme.surfaceHover : "transparent"
         if (root.danger) return mouse.containsMouse ? Theme.amberSoft : Theme.surface
-        return mouse.containsMouse ? Theme.surface2 : Theme.surface
+        return mouse.containsMouse ? Theme.surfaceHover : Theme.surface
     }
     border.width: root.ghost ? 0 : 1
     border.color: {

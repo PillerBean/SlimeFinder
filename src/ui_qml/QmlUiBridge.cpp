@@ -1190,12 +1190,37 @@ bool QmlUiBridge::gpuAvailable() const
     return m_window ? m_window->m_gpuAvailable : false;
 }
 
+
+QString QmlUiBridge::gpuDevice() const
+{
+    return m_window && m_window->m_gpuScan
+               ? QString::fromStdString(m_window->m_gpuScan->deviceName()) : QString();
+}
+QString QmlUiBridge::gpuVram() const
+{
+    if (!m_window || !m_window->m_gpuScan) return QString();
+    const uint64_t v = m_window->m_gpuScan->globalMemBytes();
+    return v > 0 ? QStringLiteral("%1 GB").arg(QString::number(v / (1024.0 * 1024.0 * 1024.0), 'f', 1)) : QString();
+}
+QString QmlUiBridge::gpuCompute() const
+{
+    if (!m_window || !m_window->m_gpuScan) return QString();
+    const uint32_t cu = m_window->m_gpuScan->computeUnits();
+    return cu > 0 ? QStringLiteral("%1 CU").arg(cu) : QString();
+}
+
 QString QmlUiBridge::gpuStatusText() const
 {
     if (!m_window) return QString();
-    if (m_window->m_w && m_window->m_w->gpuStatus)
-        return m_window->m_w->gpuStatus->text();
-    return gpuAvailable() ? QStringLiteral("可用") : QStringLiteral("未检测");
+    if (gpuAvailable()) {
+        return m_window->m_w && m_window->m_w->gpuStatus
+                   ? m_window->m_w->gpuStatus->text()
+                   : QStringLiteral("可用");
+    }
+    if (!m_window->m_gpuProbeReason.empty())
+        return QStringLiteral("不可用：%1").arg(QString::fromStdString(m_window->m_gpuProbeReason));
+    if (m_window->m_gpuScan) return QStringLiteral("已探测，但当前不可用");
+    return QStringLiteral("尚未检测，点击「检测一次」");
 }
 
 void QmlUiBridge::probeGpu()
@@ -1385,6 +1410,9 @@ void QmlUiBridge::poll()
     emitIfChanged("resourceText", resourceText(), "activityChanged");
     emitIfChangedBool("gpuAvailable", gpuAvailable(), "gpuProbeChanged");
     emitIfChanged("gpuStatusText", gpuStatusText(), "gpuProbeChanged");
+    emitIfChanged("gpuDevice", gpuDevice(), "gpuProbeChanged");
+    emitIfChanged("gpuVram", gpuVram(), "gpuProbeChanged");
+    emitIfChanged("gpuCompute", gpuCompute(), "gpuProbeChanged");
 
     if (m_window->m_w->resultView) {
         const QString text = m_window->m_w->resultView->toPlainText();

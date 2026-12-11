@@ -1,0 +1,149 @@
+import QtQuick
+import QtQuick.Layouts
+import SlimeFinder
+
+Item {
+    id: root
+
+    property bool opened: false
+
+    anchors.fill: parent
+    visible: opened || opacity > 0.001
+    enabled: opened
+    opacity: opened ? 1 : 0
+    scale: opened ? 1 : 0.985
+    z: 125
+    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#00000066"
+        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 520
+        height: 400
+        radius: 16
+        color: Theme.paper
+        border.width: 1
+        border.color: Theme.line
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                AppIcon { name: "target"; iconSize: 18; tone: "auto" }
+                ColumnLayout {
+                    spacing: 1
+                    Text {
+                        text: "GPU 加速"; color: Theme.ink
+                        font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "设备状态与回退说明"; color: Theme.muted
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
+            }
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle {
+                    width: 10; height: 10; radius: 5
+                    color: backend.gpuAvailable ? Theme.brand500
+                           : (backend.gpuEnabled ? Theme.amber : Theme.faint)
+                }
+                Text {
+                    text: backend.gpuAvailable ? "可用" : (backend.gpuEnabled ? "已启用 · 未就绪" : "未启用")
+                    color: backend.gpuAvailable ? Theme.brand600 : Theme.ink2
+                    font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+                }
+                Item { Layout.fillWidth: true }
+                AppButton { text: "检测一次"; small: true; primary: true; onClicked: backend.probeGpu() }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 130
+                radius: 9
+                color: Theme.surface2
+                border.width: 1
+                border.color: Theme.line
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 7
+                    Text {
+                        text: backend.gpuStatusText
+                        color: Theme.muted; wrapMode: Text.WordWrap
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "设备"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text {
+                            text: backend.gpuDevice.length > 0 ? backend.gpuDevice : "—"
+                            color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
+                            Layout.fillWidth: true; elide: Text.ElideRight
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "显存"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text {
+                            text: backend.gpuVram.length > 0 ? backend.gpuVram : "—"
+                            color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
+                            Layout.fillWidth: true
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "计算单元"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text {
+                            text: backend.gpuCompute.length > 0 ? backend.gpuCompute : "—"
+                            color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "GPU 不一定比 CPU 快；初始化或运行失败会自动回退 CPU，搜索结果不受影响。"
+                color: Theme.muted; wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily; font.pixelSize: 10
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Text { text: "启用 GPU 加速"; color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                AppSwitch {
+                    checked: backend.gpuEnabled
+                    onToggled: backend.gpuEnabled = checked
+                }
+            }
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                AppButton { text: "关闭"; onClicked: root.opened = false }
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Escape"; enabled: root.opened
+        onActivated: root.opened = false
+    }
+}

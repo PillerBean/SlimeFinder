@@ -6,7 +6,12 @@ Item {
     id: root
 
     property bool opened: false
-    visible: opened
+    visible: opened || opacity > 0.001
+    enabled: opened
+    opacity: opened ? 1 : 0
+    scale: opened ? 1 : 0.985
+    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     z: 130
 
     Rectangle {

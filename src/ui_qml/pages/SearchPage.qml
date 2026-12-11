@@ -7,6 +7,12 @@ import SlimeFinder.Native
 Item {
     id: page
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: page.forceActiveFocus()
+    }
+
     property int activeResultIndex: -1
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
@@ -137,6 +143,7 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         const next = (state + 1) % 3
+                                        state = next
                                         backend.setPatternCell(
                                             Math.floor(index / backend.patternCols),
                                             index % backend.patternCols, next)
@@ -145,6 +152,14 @@ Item {
                                     onReleased: parent.scale = 1.0
                                 }
                                 Behavior on scale { NumberAnimation { duration: 80 } }
+                                Connections {
+                                    target: backend
+                                    function onPatternChanged() {
+                                        const cells = backend.patternCells
+                                        if (index >= 0 && index < cells.length)
+                                            state = cells[index]
+                                    }
+                                }
                             }
                         }
                     }
@@ -197,11 +212,30 @@ Item {
                         visible: backend.searchMode === 1
                         Layout.fillWidth: true
                         spacing: 8
-                        AppComboBox {
+                        Text {
+                            text: "搜索精度"
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
                             Layout.fillWidth: true
-                            model: ["快速预览", "平衡", "精确"]
+                        }
+                        SegmentedControl {
+                            Layout.fillWidth: true
+                            options: ["快速预览", "K3 折中", "精确逐区块"]
                             currentIndex: backend.ringScanMode
                             onActivated: backend.ringScanMode = index
+                        }
+                        Text {
+                            text: backend.ringScanMode === 0
+                                  ? "快速预览：先大范围粗扫，适合先找候选"
+                                  : (backend.ringScanMode === 1
+                                     ? "K3 折中：按步长抽样，速度和精度平衡"
+                                     : "精确逐区块：逐格精算，最慢但结果最稳")
+                            color: Theme.faint
+                            wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            Layout.fillWidth: true
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -306,6 +340,13 @@ Item {
                                 checked: backend.multiInfiniteTime
                                 onToggled: backend.setMultiInfiniteTime(checked)
                             }
+                        }
+                        Text {
+                            text: "算法模式"
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            Layout.fillWidth: true
                         }
                         AppComboBox {
                             Layout.fillWidth: true
@@ -661,6 +702,9 @@ Item {
                             anchors.fill: parent
                             visible: backend.searchMode !== 2
                             clip: true
+                            add: Transition {
+                                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
+                            }
                             model: backend.results
                             delegate: Rectangle {
                                 width: ListView.view.width
