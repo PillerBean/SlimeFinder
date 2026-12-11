@@ -1,0 +1,137 @@
+import QtQuick
+import QtQuick.Layouts
+import SlimeFinder
+
+Item {
+    id: root
+
+    property bool opened: false
+    property string currentVersion: Qt.application.version.length > 0
+                                   ? Qt.application.version : "3.18.0.0"
+
+    anchors.fill: parent
+    visible: opened || opacity > 0.001
+    enabled: opened
+    opacity: opened ? 1 : 0
+    scale: opened ? 1 : 0.985
+    z: 132
+    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+    onOpenedChanged: if (opened) backend.checkUpdate()
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#00000066"
+        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 470
+        height: 330
+        radius: 16
+        color: Theme.paper
+        border.width: 1
+        border.color: Theme.line
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                AppIcon { name: "update"; iconSize: 18; tone: "auto" }
+                ColumnLayout {
+                    spacing: 1
+                    Text {
+                        text: "检查更新"; color: Theme.ink
+                        font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "当前版本 v" + root.currentVersion; color: Theme.muted
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
+            }
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                radius: 10
+                color: Theme.surface2
+                border.width: 1
+                border.color: Theme.line
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        AppIcon {
+                            visible: backend.updateChecking
+                            name: "refresh"
+                            iconSize: 16
+                            tone: "auto"
+                            RotationAnimator on rotation {
+                                from: 0; to: 360; duration: 800; loops: Animation.Infinite
+                                running: backend.updateChecking
+                            }
+                        }
+                        Text {
+                            text: backend.updateStatus.length > 0
+                                  ? backend.updateStatus : "点击「重新检查」获取最新版本。"
+                            color: backend.updateAvailable ? Theme.brand700 : Theme.muted
+                            wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            font.weight: backend.updateAvailable ? Font.DemiBold : Font.Normal
+                            Layout.fillWidth: true
+                        }
+                    }
+                    Text {
+                        visible: backend.updateLatestVersion.length > 0
+                        text: "最新版本：v" + backend.updateLatestVersion
+                        color: Theme.ink2
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                    }
+                    Item { Layout.fillHeight: true }
+                    Text {
+                        text: "更新由 GitHub Releases 提供，下载后手动替换程序。"
+                        color: Theme.faint
+                        wrapMode: Text.WordWrap
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 9
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.fillWidth: true
+                AppButton { text: "打开 GitHub Releases"; small: true; onClicked: backend.openReleasePage() }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: backend.updateChecking ? "检查中…" : "重新检查"
+                    small: true
+                    busy: backend.updateChecking
+                    onClicked: backend.checkUpdate()
+                }
+                AppButton { text: "关闭"; primary: true; onClicked: root.opened = false }
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Escape"; enabled: root.opened
+        onActivated: root.opened = false
+    }
+}

@@ -14,6 +14,7 @@
 #include "gui/services/CacheDownloadClient.h"
 
 class QQuickItem;
+class QNetworkAccessManager;
 
 namespace slime {
 
@@ -45,6 +46,10 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(bool canStart READ canStart NOTIFY canStartChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(QString progressInfo READ progressInfo NOTIFY progressChanged)
+    Q_PROPERTY(QString progressPercentText READ progressPercentText NOTIFY progressChanged)
+    Q_PROPERTY(QString progressElapsedText READ progressElapsedText NOTIFY progressChanged)
+    Q_PROPERTY(QString progressEtaText READ progressEtaText NOTIFY progressChanged)
     Q_PROPERTY(QString stage READ stage NOTIFY stageChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString eta READ eta NOTIFY etaChanged)
@@ -96,6 +101,10 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString aboutSummary READ aboutSummary NOTIFY infoChanged)
     Q_PROPERTY(bool gpuAvailable READ gpuAvailable NOTIFY gpuProbeChanged)
     Q_PROPERTY(bool gpuProbing READ gpuProbing NOTIFY gpuProbeChanged)
+    Q_PROPERTY(bool updateChecking READ updateChecking NOTIFY updateChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
+    Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateChanged)
+    Q_PROPERTY(QString updateLatestVersion READ updateLatestVersion NOTIFY updateChanged)
     Q_PROPERTY(QString gpuStatusText READ gpuStatusText NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuDevice READ gpuDevice NOTIFY gpuProbeChanged)
     Q_PROPERTY(QString gpuVram READ gpuVram NOTIFY gpuProbeChanged)
@@ -136,6 +145,10 @@ public:
     bool canStart() const;
     bool running() const;
     double progress() const;
+    QString progressInfo() const;
+    QString progressPercentText() const;
+    QString progressElapsedText() const;
+    QString progressEtaText() const;
     QString stage() const;
     QString status() const;
     QString eta() const;
@@ -200,6 +213,10 @@ public:
     QString aboutSummary() const;
     bool gpuAvailable() const;
     bool gpuProbing() const { return m_gpuProbing; }
+    bool updateChecking() const { return m_updateChecking; }
+    bool updateAvailable() const { return m_updateAvailable; }
+    QString updateStatus() const { return m_updateStatus; }
+    QString updateLatestVersion() const { return m_updateLatestVersion; }
     QString gpuStatusText() const;
     QString gpuDevice() const;
     QString gpuVram() const;
@@ -225,6 +242,8 @@ public:
     Q_INVOKABLE void openCredits();
     Q_INVOKABLE void openTelemetryInfo();
     Q_INVOKABLE void probeGpu();
+    Q_INVOKABLE void checkUpdate();
+    Q_INVOKABLE void openReleasePage();
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();
@@ -290,6 +309,7 @@ signals:
     void activityChanged();
     void infoChanged();
     void gpuProbeChanged();
+    void updateChanged();
 
 private:
     void poll();
@@ -325,6 +345,11 @@ private:
     QHash<QString, QVariant> m_last;
     bool m_running = false;
     bool m_gpuProbing = false;
+    bool m_updateChecking = false;
+    bool m_updateAvailable = false;
+    QString m_updateStatus;
+    QString m_updateLatestVersion;
+    QNetworkAccessManager* m_updateNet = nullptr;
     bool m_canStart = false;
 };
 

@@ -74,7 +74,6 @@ ComboBox {
             clip: true
             implicitHeight: contentHeight
             model: root.popup.visible ? root.delegateModel : null
-            currentIndex: root.highlightedIndex
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         }
     }

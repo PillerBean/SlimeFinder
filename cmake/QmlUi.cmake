@@ -30,6 +30,8 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/AboutOverlay.qml
         src/ui_qml/components/AdvancedOverlay.qml
         src/ui_qml/components/GpuOverlay.qml
+        src/ui_qml/components/PatternEditorOverlay.qml
+        src/ui_qml/components/UpdateOverlay.qml
         src/ui_qml/components/AppSwitch.qml
         src/ui_qml/components/SettingsRow.qml
         src/ui_qml/components/Field.qml

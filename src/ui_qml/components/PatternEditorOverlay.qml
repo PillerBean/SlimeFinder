@@ -1,0 +1,193 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SlimeFinder
+
+Item {
+    id: root
+
+    property bool opened: false
+    property var cells: []
+
+    anchors.fill: parent
+    visible: opened || opacity > 0.001
+    enabled: opened
+    opacity: opened ? 1 : 0
+    scale: opened ? 1 : 0.985
+    z: 118
+    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+    function sync() {
+        const c = backend.patternCells
+        cells = (c && c.length > 0) ? c.slice() : []
+    }
+
+    onOpenedChanged: if (opened) sync()
+
+    Connections {
+        target: backend
+        function onPatternChanged() { root.sync() }
+    }
+
+    Component.onCompleted: sync()
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#00000066"
+        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: Math.min(760, parent.width - 40)
+        height: Math.min(650, parent.height - 40)
+        radius: 16
+        color: Theme.paper
+        border.width: 1
+        border.color: Theme.line
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                AppIcon { name: "grid"; iconSize: 18; tone: "auto" }
+                ColumnLayout {
+                    spacing: 1
+                    Text {
+                        text: "编辑图案"; color: Theme.ink
+                        font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "大尺寸图案在窗口内滚动；左键灰→白→绿，右键清灰。"; color: Theme.muted
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
+            }
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field {
+                    id: rowsField
+                    label: "行"; Layout.preferredWidth: 72
+                    text: String(backend.patternRows)
+                }
+                Field {
+                    id: colsField
+                    label: "列"; Layout.preferredWidth: 72
+                    text: String(backend.patternCols)
+                }
+                AppButton {
+                    text: "应用规格"
+                    small: true
+                    onClicked: backend.setPatternSize(
+                        Math.max(1, Math.min(64, parseInt(rowsField.text) || 5)),
+                        Math.max(1, Math.min(64, parseInt(colsField.text) || 5)))
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    text: "方向固定"; color: Theme.ink2
+                    font.family: Theme.fontFamily; font.pixelSize: 10
+                }
+                AppSwitch {
+                    checked: backend.lockDirection
+                    onToggled: backend.lockDirection = checked
+                }
+                AppButton {
+                    text: "清空"
+                    small: true
+                    ghost: true
+                    onClicked: backend.clearPattern()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 10
+                color: Theme.surface2
+                border.width: 1
+                border.color: Theme.line
+                clip: true
+
+                ScrollView {
+                    id: patternScroll
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    clip: true
+                    contentWidth: patternGrid.implicitWidth + 20
+                    contentHeight: patternGrid.implicitHeight + 20
+                    ScrollBar.horizontal.policy: ScrollBar.AsNeeded
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                    Grid {
+                        id: patternGrid
+                        columns: backend.patternCols
+                        spacing: 3
+                        x: 10
+                        y: 10
+
+                        Repeater {
+                            model: backend.patternCells
+                            delegate: Rectangle {
+                                property int state: index >= 0 && index < root.cells.length
+                                                      ? root.cells[index] : modelData
+                                width: 28
+                                height: 28
+                                radius: 4
+                                color: state === 2 ? Theme.brand500
+                                       : (state === 1 ? Theme.surface
+                                                      : (Theme.dark ? "#2D3D33" : "#D5DFD2"))
+                                border.width: 1
+                                border.color: state === 2 ? Theme.brand600
+                                              : (state === 1 ? Theme.line
+                                                             : (Theme.dark ? "#43594A" : "#B9C8B7"))
+                                Behavior on color { ColorAnimation { duration: 90 } }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
+                                        const c = root.cells.slice()
+                                        c[index] = next
+                                        root.cells = c
+                                        backend.setPatternCell(
+                                            Math.floor(index / backend.patternCols),
+                                            index % backend.patternCols, next)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "格子：" + backend.patternCols + " × " + backend.patternRows
+                    color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: "也可在命令终端使用 pattern 命令"
+                    color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
+                }
+                AppButton { text: "完成"; primary: true; onClicked: root.opened = false }
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Escape"; enabled: root.opened
+        onActivated: root.opened = false
+    }
+}

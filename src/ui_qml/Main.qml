@@ -121,7 +121,7 @@ Window {
                 Item { Layout.fillHeight: true }
 
                 Text {
-                    text: "CPU 0% · GPU 1% · RAM 5%"
+                    text: backend.resourceText.length > 0 ? backend.resourceText : "CPU — · GPU — · RAM —"
                     color: "#6E8474"; font.family: Theme.fontFamily; font.pixelSize: 9
                     leftPadding: 8
                 }
@@ -178,7 +178,7 @@ Window {
                         AppIcon { name: "update"; iconSize: 14; tone: "muted" }
                         Text { text: "检查更新"; color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
-                    MouseArea { id: updateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: backend.openUpdate() }
+                    MouseArea { id: updateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: updateOverlay.opened = true }
                 }
                 Rectangle {
                     Layout.fillWidth: true; height: 30; radius: 7
@@ -292,11 +292,17 @@ Window {
         id: gpuOverlay
     }
 
+    UpdateOverlay {
+        id: updateOverlay
+    }
+
     ActivityDock {
         id: activityDock
-        anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        anchors.rightMargin: 12
+        anchors.bottomMargin: 12
+        width: Math.min(520, root.width - sidebar.width - 24)
     }
 
     Shortcut {
@@ -322,6 +328,8 @@ Window {
             aboutOverlay.opened = true
         if (typeof initialGpu !== "undefined" && initialGpu > 0)
             gpuOverlay.opened = true
+        if (typeof initialUpdate !== "undefined" && initialUpdate > 0)
+            updateOverlay.opened = true
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = "帮助与使用教程"
             infoOverlay.subtitle = "面向第一次使用的用户"

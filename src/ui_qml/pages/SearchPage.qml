@@ -14,13 +14,6 @@ Item {
     }
 
     property int activeResultIndex: -1
-    property var localPattern: []
-
-    function syncPatternFromBackend() {
-        const cells = backend.patternCells
-        if (cells && cells.length > 0) localPattern = cells.slice()
-        else localPattern = []
-    }
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
     function simPercent() {
@@ -56,17 +49,6 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            SegmentedControl {
-                width: 230
-                options: ["按图案寻找", "规划农场"]
-                currentIndex: backend.searchMode === 0 ? 0 : 1
-                onActivated: index => backend.searchMode = index
-            }
-            AppButton {
-                text: "更多选项"
-                small: true
-                onClicked: advancedOverlay.opened = true
-            }
         }
 
         Rectangle {
@@ -132,7 +114,7 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 170
+                    Layout.preferredHeight: 218
                     title: "搜索设置"
                     tag: backend.platform === 0 ? "Java" : "基岩"
                     hint: "平台、版本与种子"
@@ -173,82 +155,55 @@ Item {
                             }
                         }
                     }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        SegmentedControl {
+                            Layout.fillWidth: true
+                            options: ["按图案寻找", "规划农场"]
+                            currentIndex: backend.searchMode === 0 ? 0 : 1
+                            onActivated: index => backend.searchMode = index
+                        }
+                        AppButton {
+                            text: "更多选项"
+                            small: true
+                            onClicked: advancedOverlay.opened = true
+                        }
+                    }
                 }
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 300
+                    Layout.preferredHeight: 124
                     visible: backend.searchMode === 0
                     title: "希望出现的图案"
                     tag: backend.patternRows + " × " + backend.patternCols
                     hint: "有效格 " + page.activeCells()
 
-                    Grid {
-                        id: patternGrid
-                        columns: backend.patternCols
-                        spacing: 3
-                        Repeater {
-                            model: backend.patternCells
-                            delegate: Rectangle {
-                                property int state: index >= 0 && index < page.localPattern.length
-                                                      ? page.localPattern[index] : modelData
-                                width: 30
-                                height: 30
-                                radius: 4
-                                color: state === 2 ? Theme.brand500
-                                       : (state === 1 ? Theme.surface
-                                                      : (Theme.dark ? "#2D3D33" : "#D5DFD2"))
-                                border.width: 1
-                                border.color: state === 2 ? Theme.brand600
-                                              : (state === 1 ? Theme.line
-                                                             : (Theme.dark ? "#43594A" : "#B9C8B7"))
-                                Behavior on color { ColorAnimation { duration: 90 } }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
-                                        const cells = page.localPattern.slice()
-                                        cells[index] = next
-                                        page.localPattern = cells
-                                        backend.setPatternCell(
-                                            Math.floor(index / backend.patternCols),
-                                            index % backend.patternCols, next)
-                                    }
-                                    onPressed: parent.scale = 0.92
-                                    onReleased: parent.scale = 1.0
-                                }
-                                Behavior on scale { NumberAnimation { duration: 80 } }
-                            }
-                        }
+                    Text {
+                        text: "图案编辑已改为独立窗口，避免大尺寸网格溢出到搜索页外。"
+                        color: Theme.muted
+                        wrapMode: Text.WordWrap
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        Layout.fillWidth: true
                     }
-
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 5
-                        Field { id: patternRowsField; Layout.preferredWidth: 54; text: String(backend.patternRows) }
-                        Field { id: patternColsField; Layout.preferredWidth: 54; text: String(backend.patternCols) }
+                        spacing: 8
                         AppButton {
-                            text: "应用"
+                            text: "编辑图案"
+                            primary: true
                             small: true
-                            onClicked: backend.setPatternSize(
-                                parseInt(patternRowsField.text) || 5,
-                                parseInt(patternColsField.text) || 5)
+                            onClicked: patternEditor.opened = true
                         }
                         Item { Layout.fillWidth: true }
-                        AppButton { text: "清空"; small: true; onClicked: backend.clearPattern() }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 5
-                        AppButton { text: "图案方向固定"; small: true; ghost: true }
-                        Item { Layout.fillWidth: true }
-                        Text {
-                            text: "左键 灰 → 白 → 绿 · 右键清灰"
-                            color: Theme.faint
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
+                        AppButton {
+                            text: "清空"
+                            small: true
+                            ghost: true
+                            onClicked: backend.clearPattern()
                         }
                     }
                 }
@@ -308,24 +263,6 @@ Item {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 26
                             verticalAlignment: Text.AlignTop
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Text {
-                                text: "有效面积下限"; color: Theme.ink2
-                                font.family: Theme.fontFamily; font.pixelSize: 11
-                                Layout.fillWidth: true
-                            }
-                            AppSwitch {
-                                checked: backend.minCoverageEnabled
-                                onToggled: backend.setMinCoverageEnabled(checked)
-                            }
-                            Field {
-                                width: 92
-                                text: backend.minCoverage.toFixed(2)
-                                onEditingFinished: backend.setMinCoverage(parseFloat(text) || 0.0)
-                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -622,21 +559,119 @@ Item {
                 }
             }
 
-            RowLayout {
+            Rectangle {
+                id: actionBar
                 Layout.fillWidth: true
-                spacing: 8
+                Layout.preferredHeight: backend.running ? 66 : 36
+                radius: 9
+                color: backend.running ? Theme.surface : "transparent"
+                border.width: backend.running ? 1 : 0
+                border.color: Theme.line
+                clip: true
+
                 AppButton {
-                    Layout.fillWidth: true
-                    text: backend.running ? "搜索中…" : "开始搜索"
+                    anchors.fill: parent
+                    visible: !backend.running
+                    text: "开始搜索"
                     primary: true
-                    busy: backend.running
-                    enabled: !backend.running
                     onClicked: backend.start()
                 }
-                AppButton {
-                    text: "取消"
-                    enabled: backend.running
-                    onClicked: backend.cancel()
+
+                Item {
+                    id: actionContent
+                    anchors.fill: parent
+                    visible: backend.running
+                    anchors.margins: 9
+
+                    property bool hovered: actionMouse.containsMouse
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: backend.stage.length > 0 ? backend.stage : "搜索中…"
+                                color: Theme.ink
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: actionContent.hovered ? "点击取消"
+                                      : (backend.progressPercentText.length > 0
+                                         ? backend.progressPercentText
+                                         : Math.round(backend.progress * 100) + "%")
+                                color: actionContent.hovered ? Theme.amber : Theme.brand700
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 5
+                            radius: 3
+                            color: Theme.line
+                            Rectangle {
+                                visible: backend.progress > 0.001
+                                width: Math.max(2, parent.width * Math.max(0, Math.min(1, backend.progress)))
+                                height: parent.height
+                                radius: 3
+                                color: Theme.brand500
+                                Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                            }
+                            Rectangle {
+                                id: indeterminate
+                                visible: backend.progress <= 0.001
+                                width: parent.width * 0.28
+                                height: parent.height
+                                radius: 3
+                                color: Theme.brand500
+                                x: -width
+                                SequentialAnimation on x {
+                                    running: backend.running && backend.progress <= 0.001
+                                    loops: Animation.Infinite
+                                    NumberAnimation { from: -indeterminate.width; to: indeterminate.parent ? indeterminate.parent.width : 200; duration: 900; easing.type: Easing.InOutQuad }
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: backend.progressInfo.length > 0 ? backend.progressInfo : "正在准备数据…"
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: backend.progressElapsedText.length > 0 ? backend.progressElapsedText : ""
+                                color: Theme.faint
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                            }
+                            Text {
+                                text: backend.progressEtaText.length > 0 ? backend.progressEtaText : ""
+                                color: Theme.faint
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: actionMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: backend.cancel()
+                    }
                 }
             }
             }
@@ -853,16 +888,21 @@ Item {
         anchors.fill: parent
     }
 
+    PatternEditorOverlay {
+        id: patternEditor
+        anchors.fill: parent
+    }
+
     Component.onCompleted: {
-        page.syncPatternFromBackend()
         if (typeof initialAdvanced !== "undefined" && initialAdvanced > 0)
             advancedOverlay.opened = true
+        if (typeof initialPatternEditor !== "undefined" && initialPatternEditor > 0)
+            patternEditor.opened = true
     }
 
     Connections {
         target: backend
         function onResultsChanged() { page.activeResultIndex = -1 }
-        function onPatternChanged() { page.syncPatternFromBackend() }
     }
 
     function activeCells() {

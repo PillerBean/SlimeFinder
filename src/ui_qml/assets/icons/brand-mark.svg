@@ -2,16 +2,13 @@
   <rect width="64" height="64" rx="14" fill="#0F2E1E"/>
   <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#245A3A" stroke-width="1.5"/>
   <circle cx="27" cy="27" r="16.5" fill="#173F2A" stroke="#8FF0B5" stroke-width="3"/>
-  <g>
-    <rect x="17" y="17" width="6.4" height="6.4" rx="1.5" fill="#6FE39A"/>
-    <rect x="24.8" y="17" width="6.4" height="6.4" rx="1.5" fill="#2F6B48"/>
-    <rect x="32.6" y="17" width="6.4" height="6.4" rx="1.5" fill="#2F6B48"/>
-    <rect x="17" y="24.8" width="6.4" height="6.4" rx="1.5" fill="#2F6B48"/>
-    <rect x="24.8" y="24.8" width="6.4" height="6.4" rx="1.5" fill="#A7F5C6"/>
-    <rect x="32.6" y="24.8" width="6.4" height="6.4" rx="1.5" fill="#6FE39A"/>
-    <rect x="17" y="32.6" width="6.4" height="6.4" rx="1.5" fill="#2F6B48"/>
-    <rect x="24.8" y="32.6" width="6.4" height="6.4" rx="1.5" fill="#6FE39A"/>
-    <rect x="32.6" y="32.6" width="6.4" height="6.4" rx="1.5" fill="#2F6B48"/>
-  </g>
+  <rect x="16.5" y="16.5" width="21" height="21" rx="5" fill="#6FE39A"/>
+  <rect x="16.5" y="16.5" width="21" height="6" rx="4" fill="#A7F5C6"/>
+  <rect x="18.8" y="20.5" width="4.2" height="4.2" rx="1" fill="#4FC27B" opacity="0.55"/>
+  <rect x="32.8" y="19.8" width="3.2" height="3.2" rx="0.8" fill="#4FC27B" opacity="0.55"/>
+  <rect x="20.8" y="25.2" width="3" height="4.2" rx="1.2" fill="#123A24"/>
+  <rect x="30.2" y="25.2" width="3" height="4.2" rx="1.2" fill="#123A24"/>
+  <path d="M25.2 31.2 Q27 33 28.8 31.2" fill="none" stroke="#123A24" stroke-width="1.6" stroke-linecap="round"/>
+  <rect x="16.5" y="30.5" width="3.2" height="4.2" rx="1" fill="#4FC27B" opacity="0.65"/>
   <path d="M38.5 38.5 L52 52" stroke="#8FF0B5" stroke-width="5" stroke-linecap="round"/>
 </svg>

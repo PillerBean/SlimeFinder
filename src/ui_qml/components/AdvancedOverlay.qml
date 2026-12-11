@@ -122,6 +122,24 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
+                Text {
+                    text: "有效面积下限"; color: Theme.ink2
+                    font.family: Theme.fontFamily; font.pixelSize: 11
+                    Layout.fillWidth: true
+                }
+                AppSwitch {
+                    checked: backend.minCoverageEnabled
+                    onToggled: backend.setMinCoverageEnabled(checked)
+                }
+                Field {
+                    width: 92
+                    text: backend.minCoverage.toFixed(2)
+                    onEditingFinished: backend.setMinCoverage(parseFloat(text) || 0.0)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
                 Field {
                     label: "内存上限"; unit: "MB"
                     Layout.preferredWidth: 160

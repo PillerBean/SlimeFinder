@@ -16,6 +16,9 @@ Rectangle {
     opacity: expanded ? 1 : 0
     color: Theme.paper
     clip: true
+    radius: 12
+    border.width: 1
+    border.color: Theme.line
     z: 80
     Behavior on height { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }

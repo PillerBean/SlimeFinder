@@ -19,6 +19,12 @@
 #include <QTextEdit>
 #include <QLabel>
 #include <QDesktopServices>
+#include <QTimer>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUrl>
 #include <QUrl>
 #include <QDateTime>
@@ -319,6 +325,28 @@ bool QmlUiBridge::canStart() const
 bool QmlUiBridge::running() const
 {
     return m_window && m_window->m_running;
+}
+
+
+QString QmlUiBridge::progressInfo() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressInfo
+               ? m_window->m_w->progressInfo->text() : QString();
+}
+QString QmlUiBridge::progressPercentText() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressPercent
+               ? m_window->m_w->progressPercent->text() : QString();
+}
+QString QmlUiBridge::progressElapsedText() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressElapsed
+               ? m_window->m_w->progressElapsed->text() : QString();
+}
+QString QmlUiBridge::progressEtaText() const
+{
+    return m_window && m_window->m_w && m_window->m_w->progressEta
+               ? m_window->m_w->progressEta->text() : QString();
 }
 
 double QmlUiBridge::progress() const
@@ -1221,6 +1249,63 @@ QString QmlUiBridge::gpuStatusText() const
         return QStringLiteral("不可用：%1").arg(QString::fromStdString(m_window->m_gpuProbeReason));
     if (m_window->m_gpuScan) return QStringLiteral("已探测，但当前不可用");
     return QStringLiteral("尚未检测，点击「检测一次」");
+}
+
+
+void QmlUiBridge::checkUpdate()
+{
+    if (m_updateChecking) return;
+    if (!m_updateNet) m_updateNet = new QNetworkAccessManager(this);
+    m_updateChecking = true;
+    m_updateAvailable = false;
+    m_updateLatestVersion.clear();
+    m_updateStatus = QStringLiteral("正在连接更新服务器…");
+    emit updateChanged();
+
+    QNetworkRequest req(QUrl(QStringLiteral("https://raw.githubusercontent.com/PillerBean/SlimeFinder/main/version-beta.json")));
+    req.setTransferTimeout(12000);
+    QNetworkReply* reply = m_updateNet->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        m_updateChecking = false;
+        if (reply->error() != QNetworkReply::NoError) {
+            m_updateStatus = QStringLiteral("检查失败：%1").arg(reply->errorString());
+            emit updateChanged();
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        const QString latest = doc.object().value(QStringLiteral("version")).toString();
+        if (latest.isEmpty()) {
+            m_updateStatus = QStringLiteral("更新信息解析失败，请打开发布页查看。");
+            emit updateChanged();
+            return;
+        }
+        m_updateLatestVersion = latest;
+        auto parts = [](QString v) {
+            v = v.trimmed();
+            if (v.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) v.remove(0, 1);
+            QList<int> out;
+            for (const QString& p : v.split(QLatin1Char('.'))) out.append(p.toInt());
+            return out;
+        };
+        const QList<int> a = parts(latest);
+        const QList<int> b = parts(QStringLiteral("3.18.0.0"));
+        bool newer = false;
+        for (int i = 0; i < qMax(a.size(), b.size()); ++i) {
+            const int x = i < a.size() ? a[i] : 0;
+            const int y = i < b.size() ? b[i] : 0;
+            if (x != y) { newer = x > y; break; }
+        }
+        m_updateAvailable = newer;
+        m_updateStatus = newer ? QStringLiteral("发现新版本 v%1").arg(latest)
+                               : QStringLiteral("已是最新版本");
+        emit updateChanged();
+    });
+}
+
+void QmlUiBridge::openReleasePage()
+{
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/PillerBean/SlimeFinder/releases")));
 }
 
 void QmlUiBridge::probeGpu()
