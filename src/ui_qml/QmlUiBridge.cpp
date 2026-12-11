@@ -338,12 +338,27 @@ bool QmlUiBridge::canStart() const
     return true;
 }
 
+bool QmlUiBridge::searchRunning() const
+{
+    return m_window && (m_window->m_running || m_window->m_ringSearching ||
+                        m_window->m_multiFarmSearching);
+}
+
 bool QmlUiBridge::running() const
 {
     return m_window && (m_window->m_running || m_window->m_ringSearching ||
                         m_window->m_multiFarmSearching || m_window->m_buildActive);
 }
 
+
+bool QmlUiBridge::progressDeterminate() const
+{
+    if (!running() || !m_window || !m_window->m_w || !m_window->m_w->progress) return false;
+    // Pattern CPU / multi-farm / cache build expose a real 0..1000 range.
+    // Ring searches set the legacy bar to busy mode (maximum 0), and the GPU
+    // pattern phase also switches to busy mode.
+    return m_window->m_w->progress->maximum() > 0;
+}
 
 QString QmlUiBridge::progressInfo() const
 {
@@ -721,6 +736,17 @@ void QmlUiBridge::start()
     if (searchMode() == 0 && (!m_window->m_patternSet || m_window->m_pattern.activeCount() <= 0)) {
         setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
+    }
+    // Balanced/K3 without GPU prescan falls back to a CPU per-chunk scan,
+    // which the planner rejects above 4M cells.  Do not turn that into a
+    // misleading "no results" empty state; ask the user to narrow the range
+    // or enable GPU instead.
+    if (searchMode() == 1 && ringScanMode() == 1 && !gpuEnabled()) {
+        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
+        if (span * span > 4000000LL) {
+            setError(QStringLiteral("无 GPU 时平衡模式范围过大，请缩小范围或开启 GPU"));
+            return;
+        }
     }
     // The exact ring mode builds a full occupancy grid and has a hard 4M-cell
     // planner limit.  Refuse the run up-front instead of silently sampling or
@@ -1540,6 +1566,7 @@ void QmlUiBridge::poll()
     }
 
     emitIfChanged("progress", progress(), "progressChanged");
+    emitIfChangedBool("progressDeterminate", progressDeterminate(), "progressChanged");
     // progressInfo/percent/elapsed/eta are all NOTIFY progressChanged.  The
     // numeric progress can stay at 0 while these labels update (pattern
     // preparation / farm planning), so they need their own change checks or

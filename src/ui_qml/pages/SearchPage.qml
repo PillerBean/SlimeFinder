@@ -555,185 +555,321 @@ Item {
             Rectangle {
                 id: actionBar
                 Layout.fillWidth: true
-                Layout.preferredHeight: backend.running ? 84 : 48
+                Layout.preferredHeight: backend.searchRunning ? 88 : 50
                 radius: 10
-                color: backend.running ? Theme.surface
-                                       : (backend.canStart ? Theme.brand700 : Theme.surface2)
-                border.width: backend.running ? 1 : 0
-                border.color: Theme.line
                 clip: true
-                Behavior on color { ColorAnimation { duration: 140 } }
+                color: {
+                    if (backend.searchRunning) return Theme.dark ? "#173F29" : "#245138"
+                    if (empty) return Theme.dark ? "#7A241D" : "#A9342B"
+                    if (backend.canStart) return Theme.brand700
+                    return Theme.surface2
+                }
+                border.width: backend.canStart || backend.searchRunning || empty ? 0 : 1
+                border.color: Theme.line
+                Behavior on color { ColorAnimation { duration: 280 } }
 
+                property bool empty: false
+                property bool cancelledLastSearch: false
+                property bool cancelRequested: false
+                property bool hadSearch: false
                 property int elapsedTicks: 0
                 property bool hovered: actionMouse.containsMouse
 
-                Connections {
-                    target: backend
-                    function onRunningChanged() {
-                        if (backend.running) actionBar.elapsedTicks = 0
-                    }
-                }
-
-                function modeLabel() {
-                    if (backend.searchMode === 0) return "图案搜索"
-                    if (backend.searchMode === 2) return "多人农场"
-                    return ["快速", "平衡", "精确"][backend.ringScanMode] + " · 单人农场"
-                }
-                function runningStage() {
-                    const s = backend.stage
-                    if (s.length > 0 && s !== "就绪" && s !== "Ready") return s
-                    if (backend.searchMode === 0) return "图案搜索中…"
-                    if (backend.searchMode === 2) return "多人农场规划中…"
-                    return "农场规划中…"
-                }
                 function clockText(sec) {
                     const s = Math.max(0, Math.floor(sec))
                     const r = s % 60
                     return Math.floor(s / 60) + ":" + (r < 10 ? "0" : "") + r
                 }
-                function percentText() {
-                    if (hovered) return "取消"
-                    if (backend.progress > 0.001) {
-                        return backend.progressPercentText.length > 0
-                               ? backend.progressPercentText
-                               : Math.round(backend.progress * 100) + "%"
+                function markEmpty() {
+                    if (backend.searchRunning || !actionBar.hadSearch || actionBar.cancelledLastSearch) return
+                    if (backend.lastError.length > 0) return
+                    if (backend.resultCount !== 0) return
+                    // 多人农场完成时结果在 resultReport 中，结果列表本身可能为 0；
+                    // 已有计划报告就不算“没有找到结果”。
+                    if (backend.searchMode === 2 && backend.resultReport.length > 0) return
+                    actionBar.empty = true
+                }
+
+                Connections {
+                    target: backend
+                    function onRunningChanged() {
+                        if (backend.searchRunning) {
+                            actionBar.hadSearch = true
+                            actionBar.empty = false
+                            actionBar.cancelRequested = false
+                            actionBar.cancelledLastSearch = false
+                            actionBar.elapsedTicks = 0
+                        } else if (!actionBar.cancelledLastSearch) {
+                            actionBar.cancelRequested = false
+                            emptyCheckTimer.restart()
+                        } else {
+                            actionBar.cancelRequested = false
+                        }
                     }
-                    return "搜索中"
+                    function onResultCountChanged() {
+                        if (backend.resultCount > 0) actionBar.empty = false
+                        else if (!backend.searchRunning) actionBar.markEmpty()
+                    }
+                    function onResultReportChanged() {
+                        if (backend.resultReport.length > 0) actionBar.empty = false
+                    }
                 }
 
                 Timer {
                     interval: 1000
                     repeat: true
-                    running: backend.running
+                    running: backend.searchRunning
                     onTriggered: actionBar.elapsedTicks++
+                }
+                Timer {
+                    id: emptyCheckTimer
+                    interval: 220
+                    repeat: false
+                    onTriggered: actionBar.markEmpty()
                 }
 
                 MouseArea {
                     id: actionMouse
                     anchors.fill: parent
+                    z: 100
                     hoverEnabled: true
-                    cursorShape: (backend.running || backend.canStart) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    cursorShape: (backend.searchRunning || backend.canStart) ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
-                        if (backend.running) backend.cancel()
-                        else if (backend.canStart) backend.start()
+                        if (backend.searchRunning) {
+                            if (actionBar.cancelRequested) return
+                            actionBar.cancelRequested = true
+                            actionBar.cancelledLastSearch = true
+                            backend.cancel()
+                        } else if (backend.canStart) {
+                            actionBar.empty = false
+                            backend.start()
+                        }
                     }
                 }
 
-                RowLayout {
+                /* ---- determinate: background fill + centered two-decimal percent ---- */
+                Item {
+                    id: determinateLayer
                     anchors.fill: parent
-                    anchors.margins: 15
-                    spacing: 10
-                    visible: !backend.running
-                    AppIcon { name: "search"; tone: "white"; iconSize: 19 }
-                    ColumnLayout {
-                        spacing: 1
-                        Text {
-                            text: backend.canStart ? "开始搜索" : "暂不可搜索"
-                            color: backend.canStart ? "#FFFFFF" : Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                        }
-                        Text {
-                            text: backend.canStart ? actionBar.modeLabel() : "请填写种子或图案"
-                            color: backend.canStart ? "#D7EBDD" : Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 9
-                        }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: backend.canStart ? "就绪" : "未就绪"
-                        color: backend.canStart ? "#D7EBDD" : Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 9
-                    }
-                }
+                    visible: backend.searchRunning && backend.progressDeterminate
+                    z: 1
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 13
-                    spacing: 5
-                    visible: backend.running
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        AppIcon { name: "play"; tone: "ink"; iconSize: 13 }
-                        Text {
-                            text: actionBar.runningStage()
-                            color: Theme.ink
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            text: actionBar.percentText()
-                            color: actionBar.hovered ? Theme.amber : Theme.brand700
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                        }
-                    }
                     Rectangle {
-                        Layout.fillWidth: true
-                        height: 5
-                        radius: 3
-                        color: Theme.line
-                        Rectangle {
-                            visible: backend.progress > 0.001
-                            width: Math.max(2, parent.width * Math.max(0, Math.min(1, backend.progress)))
-                            height: parent.height
-                            radius: 3
-                            color: Theme.brand500
-                            Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                        id: progressFill
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: parent.width * Math.max(0, Math.min(1, backend.progress))
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: Theme.brand700 }
+                            GradientStop { position: 1.0; color: Theme.brand500 }
                         }
+                        Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                    }
+
+                    Item {
+                        id: highlightClip
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: progressFill.width
+                        clip: true
+
                         Rectangle {
-                            id: indeterminate
-                            visible: backend.progress <= 0.001
-                            width: parent.width * 0.24
+                            id: highlightLine
+                            width: actionBar.width * 0.70
                             height: parent.height
-                            radius: 3
-                            color: Theme.brand500
                             x: -width
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.00; color: "transparent" }
+                                GradientStop { position: 0.07; color: "#02FFFFFF" }
+                                GradientStop { position: 0.20; color: "#05FFFFFF" }
+                                GradientStop { position: 0.33; color: "#0BFFFFFF" }
+                                GradientStop { position: 0.47; color: "#17FFFFFF" }
+                                GradientStop { position: 0.58; color: "#2BFFFFFF" }
+                                GradientStop { position: 0.67; color: "#4DFFFFFF" }
+                                GradientStop { position: 0.74; color: "#85FFFFFF" }
+                                GradientStop { position: 0.80; color: "#D6FFFFFF" }
+                                GradientStop { position: 0.835; color: "#FFFFFFFF" }
+                                GradientStop { position: 0.843; color: "#FFFFFFFF" }
+                                GradientStop { position: 0.845; color: "#00FFFFFF" }
+                                GradientStop { position: 1.00; color: "transparent" }
+                            }
                             SequentialAnimation on x {
-                                running: backend.running && backend.progress <= 0.001
+                                running: backend.searchRunning && backend.progressDeterminate
                                 loops: Animation.Infinite
                                 NumberAnimation {
-                                    from: -indeterminate.width
-                                    to: indeterminate.parent ? indeterminate.parent.width : 200
-                                    duration: 950
-                                    easing.type: Easing.InOutQuad
+                                    from: -highlightLine.width
+                                    to: actionBar.width
+                                    duration: 1350
+                                    easing.type: Easing.InQuad
                                 }
                             }
                         }
                     }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    z: 6
+                    visible: backend.searchRunning && backend.progressDeterminate
+                    text: (backend.progress * 100).toFixed(2) + "%"
+                    color: "#FFFFFF"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 27
+                    font.weight: Font.DemiBold
+                    style: Text.Outline
+                    styleColor: "#B0001409"
+                }
+
+                /* ---- busy: no background highlight, only spinning icon + elapsed ---- */
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 10
+                    visible: backend.searchRunning && !backend.progressDeterminate
+                    z: 4
+
+                    AppIcon {
+                        id: busySpinner
+                        name: "refresh"
+                        tone: "white"
+                        iconSize: 17
+                        RotationAnimation on rotation {
+                            from: 0
+                            to: 360
+                            duration: 1100
+                            loops: Animation.Infinite
+                            running: backend.searchRunning && !backend.progressDeterminate
+                        }
+                    }
+                    Text {
+                        text: "正在搜索"
+                        color: "#FFFFFF"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: "已用 " + actionBar.clockText(actionBar.elapsedTicks)
+                        color: "#D7EBDD"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                    }
+                }
+
+                /* ---- idle / disabled / empty ---- */
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 15
+                    spacing: 10
+                    visible: !backend.searchRunning
+                    z: 3
+
+                    AppIcon {
+                        id: stateIcon
+                        name: actionBar.empty ? "warning" : "search"
+                        tone: backend.canStart || actionBar.empty ? "white" : "muted"
+                        iconSize: 19
+                        scale: 1
+                    }
+                    Text {
+                        text: actionBar.empty ? "没有找到结果"
+                              : (backend.canStart ? "开始搜索" : "缺少必要信息")
+                        color: backend.canStart || actionBar.empty ? "#FFFFFF" : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                /* ---- hover: cancel for the whole button ---- */
+                Rectangle {
+                    anchors.fill: parent
+                    z: 8
+                    color: Theme.amber
+                    opacity: backend.searchRunning && actionBar.hovered && !actionBar.cancelRequested ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 120 } }
                     RowLayout {
-                        Layout.fillWidth: true
+                        anchors.centerIn: parent
                         spacing: 8
+                        AppIcon { name: "stop"; tone: "white"; iconSize: 15 }
                         Text {
-                            text: "结果 " + backend.resultCount + " 个"
-                            color: Theme.muted
+                            text: "取消"
+                            color: "#FFFFFF"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 9
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+
+                /* ---- cancel requested but engine not stopped yet ---- */
+                Rectangle {
+                    anchors.fill: parent
+                    z: 9
+                    visible: backend.searchRunning && actionBar.cancelRequested
+                    color: Theme.amber
+                    RowLayout {
+                        anchors.centerIn: parent
+                        spacing: 9
+                        AppIcon {
+                            name: "refresh"
+                            tone: "white"
+                            iconSize: 15
+                            RotationAnimation on rotation {
+                                from: 0
+                                to: 360
+                                duration: 900
+                                loops: Animation.Infinite
+                                running: backend.searchRunning && actionBar.cancelRequested
+                            }
                         }
                         Text {
-                            text: "已用 " + actionBar.clockText(actionBar.elapsedTicks)
-                            color: Theme.faint
+                            text: "正在取消中…"
+                            color: "#FFFFFF"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                         }
-                        Text {
-                            visible: backend.progress > 0.001 && backend.progressEtaText.length > 0
-                            text: backend.progressEtaText
-                            color: Theme.faint
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 9
-                        }
+                    }
+                }
+
+                /* ---- empty result: red flash + warning pop, cancelled path skipped ---- */
+                Rectangle {
+                    id: emptyFlash
+                    anchors.fill: parent
+                    z: 7
+                    color: "#FFF2EF"
+                    opacity: 0
+                    visible: opacity > 0.001
+                }
+                NumberAnimation {
+                    id: emptyFlashAnim
+                    target: emptyFlash
+                    property: "opacity"
+                    from: 0.58
+                    to: 0
+                    duration: 720
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    id: warningPop
+                    target: stateIcon
+                    property: "scale"
+                    from: 0.55
+                    to: 1
+                    duration: 460
+                    easing.type: Easing.OutBack
+                }
+                onEmptyChanged: {
+                    if (actionBar.empty) {
+                        emptyFlashAnim.restart()
+                        warningPop.restart()
                     }
                 }
             }

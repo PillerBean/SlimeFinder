@@ -46,7 +46,9 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QVariantList patternCells READ patternCells NOTIFY patternChanged)
     Q_PROPERTY(bool canStart READ canStart NOTIFY canStartChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(bool searchRunning READ searchRunning NOTIFY runningChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(bool progressDeterminate READ progressDeterminate NOTIFY progressChanged)
     Q_PROPERTY(QString progressInfo READ progressInfo NOTIFY progressChanged)
     Q_PROPERTY(QString progressPercentText READ progressPercentText NOTIFY progressChanged)
     Q_PROPERTY(QString progressElapsedText READ progressElapsedText NOTIFY progressChanged)
@@ -147,7 +149,9 @@ public:
     QVariantList patternCells() const;
     bool canStart() const;
     bool running() const;
+    bool searchRunning() const;
     double progress() const;
+    bool progressDeterminate() const;
     QString progressInfo() const;
     QString progressPercentText() const;
     QString progressElapsedText() const;
