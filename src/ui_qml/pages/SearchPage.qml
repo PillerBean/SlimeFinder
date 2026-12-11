@@ -65,7 +65,9 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             height: 30
-            visible: backend.lastError.length > 0
+            visible: opacity > 0.001
+            opacity: backend.lastError.length > 0 ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             radius: 8
             color: Theme.amberSoft
             border.width: 1
