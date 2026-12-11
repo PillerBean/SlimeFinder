@@ -675,7 +675,7 @@ Item {
                                 font.pixelSize: 10
                             }
                             Item { Layout.fillWidth: true }
-                            AppButton { text: "适配"; ghost: true; small: true }
+                            AppButton { text: "适配"; ghost: true; small: true; onClicked: mapView.resetView() }
                         }
                         Item {
                             Layout.fillWidth: true
@@ -687,6 +687,7 @@ Item {
                                 color: Theme.dark ? "#1B241E" : "#F4F7F2"
                             }
                             Image {
+                                id: mapImage
                                 anchors.fill: parent
                                 source: mapView.frameUrl
                                 fillMode: Image.Stretch

@@ -74,6 +74,15 @@ void MapView::rebuildFrame()
     const QSize target = size().toSize();
     if (target.isEmpty()) return;
     if (m_widget->size() != target) m_widget->resize(target);
+    // The hidden legacy window re-lays out its map panel while the theme is
+    // being applied and can override the resize for a short period.  Rendering
+    // in that state produces a frame where only the old top-left area is drawn
+    // and the remainder stays unfilled (the "black block" symptom).  Never
+    // accept such a frame; wait for the widget to settle at the target size.
+    if (m_widget->size() != target) {
+        QTimer::singleShot(60, this, [this]() { if (m_widget) rebuildFrame(); });
+        return;
+    }
 
     QImage image(target, QImage::Format_ARGB32_Premultiplied);
     image.fill(m_backgroundColor);
@@ -83,7 +92,11 @@ void MapView::rebuildFrame()
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
 
-    // Reject transient frames with large pure-black patches (unloaded map
+    if (m_widget->size() != target) {
+        QTimer::singleShot(60, this, [this]() { if (m_widget) rebuildFrame(); });
+        return;
+    }
+    // Reject transient frames with large unfilled/black patches (unloaded map
     // tiles) instead of flashing them through the QML Image.
     if (isBlackFrame(image)) {
         QTimer::singleShot(140, this, [this]() { if (m_widget) rebuildFrame(); });

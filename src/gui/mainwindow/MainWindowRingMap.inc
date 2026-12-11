@@ -300,9 +300,9 @@ void MainWindow::runRingSearch()
             o.coarseStep = 1;
             autoStep = 1;
         } else if (coarseMode == 3) {
-            // 平衡：保持有限粗筛，避免大范围退化成和快速档一样稀
-            autoStep = std::clamp<int64_t>(spanBlocks / 4096, 1, 32);
-            maxStep = 32;
+            // 平衡：保持历史质量基准使用的 coarseStep，不做自动放大
+            autoStep = o.coarseStep;
+            maxStep = o.coarseStep;
         } else {
             autoStep = std::clamp<int64_t>(spanBlocks / 512, 1, 1 << 20);
             maxStep = 1 << 20;
