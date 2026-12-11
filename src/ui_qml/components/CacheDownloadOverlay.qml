@@ -34,8 +34,7 @@ Item {
     }
 
     onOpenedChanged: {
-        if (opened && backend.remoteCachePacks.length === 0 && !backend.cacheManifestLoading)
-            backend.loadCacheManifest()
+        if (opened) selected = ({})
     }
 
     Rectangle {
@@ -117,11 +116,64 @@ Item {
                 Layout.rightMargin: 10
                 clip: true
                 model: backend.remoteCachePacks
-                Text {
-                    anchors.centerIn: parent
+                Item {
+                    anchors.fill: parent
                     visible: remoteList.count === 0
-                    text: backend.cacheManifestLoading ? "正在加载清单…" : "点击「获取清单」加载可下载缓存包"
-                    color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 11
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(420, parent.width - 30)
+                        spacing: 10
+                        AppIcon {
+                            id: spinner
+                            Layout.alignment: Qt.AlignHCenter
+                            name: "refresh"
+                            iconSize: 26
+                            tone: "auto"
+                            RotationAnimator on rotation {
+                                from: 0; to: 360
+                                duration: 900
+                                loops: Animation.Infinite
+                                running: backend.cacheManifestLoading
+                            }
+                            visible: backend.cacheManifestLoading
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: backend.cacheManifestLoading
+                                  ? "正在获取 R2 缓存清单…"
+                                  : "为避免频繁请求 R2，打开本页不会自动加载清单。"
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            visible: !backend.cacheManifestLoading
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "如果 R2 下载较慢，也可以直接走网盘通道。"
+                            color: Theme.faint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                        }
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 8
+                            AppButton {
+                                text: "获取清单"
+                                primary: true
+                                iconName: "refresh"
+                                enabled: !backend.cacheManifestLoading
+                                onClicked: backend.loadCacheManifest()
+                            }
+                            AppButton {
+                                text: "打开网盘下载"
+                                iconName: "external"
+                                onClicked: backend.openCacheNetdisk()
+                            }
+                        }
+                    }
                 }
                 delegate: Rectangle {
                     width: ListView.view.width
@@ -183,6 +235,7 @@ Item {
                     Layout.fillWidth: true
                     height: 6
                     radius: 3
+                    visible: backend.cacheDownloadActive || backend.cacheDownloadProgress > 0.01
                     color: Theme.line
                     Rectangle {
                         width: parent.width * backend.cacheDownloadProgress

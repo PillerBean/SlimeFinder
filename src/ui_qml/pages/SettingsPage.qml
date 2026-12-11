@@ -374,6 +374,27 @@ Item {
                         hint: "通常不需要修改"
 
                         SettingsRow {
+                            title: "GPU 加速状态"
+                            hint: backend.gpuStatusText
+                            RowLayout {
+                                spacing: 7
+                                Rectangle {
+                                    width: 8; height: 8; radius: 4
+                                    color: backend.gpuAvailable ? Theme.brand500
+                                           : (backend.gpuEnabled ? Theme.amber : Theme.faint)
+                                }
+                                AppSwitch {
+                                    checked: backend.gpuEnabled
+                                    onToggled: backend.gpuEnabled = checked
+                                }
+                                AppButton {
+                                    text: "检测"
+                                    small: true
+                                    onClicked: backend.probeGpu()
+                                }
+                            }
+                        }
+                        SettingsRow {
                             title: "CPU 占用率上限"
                             hint: "10–100%；100 = 不额外限制"
                             Field {

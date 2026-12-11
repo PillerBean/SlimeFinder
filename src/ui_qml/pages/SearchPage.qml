@@ -7,6 +7,8 @@ import SlimeFinder.Native
 Item {
     id: page
 
+    property int activeResultIndex: -1
+
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
     function simPercent() {
         const n = parseFloat(backend.multiSimRatio)
@@ -50,6 +52,7 @@ Item {
             AppButton {
                 text: "更多选项"
                 small: true
+                onClicked: advancedOverlay.opened = true
             }
         }
 
@@ -221,6 +224,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
+                            visible: backend.platform === 1
                             Text {
                                 text: "基岩模拟距离"; color: Theme.ink2
                                 font.family: Theme.fontFamily; font.pixelSize: 11
@@ -661,9 +665,9 @@ Item {
                             delegate: Rectangle {
                                 width: ListView.view.width
                                 height: 34
-                                color: index === 0 ? Theme.amberSoft : (index % 2 === 0 ? Theme.surface : Theme.surface2)
+                                color: index === page.activeResultIndex ? Theme.amberSoft : (index % 2 === 0 ? Theme.surface : Theme.surface2)
                                 Rectangle {
-                                    visible: index === 0
+                                    visible: index === page.activeResultIndex
                                     width: 3
                                     height: parent.height
                                     color: Theme.amber
@@ -672,6 +676,7 @@ Item {
                                     anchors.fill: parent
                                     anchors.leftMargin: 10
                                     anchors.rightMargin: 10
+                                    z: 2
                                     Text {
                                         text: index + 1
                                         color: Theme.muted
@@ -699,12 +704,17 @@ Item {
                                         text: "复制 /tp"
                                         small: true
                                         ghost: true
+                                        z: 2
                                         onClicked: backend.copyResultCommand(index)
                                     }
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: backend.focusResult(index)
+                                    z: 1
+                                    onClicked: {
+                                        page.activeResultIndex = index
+                                        backend.focusResult(index)
+                                    }
                                 }
                             }
                         }
@@ -713,6 +723,21 @@ Item {
                 }
             }
         }
+    }
+
+    AdvancedOverlay {
+        id: advancedOverlay
+        anchors.fill: parent
+    }
+
+    Component.onCompleted: {
+        if (typeof initialAdvanced !== "undefined" && initialAdvanced > 0)
+            advancedOverlay.opened = true
+    }
+
+    Connections {
+        target: backend
+        function onResultsChanged() { page.activeResultIndex = -1 }
     }
 
     function activeCells() {

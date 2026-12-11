@@ -33,6 +33,8 @@ ColumnLayout {
 
         Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
 
+        HoverHandler { cursorShape: Qt.IBeamCursor }
+
         Text {
             anchors.left: parent.left
             anchors.leftMargin: 9

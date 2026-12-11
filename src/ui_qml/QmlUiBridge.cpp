@@ -1184,6 +1184,31 @@ QString QmlUiBridge::gpuSummary() const
     return out;
 }
 
+
+bool QmlUiBridge::gpuAvailable() const
+{
+    return m_window ? m_window->m_gpuAvailable : false;
+}
+
+QString QmlUiBridge::gpuStatusText() const
+{
+    if (!m_window) return QString();
+    if (m_window->m_w && m_window->m_w->gpuStatus)
+        return m_window->m_w->gpuStatus->text();
+    return gpuAvailable() ? QStringLiteral("可用") : QStringLiteral("未检测");
+}
+
+void QmlUiBridge::probeGpu()
+{
+    if (!m_window) return;
+    // Manual detection always goes through the user-initiated path so the same
+    // crash-safe guard applies: enable the hidden GPU checkbox first.
+    if (m_window->m_w && m_window->m_w->gpuCheck && !m_window->m_w->gpuCheck->isChecked())
+        m_window->m_w->gpuCheck->setChecked(true);
+    m_window->ensureGpuScanOnce(true);
+    emit gpuProbeChanged();
+}
+
 QString QmlUiBridge::aboutSummary() const
 {
     return QStringLiteral("SlimeFinder v3.18.0.0\n\n"
@@ -1358,6 +1383,8 @@ void QmlUiBridge::poll()
     emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");
     emitIfChanged("logText", logText(), "activityChanged");
     emitIfChanged("resourceText", resourceText(), "activityChanged");
+    emitIfChangedBool("gpuAvailable", gpuAvailable(), "gpuProbeChanged");
+    emitIfChanged("gpuStatusText", gpuStatusText(), "gpuProbeChanged");
 
     if (m_window->m_w->resultView) {
         const QString text = m_window->m_w->resultView->toPlainText();

@@ -1,0 +1,118 @@
+import QtQuick
+import QtQuick.Layouts
+import SlimeFinder
+
+Item {
+    id: root
+
+    property bool opened: false
+    visible: opened
+    z: 130
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#00000066"
+        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 520
+        height: 410
+        radius: 16
+        color: Theme.paper
+        border.width: 1
+        border.color: Theme.line
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                AppIcon { name: "info"; iconSize: 20; tone: "auto" }
+                ColumnLayout {
+                    spacing: 1
+                    Text {
+                        text: "SlimeFinder"; color: Theme.ink
+                        font.family: Theme.fontFamily; font.pixelSize: 17; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "史莱姆区块查找器 · v3.18.0.0"; color: Theme.muted
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
+            Text {
+                text: "快速找到 Java / 基岩版的史莱姆区块与挂机位置。"
+                color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 12
+                Layout.fillWidth: true
+            }
+            Text {
+                text: "UI 重构测试版 · 旧 Widgets 界面可通过 --classic 启动"
+                color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
+                Layout.fillWidth: true
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Theme.line
+            }
+
+            Repeater {
+                model: [
+                    { label: "发布页 / 版本历史", value: "GitHub Releases", action: "release" },
+                    { label: "开源许可", value: "PolyForm Noncommercial 1.0.0", action: "license" },
+                    { label: "联系与鸣谢", value: "查看联系方式和贡献者", action: "credits" },
+                    { label: "匿名统计", value: "默认关闭 · 查看说明", action: "telemetry" }
+                ]
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: modelData.label; color: Theme.muted
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        Layout.preferredWidth: 120
+                    }
+                    Text {
+                        text: modelData.value; color: Theme.brand700
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                        Layout.fillWidth: true
+                    }
+                    AppButton {
+                        text: "打开"; small: true; ghost: true
+                        onClicked: {
+                            if (modelData.action === "release")
+                                Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/releases")
+                            else if (modelData.action === "license")
+                                Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/blob/main/LICENSE")
+                            else if (modelData.action === "credits")
+                                backend.openContact()
+                            else
+                                backend.openTelemetryInfo()
+                        }
+                    }
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+            Text {
+                text: "PolyForm Noncommercial · 非商业使用许可"
+                color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
+                Layout.fillWidth: true
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Escape"; enabled: root.opened
+        onActivated: root.opened = false
+    }
+}

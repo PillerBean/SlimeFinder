@@ -81,6 +81,10 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_DOWNLOAD"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialInfo"),
         qEnvironmentVariableIntValue("SLIME_QML_INFO"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialAdvanced"),
+        qEnvironmentVariableIntValue("SLIME_QML_ADVANCED"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialAbout"),
+        qEnvironmentVariableIntValue("SLIME_QML_ABOUT"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialWidth"),
         qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),

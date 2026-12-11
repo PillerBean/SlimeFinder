@@ -11,10 +11,16 @@ ComboBox {
     font.pixelSize: 12
 
     background: Rectangle {
+        id: bg
         radius: Theme.radiusSmall
-        color: Theme.surface
+        color: hover.hovered ? Theme.surface2 : Theme.surface
         border.width: 1
         border.color: root.activeFocus ? Theme.brand500 : Theme.line
+        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+        HoverHandler {
+            id: hover
+            cursorShape: Qt.PointingHandCursor
+        }
     }
 
     contentItem: Text {

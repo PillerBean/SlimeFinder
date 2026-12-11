@@ -16,13 +16,31 @@ Rectangle {
     border.width: 1
     border.color: Theme.line
 
+    Rectangle {
+        id: indicator
+        readonly property var currentItem: optionsRepeater.itemAt(root.currentIndex)
+        x: row.x + (currentItem ? currentItem.x : 0)
+        y: row.y
+        width: currentItem ? currentItem.width : 0
+        height: row.height
+        radius: 6
+        color: Theme.surface
+        border.width: 1
+        border.color: Theme.line
+        visible: currentItem !== null
+        Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    }
+
     RowLayout {
         id: row
         anchors.fill: parent
         anchors.margins: 3
         spacing: 2
+        z: 1
 
         Repeater {
+            id: optionsRepeater
             model: root.options
             delegate: Rectangle {
                 required property int index
@@ -30,11 +48,7 @@ Rectangle {
                 Layout.fillHeight: true
                 implicitWidth: optionText.implicitWidth + 18
                 radius: 6
-                color: root.currentIndex === index ? Theme.surface : "transparent"
-                border.width: root.currentIndex === index ? 1 : 0
-                border.color: Theme.line
-
-                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                color: "transparent"
 
                 Text {
                     id: optionText
@@ -44,6 +58,7 @@ Rectangle {
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                     font.weight: root.currentIndex === index ? Font.DemiBold : Font.Normal
+                    Behavior on color { ColorAnimation { duration: Theme.motionFast } }
                 }
 
                 MouseArea {

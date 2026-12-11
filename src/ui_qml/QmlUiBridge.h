@@ -94,6 +94,8 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString helpHtml READ helpHtml NOTIFY infoChanged)
     Q_PROPERTY(QString gpuSummary READ gpuSummary NOTIFY infoChanged)
     Q_PROPERTY(QString aboutSummary READ aboutSummary NOTIFY infoChanged)
+    Q_PROPERTY(bool gpuAvailable READ gpuAvailable NOTIFY gpuProbeChanged)
+    Q_PROPERTY(QString gpuStatusText READ gpuStatusText NOTIFY gpuProbeChanged)
 
 public:
     explicit QmlUiBridge(MainWindow* window, QObject* parent = nullptr);
@@ -192,6 +194,8 @@ public:
     QString helpHtml() const;
     QString gpuSummary() const;
     QString aboutSummary() const;
+    bool gpuAvailable() const;
+    QString gpuStatusText() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void cancel();
@@ -212,6 +216,7 @@ public:
     Q_INVOKABLE void openContact();
     Q_INVOKABLE void openCredits();
     Q_INVOKABLE void openTelemetryInfo();
+    Q_INVOKABLE void probeGpu();
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();
@@ -276,6 +281,7 @@ signals:
     void cacheDownloadChanged();
     void activityChanged();
     void infoChanged();
+    void gpuProbeChanged();
 
 private:
     void poll();

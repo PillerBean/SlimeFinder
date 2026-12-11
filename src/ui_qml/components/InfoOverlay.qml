@@ -55,21 +55,26 @@ Item {
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
-            TextArea {
-                id: textArea
+            ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.margins: 16
-                readOnly: true
-                text: root.body
-                textFormat: root.richText ? TextEdit.RichText : TextEdit.PlainText
-                color: Theme.ink2
-                selectionColor: Theme.brand100
-                wrapMode: TextArea.Wrap
-                font.family: root.richText ? Theme.fontFamily : "Consolas"
-                font.pixelSize: 11
-                background: null
-                onLinkActivated: link => Qt.openUrlExternally(link)
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                TextArea {
+                    id: textArea
+                    width: parent.width
+                    readOnly: true
+                    text: root.body
+                    textFormat: root.richText ? TextEdit.RichText : TextEdit.PlainText
+                    color: Theme.ink2
+                    selectionColor: Theme.brand100
+                    wrapMode: TextArea.Wrap
+                    font.family: root.richText ? Theme.fontFamily : "Consolas"
+                    font.pixelSize: 11
+                    background: null
+                    onLinkActivated: link => Qt.openUrlExternally(link)
+                }
             }
 
             RowLayout {

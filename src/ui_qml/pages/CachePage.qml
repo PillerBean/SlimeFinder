@@ -60,7 +60,6 @@ Item {
             }
             Item { Layout.fillWidth: true }
             AppButton { text: "打开缓存目录"; small: true; onClicked: backend.openCacheDir() }
-            AppButton { text: "导入网盘缓存"; small: true; onClicked: zipDialog.open() }
         }
 
         Rectangle {

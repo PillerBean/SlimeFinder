@@ -27,6 +27,12 @@ Window {
         anchors.fill: parent
         color: Theme.paper
 
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: root.contentItem.forceActiveFocus()
+        }
+
         Rectangle {
             id: sidebar
             width: 232
@@ -75,13 +81,16 @@ Window {
                     model: [
                         { title: "搜索工作台", iconName: "search" },
                         { title: "缓存中心", iconName: "cache" },
-                        { title: "设置", iconName: "settings" }
+                        { title: "设置", iconName: "settings" },
+                        { title: "活动", iconName: "feedback" }
                     ]
                     Rectangle {
                         Layout.fillWidth: true
                         height: 36
                         radius: 8
-                        color: index === root.currentPage ? Theme.brand700 : "transparent"
+                        color: index === 3
+                               ? (activityDock.expanded ? Theme.brand700 : "transparent")
+                               : (index === root.currentPage ? Theme.brand700 : "transparent")
                         Behavior on color { ColorAnimation { duration: Theme.motionBase } }
 
                         AppIcon {
@@ -89,19 +98,23 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             name: modelData.iconName || "search"
                             iconSize: 17
-                            tone: index === root.currentPage ? "white" : "muted"
+                            tone: (index === 3 ? activityDock.expanded : index === root.currentPage) ? "white" : "muted"
                         }
                         Text {
                             anchors.left: parent.left; anchors.leftMargin: 38
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.title
-                            color: index === root.currentPage ? "#FFFFFF" : "#B9CDBD"
+                            color: (index === 3 ? activityDock.expanded : index === root.currentPage)
+                                   ? "#FFFFFF" : "#B9CDBD"
                             font.family: Theme.fontFamily; font.pixelSize: 12
                         }
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.switchPage(index)
+                            onClicked: {
+                                if (index === 3) activityDock.expanded = !activityDock.expanded
+                                else root.switchPage(index)
+                            }
                         }
                     }
                 }
@@ -162,14 +175,7 @@ Window {
                     }
                     MouseArea {
                         id: aboutMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            infoOverlay.title = "关于 SlimeFinder"
-                            infoOverlay.subtitle = "版本与许可"
-                            infoOverlay.body = backend.aboutSummary
-                            infoOverlay.richText = false
-                            infoOverlay.iconName = "info"
-                            infoOverlay.opened = true
-                        }
+                        onClicked: aboutOverlay.opened = true
                     }
                 }
                 Rectangle {
@@ -238,12 +244,14 @@ Window {
 
                     SegmentedControl {
                         width: 112
+                        visible: root.currentPage === 0
                         options: ["Java", "基岩"]
                         currentIndex: backend.platform
                         onActivated: index => backend.platform = index
                     }
                     AppComboBox {
                         Layout.preferredWidth: 132
+                        visible: root.currentPage === 0
                         model: backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions
                         currentIndex: Math.max(0, (backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions)
                                                    .indexOf(backend.platform === 0 ? backend.javaVersion : backend.bedrockVersion))
@@ -255,7 +263,7 @@ Window {
                     Item {
                         Layout.preferredWidth: 148
                         height: 32
-                        visible: root.currentPage !== 1
+                        visible: root.currentPage === 0
                         Field {
                             id: seedField
                             anchors.fill: parent
@@ -275,6 +283,7 @@ Window {
                     }
                     AppButton {
                         id: startButton
+                        visible: root.currentPage === 0
                         text: backend.running
                               ? (root.currentPage === 1 ? "构建中…" : "搜索中…")
                               : (root.currentPage === 1 ? "开始构建" : "开始搜索")
@@ -286,6 +295,7 @@ Window {
                         }
                     }
                     AppButton {
+                        visible: root.currentPage === 0
                         text: "取消"
                         enabled: backend.running
                         onClicked: backend.cancel()
@@ -336,6 +346,11 @@ Window {
         anchors.fill: parent
     }
 
+    AboutOverlay {
+        id: aboutOverlay
+        anchors.fill: parent
+    }
+
     function syncTheme() {
         if (backend.settings.theme === "dark") Theme.dark = true
         else if (backend.settings.theme === "light") Theme.dark = false
@@ -350,6 +365,8 @@ Window {
         if (typeof initialWidth !== "undefined" && initialWidth > 0) width = initialWidth
         if (typeof initialHeight !== "undefined" && initialHeight > 0) height = initialHeight
         syncTheme()
+        if (typeof initialAbout !== "undefined" && initialAbout > 0)
+            aboutOverlay.opened = true
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = "帮助与使用教程"
             infoOverlay.subtitle = "面向第一次使用的用户"
