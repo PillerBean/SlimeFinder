@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlimeFinder · 搜索按钮状态方案</title>
+<style>
+  :root {
+    --paper: #0e1712;
+    --panel: #14231a;
+    --panel-2: #192b20;
+    --surface: #1e3427;
+    --line: #2a4333;
+    --ink: #e8f1e9;
+    --ink-2: #bfd0c2;
+    --muted: #8da193;
+    --faint: #6c8172;
+    --brand: #2e7d4f;
+    --brand-2: #3e9a64;
+    --brand-3: #54b87a;
+    --brand-soft: #1c3b2a;
+    --amber: #d99838;
+    --amber-soft: #3d2f17;
+    --danger: #e06a5e;
+    --shadow: 0 20px 60px rgba(0,0,0,.34);
+  }
+  html[data-theme="light"] {
+    --paper: #eef3ec;
+    --panel: #f4f7f2;
+    --panel-2: #e9efe7;
+    --surface: #ffffff;
+    --line: #d5e0d4;
+    --ink: #15251a;
+    --ink-2: #2d4434;
+    --muted: #5e7565;
+    --faint: #7d9182;
+    --brand: #2e7d4f;
+    --brand-2: #277044;
+    --brand-3: #3b9a61;
+    --brand-soft: #deeee2;
+    --amber: #a76714;
+    --amber-soft: #f4e7cf;
+    --danger: #b23b31;
+    --shadow: 0 18px 50px rgba(39,66,45,.14);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background:
+      radial-gradient(1100px 500px at 8% -10%, color-mix(in srgb, var(--brand) 16%, transparent), transparent 65%),
+      var(--paper);
+    color: var(--ink);
+    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    padding: 28px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .mark {
+    width: 44px; height: 44px; border-radius: 13px;
+    background: var(--brand); display: grid; place-items: center;
+    box-shadow: 0 8px 20px color-mix(in srgb, var(--brand) 35%, transparent);
+  }
+  .mark svg { width: 27px; height: 27px; color: #eaffef; }
+  h1 { font-size: 22px; margin: 0 0 3px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .theme-toggle {
+    margin-left: auto; display: flex; gap: 6px; background: var(--panel);
+    border: 1px solid var(--line); padding: 4px; border-radius: 10px;
+  }
+  .theme-toggle button {
+    border: 0; background: transparent; color: var(--muted); padding: 7px 12px;
+    border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px;
+  }
+  .theme-toggle button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.16); }
+  .grid { display: grid; grid-template-columns: 1.25fr .75fr; gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } body { padding: 16px; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    padding: 20px; box-shadow: var(--shadow);
+  }
+  h2 { font-size: 14px; margin: 0 0 12px; letter-spacing: .2px; }
+  h3 { font-size: 12px; margin: 18px 0 8px; color: var(--ink-2); }
+  p { color: var(--muted); font-size: 12px; line-height: 1.75; margin: 0; }
+  .eyebrow { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin-bottom: 8px; }
+  .hero { display: flex; gap: 18px; align-items: stretch; flex-wrap: wrap; margin-bottom: 18px; }
+  .hero .card { flex: 1 1 420px; }
+  .metrics { display: flex; gap: 10px; flex-wrap: wrap; }
+  .metric { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 126px; }
+  .metric b { display: block; font-size: 16px; margin-bottom: 2px; }
+  .metric span { color: var(--muted); font-size: 10px; }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .preset {
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2);
+    border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 11px; cursor: pointer;
+  }
+  .preset:hover { border-color: var(--brand); color: var(--ink); }
+  .preset.active { background: var(--brand-soft); border-color: var(--brand); color: var(--ink); }
+  .stage {
+    border-radius: 14px; padding: 18px; background:
+      linear-gradient(color-mix(in srgb, var(--paper) 35%, transparent), transparent),
+      var(--panel-2);
+    border: 1px solid var(--line);
+  }
+
+  /* ---- the actual search button ---- */
+  .search-btn {
+    --pct: 0%;
+    position: relative; width: 100%; height: 94px; border: 0; padding: 0;
+    border-radius: 14px; color: #fff; font: inherit; text-align: left;
+    cursor: pointer; overflow: hidden; isolation: isolate;
+    transition: transform .16s ease, box-shadow .16s ease, background .16s ease;
+    background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 72%, #082515));
+    box-shadow: 0 12px 28px color-mix(in srgb, var(--brand) 24%, transparent);
+  }
+  .search-btn:hover { transform: translateY(-1px); box-shadow: 0 16px 34px color-mix(in srgb, var(--brand) 32%, transparent); }
+  .search-btn:active { transform: translateY(0); }
+  .search-btn[disabled] { cursor: not-allowed; background: var(--surface); color: var(--muted); box-shadow: none; transform: none; border: 1px solid var(--line); }
+  .search-btn .content { position: relative; z-index: 4; height: 100%; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+  .search-btn[disabled] .content { opacity: .82; }
+  .search-btn .icon { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; }
+  .search-btn .icon svg { width: 22px; height: 22px; }
+  .search-btn .labels { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .search-btn .labels strong { font-size: 16px; font-weight: 650; letter-spacing: .2px; }
+  .search-btn .labels small { font-size: 11px; opacity: .72; }
+  .search-btn .meta { margin-left: auto; font-size: 11px; opacity: .75; white-space: nowrap; }
+
+  /* determinate: fill spans the whole button background. no percentage text */
+  .search-btn.is-determinate {
+    background: color-mix(in srgb, var(--brand) 24%, var(--panel-2));
+    border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.03);
+  }
+  .search-btn.is-determinate .fill {
+    position: absolute; inset: 0 auto 0 0; width: var(--pct); z-index: 1;
+    background:
+      linear-gradient(90deg, color-mix(in srgb, var(--brand) 90%, #0a2a17), var(--brand-3));
+    transition: width .5s cubic-bezier(.2,.8,.2,1);
+  }
+  .search-btn.is-determinate .fill::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.18) 48%, transparent 72%);
+    transform: translateX(-120%);
+    animation: sheen 2.1s ease-in-out infinite;
+  }
+  @keyframes sheen { 60%,100% { transform: translateX(120%); } }
+  .search-btn.is-determinate .content { color: #fff; }
+  .search-btn.is-determinate .labels,
+  .search-btn.is-determinate .meta,
+  .search-btn.is-determinate .icon { opacity: 0; }
+  .search-btn.is-determinate .speed { opacity: 1; margin-left: auto; }
+  .search-btn.is-determinate .icon { width: 0; flex-basis: 0; opacity: 0; }
+
+  /* busy / indeterminate: animation across the entire button background */
+  .search-btn.is-busy {
+    background: color-mix(in srgb, var(--brand) 20%, var(--panel-2));
+    border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line));
+  }
+  .search-btn.is-busy .sweep {
+    position: absolute; inset: 0; z-index: 1; opacity: .9;
+    background: linear-gradient(100deg,
+      transparent 0%,
+      color-mix(in srgb, var(--brand) 30%, transparent) 28%,
+      color-mix(in srgb, var(--brand-3) 44%, transparent) 48%,
+      color-mix(in srgb, var(--brand) 30%, transparent) 68%,
+      transparent 100%);
+    background-size: 220% 100%;
+    animation: sweep 1.75s linear infinite;
+  }
+  @keyframes sweep { 0% { background-position: 200% 0; } 100% { background-position: -120% 0; } }
+  .search-btn.is-busy .content { color: var(--ink); }
+  .search-btn.is-busy .labels strong { font-size: 13px; }
+  .search-btn.is-busy .labels small { display: none; }
+  .search-btn.is-busy .icon { color: var(--brand-3); }
+  .search-btn.is-busy .elapsed { margin-left: auto; font-size: 12px; opacity: .9; font-variant-numeric: tabular-nums; }
+  .search-btn.is-busy .speed { margin-left: 10px; }
+  .speed {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 10px;
+    padding: 4px 8px; border-radius: 999px; background: rgba(0,0,0,.18);
+    border: 1px solid rgba(255,255,255,.12); color: currentColor; white-space: nowrap;
+  }
+  html[data-theme="light"] .speed { background: rgba(255,255,255,.42); border-color: rgba(21,37,26,.10); }
+  .speed[hidden] { display: none; }
+  .speed svg { width: 11px; height: 11px; }
+
+  .search-btn .cancel-layer {
+    position: absolute; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; gap: 9px;
+    background: color-mix(in srgb, var(--amber) 82%, #2a1b06);
+    color: #fff; font-size: 14px; font-weight: 650; letter-spacing: .08em;
+    opacity: 0; pointer-events: none; transition: opacity .12s ease;
+  }
+  .search-btn.show-cancel .cancel-layer,
+  .search-btn.is-running:hover .cancel-layer { opacity: 1; }
+  .search-btn .cancel-layer svg { width: 16px; height: 16px; }
+
+  .search-btn .cancel-layer::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.16) 50%, transparent 70%);
+    transform: translateX(-100%); animation: cancel-sheen 2s ease-in-out infinite;
+  }
+  @keyframes cancel-sheen { 50%,100% { transform: translateX(100%); } }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 14px; color: var(--muted); font-size: 11px; }
+  .controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .controls input[type=range] { width: 160px; accent-color: var(--brand); }
+  .controls input[type=checkbox] { accent-color: var(--brand); }
+  .btn-small {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+    padding: 6px 10px; border-radius: 7px; font: inherit; font-size: 11px; cursor: pointer;
+  }
+  .btn-small:hover { border-color: var(--brand); color: var(--ink); }
+
+  .availability { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+  @media (max-width: 700px) { .availability { grid-template-columns: repeat(2, 1fr); } }
+  .avail {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+  }
+  .avail span { display: block; color: var(--faint); font-size: 9px; margin-bottom: 4px; }
+  .avail b { font-size: 11px; font-weight: 600; }
+  .yes { color: var(--brand-3); } .no { color: var(--faint); } .warn { color: var(--amber); }
+
+  .matrix { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 6px; }
+  .matrix th, .matrix td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .matrix th { color: var(--faint); font-weight: 500; font-size: 10px; letter-spacing: .05em; }
+  .matrix td:first-child { color: var(--ink-2); }
+  .pill { display: inline-flex; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 600; }
+  .pill.y { background: color-mix(in srgb, var(--brand) 22%, transparent); color: var(--brand-3); }
+  .pill.n { background: color-mix(in srgb, var(--faint) 16%, transparent); color: var(--faint); }
+  .pill.c { background: var(--amber-soft); color: var(--amber); }
+
+  .gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 10px; }
+  @media (max-width: 700px) { .gallery { grid-template-columns: 1fr; } }
+  .state-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 11px; padding: 10px; }
+  .state-card .label { font-size: 9px; color: var(--faint); margin-bottom: 7px; letter-spacing: .06em; }
+  .state-card .search-btn { height: 66px; pointer-events: none; }
+  .state-card .search-btn .content { padding: 0 14px; }
+  .state-card .search-btn .labels strong { font-size: 13px; }
+  .state-card .search-btn .labels small { font-size: 9px; }
+  .notes { margin: 0; padding-left: 17px; color: var(--muted); font-size: 11px; line-height: 1.9; }
+  .notes b { color: var(--ink-2); }
+  .foot { color: var(--faint); font-size: 10px; margin-top: 18px; line-height: 1.7; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: var(--faint); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <circle cx="10.5" cy="10.5" r="5.8"/><path d="M15 15l4.7 4.7"/>
+        <path d="M7.7 9.6h.01M13.3 9.6h.01M8.7 12.4c1 1 2.6 1 3.6 0"/>
+      </svg>
+    </div>
+    <div>
+      <h1>搜索按钮状态方案</h1>
+      <div class="sub">SlimeFinder QML · 按“数据是否真实可得”设计，而不是永远假装有进度</div>
+    </div>
+    <div class="theme-toggle">
+      <button id="themeDark" class="active" type="button">深色</button>
+      <button id="themeLight" type="button">浅色</button>
+    </div>
+  </header>
+
+  <div class="hero">
+    <div class="card">
+      <div class="eyebrow">Design principle</div>
+      <h2>只有真实百分比才画满背景</h2>
+      <p>禁止把“不确定/忙碌”伪装成百分比。能持续读取准确进度时，用整块背景填充表达；读不到时用跨整块背景的循环扫光 + 已耗时。单位速度仅在引擎提供平均值时出现。</p>
+      <div class="metrics" style="margin-top:14px">
+        <div class="metric"><b>整块背景</b><span>动画覆盖按钮全部面积</span></div>
+        <div class="metric"><b>无假进度</b><span>GPU 忙碌阶段不算百分比</span></div>
+        <div class="metric"><b>悬停取消</b><span>搜索期间悬停即切换为取消</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="eyebrow">Interaction contract</div>
+      <div class="avail" style="margin-top:0">
+        <span>点击按钮</span><b>开始搜索 / 取消</b>
+      </div>
+      <div class="avail" style="margin-top:8px">
+        <span>搜索中悬停</span><b>整块按钮显示“取消”</b>
+      </div>
+      <div class="avail" style="margin-top:8px">
+        <span>速度</span><b>有平均速度才显示</b>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <div class="eyebrow">Live proposal</div>
+      <h2>交互预览</h2>
+      <div class="presets" id="presets"></div>
+      <div class="stage">
+        <button class="search-btn" id="searchBtn" type="button">
+          <span class="fill"></span>
+          <span class="sweep"></span>
+          <span class="content">
+            <span class="icon" id="btnIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="10.5" cy="10.5" r="5.7"/><path d="M15 15l4.8 4.8"/>
+              </svg>
+            </span>
+            <span class="labels"><strong id="btnTitle">开始搜索</strong><small id="btnSub">图案搜索 · CPU</small></span>
+            <span class="meta" id="btnMeta">就绪</span>
+            <span class="elapsed" id="btnElapsed" hidden>已用 00:00</span>
+            <span class="speed" id="btnSpeed" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 6-8 3 4"/></svg>
+              <span id="btnSpeedText">0 区块/秒</span>
+            </span>
+          </span>
+          <span class="cancel-layer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            <span>取消</span>
+          </span>
+        </button>
+
+        <div class="controls">
+          <label><input type="checkbox" id="hoverToggle"> 模拟悬停</label>
+          <label><input type="checkbox" id="disabledToggle"> 未就绪</label>
+          <label>模拟百分比 <input type="range" id="pctRange" min="0" max="100" value="42"></label>
+          <button class="btn-small" id="runningToggle" type="button">切换 搜索中 / 空闲</button>
+          <button class="btn-small" id="resetBtn" type="button">重置</button>
+        </div>
+
+        <div class="availability">
+          <div class="avail"><span>准确百分比</span><b id="avPct">—</b></div>
+          <div class="avail"><span>平均速度</span><b id="avSpeed">—</b></div>
+          <div class="avail"><span>已耗时</span><b id="avElapsed">—</b></div>
+          <div class="avail"><span>当前按钮形态</span><b id="avShape">—</b></div>
+        </div>
+      </div>
+      <p style="margin-top:13px" id="presetNote"></p>
+    </section>
+
+    <aside class="card">
+      <div class="eyebrow">Availability</div>
+      <h2>哪些数据真的能拿到</h2>
+      <table class="matrix">
+        <thead><tr><th>搜索搭配</th><th>百分比</th><th>平均速度</th><th>已耗时</th></tr></thead>
+        <tbody>
+          <tr><td>图案搜索 · CPU</td><td><span class="pill y">可</span></td><td><span class="pill y">可</span></td><td><span class="pill y">可</span></td></tr>
+          <tr><td>图案搜索 · GPU</td><td><span class="pill c">分阶段</span></td><td><span class="pill c">分阶段</span></td><td><span class="pill y">可</span></td></tr>
+          <tr><td>单人农场 · 快速</td><td><span class="pill n">否</span></td><td><span class="pill n">否</span></td><td><span class="pill y">可</span></td></tr>
+          <tr><td>单人农场 · 平衡</td><td><span class="pill n">否</span></td><td><span class="pill n">否</span></td><td><span class="pill y">可</span></td></tr>
+          <tr><td>单人农场 · 精确</td><td><span class="pill n">否</span></td><td><span class="pill n">否</span></td><td><span class="pill y">可</span></td></tr>
+          <tr><td>多人农场</td><td><span class="pill c">可接入</span></td><td><span class="pill n">否</span></td><td><span class="pill c">分阶段</span></td></tr>
+          <tr><td>缓存构建</td><td><span class="pill y">可</span></td><td><span class="pill y">可</span></td><td><span class="pill y">可</span></td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:10px">“分阶段”表示引擎在某一段能给出可靠数据，另一段只能给忙碌状态。按钮应在阶段切换时主动换形态，而不是把上一次的百分比继续冻结展示。</p>
+    </aside>
+  </div>
+
+  <div class="split">
+    <section class="card">
+      <div class="eyebrow">States</div>
+      <h2>五种核心外观</h2>
+      <div class="gallery">
+        <div class="state-card">
+          <div class="label">01 · 空闲 / 可开始</div>
+          <button class="search-btn" type="button">
+            <span class="content"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="5.7"/><path d="M15 15l4.8 4.8"/></svg></span>
+            <span class="labels"><strong>开始搜索</strong><small>平衡 · 单人农场</small></span><span class="meta">就绪</span></span>
+          </button>
+        </div>
+        <div class="state-card">
+          <div class="label">02 · 未就绪 / 禁用</div>
+          <button class="search-btn" type="button" disabled>
+            <span class="content"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="5.7"/><path d="M15 15l4.8 4.8"/></svg></span>
+            <span class="labels"><strong>暂不可搜索</strong><small>请填写种子或图案</small></span><span class="meta">未就绪</span></span>
+          </button>
+        </div>
+        <div class="state-card">
+          <div class="label">03 · 准确进度：整块背景填充，无数字</div>
+          <button class="search-btn is-determinate is-running" type="button" style="--pct:63%">
+            <span class="fill"></span>
+            <span class="content"><span class="icon"></span><span class="labels"><strong></strong><small></small></span><span class="meta"></span><span class="speed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 6-8 3 4"/></svg><span>1,284 万区块/秒</span></span></span>
+          </button>
+        </div>
+        <div class="state-card">
+          <div class="label">04 · 无准确进度：整块扫光 + 已耗时</div>
+          <button class="search-btn is-busy is-running" type="button">
+            <span class="sweep"></span>
+            <span class="content"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span><span class="labels"><strong>正在搜索</strong><small></small></span><span class="elapsed">已用 02:14</span></span>
+          </button>
+        </div>
+      </div>
+      <div class="state-card">
+          <div class="label">05 · 搜索中悬停：整块取消</div>
+          <button class="search-btn is-busy is-running show-cancel" type="button">
+            <span class="sweep"></span>
+            <span class="content"><span class="icon"></span><span class="labels"><strong></strong><small></small></span></span>
+            <span class="cancel-layer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              <span>取消</span>
+            </span>
+          </button>
+        </div>
+        <p style="margin-top:10px">悬停态不单独占一张图：任意搜索中状态在鼠标进入按钮时，整块背景切换为琥珀色“取消”，离开后回到原动画，不中断搜索。</p>
+    </section>
+
+    <section class="card">
+      <div class="eyebrow">Implementation</div>
+      <h2>落地到 QML 的数据接口</h2>
+      <ul class="notes">
+        <li><b>新增 progressKind</b>：<code>none / indeterminate / determinate</code>，由 C++ 根据当前搜索路径和引擎阶段决定，QML 不猜。</li>
+        <li><b>progressPercent 仅当 determinate</b>：图案 CPU 扫描、缓存构建可给；单人农场不给；图案 GPU 在 GPU 派发阶段切回 indeterminate。</li>
+        <li><b>progressSpeedText</b>：有 cps 才赋值；单人农场保持空字符串，QML 自动隐藏速度胶囊。</li>
+        <li><b>elapsed 由 QML 自己计时</b>：不再依赖隐藏旧控件标签，避免农场/图案标签不同步。</li>
+        <li><b>悬停取消</b>：<code>HoverHandler</code> 控制整块遮罩，不改变底层进度流。</li>
+        <li><b>多人农场</b>：当前 worker 文本里有 permille；如实时接入 progressPercent 就能升级为 determinate，否则保持 indeterminate。</li>
+      </ul>
+    </section>
+  </div>
+
+  <div class="foot">
+    设计稿仅用于确认搜索按钮的状态与动画规则。实际 QML 采用同一套数据语义：准确百分比 → 整块填充；无百分比 → 整块扫光 + 已耗时；有速度才显示速度；搜索中悬停 → 取消。
+  </div>
+</div>
+
+<script>
+const presets = [
+  { id: 'pattern-cpu', name: '图案 · CPU', label: '图案搜索 · CPU', pct: 'yes', speed: 'yes', elapsed: 'yes',
+    note: '扫描阶段有准确百分比和 cps，适合整块填充；不显示百分比数字。' },
+  { id: 'pattern-gpu', name: '图案 · GPU', label: '图案搜索 · GPU', pct: 'cond', speed: 'cond', elapsed: 'yes',
+    note: 'GPU 单次派发阶段没有可靠逐段百分比，按钮应自动切为整块扫光；回到 CPU 扫描/匹配时再切回填充。' },
+  { id: 'farm-fast', name: '单人 · 快速', label: '单人农场 · 快速', pct: 'no', speed: 'no', elapsed: 'yes',
+    note: '快速模式是抽样搜索，没有连续准确进度；使用整块扫光 + 已耗时，不显示速度。' },
+  { id: 'farm-balanced', name: '单人 · 平衡', label: '单人农场 · 平衡', pct: 'no', speed: 'no', elapsed: 'yes',
+    note: 'K3 预筛/上界复核是阶段式任务，当前没有连续百分比；使用整块扫光 + 已耗时。' },
+  { id: 'farm-exact', name: '单人 · 精确', label: '单人农场 · 精确', pct: 'no', speed: 'no', elapsed: 'yes',
+    note: '精确扫描耗时来自 CPU 逐区块路径，当前只提供已耗时，不伪造百分比或速度。' },
+  { id: 'multi', name: '多人农场', label: '多人农场', pct: 'cond', speed: 'no', elapsed: 'cond',
+    note: 'worker 消息里存在 permille 百分比，但当前没有接到 progressPercent；设计上先保持整块扫光，接入后再升级。' },
+  { id: 'cache', name: '缓存构建', label: '缓存构建', pct: 'yes', speed: 'yes', elapsed: 'yes',
+    note: '构建有真实百分比、万区块/秒和累计耗时，适合整块填充 + 速度胶囊。' }
+];
+
+let preset = presets[0];
+let running = false;
+let hovered = false;
+let disabled = false;
+let pct = 42;
+let seconds = 0;
+let timer = null;
+
+const $ = (id) => document.getElementById(id);
+const btn = $('searchBtn');
+
+function speedAvailable() {
+  return preset.speed === 'yes' || preset.speed === 'cond';
+}
+function percentAvailable() {
+  return preset.pct === 'yes';
+}
+function calcSpeed() {
+  if (!speedAvailable()) return '';
+  const base = preset.id === 'cache' ? 1284000 : 918000;
+  return Math.round(base * (0.7 + pct / 180)).toLocaleString('en-US') + ' 区块/秒';
+}
+function formatTime(s) {
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+}
+function setAvailability() {
+  const mark = (ok) => ok === 'yes' ? '<span class="yes">可</span>'
+    : ok === 'cond' ? '<span class="warn">分阶段</span>' : '<span class="no">不可</span>';
+  $('avPct').innerHTML = mark(preset.pct);
+  $('avSpeed').innerHTML = mark(preset.speed);
+  $('avElapsed').innerHTML = mark(preset.elapsed);
+  $('avShape').textContent = !running ? '空闲' : (percentAvailable() ? '整块填充' : '整块扫光');
+  $('presetNote').textContent = preset.note;
+}
+function setTextElapsed() {
+  $('btnElapsed').textContent = '已用 ' + formatTime(seconds);
+  $('btnElapsed').hidden = !running || percentAvailable();
+}
+function render() {
+  btn.classList.remove('is-determinate', 'is-busy', 'is-running', 'show-cancel');
+  btn.style.setProperty('--pct', pct + '%');
+  $('btnSpeed').hidden = true;
+  $('btnElapsed').hidden = true;
+  $('btnTitle').textContent = '';
+  $('btnSub').textContent = '';
+  $('btnMeta').textContent = '';
+  $('btnTitle').parentElement.style.display = '';
+
+  if (!running) {
+    btn.disabled = disabled;
+    if (disabled) {
+      $('btnTitle').textContent = '暂不可搜索';
+      $('btnSub').textContent = '请填写种子或图案';
+      $('btnMeta').textContent = '未就绪';
+    } else {
+      $('btnTitle').textContent = '开始搜索';
+      $('btnSub').textContent = preset.label;
+      $('btnMeta').textContent = '就绪';
+    }
+    btn.classList.remove('is-running');
+    // 取消遮罩只属于运行中的搜索；空闲态悬停不改变按钮。
+    $('btnElapsed').hidden = true;
+    $('btnSpeed').hidden = true;
+    setAvailability();
+    return;
+  }
+
+  btn.disabled = false;
+  btn.classList.add('is-running');
+  if (percentAvailable()) {
+    btn.classList.add('is-determinate');
+    // 用户规则：百分比阶段只保留整块背景动画，不显示文字数字。
+    $('btnTitle').textContent = '';
+    $('btnSub').textContent = '';
+    $('btnMeta').textContent = '';
+    $('btnTitle').parentElement.style.display = 'none';
+  } else {
+    btn.classList.add('is-busy');
+    $('btnTitle').textContent = '正在搜索';
+    $('btnSub').textContent = preset.label;
+    $('btnMeta').textContent = '';
+    $('btnTitle').parentElement.style.display = '';
+    $('btnElapsed').hidden = false;
+    setTextElapsed();
+  }
+
+  if (speedAvailable()) {
+    $('btnSpeed').hidden = false;
+    $('btnSpeedText').textContent = calcSpeed();
+  } else {
+    $('btnSpeed').hidden = true;
+  }
+  if (hovered) {
+    btn.classList.add('show-cancel');
+  }
+  setAvailability();
+}
+function tick() {
+  if (!running) return;
+  if (percentAvailable()) {
+    pct = Math.min(99, pct + Math.max(0.8, (100 - pct) * 0.018));
+  } else {
+    seconds += 1;
+  }
+  render();
+}
+function startTimer() {
+  stopTimer();
+  timer = setInterval(tick, 750);
+}
+function stopTimer() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
+
+const presetWrap = $('presets');
+presets.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.className = 'preset' + (i === 0 ? ' active' : '');
+  b.type = 'button';
+  b.textContent = p.name;
+  b.onclick = () => {
+    preset = p;
+    pct = 42;
+    seconds = 0;
+    document.querySelectorAll('.preset').forEach(el => el.classList.remove('active'));
+    b.classList.add('active');
+    render();
+  };
+  presetWrap.appendChild(b);
+});
+
+$('hoverToggle').onchange = (e) => { hovered = e.target.checked; render(); };
+$('disabledToggle').onchange = (e) => {
+  disabled = e.target.checked;
+  if (disabled) { running = false; stopTimer(); }
+  render();
+};
+$('pctRange').oninput = (e) => {
+  pct = Number(e.target.value);
+  if (running && percentAvailable()) render();
+};
+$('runningToggle').onclick = () => {
+  if (disabled) return;
+  running = !running;
+  if (running) {
+    pct = percentAvailable() ? Math.max(3, pct || 3) : 0;
+    seconds = 0;
+    startTimer();
+  } else {
+    stopTimer();
+  }
+  render();
+};
+$('resetBtn').onclick = () => {
+  running = false; hovered = false; disabled = false; pct = 42; seconds = 0;
+  stopTimer();
+  $('hoverToggle').checked = false;
+  $('disabledToggle').checked = false;
+  $('pctRange').value = '42';
+  render();
+};
+
+$('themeDark').onclick = () => {
+  document.documentElement.dataset.theme = 'dark';
+  $('themeDark').classList.add('active'); $('themeLight').classList.remove('active');
+};
+$('themeLight').onclick = () => {
+  document.documentElement.dataset.theme = 'light';
+  $('themeLight').classList.add('active'); $('themeDark').classList.remove('active');
+};
+
+render();
+setAvailability();
+</script>
+</body>
+</html>
