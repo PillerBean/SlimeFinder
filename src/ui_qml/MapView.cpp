@@ -6,16 +6,43 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QTimer>
+#include <QMutexLocker>
 
-MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
+MapFrameProvider::MapFrameProvider()
+    : QQuickImageProvider(QQuickImageProvider::Image)
+{
+}
+
+QImage MapFrameProvider::requestImage(const QString& id, QSize* size, const QSize& requested)
+{
+    QMutexLocker lock(&m_mutex);
+    QImage image = m_frames.value(id);
+    if (size) *size = image.size();
+    if (!image.isNull() && requested.isValid() && !requested.isEmpty())
+        image = image.scaled(requested, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return image;
+}
+
+void MapFrameProvider::setFrame(const QString& id, const QImage& image)
+{
+    QMutexLocker lock(&m_mutex);
+    m_frames.insert(id, image);
+    m_order.append(id);
+    // Keep only the last few frames: the QML Image may still reference the
+    // previous one while the scene graph is updating.
+    constexpr int kKeep = 3;
+    while (m_order.size() > kKeep) {
+        const QString old = m_order.takeFirst();
+        m_frames.remove(old);
+    }
+}
+
+MapFrameProvider* MapView::s_provider = nullptr;
+
+MapView::MapView(QQuickItem* parent) : QQuickItem(parent)
 {
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
-    setOpaquePainting(false);
-    setAntialiasing(true);
-    // Image render target avoids driver/FBO artifacts (black tiles) when the map
-    // item is recreated or transformed during page transitions.
-    setRenderTarget(QQuickPaintedItem::Image);
 
     auto* refresh = new QTimer(this);
     refresh->setInterval(220);
@@ -23,21 +50,27 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
     refresh->start();
 }
 
+void MapView::setFrameProvider(MapFrameProvider* provider)
+{
+    s_provider = provider;
+}
+
 void MapView::setMapWidget(MapPreviewWidget* widget)
 {
     m_widget = widget;
     if (m_widget) {
         m_widget->setShowMapOverlays(false, false);
-        // Re-created QML map pages must start from a deterministic camera; otherwise
-        // a stale widget center can make the first frame appear shifted.
         m_widget->resetView();
     }
+    m_frameReady = false;
+    m_renderCount = 0;
+    emit frameReadyChanged();
     rebuildFrame();
 }
 
 void MapView::rebuildFrame()
 {
-    if (!m_widget) return;
+    if (!m_widget || !s_provider) return;
     const QSize target = size().toSize();
     if (target.isEmpty()) return;
     if (m_widget->size() != target) m_widget->resize(target);
@@ -49,9 +82,34 @@ void MapView::rebuildFrame()
         m_widget->render(&widgetPainter, QPoint(), QRegion(),
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
-    // Reject transient frames with large pure-black patches (unloaded tile areas
-    // while the hidden map widget is warming up). Keep the previous good frame.
-    int samples = 0, black = 0;
+
+    // Reject transient frames with large pure-black patches (unloaded map
+    // tiles) instead of flashing them through the QML Image.
+    if (isBlackFrame(image)) {
+        QTimer::singleShot(140, this, [this]() { if (m_widget) rebuildFrame(); });
+        return;
+    }
+
+    m_frame = image;
+    ++m_renderCount;
+    const QString id = QStringLiteral("frame-%1").arg(++m_revision);
+    s_provider->setFrame(id, image);
+    m_frameUrl = QStringLiteral("image://mapframe/") + id;
+    emit frameUrlChanged();
+
+    if (!m_frameReady && m_renderCount >= 3) {
+        m_frameReady = true;
+        emit frameReadyChanged();
+    }
+    if (m_renderCount == 1 || m_renderCount == 2) {
+        QTimer::singleShot(110, this, [this]() { if (m_widget) rebuildFrame(); });
+    }
+}
+
+bool MapView::isBlackFrame(const QImage& image) const
+{
+    int samples = 0;
+    int black = 0;
     for (int y = 0; y < image.height(); y += 12) {
         const QRgb* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
         for (int x = 0; x < image.width(); x += 12) {
@@ -60,43 +118,17 @@ void MapView::rebuildFrame()
             if (qRed(c) < 8 && qGreen(c) < 8 && qBlue(c) < 8) ++black;
         }
     }
-    if (samples > 0 && black > samples / 20) {
-        QTimer::singleShot(140, this, [this]() { if (m_widget) rebuildFrame(); });
-        return;
-    }
-    m_frame = image;
-    ++m_renderCount;
-    if (!m_frameReady && m_renderCount >= 3) {
-        m_frameReady = true;
-        emit frameReadyChanged();
-    }
-    if (m_renderCount == 1 || m_renderCount == 2) {
-        // Warm up several frames after a page reload: the map's tile/cache layers
-        // can still be incomplete on the first paint, which used to show black
-        // patches through the QML item.
-        QTimer::singleShot(110, this, [this]() { if (m_widget) rebuildFrame(); });
-    }
-    update();
+    return samples > 0 && black > samples / 20;
 }
 
 void MapView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry)
 {
-    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() == oldGeometry.size()) return;
-    // The first frame can be produced while the QML layout is still settling.
-    // Invalidate it so a wrong-sized/offset frame is never stretched into view.
     m_frameReady = false;
     m_renderCount = 0;
+    emit frameReadyChanged();
     rebuildFrame();
-}
-
-void MapView::paint(QPainter* painter)
-{
-    if (m_frame.isNull()) {
-        painter->fillRect(QRectF(0, 0, width(), height()), m_backgroundColor);
-        return;
-    }
-    painter->drawImage(QRectF(0, 0, width(), height()), m_frame);
 }
 
 void MapView::setBackgroundColor(const QColor& color)
@@ -104,7 +136,7 @@ void MapView::setBackgroundColor(const QColor& color)
     if (!color.isValid() || color == m_backgroundColor) return;
     m_backgroundColor = color;
     emit backgroundColorChanged();
-    update();
+    rebuildFrame();
 }
 
 void MapView::zoomIn()

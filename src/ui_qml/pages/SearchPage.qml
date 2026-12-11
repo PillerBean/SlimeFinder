@@ -686,12 +686,19 @@ Item {
                                 anchors.fill: parent
                                 color: Theme.dark ? "#1B241E" : "#F4F7F2"
                             }
+                            Image {
+                                anchors.fill: parent
+                                source: mapView.frameUrl
+                                fillMode: Image.Stretch
+                                cache: false
+                                asynchronous: false
+                                visible: backend.seed.trim().length > 0 && mapView.frameReady
+                                smooth: false
+                            }
                             MapView {
                                 id: mapView
                                 anchors.fill: parent
                                 visible: backend.seed.trim().length > 0
-                                opacity: mapView.frameReady ? 1 : 0
-                                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 Component.onCompleted: backend.attachMapItem(mapView)
                             }
                             Text {

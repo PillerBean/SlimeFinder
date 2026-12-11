@@ -50,6 +50,9 @@ int main(int argc, char** argv)
     if (qEnvironmentVariableIsSet("SLIME_QML_MODE")) {
         bridge.setSearchMode(qEnvironmentVariableIntValue("SLIME_QML_MODE"));
     }
+    if (qEnvironmentVariableIsSet("SLIME_QML_RING_MODE")) {
+        bridge.setRingScanMode(qEnvironmentVariableIntValue("SLIME_QML_RING_MODE"));
+    }
 
     if (qEnvironmentVariableIsSet("SLIME_QML_PATTERN_GREEN")) {
         bridge.setPatternSize(5, 5);
@@ -78,6 +81,9 @@ int main(int argc, char** argv)
     }
 
     QQmlApplicationEngine engine;
+    auto* mapFrameProvider = new MapFrameProvider;
+    engine.addImageProvider(QStringLiteral("mapframe"), mapFrameProvider);
+    MapView::setFrameProvider(mapFrameProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &bridge);
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"),
         qEnvironmentVariableIntValue("SLIME_QML_PAGE"));
