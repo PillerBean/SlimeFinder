@@ -921,7 +921,7 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
     const bool dark = slime::ThemeManager::instance().isDark();
     p.fillRect(rect(), bg);
     // v3.14.1（反馈）：未填种子时只显示占位提示，绝不把默认种子 0 的地图画在下面。
-    if (!m_placeholder.isEmpty()) {
+    if (m_showInfo && !m_placeholder.isEmpty()) {
         QFont f = font();
         f.setPointSizeF(f.pointSizeF() * 1.2);
         p.setFont(f);
@@ -1100,7 +1100,7 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
     }
 
     // 5.5) v3.5.5：边界坐标刻度
-    drawAxisLabels(p);
+    if (m_showInfo) drawAxisLabels(p);
 
     // 6) 顶部信息条（QML 版可关闭，避免与顶部 UI 重叠）
     if (m_showInfo) {

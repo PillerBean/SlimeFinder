@@ -20,10 +20,10 @@ Rectangle {
     radius: Theme.radiusSmall
     color: {
         if (!root.enabled || root.busy) return Theme.surface2
-        if (root.primary) return hoverHandler.hovered ? Theme.brand800 : Theme.brand700
-        if (root.ghost) return hoverHandler.hovered ? Theme.surfaceHover : "transparent"
-        if (root.danger) return hoverHandler.hovered ? Theme.amberSoft : Theme.surface
-        return hoverHandler.hovered ? Theme.surfaceHover : Theme.surface
+        if (root.primary) return root.hovered ? Theme.brand800 : Theme.brand700
+        if (root.ghost) return root.hovered ? Theme.surfaceHover : "transparent"
+        if (root.danger) return root.hovered ? Theme.amberSoft : Theme.surface
+        return root.hovered ? Theme.surfaceHover : Theme.surface
     }
     border.width: root.ghost ? 0 : 1
     border.color: {

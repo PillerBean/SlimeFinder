@@ -49,6 +49,21 @@ void MapView::rebuildFrame()
         m_widget->render(&widgetPainter, QPoint(), QRegion(),
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
+    // Reject transient frames with large pure-black patches (unloaded tile areas
+    // while the hidden map widget is warming up). Keep the previous good frame.
+    int samples = 0, black = 0;
+    for (int y = 0; y < image.height(); y += 12) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); x += 12) {
+            ++samples;
+            const QRgb c = line[x];
+            if (qRed(c) < 8 && qGreen(c) < 8 && qBlue(c) < 8) ++black;
+        }
+    }
+    if (samples > 0 && black > samples / 20) {
+        QTimer::singleShot(140, this, [this]() { if (m_widget) rebuildFrame(); });
+        return;
+    }
     m_frame = image;
     ++m_renderCount;
     if (!m_frameReady && m_renderCount >= 3) {
