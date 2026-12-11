@@ -17,13 +17,6 @@ Rectangle {
     implicitWidth: 240
     implicitHeight: Math.max(140, headerRow.implicitHeight + contentColumn.implicitHeight + 9 + 28)
 
-    MouseArea {
-        anchors.fill: parent
-        z: -1
-        onClicked: parent.forceActiveFocus()
-        onWheel: wheel.accepted = false
-    }
-
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 14

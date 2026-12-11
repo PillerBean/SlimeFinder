@@ -72,11 +72,12 @@ void MainWindow::buildUi()
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.4afad877551a"));
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.ee266fcea944"));
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.2d629d28eb4c"));
-    m_w->rateUnitCombo->setCurrentIndex(std::clamp(m_settings.rateUnit, 0, 2));
+    m_w->rateUnitCombo->addItem(QStringLiteral("K/M/B/秒"));
+    m_w->rateUnitCombo->setCurrentIndex(std::clamp(m_settings.rateUnit, 0, 3));
     m_w->rateUnitCombo->setFixedWidth(76);
     m_w->rateUnitCombo->setToolTip(slime::ui::t("ui.38a03968acf8"));
     connect(m_w->rateUnitCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        m_settings.rateUnit = std::clamp(idx, 0, 2);
+        m_settings.rateUnit = std::clamp(idx, 0, 3);
         if (m_w->progressInfo) m_w->progressInfo->setToolTip(m_w->progressInfo->text());
     });
     progRow->addWidget(m_w->rateUnitCombo);

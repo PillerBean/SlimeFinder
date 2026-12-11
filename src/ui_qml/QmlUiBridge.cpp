@@ -186,6 +186,19 @@ void QmlUiBridge::setSearchMode(int value)
     emit canStartChanged();
 }
 
+
+int QmlUiBridge::cacheBuildRadius() const
+{
+    return m_window && m_window->m_w && m_window->m_w->bRadius
+               ? m_window->m_w->bRadius->value() : 1000;
+}
+void QmlUiBridge::setCacheBuildRadius(int value)
+{
+    if (!m_window || !m_window->m_w || !m_window->m_w->bRadius) return;
+    m_window->m_w->bRadius->setValue(std::clamp(value, 1, 31250000));
+    emit cacheBuildRadiusChanged();
+}
+
 int QmlUiBridge::radius() const
 {
     return m_window && m_window->m_w && m_window->m_w->rangeRadius
@@ -1487,6 +1500,7 @@ void QmlUiBridge::poll()
     emitIfChanged("seed", seed(), "seedChanged");
     emitIfChangedInt("searchMode", searchMode(), "searchModeChanged");
     emitIfChangedInt("radius", radius(), "radiusChanged");
+    emitIfChangedInt("cacheBuildRadius", cacheBuildRadius(), "cacheBuildRadiusChanged");
     emitIfChangedInt("startX", startX(), "startXChanged");
     emitIfChangedInt("startZ", startZ(), "startZChanged");
     emitIfChangedInt("targetCount", targetCount(), "targetCountChanged");

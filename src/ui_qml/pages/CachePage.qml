@@ -156,14 +156,14 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 300
                     title: "本地构建"
-                    hint: "范围跟随搜索页"
+                    hint: "独立范围，不影响搜索页"
 
                     Field {
                         id: buildRadius
                         label: "范围大小"
                         unit: "区块"
-                        text: String(backend.radius)
-                        onEditingFinished: backend.radius = parseInt(text) || backend.radius
+                        text: String(backend.cacheBuildRadius)
+                        onEditingFinished: backend.cacheBuildRadius = parseInt(text) || backend.cacheBuildRadius
                     }
                     Field {
                         id: buildMax
@@ -187,7 +187,7 @@ Item {
                                 Text { text: "预计位图"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
                                 Item { Layout.fillWidth: true }
                                 Text {
-                                    text: "≈ " + Math.max(1, Math.round(backend.radius * backend.radius * 4 / 8 / 1048576)) + " MB"
+                                    text: "≈ " + Math.max(1, Math.round(backend.cacheBuildRadius * backend.cacheBuildRadius * 4 / 8 / 1048576)) + " MB"
                                     color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
                                 }
                             }
@@ -302,6 +302,7 @@ Item {
 
                 ListView {
                     highlightFollowsCurrentItem: false
+            currentIndex: -1
             highlightRangeMode: ListView.NoHighlightRange
                     highlightMoveDuration: 0
                     id: packList

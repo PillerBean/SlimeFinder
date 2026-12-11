@@ -108,6 +108,15 @@ Item {
                 contentHeight: settingsColumn.height
                 flickableDirection: Flickable.VerticalFlick
 
+                WheelHandler {
+                    onWheel: (event) => {
+                        const maxY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+                        settingsScroll.contentY = Math.max(0, Math.min(maxY,
+                            settingsScroll.contentY - event.angleDelta.y * 0.55))
+                        event.accepted = true
+                    }
+                }
+
                 ColumnLayout {
                     id: settingsColumn
                     width: parent.width
@@ -497,10 +506,10 @@ Item {
                         }
                         SettingsRow {
                             title: "速度单位"
-                            hint: "自动 / 万 / 亿"
+                            hint: "自动 / 万 / 亿 / K/M/B"
                             AppComboBox {
                                 width: 120
-                                model: ["自动", "每秒", "万/秒", "亿/秒"]
+                                model: ["自动", "万/秒", "亿/秒", "K/M/B/秒"]
                                 currentIndex: backend.settings.rateUnit
                                 onActivated: backend.setSetting("rateUnit", index)
                             }

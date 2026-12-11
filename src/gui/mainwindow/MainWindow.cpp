@@ -659,9 +659,20 @@ QString progressStageName(int stage)
 }
 
 // v3.10.2（用户要求）：速度单位可在 万/秒 与 亿/秒 之间灵活切换（0=自动）
+static QString groupedCount(qint64 value)
+{
+    return QLocale(QLocale::English).toString(value);
+}
+
 QString rateText(double cps, int unit)
 {
     if (cps <= 0.0) return QString();
+    if (unit == 3) {
+        if (cps >= 1.0e9) return QStringLiteral("%1 B/秒").arg(cps / 1.0e9, 0, 'f', 2);
+        if (cps >= 1.0e6) return QStringLiteral("%1 M/秒").arg(cps / 1.0e6, 0, 'f', 2);
+        if (cps >= 1.0e3) return QStringLiteral("%1 K/秒").arg(cps / 1.0e3, 0, 'f', 1);
+        return QStringLiteral("%1 /秒").arg(cps, 0, 'f', 1);
+    }
     const bool yi = (unit == 2) || (unit == 0 && cps >= 1.0e8);
     if (yi) return slime::ui::t("ui.3865e40cfa59").arg(cps / 1.0e8, 0, 'f', 2);
     return slime::ui::t("ui.3f0fac451d57").arg(cps / 1.0e4, 0, 'f', 1);
@@ -672,15 +683,15 @@ QString progressStatsText(int64_t scanned, int64_t total, double cps, int64_t fo
     // 进度条分母是引擎口径总量；分块重叠/缓存统计可能让 scanned 略大于 total，
     // 展示时夹到 total，避免出现「扫描 101/100（101.0%）」。
     if (total > 0 && scanned > total) scanned = total;
-    QString text = slime::ui::t("ui.6bef0c87c214").arg(scanned);
+    QString text = slime::ui::t("ui.6bef0c87c214").arg(groupedCount(scanned));
     if (total > 0) {
         const double pct = 100.0 * static_cast<double>(scanned) / static_cast<double>(total);
-        text += slime::ui::t("ui.a762858dd578").arg(total).arg(pct, 0, 'f', 1);
+        text += slime::ui::t("ui.a762858dd578").arg(groupedCount(total)).arg(pct, 0, 'f', 1);
     } else {
         text += slime::ui::t("ui.6b7ffe992657");
     }
     if (cps > 0.0) text += slime::ui::t("ui.4e63cc922909") + rateText(cps, rateUnit);
-    if (found >= 0) text += slime::ui::t("ui.e1e99118cb5e").arg(found);
+    if (found >= 0) text += slime::ui::t("ui.e1e99118cb5e").arg(groupedCount(found));
     return text;
 }
 

@@ -127,6 +127,7 @@ Item {
 
             ListView {
                 highlightFollowsCurrentItem: false
+            currentIndex: -1
             highlightRangeMode: ListView.NoHighlightRange
                 highlightMoveDuration: 0
                 id: remoteList

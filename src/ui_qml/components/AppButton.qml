@@ -10,7 +10,7 @@ Rectangle {
     property bool ghost: false
     property bool danger: false
     property bool small: false
-    property bool hovered: mouse.containsMouse
+    property bool hovered: hoverHandler.hovered
     property bool busy: false
     signal clicked()
 
@@ -19,10 +19,10 @@ Rectangle {
     radius: Theme.radiusSmall
     color: {
         if (!root.enabled || root.busy) return Theme.surface2
-        if (root.primary) return mouse.containsMouse ? Theme.brand800 : Theme.brand700
-        if (root.ghost) return mouse.containsMouse ? Theme.surfaceHover : "transparent"
-        if (root.danger) return mouse.containsMouse ? Theme.amberSoft : Theme.surface
-        return mouse.containsMouse ? Theme.surfaceHover : Theme.surface
+        if (root.primary) return hoverHandler.hovered ? Theme.brand800 : Theme.brand700
+        if (root.ghost) return hoverHandler.hovered ? Theme.surfaceHover : "transparent"
+        if (root.danger) return hoverHandler.hovered ? Theme.amberSoft : Theme.surface
+        return hoverHandler.hovered ? Theme.surfaceHover : Theme.surface
     }
     border.width: root.ghost ? 0 : 1
     border.color: {
@@ -67,10 +67,15 @@ Rectangle {
         }
     }
 
+    HoverHandler {
+        id: hoverHandler
+        enabled: root.enabled && !root.busy
+        cursorShape: (root.enabled && !root.busy) ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
+
     MouseArea {
         id: mouse
         anchors.fill: parent
-        hoverEnabled: true
         enabled: root.enabled && !root.busy
         cursorShape: (root.enabled && !root.busy) ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.clicked()

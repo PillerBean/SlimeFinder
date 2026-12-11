@@ -26,7 +26,12 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
 void MapView::setMapWidget(MapPreviewWidget* widget)
 {
     m_widget = widget;
-    if (m_widget) m_widget->setShowMapOverlays(false, false);
+    if (m_widget) {
+        m_widget->setShowMapOverlays(false, false);
+        // Re-created QML map pages must start from a deterministic camera; otherwise
+        // a stale widget center can make the first frame appear shifted.
+        m_widget->resetView();
+    }
     rebuildFrame();
 }
 

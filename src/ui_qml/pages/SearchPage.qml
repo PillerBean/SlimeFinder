@@ -72,6 +72,15 @@ Item {
                 contentHeight: configColumn.height
                 flickableDirection: Flickable.VerticalFlick
 
+                WheelHandler {
+                    onWheel: (event) => {
+                        const maxY = Math.max(0, configFlick.contentHeight - configFlick.height)
+                        configFlick.contentY = Math.max(0, Math.min(maxY,
+                            configFlick.contentY - event.angleDelta.y * 0.55))
+                        event.accepted = true
+                    }
+                }
+
                 ColumnLayout {
                     id: configColumn
                     width: parent.width
@@ -778,6 +787,7 @@ Item {
                         }
                         ListView {
                             highlightFollowsCurrentItem: false
+            currentIndex: -1
             highlightRangeMode: ListView.NoHighlightRange
                             highlightMoveDuration: 0
                             id: resultList

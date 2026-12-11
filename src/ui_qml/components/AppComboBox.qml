@@ -85,6 +85,7 @@ ComboBox {
     delegate: ItemDelegate {
         width: root.width - 8
         height: 28
+        hoverEnabled: false
         contentItem: Text {
             text: modelData
             color: highlighted ? Theme.brand700 : Theme.ink2

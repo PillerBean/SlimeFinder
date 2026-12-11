@@ -34,6 +34,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString seed READ seed WRITE setSeed NOTIFY seedChanged)
     Q_PROPERTY(int searchMode READ searchMode WRITE setSearchMode NOTIFY searchModeChanged)
     Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY radiusChanged)
+    Q_PROPERTY(int cacheBuildRadius READ cacheBuildRadius WRITE setCacheBuildRadius NOTIFY cacheBuildRadiusChanged)
     Q_PROPERTY(int startX READ startX WRITE setStartX NOTIFY startXChanged)
     Q_PROPERTY(int startZ READ startZ WRITE setStartZ NOTIFY startZChanged)
     Q_PROPERTY(int targetCount READ targetCount WRITE setTargetCount NOTIFY targetCountChanged)
@@ -126,6 +127,8 @@ public:
     int searchMode() const;
     void setSearchMode(int value);
     int radius() const;
+    int cacheBuildRadius() const;
+    void setCacheBuildRadius(int value);
     void setRadius(int value);
     int startX() const;
     void setStartX(int value);
@@ -280,6 +283,7 @@ signals:
     void seedChanged();
     void searchModeChanged();
     void radiusChanged();
+    void cacheBuildRadiusChanged();
     void startXChanged();
     void startZChanged();
     void targetCountChanged();

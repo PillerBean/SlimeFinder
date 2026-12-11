@@ -8,7 +8,6 @@ Item {
 
     property bool opened: false
     property var cells: []
-    property bool applyingLocal: false
 
     anchors.fill: parent
     visible: opened || opacity > 0.001
@@ -26,17 +25,11 @@ Item {
     }
 
     function sync() {
-        if (applyingLocal) return
         const c = backend.patternCells
         cells = (c && c.length > 0) ? c.slice() : []
     }
 
     onOpenedChanged: if (opened) sync()
-
-    Connections {
-        target: backend
-        function onPatternChanged() { root.sync() }
-    }
 
     Component.onCompleted: sync()
 
@@ -107,9 +100,12 @@ Item {
                 AppButton {
                     text: "应用规格"
                     small: true
-                    onClicked: backend.setPatternSize(
-                        Math.max(1, Math.min(64, parseInt(rowsField.text) || 5)),
-                        Math.max(1, Math.min(64, parseInt(colsField.text) || 5)))
+                    onClicked: {
+                        backend.setPatternSize(
+                            Math.max(1, Math.min(64, parseInt(rowsField.text) || 5)),
+                            Math.max(1, Math.min(64, parseInt(colsField.text) || 5)))
+                        root.sync()
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 Text {
@@ -174,14 +170,12 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
-                                        root.applyingLocal = true
                                         const c = root.cells.slice()
                                         c[index] = next
                                         root.cells = c
                                         backend.setPatternCell(
                                             Math.floor(index / backend.patternCols),
                                             index % backend.patternCols, next)
-                                        root.applyingLocal = false
                                     }
                                 }
                             }
