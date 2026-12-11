@@ -200,6 +200,39 @@
     background: #9a5d0f;
   }
 
+  /* 加载 -> 0 结果通用过渡：红色填充淡入 + 中心光晕 + 警告图标弹出。
+     取消路径不经过这个动画，而是直接回到空闲。 */
+  .search-btn .empty-fill {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: linear-gradient(135deg, var(--danger), color-mix(in srgb, var(--danger) 58%, #180a08));
+    opacity: 0; transition: opacity .48s ease;
+  }
+  .search-btn.is-empty .empty-fill { opacity: 1; }
+  .search-btn .empty-glow {
+    position: absolute; inset: -15%; z-index: 2; pointer-events: none;
+    background: radial-gradient(circle at center, rgba(255,255,255,.34), transparent 58%);
+    opacity: 0; transform: scale(.25);
+  }
+  .search-btn.empty-enter .empty-glow { animation: emptyGlow .78s cubic-bezier(.2,.7,.2,1) forwards; }
+  @keyframes emptyGlow {
+    0% { opacity: 0; transform: scale(.2); }
+    28% { opacity: .55; }
+    100% { opacity: 0; transform: scale(1.3); }
+  }
+  .search-btn.is-empty .content { z-index: 4; }
+  .search-btn.is-empty.empty-enter .content { animation: emptyContentIn .42s ease .10s both; }
+  .search-btn.is-empty.empty-enter .icon { animation: warningPop .5s cubic-bezier(.2,.9,.3,1.25) both; }
+  .search-btn.is-empty .labels strong { color: #fff; }
+  @keyframes emptyContentIn {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes warningPop {
+    0% { transform: scale(.65) rotate(-7deg); opacity: .2; }
+    55% { transform: scale(1.12) rotate(2deg); opacity: 1; }
+    100% { transform: scale(1) rotate(0); opacity: 1; }
+  }
+
   /* 空结果：红色严重状态 */
   .search-btn.is-empty {
     background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 88%, #27100d),
@@ -366,6 +399,8 @@
         <button class="search-btn" id="searchBtn" type="button">
           <span class="fill"></span>
           <span class="sweep"></span>
+          <span class="empty-fill"></span>
+          <span class="empty-glow"></span>
           <span class="content">
             <span class="icon" id="btnIcon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -394,6 +429,7 @@
           <label><input type="checkbox" id="emptyToggle"> 无结果</label>
           <label>模拟百分比 <input type="range" id="pctRange" min="0" max="100" value="42"></label>
           <button class="btn-small" id="runningToggle" type="button">切换 搜索中 / 空闲</button>
+          <button class="btn-small" id="finishEmptyBtn" type="button">完成 · 0 结果</button>
           <button class="btn-small" id="resetBtn" type="button">重置</button>
         </div>
 
@@ -428,7 +464,7 @@
   <div class="split">
     <section class="card">
       <div class="eyebrow">States</div>
-      <h2>七种核心外观</h2>
+      <h2>八种核心外观</h2>
       <div class="gallery">
           <div class="state-card">
             <div class="label">01 · 空闲 / 可开始</div>
@@ -485,8 +521,18 @@
               <span class="cancelling-layer"><span class="spinner"></span><span>正在取消中…</span></span>
             </button>
           </div>
+          <div class="state-card">
+            <div class="label">08 · 加载 → 0 结果：红色扩散通用过渡</div>
+            <button class="search-btn is-empty" type="button">
+              <span class="empty-fill"></span>
+              <span class="empty-glow"></span>
+              <span class="content"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 17H3L12 3z"/><path d="M12 9v5M12 17h.01"/></svg></span>
+              <span class="labels"><strong>没有找到结果</strong></span></span>
+            </button>
+          </div>
         </div>
         <p style="margin-top:10px">悬停态不单独占一张图：任意搜索中状态在鼠标进入按钮时，整块背景切换为琥珀色“取消”，离开后回到原动画，不中断搜索。</p>
+        <p style="margin-top:6px">加载阶段正常结束且 0 结果时，统一经过“红色填充淡入 + 中心光晕 + 警告图标弹出”的过渡；取消路径不经过此动画，而是回到空闲，避免把“用户取消”误显示成“没有找到结果”。</p>
     </section>
 
     <section class="card">
@@ -535,6 +581,7 @@ let pct = 42;
 let seconds = 0;
 let timer = null;
 let cancelTimer = null;
+let emptyAnimTimer = null;
 
 const $ = (id) => document.getElementById(id);
 const btn = $('searchBtn');
@@ -592,6 +639,20 @@ function render() {
   }
   setAvailability();
 }
+function showEmpty(animated) {
+  if (cancelling) return;
+  const wasRunning = running;
+  running = false; empty = true; cancelling = false; stopTimer();
+  render();
+  if (animated && wasRunning) {
+    btn.classList.remove('empty-enter');
+    // 强制一次重排，让同一个 class 再次触发动画
+    void btn.offsetWidth;
+    btn.classList.add('empty-enter');
+    clearTimeout(emptyAnimTimer);
+    emptyAnimTimer = setTimeout(() => btn.classList.remove('empty-enter'), 900);
+  }
+}
 function tick() {
   if (!running || cancelling) return;
   if (percentAvailable()) pct = Math.min(99.99, pct + Math.max(0.05, (100 - pct) * 0.018));
@@ -640,9 +701,12 @@ $('disabledToggle').onchange = (e) => {
   render();
 };
 $('emptyToggle').onchange = (e) => {
-  empty = e.target.checked;
-  if (empty) { running = false; cancelling = false; stopTimer(); }
-  render();
+  if (e.target.checked) {
+    showEmpty(true);
+  } else {
+    empty = false;
+    render();
+  }
 };
 $('pctRange').oninput = (e) => {
   pct = Number(e.target.value);
@@ -656,10 +720,14 @@ $('runningToggle').onclick = () => {
   }
   render();
 };
+$('finishEmptyBtn').onclick = () => {
+  showEmpty(true);
+};
 $('resetBtn').onclick = () => {
   running = false; hovered = false; disabled = false; empty = false; cancelling = false;
   pct = 42; seconds = 0;
-  clearTimeout(cancelTimer); stopTimer();
+  clearTimeout(cancelTimer); clearTimeout(emptyAnimTimer); stopTimer();
+  btn.classList.remove('empty-enter');
   $('hoverToggle').checked = false;
   $('disabledToggle').checked = false;
   $('emptyToggle').checked = false;
