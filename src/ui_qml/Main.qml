@@ -24,8 +24,20 @@ Window {
     Component { id: settingsComp; SettingsPage {} }
 
     Rectangle {
+        id: shell
         anchors.fill: parent
         color: Theme.paper
+        opacity: 0
+
+        Component.onCompleted: introFade.start()
+        NumberAnimation {
+            id: introFade
+            target: shell
+            property: "opacity"
+            to: 1
+            duration: 260
+            easing.type: Easing.OutCubic
+        }
 
         Rectangle {
             id: sidebar

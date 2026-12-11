@@ -66,6 +66,7 @@ Item {
                 Layout.margins: 16
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 TextArea {
                     id: textArea
                     width: parent.width

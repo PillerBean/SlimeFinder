@@ -91,6 +91,7 @@ Rectangle {
                 visible: root.tab === 0
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 TextArea {
                     width: parent.width
                     readOnly: true
@@ -110,6 +111,7 @@ Rectangle {
                 visible: root.tab === 1
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 TextArea {
                     width: parent.width
                     readOnly: true
@@ -129,6 +131,7 @@ Rectangle {
                 visible: root.tab === 2
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 TextArea {
                     width: parent.width
                     readOnly: true
@@ -153,6 +156,7 @@ Rectangle {
                     Layout.fillHeight: true
                     clip: true
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                     TextArea {
                         id: terminalOutput
                         width: parent.width
