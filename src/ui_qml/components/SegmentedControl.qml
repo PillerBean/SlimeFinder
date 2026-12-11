@@ -9,7 +9,12 @@ Rectangle {
     property int currentIndex: 0
     signal activated(int index)
 
-    implicitWidth: row.implicitWidth + 6
+    readonly property real itemSpacing: 2
+    readonly property real itemWidth: row.width > 0 && options.length > 0
+                                     ? (row.width - itemSpacing * (options.length - 1)) / options.length
+                                     : 0
+
+    implicitWidth: Math.max(80, options.length * 56 + 6)
     implicitHeight: 32
     radius: Theme.radiusSmall
     color: Theme.surface2
@@ -18,17 +23,15 @@ Rectangle {
 
     Rectangle {
         id: indicator
-        readonly property var currentItem: optionsRepeater.itemAt(root.currentIndex)
-        x: row.x + (currentItem ? currentItem.x : 0)
+        x: row.x + root.currentIndex * (root.itemWidth + root.itemSpacing)
         y: row.y
-        width: currentItem ? currentItem.width : 0
+        width: root.itemWidth
         height: row.height
         radius: 6
         color: Theme.surface
         border.width: 1
         border.color: Theme.line
-        visible: currentItem !== undefined && currentItem !== null
-        opacity: visible ? 1 : 0
+        visible: root.options.length > 0 && root.itemWidth > 0
         Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     }
@@ -37,17 +40,17 @@ Rectangle {
         id: row
         anchors.fill: parent
         anchors.margins: 3
-        spacing: 2
+        spacing: root.itemSpacing
         z: 1
 
         Repeater {
-            id: optionsRepeater
             model: root.options
             delegate: Rectangle {
                 required property int index
                 required property var modelData
+                Layout.fillWidth: true
                 Layout.fillHeight: true
-                implicitWidth: optionText.implicitWidth + 18
+                implicitWidth: 0
                 radius: 6
                 color: "transparent"
 

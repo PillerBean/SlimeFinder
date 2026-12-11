@@ -211,6 +211,7 @@ Item {
                         AppButton {
                             text: backend.running ? "构建中…" : "开始构建"
                             primary: true
+                            busy: backend.running
                             enabled: !backend.running
                             onClicked: backend.startCacheBuild()
                         }

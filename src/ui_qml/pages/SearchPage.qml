@@ -643,6 +643,9 @@ Item {
                                 anchors.margins: 10
                                 height: 22
                                 radius: 6
+                                visible: backend.seed.length > 0
+                                opacity: visible ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
                                 color: Theme.surface
                                 border.width: 1
                                 border.color: Theme.line
