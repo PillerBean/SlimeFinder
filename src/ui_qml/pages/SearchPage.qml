@@ -176,7 +176,6 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 245
                     visible: backend.searchMode > 0
                     title: "农场规划"
                     tag: backend.searchMode === 2 ? "多传送门 · BETA" : "单人农场"
@@ -189,252 +188,241 @@ Item {
                         onActivated: index => backend.searchMode = index === 0 ? 1 : 2
                     }
 
-                    ScrollView {
+            ColumnLayout {
+                visible: backend.searchMode === 1
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: "搜索精度"
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    Layout.fillWidth: true
+                }
+                SegmentedControl {
+                    Layout.fillWidth: true
+                    options: ["快速预览", "K3 折中", "精确逐区块"]
+                    currentIndex: backend.ringScanMode
+                    onActivated: backend.ringScanMode = index
+                }
+                Text {
+                    text: backend.ringScanMode === 0
+                          ? "快速预览：先大范围粗扫，适合先找候选"
+                          : (backend.ringScanMode === 1
+                             ? "K3 折中：按步长抽样，速度和精度平衡"
+                             : "精确逐区块：逐格精算，最慢但结果最稳")
+                    color: Theme.faint
+                    wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 9
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 26
+                    verticalAlignment: Text.AlignTop
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    visible: backend.platform === 1
+                    Text {
+                        text: "基岩模拟距离"; color: Theme.ink2
+                        font.family: Theme.fontFamily; font.pixelSize: 11
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: availableWidth
-                        ScrollBar.vertical.policy: ScrollBar.AsNeeded
-                        ColumnLayout {
-                            width: parent.width
-                            spacing: 8
-
-                    ColumnLayout {
-                        visible: backend.searchMode === 1
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Text {
-                            text: "搜索精度"
-                            color: Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            Layout.fillWidth: true
-                        }
-                        SegmentedControl {
-                            Layout.fillWidth: true
-                            options: ["快速预览", "K3 折中", "精确逐区块"]
-                            currentIndex: backend.ringScanMode
-                            onActivated: backend.ringScanMode = index
-                        }
-                        Text {
-                            text: backend.ringScanMode === 0
-                                  ? "快速预览：先大范围粗扫，适合先找候选"
-                                  : (backend.ringScanMode === 1
-                                     ? "K3 折中：按步长抽样，速度和精度平衡"
-                                     : "精确逐区块：逐格精算，最慢但结果最稳")
-                            color: Theme.faint
-                            wrapMode: Text.WordWrap
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 9
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 26
-                            verticalAlignment: Text.AlignTop
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            visible: backend.platform === 1
-                            Text {
-                                text: "基岩模拟距离"; color: Theme.ink2
-                                font.family: Theme.fontFamily; font.pixelSize: 11
-                                Layout.fillWidth: true
-                            }
-                            Field {
-                                width: 82
-                                text: String(backend.bedrockSimDistance)
-                                onEditingFinished: backend.setBedrockSimDistance(parseInt(text) || 8)
-                            }
-                            Text {
-                                text: "区块"; color: Theme.faint
-                                font.family: Theme.fontFamily; font.pixelSize: 10
-                            }
-                        }
-                        Text {
-                            text: "寻找有效面积最大的单人挂机区域；结果会标出建议挂机点与 Y 高度。"
-                            color: Theme.muted; wrapMode: Text.WordWrap
-                            font.family: Theme.fontFamily; font.pixelSize: 11
-                            Layout.fillWidth: true
-                        }
                     }
+                    Field {
+                        width: 82
+                        text: String(backend.bedrockSimDistance)
+                        onEditingFinished: backend.setBedrockSimDistance(parseInt(text) || 8)
+                    }
+                    Text {
+                        text: "区块"; color: Theme.faint
+                        font.family: Theme.fontFamily; font.pixelSize: 10
+                    }
+                }
+                Text {
+                    text: "寻找有效面积最大的单人挂机区域；结果会标出建议挂机点与 Y 高度。"
+                    color: Theme.muted; wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily; font.pixelSize: 11
+                    Layout.fillWidth: true
+                }
+            }
 
-                    ColumnLayout {
-                        visible: backend.searchMode === 2
+            ColumnLayout {
+                visible: backend.searchMode === 2
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: "BETA · 多人传送门农场仍在测试，请以游戏内实际结果校验。"
+                    color: Theme.amber
+                    wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 9
+                    Layout.fillWidth: true
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        label: "搜索中心 X"; unit: "区块"
+                        text: String(backend.multiCenterX)
+                        onEditingFinished: backend.setMultiCenterX(parseInt(text) || 0)
+                    }
+                    Field {
+                        label: "搜索中心 Z"; unit: "区块"
+                        text: String(backend.multiCenterZ)
+                        onEditingFinished: backend.setMultiCenterZ(parseInt(text) || 0)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        label: "搜索半区"; unit: "区块"
+                        text: String(backend.multiSearchHalf)
+                        onEditingFinished: backend.setMultiSearchHalf(parseInt(text) || 128)
+                    }
+                    Field {
+                        label: "收集半区"; unit: "地狱格"
+                        text: String(backend.multiScatterHalf)
+                        onEditingFinished: backend.setMultiScatterHalf(parseInt(text) || 64)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Field {
+                        label: "传送门数量"; unit: "个"
+                        text: String(backend.multiPortalCount)
+                        onEditingFinished: backend.setMultiPortalCount(parseInt(text) || 4)
+                    }
+                    Field {
+                        label: "时间预算"; unit: "小时"
+                        text: backend.multiTimeHours.toFixed(2)
+                        onEditingFinished: backend.setMultiTimeHours(parseFloat(text) || 0.5)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: "无限时间"; color: Theme.ink2
+                        font.family: Theme.fontFamily; font.pixelSize: 11
                         Layout.fillWidth: true
-                        spacing: 8
-                        Text {
-                            text: "BETA · 多人传送门农场仍在测试，请以游戏内实际结果校验。"
-                            color: Theme.amber
-                            wrapMode: Text.WordWrap
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 9
-                            Layout.fillWidth: true
-                        }
+                    }
+                    AppSwitch {
+                        checked: backend.multiInfiniteTime
+                        onToggled: backend.setMultiInfiniteTime(checked)
+                    }
+                }
+                Text {
+                    text: "算法模式"
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    Layout.fillWidth: true
+                }
+                AppComboBox {
+                    Layout.fillWidth: true
+                    model: ["全量精确", "快速全图"]
+                    currentIndex: backend.multiMode
+                    onActivated: backend.multiMode = index
+                }
+                Text {
+                    text: "同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。"
+                    color: Theme.muted; wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily; font.pixelSize: 11
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: backend.multiEstimate
+                    color: Theme.muted; wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily; font.pixelSize: 10
+                    Layout.fillWidth: true
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 152
+                    radius: 9
+                    color: Theme.surface2
+                    border.width: 1
+                    border.color: Theme.line
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        spacing: 4
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
-                            Field {
-                                label: "搜索中心 X"; unit: "区块"
-                                text: String(backend.multiCenterX)
-                                onEditingFinished: backend.setMultiCenterX(parseInt(text) || 0)
-                            }
-                            Field {
-                                label: "搜索中心 Z"; unit: "区块"
-                                text: String(backend.multiCenterZ)
-                                onEditingFinished: backend.setMultiCenterZ(parseInt(text) || 0)
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Field {
-                                label: "搜索半区"; unit: "区块"
-                                text: String(backend.multiSearchHalf)
-                                onEditingFinished: backend.setMultiSearchHalf(parseInt(text) || 128)
-                            }
-                            Field {
-                                label: "收集半区"; unit: "地狱格"
-                                text: String(backend.multiScatterHalf)
-                                onEditingFinished: backend.setMultiScatterHalf(parseInt(text) || 64)
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Field {
-                                label: "传送门数量"; unit: "个"
-                                text: String(backend.multiPortalCount)
-                                onEditingFinished: backend.setMultiPortalCount(parseInt(text) || 4)
-                            }
-                            Field {
-                                label: "时间预算"; unit: "小时"
-                                text: backend.multiTimeHours.toFixed(2)
-                                onEditingFinished: backend.setMultiTimeHours(parseFloat(text) || 0.5)
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
                             Text {
-                                text: "无限时间"; color: Theme.ink2
+                                text: "预计上限（估算）"; color: Theme.ink2
                                 font.family: Theme.fontFamily; font.pixelSize: 11
+                                font.weight: Font.DemiBold
                                 Layout.fillWidth: true
                             }
-                            AppSwitch {
-                                checked: backend.multiInfiniteTime
-                                onToggled: backend.setMultiInfiniteTime(checked)
+                            Text {
+                                text: "未标定"; color: Theme.faint
+                                font.family: Theme.fontFamily; font.pixelSize: 9
+                            }
+                            Field {
+                                width: 62
+                                text: backend.multiSimQ.toFixed(2)
+                                onEditingFinished: backend.setMultiSimQ(parseFloat(text) || 5.0)
+                            }
+                            Text {
+                                text: "% q"; color: Theme.faint
+                                font.family: Theme.fontFamily; font.pixelSize: 9
                             }
                         }
-                        Text {
-                            text: "算法模式"
-                            color: Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 10
+                        RowLayout {
                             Layout.fillWidth: true
-                        }
-                        AppComboBox {
-                            Layout.fillWidth: true
-                            model: ["全量精确", "快速全图"]
-                            currentIndex: backend.multiMode
-                            onActivated: backend.multiMode = index
-                        }
-                        Text {
-                            text: "同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。"
-                            color: Theme.muted; wrapMode: Text.WordWrap
-                            font.family: Theme.fontFamily; font.pixelSize: 11
-                            Layout.fillWidth: true
-                        }
-                        Text {
-                            text: backend.multiEstimate
-                            color: Theme.muted; wrapMode: Text.WordWrap
-                            font.family: Theme.fontFamily; font.pixelSize: 10
-                            Layout.fillWidth: true
+                            Text {
+                                text: "上界"; color: Theme.muted
+                                font.family: Theme.fontFamily; font.pixelSize: 9
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: backend.multiSimUpper.length > 0 ? backend.multiSimUpper : "—"
+                                color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 11
+                            }
                         }
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 152
-                            radius: 9
-                            color: Theme.surface2
-                            border.width: 1
-                            border.color: Theme.line
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 9
-                                spacing: 4
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text {
-                                        text: "预计上限（估算）"; color: Theme.ink2
-                                        font.family: Theme.fontFamily; font.pixelSize: 11
-                                        font.weight: Font.DemiBold
-                                        Layout.fillWidth: true
-                                    }
-                                    Text {
-                                        text: "未标定"; color: Theme.faint
-                                        font.family: Theme.fontFamily; font.pixelSize: 9
-                                    }
-                                    Field {
-                                        width: 62
-                                        text: backend.multiSimQ.toFixed(2)
-                                        onEditingFinished: backend.setMultiSimQ(parseFloat(text) || 5.0)
-                                    }
-                                    Text {
-                                        text: "% q"; color: Theme.faint
-                                        font.family: Theme.fontFamily; font.pixelSize: 9
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text {
-                                        text: "上界"; color: Theme.muted
-                                        font.family: Theme.fontFamily; font.pixelSize: 9
-                                        Layout.fillWidth: true
-                                    }
-                                    Text {
-                                        text: backend.multiSimUpper.length > 0 ? backend.multiSimUpper : "—"
-                                        color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 11
-                                    }
-                                }
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    height: 5
-                                    radius: 3
-                                    color: Theme.line
-                                    Rectangle {
-                                        width: parent.width * page.simPercent() / 100
-                                        height: parent.height
-                                        radius: 3
-                                        color: Theme.brand500
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text {
-                                        text: "当前 / 上界 " + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
-                                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
-                                        Layout.fillWidth: true
-                                    }
-                                    Text {
-                                        text: backend.multiSimGap
-                                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
-                                    }
-                                }
-                                Text {
-                                    text: backend.multiSimPrevious
-                                    color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
-                                    Layout.fillWidth: true
-                                }
-                                Text {
-                                    visible: backend.multiSimWarning.length > 0
-                                    text: backend.multiSimWarning
-                                    color: Theme.amber; wrapMode: Text.WordWrap
-                                    font.family: Theme.fontFamily; font.pixelSize: 9
-                                    Layout.fillWidth: true
-                                }
+                            height: 5
+                            radius: 3
+                            color: Theme.line
+                            Rectangle {
+                                width: parent.width * page.simPercent() / 100
+                                height: parent.height
+                                radius: 3
+                                color: Theme.brand500
                             }
                         }
-                    }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: "当前 / 上界 " + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
+                                color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: backend.multiSimGap
+                                color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                            }
+                        }
+                        Text {
+                            text: backend.multiSimPrevious
+                            color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            visible: backend.multiSimWarning.length > 0
+                            text: backend.multiSimWarning
+                            color: Theme.amber; wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily; font.pixelSize: 9
+                            Layout.fillWidth: true
                         }
                     }
+                }
+            }
+                
                 }
 
                 AppCard {

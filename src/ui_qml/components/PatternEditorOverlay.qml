@@ -164,21 +164,36 @@ Item {
                                               : (state === 1 ? Theme.line
                                                              : (Theme.dark ? "#43594A" : "#B9C8B7"))
                                 Behavior on color { ColorAnimation { duration: 90 } }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
-                                        const c = root.cells.slice()
-                                        c[index] = next
-                                        root.cells = c
-                                        backend.setPatternCell(
-                                            Math.floor(index / backend.patternCols),
-                                            index % backend.patternCols, next)
-                                    }
-                                }
                             }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const cs = patternArea.cellSize
+                            const gap = patternArea.gap
+                            const cols = backend.patternCols
+                            const rows = backend.patternRows
+                            const gw = cols * cs + (cols - 1) * gap
+                            const gh = rows * cs + (rows - 1) * gap
+                            const ox = (patternArea.width - gw) / 2
+                            const oy = (patternArea.height - gh) / 2
+                            const col = Math.floor((mouse.x - ox) / (cs + gap))
+                            const row = Math.floor((mouse.y - oy) / (cs + gap))
+                            if (col < 0 || row < 0 || col >= cols || row >= rows) return
+                            const cellX = ox + col * (cs + gap)
+                            const cellY = oy + row * (cs + gap)
+                            if (mouse.x > cellX + cs || mouse.y > cellY + cs) return
+                            const index = row * cols + col
+                            const current = (index < root.cells.length ? root.cells[index] : backend.patternCells[index]) || 0
+                            const next = mouse.button === Qt.RightButton ? 0 : (current + 1) % 3
+                            const c = root.cells.slice()
+                            c[index] = next
+                            root.cells = c
+                            backend.setPatternCell(row, col, next)
                         }
                     }
                 }
