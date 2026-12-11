@@ -244,6 +244,8 @@ public:
     Q_INVOKABLE void probeGpu();
     Q_INVOKABLE void checkUpdate();
     Q_INVOKABLE void openReleasePage();
+    Q_INVOKABLE void applyFullscreen(bool fullscreen);
+    Q_INVOKABLE void toggleFullscreen();
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void refreshCache();

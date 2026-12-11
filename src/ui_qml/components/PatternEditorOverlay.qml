@@ -8,6 +8,7 @@ Item {
 
     property bool opened: false
     property var cells: []
+    property bool applyingLocal: false
 
     anchors.fill: parent
     visible: opened || opacity > 0.001
@@ -18,7 +19,14 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
+    function activeCount() {
+        let n = 0
+        for (let i = 0; i < cells.length; ++i) if (cells[i] !== 0) ++n
+        return n
+    }
+
     function sync() {
+        if (applyingLocal) return
         const c = backend.patternCells
         cells = (c && c.length > 0) ? c.slice() : []
     }
@@ -62,9 +70,15 @@ Item {
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "大尺寸图案在窗口内滚动；左键灰→白→绿，右键清灰。"; color: Theme.muted
+                        text: "大尺寸图案自动缩小显示；左键灰→白→绿，右键清灰。"; color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
+                }
+                Text {
+                    text: "有效格 " + root.activeCount()
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
                 }
                 Item { Layout.fillWidth: true }
                 AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
@@ -109,6 +123,7 @@ Item {
             }
 
             Rectangle {
+                id: patternArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 10
@@ -117,31 +132,25 @@ Item {
                 border.color: Theme.line
                 clip: true
 
-                ScrollView {
-                    id: patternScroll
-                    anchors.fill: parent
-                    anchors.margins: 10
-                    clip: true
-                    contentWidth: patternGrid.implicitWidth + 20
-                    contentHeight: patternGrid.implicitHeight + 20
-                    ScrollBar.horizontal.policy: ScrollBar.AsNeeded
-                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                    readonly property int gap: 3
+                    readonly property int cellSize: Math.max(8, Math.min(30, Math.floor(Math.min(
+                        (width - 20 - (backend.patternCols - 1) * gap) / Math.max(1, backend.patternCols),
+                        (height - 20 - (backend.patternRows - 1) * gap) / Math.max(1, backend.patternRows)))))
 
                     Grid {
                         id: patternGrid
+                        anchors.centerIn: parent
                         columns: backend.patternCols
-                        spacing: 3
-                        x: 10
-                        y: 10
+                        spacing: patternArea.gap
 
                         Repeater {
                             model: backend.patternCells
                             delegate: Rectangle {
                                 property int state: index >= 0 && index < root.cells.length
                                                       ? root.cells[index] : modelData
-                                width: 28
-                                height: 28
-                                radius: 4
+                                width: patternArea.cellSize
+                                height: patternArea.cellSize
+                                radius: Math.max(2, Math.min(5, width / 6))
                                 color: state === 2 ? Theme.brand500
                                        : (state === 1 ? Theme.surface
                                                       : (Theme.dark ? "#2D3D33" : "#D5DFD2"))
@@ -156,19 +165,21 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
+                                        root.applyingLocal = true
+                                        state = next
                                         const c = root.cells.slice()
                                         c[index] = next
                                         root.cells = c
                                         backend.setPatternCell(
                                             Math.floor(index / backend.patternCols),
                                             index % backend.patternCols, next)
+                                        root.applyingLocal = false
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
             RowLayout {
                 Layout.fillWidth: true

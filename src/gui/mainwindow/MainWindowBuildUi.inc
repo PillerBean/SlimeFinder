@@ -656,6 +656,7 @@ void MainWindow::buildUi()
         m_w->ringScanCombo->addItem(slime::ui::t("ui.ring_scan_k3"), 3);
         m_w->ringScanCombo->addItem(slime::ui::text(slime::ui::Key::RingScanExact), 1);
         m_w->ringScanCombo->setToolTip(slime::ui::t("ui.5201f6ebf6aa"));
+        m_w->ringScanCombo->setCurrentIndex(2);   // default to exact, never silently sample
         ringModeRow->addWidget(m_w->ringScanCombo);
         ringModeRow->addStretch();
     }

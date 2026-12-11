@@ -812,6 +812,8 @@ Item {
                             background: null
                         }
                         ListView {
+                            highlightFollowsCurrentItem: false
+                            highlightMoveDuration: 0
                             id: resultList
                             anchors.fill: parent
                             visible: backend.searchMode !== 2

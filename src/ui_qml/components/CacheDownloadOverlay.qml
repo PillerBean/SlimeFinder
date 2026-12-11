@@ -115,6 +115,8 @@ Item {
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
             ListView {
+                highlightFollowsCurrentItem: false
+                highlightMoveDuration: 0
                 id: remoteList
                 Layout.fillWidth: true
                 Layout.fillHeight: true

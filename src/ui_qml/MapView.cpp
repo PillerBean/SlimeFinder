@@ -26,6 +26,7 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
 void MapView::setMapWidget(MapPreviewWidget* widget)
 {
     m_widget = widget;
+    if (m_widget) m_widget->setShowMapOverlays(false, false);
     rebuildFrame();
 }
 
@@ -44,9 +45,15 @@ void MapView::rebuildFrame()
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
     m_frame = image;
-    if (!m_frameReady) {
+    ++m_renderCount;
+    if (!m_frameReady && m_renderCount >= 2) {
         m_frameReady = true;
         emit frameReadyChanged();
+    }
+    if (m_renderCount == 1) {
+        // First frame after a page reload can contain driver/size-transition
+        // artifacts.  Warm up a second frame before we fade the item in.
+        QTimer::singleShot(80, this, [this]() { if (m_widget) rebuildFrame(); });
     }
     update();
 }
@@ -65,7 +72,7 @@ void MapView::setBackgroundColor(const QColor& color)
     if (!color.isValid() || color == m_backgroundColor) return;
     m_backgroundColor = color;
     emit backgroundColorChanged();
-    rebuildFrame();
+    update();
 }
 
 void MapView::zoomIn()

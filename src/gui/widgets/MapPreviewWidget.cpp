@@ -1102,8 +1102,8 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
     // 5.5) v3.5.5：边界坐标刻度
     drawAxisLabels(p);
 
-    // 6) 顶部信息条
-    {
+    // 6) 顶部信息条（QML 版可关闭，避免与顶部 UI 重叠）
+    if (m_showInfo) {
         const int nSlime = m_layer.showSlime ? visibleSlimeChunkCount() : 0;
         QString info = slime::ui::t("ui.7e44bfef8822")
                            .arg(static_cast<int>(m_center.x()))
@@ -1129,8 +1129,8 @@ void MapPreviewWidget::paintEvent(QPaintEvent*)
         p.drawText(box.adjusted(9, 0, -9, 0), Qt::AlignVCenter | Qt::AlignLeft, info);
     }
 
-    // 7) 比例尺
-    {
+    // 7) 比例尺（QML 版可关闭）
+    if (m_showScale) {
         const double targetPx = 120.0;
         double blocks = targetPx / m_scale;
         const double step = std::pow(10.0, std::floor(std::log10((std::max)(1.0, blocks))));

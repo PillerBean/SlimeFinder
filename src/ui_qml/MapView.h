@@ -48,6 +48,7 @@ private:
     QImage m_frame;
     QColor m_backgroundColor = QColor(24, 32, 26);
     bool m_frameReady = false;
+    int m_renderCount = 0;
 
 private:
     void rebuildFrame();

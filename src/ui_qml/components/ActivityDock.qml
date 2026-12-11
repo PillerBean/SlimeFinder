@@ -16,7 +16,7 @@ Rectangle {
     opacity: expanded ? 1 : 0
     color: Theme.paper
     clip: true
-    radius: 12
+    radius: 0
     border.width: 1
     border.color: Theme.line
     z: 80
@@ -52,13 +52,13 @@ Rectangle {
                     Layout.preferredWidth: tabText.implicitWidth + 14
                     height: 30
                     radius: 6
-                    color: index === root.tab ? Theme.brand50 : "transparent"
+                    color: index === root.tab ? Theme.brand700 : "transparent"
                     Behavior on color { ColorAnimation { duration: Theme.motionFast } }
                     Text {
                         id: tabText
                         anchors.centerIn: parent
                         text: modelData
-                        color: index === root.tab ? Theme.brand700 : Theme.muted
+                        color: index === root.tab ? "#FFFFFF" : Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
                         font.weight: index === root.tab ? Font.DemiBold : Font.Normal

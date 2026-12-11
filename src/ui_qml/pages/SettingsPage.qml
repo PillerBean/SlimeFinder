@@ -133,7 +133,10 @@ Item {
                                 width: 150
                                 model: ["无边框全屏", "窗口最大化"]
                                 currentIndex: backend.settings.fullscreenMode === "fullscreen" ? 0 : 1
-                                onActivated: backend.setSetting("fullscreenMode", index === 0 ? "fullscreen" : "windowed")
+                                onActivated: {
+                                    backend.setSetting("fullscreenMode", index === 0 ? "fullscreen" : "windowed")
+                                    backend.applyFullscreen(index === 0)
+                                }
                             }
                         }
                         SettingsRow {

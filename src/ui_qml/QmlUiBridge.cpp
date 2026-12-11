@@ -19,6 +19,7 @@
 #include <QTextEdit>
 #include <QLabel>
 #include <QDesktopServices>
+#include <QQuickWindow>
 #include <QTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -1301,6 +1302,30 @@ void QmlUiBridge::checkUpdate()
                                : QStringLiteral("已是最新版本");
         emit updateChanged();
     });
+}
+
+
+void QmlUiBridge::applyFullscreen(bool fullscreen)
+{
+    const auto windows = QGuiApplication::topLevelWindows();
+    for (QWindow* w : windows) {
+        auto* quick = qobject_cast<QQuickWindow*>(w);
+        if (!quick) continue;
+        if (fullscreen) quick->showFullScreen();
+        else quick->showMaximized();
+        return;
+    }
+}
+
+void QmlUiBridge::toggleFullscreen()
+{
+    const auto windows = QGuiApplication::topLevelWindows();
+    for (QWindow* w : windows) {
+        auto* quick = qobject_cast<QQuickWindow*>(w);
+        if (!quick) continue;
+        applyFullscreen(quick->visibility() != QWindow::FullScreen);
+        return;
+    }
 }
 
 void QmlUiBridge::openReleasePage()

@@ -15,6 +15,25 @@ Window {
     title: "SlimeFinder v3.18.0.0"
     color: Theme.paper
 
+    property string fsMode: backend.settings.fullscreenMode
+
+    function toggleFullscreen() {
+        if (backend.settings.fullscreenMode === "fullscreen") {
+            backend.setSetting("fullscreenMode", "windowed")
+            backend.applyFullscreen(false)
+        } else {
+            backend.setSetting("fullscreenMode", "fullscreen")
+            backend.applyFullscreen(true)
+        }
+    }
+
+    onFsModeChanged: {
+        if (fsMode === "fullscreen" && visibility !== Window.FullScreen)
+            showFullScreen()
+        else if (fsMode !== "fullscreen" && visibility === Window.FullScreen)
+            showMaximized()
+    }
+
     property int currentPage: 0
     property bool running: false
     property real runProgress: 0.0
@@ -242,6 +261,14 @@ Window {
                         ToolTip.visible: hovered
                         ToolTip.text: "活动与日志（Ctrl+`）"
                     }
+                    AppButton {
+                        iconName: "fit"
+                        small: true
+                        ghost: true
+                        onClicked: root.toggleFullscreen()
+                        ToolTip.visible: hovered
+                        ToolTip.text: "全屏切换（F11）"
+                    }
                 }
             }
 
@@ -324,6 +351,7 @@ Window {
         if (typeof initialWidth !== "undefined" && initialWidth > 0) width = initialWidth
         if (typeof initialHeight !== "undefined" && initialHeight > 0) height = initialHeight
         syncTheme()
+        if (backend.settings.fullscreenMode === "fullscreen") showFullScreen()
         if (typeof initialAbout !== "undefined" && initialAbout > 0)
             aboutOverlay.opened = true
         if (typeof initialGpu !== "undefined" && initialGpu > 0)

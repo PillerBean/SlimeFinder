@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QIcon>
+#include <QShortcut>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -107,6 +108,12 @@ int main(int argc, char** argv)
         qWarning() << "SlimeFinderQml: QML root failed to load";
         return -1;
     }
+    if (qEnvironmentVariableIsSet("SLIME_QML_FULLSCREEN")) bridge.applyFullscreen(true);
+    auto* fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), qApp);
+    fullscreenShortcut->setContext(Qt::ApplicationShortcut);
+    QObject::connect(fullscreenShortcut, &QShortcut::activated, &bridge, [&bridge]() {
+        bridge.toggleFullscreen();
+    });
 
     if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
         QTimer::singleShot(1500, &bridge, [&bridge]() { bridge.start(); });

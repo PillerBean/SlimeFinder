@@ -300,6 +300,8 @@ Item {
                 }
 
                 ListView {
+                    highlightFollowsCurrentItem: false
+                    highlightMoveDuration: 0
                     id: packList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -367,6 +369,8 @@ Item {
                 }
 
                 ListView {
+                    highlightFollowsCurrentItem: false
+                    highlightMoveDuration: 0
                     id: prescanList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
