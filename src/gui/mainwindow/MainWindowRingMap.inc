@@ -845,7 +845,10 @@ void MainWindow::runRingSearch()
                 } else {
                     prescanFallback = true;
                     o.seedCandidates.clear();
-                    o.scanStride = 0;
+                    // K3/平衡档没有 GPU 预筛时不能退回“快速抽样”，否则用户
+                    // 只是关闭 GPU 就会得到明显更差的结果。改为逐区块扫描
+                    // （CPU 会慢一些，但质量不降）；极大的范围在下方提示缩小。
+                    o.scanStride = k3Mode ? 1 : 0;
                     if (!state->gpu) {
                         std::fprintf(stderr, "[环形] GPU 不可用%s，正方形预筛回退快速抽样%s%s\n",
                                      ringCache ? "且缓存预筛不可用" : "", perr.empty() ? "" : "：",

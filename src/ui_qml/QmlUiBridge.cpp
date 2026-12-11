@@ -340,7 +340,8 @@ bool QmlUiBridge::canStart() const
 
 bool QmlUiBridge::running() const
 {
-    return m_window && m_window->m_running;
+    return m_window && (m_window->m_running || m_window->m_ringSearching ||
+                        m_window->m_multiFarmSearching || m_window->m_buildActive);
 }
 
 
@@ -1539,6 +1540,14 @@ void QmlUiBridge::poll()
     }
 
     emitIfChanged("progress", progress(), "progressChanged");
+    // progressInfo/percent/elapsed/eta are all NOTIFY progressChanged.  The
+    // numeric progress can stay at 0 while these labels update (pattern
+    // preparation / farm planning), so they need their own change checks or
+    // the QML action bar appears frozen.
+    emitIfChanged("progressInfoText", progressInfo(), "progressChanged");
+    emitIfChanged("progressPercentText", progressPercentText(), "progressChanged");
+    emitIfChanged("progressElapsedText", progressElapsedText(), "progressChanged");
+    emitIfChanged("progressEtaText", progressEtaText(), "progressChanged");
     emitIfChanged("stage", stage(), "stageChanged");
     emitIfChanged("status", status(), "statusChanged");
     emitIfChanged("eta", eta(), "etaChanged");

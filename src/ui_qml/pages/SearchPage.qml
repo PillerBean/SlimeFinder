@@ -90,10 +90,39 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 218
+                    Layout.preferredHeight: 244
                     title: "搜索设置"
                     tag: backend.platform === 0 ? "Java" : "基岩"
                     hint: "平台、版本与种子"
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            color: backend.gpuProbing ? Theme.muted
+                                   : (backend.gpuEnabled && backend.gpuAvailable ? Theme.brand500
+                                      : (backend.gpuEnabled ? Theme.amber : Theme.faint))
+                        }
+                        Text {
+                            text: backend.gpuProbing ? "GPU 检测中…"
+                                  : (!backend.gpuEnabled ? "GPU 已关闭 · 使用 CPU"
+                                     : (backend.gpuAvailable ? "GPU 已启用" : "GPU 不可用 · 使用 CPU"))
+                            color: backend.gpuEnabled && !backend.gpuAvailable ? Theme.amber : Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            visible: backend.gpuEnabled && backend.gpuAvailable && backend.gpuDevice.length > 0
+                            text: backend.gpuDevice
+                            color: Theme.faint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -526,115 +555,185 @@ Item {
             Rectangle {
                 id: actionBar
                 Layout.fillWidth: true
-                Layout.preferredHeight: backend.running ? 66 : 36
-                radius: 9
-                color: backend.running ? Theme.surface : "transparent"
+                Layout.preferredHeight: backend.running ? 84 : 48
+                radius: 10
+                color: backend.running ? Theme.surface
+                                       : (backend.canStart ? Theme.brand700 : Theme.surface2)
                 border.width: backend.running ? 1 : 0
                 border.color: Theme.line
                 clip: true
+                Behavior on color { ColorAnimation { duration: 140 } }
 
-                AppButton {
-                    anchors.fill: parent
-                    visible: !backend.running
-                    text: "开始搜索"
-                    primary: true
-                    onClicked: backend.start()
+                property int elapsedTicks: 0
+                property bool hovered: actionMouse.containsMouse
+
+                Connections {
+                    target: backend
+                    function onRunningChanged() {
+                        if (backend.running) actionBar.elapsedTicks = 0
+                    }
                 }
 
-                Item {
-                    id: actionContent
+                function modeLabel() {
+                    if (backend.searchMode === 0) return "图案搜索"
+                    if (backend.searchMode === 2) return "多人农场"
+                    return ["快速", "平衡", "精确"][backend.ringScanMode] + " · 单人农场"
+                }
+                function runningStage() {
+                    const s = backend.stage
+                    if (s.length > 0 && s !== "就绪" && s !== "Ready") return s
+                    if (backend.searchMode === 0) return "图案搜索中…"
+                    if (backend.searchMode === 2) return "多人农场规划中…"
+                    return "农场规划中…"
+                }
+                function clockText(sec) {
+                    const s = Math.max(0, Math.floor(sec))
+                    const r = s % 60
+                    return Math.floor(s / 60) + ":" + (r < 10 ? "0" : "") + r
+                }
+                function percentText() {
+                    if (hovered) return "取消"
+                    if (backend.progress > 0.001) {
+                        return backend.progressPercentText.length > 0
+                               ? backend.progressPercentText
+                               : Math.round(backend.progress * 100) + "%"
+                    }
+                    return "搜索中"
+                }
+
+                Timer {
+                    interval: 1000
+                    repeat: true
+                    running: backend.running
+                    onTriggered: actionBar.elapsedTicks++
+                }
+
+                MouseArea {
+                    id: actionMouse
                     anchors.fill: parent
-                    visible: backend.running
-                    anchors.margins: 9
+                    hoverEnabled: true
+                    cursorShape: (backend.running || backend.canStart) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        if (backend.running) backend.cancel()
+                        else if (backend.canStart) backend.start()
+                    }
+                }
 
-                    property bool hovered: actionMouse.containsMouse
-
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 15
+                    spacing: 10
+                    visible: !backend.running
+                    AppIcon { name: "search"; tone: "white"; iconSize: 19 }
                     ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 4
-                        RowLayout {
+                        spacing: 1
+                        Text {
+                            text: backend.canStart ? "开始搜索" : "暂不可搜索"
+                            color: backend.canStart ? "#FFFFFF" : Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: backend.canStart ? actionBar.modeLabel() : "请填写种子或图案"
+                            color: backend.canStart ? "#D7EBDD" : Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: backend.canStart ? "就绪" : "未就绪"
+                        color: backend.canStart ? "#D7EBDD" : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 9
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 13
+                    spacing: 5
+                    visible: backend.running
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        AppIcon { name: "play"; tone: "ink"; iconSize: 13 }
+                        Text {
+                            text: actionBar.runningStage()
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
                             Layout.fillWidth: true
-                            spacing: 8
-                            Text {
-                                text: backend.stage.length > 0 ? backend.stage : "搜索中…"
-                                color: Theme.ink
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                text: actionContent.hovered ? "点击取消"
-                                      : (backend.progressPercentText.length > 0
-                                         ? backend.progressPercentText
-                                         : Math.round(backend.progress * 100) + "%")
-                                color: actionContent.hovered ? Theme.amber : Theme.brand700
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                            }
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: actionBar.percentText()
+                            color: actionBar.hovered ? Theme.amber : Theme.brand700
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 5
+                        radius: 3
+                        color: Theme.line
+                        Rectangle {
+                            visible: backend.progress > 0.001
+                            width: Math.max(2, parent.width * Math.max(0, Math.min(1, backend.progress)))
+                            height: parent.height
+                            radius: 3
+                            color: Theme.brand500
+                            Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                         }
                         Rectangle {
-                            Layout.fillWidth: true
-                            height: 5
+                            id: indeterminate
+                            visible: backend.progress <= 0.001
+                            width: parent.width * 0.24
+                            height: parent.height
                             radius: 3
-                            color: Theme.line
-                            Rectangle {
-                                visible: backend.progress > 0.001
-                                width: Math.max(2, parent.width * Math.max(0, Math.min(1, backend.progress)))
-                                height: parent.height
-                                radius: 3
-                                color: Theme.brand500
-                                Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                            }
-                            Rectangle {
-                                id: indeterminate
-                                visible: backend.progress <= 0.001
-                                width: parent.width * 0.28
-                                height: parent.height
-                                radius: 3
-                                color: Theme.brand500
-                                x: -width
-                                SequentialAnimation on x {
-                                    running: backend.running && backend.progress <= 0.001
-                                    loops: Animation.Infinite
-                                    NumberAnimation { from: -indeterminate.width; to: indeterminate.parent ? indeterminate.parent.width : 200; duration: 900; easing.type: Easing.InOutQuad }
+                            color: Theme.brand500
+                            x: -width
+                            SequentialAnimation on x {
+                                running: backend.running && backend.progress <= 0.001
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    from: -indeterminate.width
+                                    to: indeterminate.parent ? indeterminate.parent.width : 200
+                                    duration: 950
+                                    easing.type: Easing.InOutQuad
                                 }
                             }
                         }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Text {
-                                text: backend.progressInfo.length > 0 ? backend.progressInfo : "正在准备数据…"
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 9
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                text: backend.progressElapsedText.length > 0 ? backend.progressElapsedText : ""
-                                color: Theme.faint
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 9
-                            }
-                            Text {
-                                text: backend.progressEtaText.length > 0 ? backend.progressEtaText : ""
-                                color: Theme.faint
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 9
-                            }
-                        }
                     }
-
-                    MouseArea {
-                        id: actionMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: backend.cancel()
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: "结果 " + backend.resultCount + " 个"
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: "已用 " + actionBar.clockText(actionBar.elapsedTicks)
+                            color: Theme.faint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                        }
+                        Text {
+                            visible: backend.progress > 0.001 && backend.progressEtaText.length > 0
+                            text: backend.progressEtaText
+                            color: Theme.faint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                        }
                     }
                 }
             }
@@ -759,13 +858,6 @@ Item {
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
-                            }
-                            AppButton {
-                                text: "复制全部 /tp"
-                                small: true
-                                ghost: true
-                                enabled: backend.resultCount > 0
-                                onClicked: backend.copyAllCommands()
                             }
                         }
                         Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }

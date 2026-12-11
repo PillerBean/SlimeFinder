@@ -15,6 +15,7 @@ ring benchmark results and to catch silent "fast but worse" regressions.
 | 快速 (scatter) | 1,875,000 | 11,046 | 0.083 s | 10,977–11,302 / 1.28–1.50 s |
 | 平衡 (K3 + prescan) | 1,875,000 | **14,742** | 50.5 s | 14,739–14,742 / 217–220 s |
 | 精确 | > 4,000,000 cells | refused with explicit message | — | planner limit |
+| 平衡，GPU 关闭 | 999 | 10,526 | CPU exact scan | 10,550 (GPU on, same range) |
 
 Quality is inside the historical range for both fast and balanced mode.
 The K3 result reproduces the historical seed-12345 reference exactly
@@ -23,6 +24,11 @@ does not trade away quality.
 
 The exact mode intentionally refuses ranges above the 4M-cell planner limit
 instead of silently falling back to sampling.
+
+GPU-off K3 regression: the old fallback changed `scanStride` to 0 (fast scatter),
+which dropped the same-range result from ~10,550 to ~10,820 at a much smaller
+range.  The fallback now keeps `scanStride = 1` for K3, so GPU-off quality stays
+within 0.2% of the GPU result; the cost is CPU search time.
 
 ## Synthetic planner quality
 
