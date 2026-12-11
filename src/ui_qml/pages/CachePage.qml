@@ -315,9 +315,15 @@ Item {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
                     }
                     delegate: Rectangle {
+                        id: packRow
                         width: ListView.view.width
                         height: 34
-                        color: index === page.selectedIndex ? Theme.amberSoft : (index % 2 === 0 ? Theme.surface : Theme.surface2)
+                        property bool hovered: packHover.hovered
+                        color: index === page.selectedIndex ? Theme.amberSoft
+                               : (hovered ? Theme.surfaceHover
+                                          : (index % 2 === 0 ? Theme.surface : Theme.surface2))
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        HoverHandler { id: packHover }
                         Rectangle {
                             visible: index === page.selectedIndex
                             width: 3; height: parent.height; color: Theme.amber
@@ -384,9 +390,14 @@ Item {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
                     }
                     delegate: Rectangle {
+                        id: prescanRow
                         width: ListView.view.width
                         height: 38
-                        color: index % 2 === 0 ? Theme.surface : Theme.surface2
+                        property bool hovered: prescanHover.hovered
+                        color: hovered ? Theme.surfaceHover
+                               : (index % 2 === 0 ? Theme.surface : Theme.surface2)
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        HoverHandler { id: prescanHover }
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 10

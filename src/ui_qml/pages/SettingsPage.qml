@@ -108,6 +108,8 @@ Item {
                 contentHeight: settingsColumn.height
                 flickableDirection: Flickable.VerticalFlick
 
+                Behavior on contentY { SmoothedAnimation { velocity: 1400 } }
+
                 WheelHandler {
                     onWheel: (event) => {
                         const maxY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)

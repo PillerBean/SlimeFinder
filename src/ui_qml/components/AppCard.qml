@@ -17,6 +17,14 @@ Rectangle {
     implicitWidth: 240
     implicitHeight: Math.max(140, headerRow.implicitHeight + contentColumn.implicitHeight + 9 + 28)
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: root.forceActiveFocus()
+        // Let the surrounding Flickable handle the wheel; this layer only clears focus.
+        onWheel: wheel.accepted = false
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 14

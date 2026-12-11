@@ -72,6 +72,8 @@ Item {
                 contentHeight: configColumn.height
                 flickableDirection: Flickable.VerticalFlick
 
+                Behavior on contentY { SmoothedAnimation { velocity: 1400 } }
+
                 WheelHandler {
                     onWheel: (event) => {
                         const maxY = Math.max(0, configFlick.contentHeight - configFlick.height)
@@ -787,9 +789,15 @@ Item {
                             }
                             model: backend.results
                             delegate: Rectangle {
+                                id: resultRow
                                 width: ListView.view.width
                                 height: 34
-                                color: index === page.activeResultIndex ? Theme.amberSoft : (index % 2 === 0 ? Theme.surface : Theme.surface2)
+                                property bool hovered: resultHover.hovered
+                                color: index === page.activeResultIndex ? Theme.amberSoft
+                                       : (hovered ? Theme.surfaceHover
+                                                  : (index % 2 === 0 ? Theme.surface : Theme.surface2))
+                                Behavior on color { ColorAnimation { duration: 120 } }
+                                HoverHandler { id: resultHover }
                                 Rectangle {
                                     visible: index === page.activeResultIndex
                                     width: 3
