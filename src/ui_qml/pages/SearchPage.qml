@@ -14,6 +14,13 @@ Item {
     }
 
     property int activeResultIndex: -1
+    property var localPattern: []
+
+    function syncPatternFromBackend() {
+        const cells = backend.patternCells
+        if (cells && cells.length > 0) localPattern = cells.slice()
+        else localPattern = []
+    }
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
     function simPercent() {
@@ -125,6 +132,51 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 170
+                    title: "搜索设置"
+                    tag: backend.platform === 0 ? "Java" : "基岩"
+                    hint: "平台、版本与种子"
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        SegmentedControl {
+                            Layout.fillWidth: true
+                            options: ["Java", "基岩"]
+                            currentIndex: backend.platform
+                            onActivated: index => backend.platform = index
+                        }
+                        AppComboBox {
+                            Layout.preferredWidth: 116
+                            model: backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions
+                            currentIndex: Math.max(0, (backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions)
+                                                       .indexOf(backend.platform === 0 ? backend.javaVersion : backend.bedrockVersion))
+                            onActivated: {
+                                if (backend.platform === 0) backend.javaVersion = currentText
+                                else backend.bedrockVersion = currentText
+                            }
+                        }
+                    }
+                    Field {
+                        id: pageSeedField
+                        label: "世界种子"
+                        placeholder: "填写后显示地图"
+                        text: backend.seed
+                        onTextChanged: {
+                            if (text !== backend.seed) backend.seed = text
+                        }
+                        Connections {
+                            target: backend
+                            function onSeedChanged() {
+                                if (pageSeedField.text !== backend.seed)
+                                    pageSeedField.text = backend.seed
+                            }
+                        }
+                    }
+                }
+
+                AppCard {
+                    Layout.fillWidth: true
                     Layout.preferredHeight: 300
                     visible: backend.searchMode === 0
                     title: "希望出现的图案"
@@ -138,20 +190,28 @@ Item {
                         Repeater {
                             model: backend.patternCells
                             delegate: Rectangle {
-                                property int state: modelData
+                                property int state: index >= 0 && index < page.localPattern.length
+                                                      ? page.localPattern[index] : modelData
                                 width: 30
                                 height: 30
                                 radius: 4
-                                color: state === 2 ? Theme.brand500 : (state === 1 ? Theme.surface : Theme.surface2)
+                                color: state === 2 ? Theme.brand500
+                                       : (state === 1 ? Theme.surface
+                                                      : (Theme.dark ? "#2D3D33" : "#D5DFD2"))
                                 border.width: 1
-                                border.color: state === 2 ? Theme.brand600 : (state === 1 ? Theme.line : Theme.lineStrong)
+                                border.color: state === 2 ? Theme.brand600
+                                              : (state === 1 ? Theme.line
+                                                             : (Theme.dark ? "#43594A" : "#B9C8B7"))
                                 Behavior on color { ColorAnimation { duration: 90 } }
                                 MouseArea {
                                     anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        const next = (state + 1) % 3
-                                        state = next
+                                        const next = mouse.button === Qt.RightButton ? 0 : (state + 1) % 3
+                                        const cells = page.localPattern.slice()
+                                        cells[index] = next
+                                        page.localPattern = cells
                                         backend.setPatternCell(
                                             Math.floor(index / backend.patternCols),
                                             index % backend.patternCols, next)
@@ -160,14 +220,6 @@ Item {
                                     onReleased: parent.scale = 1.0
                                 }
                                 Behavior on scale { NumberAnimation { duration: 80 } }
-                                Connections {
-                                    target: backend
-                                    function onPatternChanged() {
-                                        const cells = backend.patternCells
-                                        if (index >= 0 && index < cells.length)
-                                            state = cells[index]
-                                    }
-                                }
                             }
                         }
                     }
@@ -193,7 +245,7 @@ Item {
                         AppButton { text: "图案方向固定"; small: true; ghost: true }
                         Item { Layout.fillWidth: true }
                         Text {
-                            text: "左键切换 灰 / 白 / 绿"
+                            text: "左键 灰 → 白 → 绿 · 右键清灰"
                             color: Theme.faint
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
@@ -631,33 +683,16 @@ Item {
                             Layout.fillHeight: true
                             clip: true
 
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Theme.dark ? "#1B241E" : "#F4F7F2"
+                            }
                             MapView {
                                 id: mapView
                                 anchors.fill: parent
+                                opacity: mapView.frameReady ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 Component.onCompleted: backend.attachMapItem(mapView)
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.margins: 10
-                                height: 22
-                                radius: 6
-                                visible: backend.seed.length > 0
-                                opacity: visible ? 1 : 0
-                                Behavior on opacity { NumberAnimation { duration: 160 } }
-                                color: Theme.surface
-                                border.width: 1
-                                border.color: Theme.line
-                                Text {
-                                    anchors.centerIn: parent
-                                    leftPadding: 7
-                                    rightPadding: 7
-                                    text: "滚轮缩放 · 拖动平移 · 双击重置"
-                                    color: Theme.muted
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 9
-                                }
                             }
 
                             RowLayout {
@@ -819,6 +854,7 @@ Item {
     }
 
     Component.onCompleted: {
+        page.syncPatternFromBackend()
         if (typeof initialAdvanced !== "undefined" && initialAdvanced > 0)
             advancedOverlay.opened = true
     }
@@ -826,6 +862,7 @@ Item {
     Connections {
         target: backend
         function onResultsChanged() { page.activeResultIndex = -1 }
+        function onPatternChanged() { page.syncPatternFromBackend() }
     }
 
     function activeCells() {

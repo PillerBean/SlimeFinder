@@ -36,7 +36,12 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
-                AppIcon { name: "info"; iconSize: 20; tone: "auto" }
+                Image {
+                    width: 34; height: 34
+                    source: "qrc:/icons/brand-mark.svg"
+                    sourceSize.width: 68; sourceSize.height: 68
+                    fillMode: Image.PreserveAspectFit
+                }
                 ColumnLayout {
                     spacing: 1
                     Text {

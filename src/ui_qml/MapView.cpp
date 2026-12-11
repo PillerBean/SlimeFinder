@@ -11,9 +11,11 @@ MapView::MapView(QQuickItem* parent) : QQuickPaintedItem(parent)
 {
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
-    setOpaquePainting(true);
+    setOpaquePainting(false);
     setAntialiasing(true);
-    setPerformanceHint(QQuickPaintedItem::FastFBOResizing);
+    // Image render target avoids driver/FBO artifacts (black tiles) when the map
+    // item is recreated or transformed during page transitions.
+    setRenderTarget(QQuickPaintedItem::Image);
 
     auto* refresh = new QTimer(this);
     refresh->setInterval(220);
@@ -42,6 +44,10 @@ void MapView::rebuildFrame()
                          QWidget::DrawWindowBackground | QWidget::DrawChildren);
     }
     m_frame = image;
+    if (!m_frameReady) {
+        m_frameReady = true;
+        emit frameReadyChanged();
+    }
     update();
 }
 

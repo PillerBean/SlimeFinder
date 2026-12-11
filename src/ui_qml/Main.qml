@@ -56,14 +56,13 @@ Window {
                     Layout.topMargin: 4
                     Layout.bottomMargin: 14
                     spacing: 9
-                    Rectangle {
-                        width: 34; height: 34; radius: 10
-                        color: Theme.brand500
-                        Text {
-                            anchors.centerIn: parent
-                            text: "S"; color: "#FFFFFF"
-                            font.family: Theme.fontFamily; font.pixelSize: 16; font.weight: Font.Bold
-                        }
+                    Image {
+                        width: 34; height: 34
+                        source: "qrc:/icons/brand-mark.svg"
+                        sourceSize.width: 68
+                        sourceSize.height: 68
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
                     }
                     ColumnLayout {
                         spacing: 0
@@ -72,7 +71,7 @@ Window {
                             font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold
                         }
                         Text {
-                            text: "Slime Chunk Finder"; color: "#9DB5A3"
+                            text: "史莱姆区块查找器"; color: "#9DB5A3"
                             font.family: Theme.fontFamily; font.pixelSize: 9
                         }
                     }
@@ -242,73 +241,6 @@ Window {
                         onClicked: activityDock.expanded = !activityDock.expanded
                         ToolTip.visible: hovered
                         ToolTip.text: "活动与日志（Ctrl+`）"
-                    }
-                    SegmentedControl {
-                        width: 112
-                        opacity: root.currentPage === 0 ? 1 : 0
-                        enabled: root.currentPage === 0
-                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        options: ["Java", "基岩"]
-                        currentIndex: backend.platform
-                        onActivated: index => backend.platform = index
-                    }
-                    AppComboBox {
-                        Layout.preferredWidth: 132
-                        opacity: root.currentPage === 0 ? 1 : 0
-                        enabled: root.currentPage === 0
-                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        model: backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions
-                        currentIndex: Math.max(0, (backend.platform === 0 ? backend.javaVersions : backend.bedrockVersions)
-                                                   .indexOf(backend.platform === 0 ? backend.javaVersion : backend.bedrockVersion))
-                        onActivated: {
-                            if (backend.platform === 0) backend.javaVersion = currentText
-                            else backend.bedrockVersion = currentText
-                        }
-                    }
-                    Item {
-                        Layout.preferredWidth: 148
-                        height: 32
-                        opacity: root.currentPage === 0 ? 1 : 0
-                        enabled: root.currentPage === 0
-                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        Field {
-                            id: seedField
-                            anchors.fill: parent
-                            text: backend.seed
-                            placeholder: "世界种子"
-                            onTextChanged: {
-                                if (text !== backend.seed) backend.seed = text
-                            }
-                        }
-                        Connections {
-                            target: backend
-                            function onSeedChanged() {
-                                if (seedField.text !== backend.seed)
-                                    seedField.text = backend.seed
-                            }
-                        }
-                    }
-                    AppButton {
-                        id: startButton
-                        busy: backend.running
-                        opacity: root.currentPage === 0 ? 1 : 0
-                        enabled: root.currentPage === 0 && !backend.running
-                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        text: backend.running
-                              ? (root.currentPage === 1 ? "构建中…" : "搜索中…")
-                              : (root.currentPage === 1 ? "开始构建" : "开始搜索")
-                        primary: true
-                        onClicked: {
-                            if (root.currentPage === 1) backend.startCacheBuild()
-                            else backend.start()
-                        }
-                    }
-                    AppButton {
-                        opacity: root.currentPage === 0 ? 1 : 0
-                        enabled: root.currentPage === 0 && backend.running
-                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        text: "取消"
-                        onClicked: backend.cancel()
                     }
                 }
             }

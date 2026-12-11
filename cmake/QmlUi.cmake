@@ -76,7 +76,7 @@ target_sources(SlimeFinderQml PRIVATE
     src/platform/windows/SystemMetrics.cpp
 )
 
-file(GLOB SLIME_UI_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml/assets/icons/*.svg)
+file(GLOB SLIME_UI_ICON_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml/assets/icons/*.svg ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml/assets/icons/*.png)
 file(GLOB SLIME_UI_ICON_WHITE_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml/assets/icons-white/*.svg)
 file(GLOB SLIME_UI_ICON_MUTED_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_qml/assets/icons-muted/*.svg)
 qt_add_resources(SlimeFinderQml "qml_icons"

@@ -21,6 +21,9 @@ public:
     MapPreviewWidget* mapWidget() const { return m_widget; }
 
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
+    Q_PROPERTY(bool frameReady READ frameReady NOTIFY frameReadyChanged)
+
+    bool frameReady() const { return m_frameReady; }
 
     QColor backgroundColor() const { return m_backgroundColor; }
     void setBackgroundColor(const QColor& color);
@@ -44,10 +47,12 @@ private:
     bool m_dragging = false;
     QImage m_frame;
     QColor m_backgroundColor = QColor(24, 32, 26);
+    bool m_frameReady = false;
 
 private:
     void rebuildFrame();
 
 signals:
     void backgroundColorChanged();
+    void frameReadyChanged();
 };
