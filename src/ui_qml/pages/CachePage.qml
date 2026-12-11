@@ -156,7 +156,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 300
                     title: "本地构建"
-                    hint: "独立范围，不影响搜索页"
+                    hint: ""
 
                     Field {
                         id: buildRadius

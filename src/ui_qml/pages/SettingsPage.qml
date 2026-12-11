@@ -191,7 +191,7 @@ Item {
                         }
                         SettingsRow {
                             title: "完成后提示音"
-                            hint: "开关与音量在同一行设置"
+                            hint: "完成时播放短提示音"
                             RowLayout {
                                 spacing: 7
                                 AppSwitch {

@@ -102,17 +102,23 @@ Item {
                         font.family: Theme.fontFamily; font.pixelSize: 10
                         Layout.fillWidth: true
                     }
-                    AppButton {
-                        text: "打开"; small: true; ghost: true; hoverEffects: false
-                        onClicked: {
-                            if (modelData.action === "release")
-                                Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/releases")
-                            else if (modelData.action === "license")
-                                Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/blob/main/LICENSE")
-                            else if (modelData.action === "credits")
-                                backend.openContact()
-                            else
-                                backend.openTelemetryInfo()
+                    Text {
+                        text: "打开"; color: Theme.brand700
+                        font.family: Theme.fontFamily; font.pixelSize: 10; font.underline: true
+                        Layout.preferredWidth: 30
+                        MouseArea {
+                            anchors.fill: parent; anchors.margins: -4
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (modelData.action === "release")
+                                    Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/releases")
+                                else if (modelData.action === "license")
+                                    Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/blob/main/LICENSE")
+                                else if (modelData.action === "credits")
+                                    backend.openContact()
+                                else
+                                    backend.openTelemetryInfo()
+                            }
                         }
                     }
                 }

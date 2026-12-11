@@ -431,7 +431,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 300
                     title: "搜索范围"
-                    hint: "与缓存构建同步"
+                    hint: ""
 
                     Field {
                         id: radiusField
@@ -689,9 +689,18 @@ Item {
                             MapView {
                                 id: mapView
                                 anchors.fill: parent
+                                visible: backend.seed.trim().length > 0
                                 opacity: mapView.frameReady ? 1 : 0
                                 Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 Component.onCompleted: backend.attachMapItem(mapView)
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: backend.seed.trim().length === 0
+                                text: "请先填写世界种子，再显示地图"
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 11
                             }
 
                             RowLayout {
@@ -699,6 +708,7 @@ Item {
                                 anchors.bottom: parent.bottom
                                 anchors.margins: 10
                                 spacing: 5
+                                visible: backend.seed.trim().length > 0
                                 AppButton { iconName: "minus"; small: true; onClicked: mapView.zoomOut() }
                                 AppButton { iconName: "plus"; small: true; onClicked: mapView.zoomIn() }
                                 AppButton { iconName: "fit"; small: true; onClicked: mapView.resetView() }
