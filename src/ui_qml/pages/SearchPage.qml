@@ -203,16 +203,16 @@ Item {
                 }
                 SegmentedControl {
                     Layout.fillWidth: true
-                    options: ["快速预览", "K3 折中", "精确逐区块"]
+                    options: ["快速", "平衡", "精确"]
                     currentIndex: backend.ringScanMode
                     onActivated: backend.ringScanMode = index
                 }
                 Text {
                     text: backend.ringScanMode === 0
-                          ? "快速预览：先大范围粗扫，适合先找候选"
+                          ? "快速：先找候选，适合大范围初查"
                           : (backend.ringScanMode === 1
-                             ? "K3 折中：按步长抽样，速度和精度平衡"
-                             : "精确逐区块：逐格精算，最慢但结果最稳")
+                             ? "平衡：先粗筛再复核，兼顾速度与精度"
+                             : "精确：逐项精算，最慢但结果最稳")
                     color: Theme.faint
                     wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily
@@ -316,7 +316,7 @@ Item {
                     }
                 }
                 Text {
-                    text: "算法模式"
+                    text: "搜索方式"
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 10

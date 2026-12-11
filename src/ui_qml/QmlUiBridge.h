@@ -352,6 +352,7 @@ private:
     QHash<QString, QVariant> m_last;
     bool m_running = false;
     bool m_gpuProbing = false;
+    int m_cacheBuildRadius = -1;
     bool m_updateChecking = false;
     bool m_updateAvailable = false;
     QString m_updateStatus;

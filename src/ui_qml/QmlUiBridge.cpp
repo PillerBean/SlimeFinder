@@ -82,6 +82,8 @@ int cellStateValue(CellState state)
 QmlUiBridge::QmlUiBridge(MainWindow* window, QObject* parent)
     : QObject(parent), m_window(window)
 {
+    if (m_window && m_window->m_w && m_window->m_w->bRadius)
+        m_cacheBuildRadius = m_window->m_w->bRadius->value();
     if (m_window) {
         // QML has its own validation and feedback surface. Suppress legacy modal
         // confirmation boxes from the hidden Widgets window during the migration.
@@ -189,13 +191,13 @@ void QmlUiBridge::setSearchMode(int value)
 
 int QmlUiBridge::cacheBuildRadius() const
 {
+    if (m_cacheBuildRadius > 0) return m_cacheBuildRadius;
     return m_window && m_window->m_w && m_window->m_w->bRadius
                ? m_window->m_w->bRadius->value() : 1000;
 }
 void QmlUiBridge::setCacheBuildRadius(int value)
 {
-    if (!m_window || !m_window->m_w || !m_window->m_w->bRadius) return;
-    m_window->m_w->bRadius->setValue(std::clamp(value, 1, 31250000));
+    m_cacheBuildRadius = std::clamp(value, 1, 31250000);
     emit cacheBuildRadiusChanged();
 }
 
@@ -1434,6 +1436,8 @@ void QmlUiBridge::startCacheBuild()
     if (m_window->m_running || m_window->m_buildActive) return;
     m_lastError.clear();
     emit lastErrorChanged();
+    if (m_window->m_w && m_window->m_w->bRadius)
+        m_window->m_w->bRadius->setValue(cacheBuildRadius());
     m_window->setBuildModeActive(true);
     m_window->startSearch();
     m_running = m_window->m_running;

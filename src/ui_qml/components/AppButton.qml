@@ -10,7 +10,8 @@ Rectangle {
     property bool ghost: false
     property bool danger: false
     property bool small: false
-    property bool hovered: hoverHandler.hovered
+    property bool hoverEffects: true
+    property bool hovered: hoverEffects && hoverHandler.hovered
     property bool busy: false
     signal clicked()
 
@@ -69,7 +70,7 @@ Rectangle {
 
     HoverHandler {
         id: hoverHandler
-        enabled: root.enabled && !root.busy
+        enabled: root.enabled && !root.busy && root.hoverEffects
         cursorShape: (root.enabled && !root.busy) ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 

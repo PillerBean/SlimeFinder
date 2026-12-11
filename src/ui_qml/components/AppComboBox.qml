@@ -85,7 +85,8 @@ ComboBox {
     delegate: ItemDelegate {
         width: root.width - 8
         height: 28
-        hoverEnabled: false
+        hoverEnabled: true
+        HoverHandler { id: itemHover }
         contentItem: Text {
             text: modelData
             color: highlighted ? Theme.brand700 : Theme.ink2
@@ -95,7 +96,8 @@ ComboBox {
         }
         background: Rectangle {
             radius: 6
-            color: highlighted ? Theme.brand50 : "transparent"
+            color: (highlighted || itemHover.hovered) ? Theme.surfaceHover : "transparent"
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
         highlighted: root.highlightedIndex === index
         onClicked: {

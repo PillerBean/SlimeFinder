@@ -139,16 +139,6 @@ Item {
                             }
                         }
                         SettingsRow {
-                            title: "界面语言"
-                            hint: "多语言将在后续版本开放"
-                            AppComboBox {
-                                width: 150
-                                enabled: false
-                                model: ["简体中文", "English（暂未开放）"]
-                                currentIndex: 0
-                            }
-                        }
-                        SettingsRow {
                             title: "全屏方式"
                             hint: "F11 切换全屏时使用的显示方式"
                             AppComboBox {

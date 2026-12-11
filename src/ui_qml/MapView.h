@@ -33,6 +33,7 @@ public:
     Q_INVOKABLE void resetView();
 
     void paint(QPainter* painter) override;
+    void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;

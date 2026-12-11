@@ -103,7 +103,7 @@ Item {
                         Layout.fillWidth: true
                     }
                     AppButton {
-                        text: "打开"; small: true; ghost: true
+                        text: "打开"; small: true; ghost: true; hoverEffects: false
                         onClicked: {
                             if (modelData.action === "release")
                                 Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/releases")

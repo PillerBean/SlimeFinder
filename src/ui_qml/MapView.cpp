@@ -64,6 +64,17 @@ void MapView::rebuildFrame()
     update();
 }
 
+void MapView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry)
+{
+    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() == oldGeometry.size()) return;
+    // The first frame can be produced while the QML layout is still settling.
+    // Invalidate it so a wrong-sized/offset frame is never stretched into view.
+    m_frameReady = false;
+    m_renderCount = 0;
+    rebuildFrame();
+}
+
 void MapView::paint(QPainter* painter)
 {
     if (m_frame.isNull()) {
