@@ -141,25 +141,29 @@
   /* 一条半透明白线缓慢加速划过；左侧是拖尾，右侧是亮线。
      overflow:hidden 保证高光在进度边界处被裁掉，不会越过进度。 */
   .search-btn.is-determinate .fill::after {
-    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 42%;
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 55%;
+    /* 左侧长拖尾；右侧亮线后立即切断，不留前向渐变。 */
     background: linear-gradient(90deg,
       transparent 0%,
-      rgba(255,255,255,.015) 10%,
-      rgba(255,255,255,.05) 24%,
-      rgba(255,255,255,.10) 39%,
-      rgba(255,255,255,.18) 53%,
-      rgba(255,255,255,.32) 64%,
-      rgba(255,255,255,.58) 73%,
-      rgba(255,255,255,.92) 81%,
-      rgba(255,255,255,.30) 86%,
-      transparent 93%);
+      rgba(255,255,255,.006) 8%,
+      rgba(255,255,255,.02) 22%,
+      rgba(255,255,255,.055) 36%,
+      rgba(255,255,255,.11) 50%,
+      rgba(255,255,255,.20) 61%,
+      rgba(255,255,255,.34) 69%,
+      rgba(255,255,255,.56) 75%,
+      rgba(255,255,255,.86) 80%,
+      rgba(255,255,255,1) 83.5%,
+      rgba(255,255,255,1) 84.3%,
+      rgba(255,255,255,0) 84.5%,
+      transparent 100%);
     transform: translateX(-120%);
-    /* 全程加速：缓动曲线只有加速，不再有尾部减速。 */
-    animation: sheen 2.1s cubic-bezier(.3,0,1,1) infinite;
+    /* 全程持续加速，频率加快。 */
+    animation: sheen 1.35s cubic-bezier(.25,0,1,1) infinite;
   }
   @keyframes sheen {
     from { transform: translateX(-120%); }
-    to { transform: translateX(340%); }
+    to { transform: translateX(300%); }
   }
   .search-btn.is-determinate .content { opacity: 0; pointer-events: none; }
   .search-btn.is-determinate .cancel-layer { z-index: 9; }
@@ -196,15 +200,18 @@
   html[data-theme="light"] .search-btn.is-busy .sweep {
     background: linear-gradient(90deg,
       transparent 0%,
-      rgba(230, 255, 238, .02) 10%,
-      rgba(230, 255, 238, .06) 24%,
-      rgba(230, 255, 238, .13) 39%,
-      rgba(230, 255, 238, .22) 53%,
-      rgba(230, 255, 238, .40) 64%,
-      rgba(255, 255, 255, .70) 73%,
-      rgba(255, 255, 255, .98) 81%,
-      rgba(230, 255, 238, .28) 86%,
-      transparent 93%);
+      rgba(230, 255, 238, .008) 8%,
+      rgba(230, 255, 238, .03) 22%,
+      rgba(230, 255, 238, .08) 36%,
+      rgba(230, 255, 238, .14) 50%,
+      rgba(230, 255, 238, .24) 61%,
+      rgba(230, 255, 238, .40) 69%,
+      rgba(255, 255, 255, .64) 75%,
+      rgba(255, 255, 255, .92) 80%,
+      rgba(255, 255, 255, 1) 83.5%,
+      rgba(255, 255, 255, 1) 84.3%,
+      rgba(255, 255, 255, 0) 84.5%,
+      transparent 100%);
   }
   html[data-theme="light"] .search-btn[disabled] {
     background: #dfe7dd;
@@ -289,23 +296,26 @@
     border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line));
   }
   .search-btn.is-busy .sweep {
-    position: absolute; top: 0; bottom: 0; left: 0; width: 40%; z-index: 1; opacity: .95;
+    position: absolute; top: 0; bottom: 0; left: 0; width: 52%; z-index: 1; opacity: .95;
     background: linear-gradient(90deg,
       transparent 0%,
-      rgba(255,255,255,.015) 10%,
-      rgba(255,255,255,.05) 24%,
-      rgba(255,255,255,.10) 39%,
-      rgba(255,255,255,.18) 53%,
-      rgba(255,255,255,.32) 64%,
-      rgba(255,255,255,.58) 73%,
-      rgba(255,255,255,.92) 81%,
-      rgba(255,255,255,.30) 86%,
-      transparent 93%);
-    animation: busySheen 1.75s cubic-bezier(.3,0,1,1) infinite;
+      rgba(255,255,255,.006) 8%,
+      rgba(255,255,255,.02) 22%,
+      rgba(255,255,255,.055) 36%,
+      rgba(255,255,255,.11) 50%,
+      rgba(255,255,255,.20) 61%,
+      rgba(255,255,255,.34) 69%,
+      rgba(255,255,255,.56) 75%,
+      rgba(255,255,255,.86) 80%,
+      rgba(255,255,255,1) 83.5%,
+      rgba(255,255,255,1) 84.3%,
+      rgba(255,255,255,0) 84.5%,
+      transparent 100%);
+    animation: busySheen 1.05s cubic-bezier(.25,0,1,1) infinite;
   }
   @keyframes busySheen {
     from { transform: translateX(-120%); }
-    to { transform: translateX(340%); }
+    to { transform: translateX(320%); }
   }
   .search-btn.is-busy .content { color: var(--ink); }
   .search-btn.is-busy .labels strong { font-size: 13px; }
@@ -510,7 +520,7 @@
             </button>
           </div>
           <div class="state-card">
-            <div class="label">03 · 准确进度：整块填充 + 两位小数百分比（高光持续加速，止于进度）</div>
+            <div class="label">03 · 准确进度：整块填充 + 两位小数百分比（高光前缘硬切、加速）</div>
             <button class="search-btn is-determinate is-running" type="button" style="--pct:63.42%">
               <span class="fill"></span>
               <span class="content"></span>
@@ -570,7 +580,7 @@
       <ul class="notes">
         <li><b>新增 progressKind</b>：<code>none / indeterminate / determinate</code>，由 C++ 根据当前搜索路径和引擎阶段决定，QML 不猜。</li>
         <li><b>progressPercent 仅当 determinate</b>：图案 CPU 扫描、缓存构建可给；单人农场不给；图案 GPU 在 GPU 派发阶段切回 indeterminate。数值保留两位小数显示。</li>
-        <li><b>高光样式</b>：半透明白线 + 加长左侧拖尾，全程持续加速；确定进度时被 progress 边界裁切，无进度时跨整块循环。</li>
+        <li><b>高光样式</b>：前缘硬切、后拖尾更长，全程持续加速；确定进度时被 progress 边界裁切，无进度时跨整块循环。</li>
         <li><b>elapsed 由 QML 自己计时</b>：不再依赖隐藏旧控件标签，避免农场/图案标签不同步。</li>
         <li><b>悬停取消</b>：<code>HoverHandler</code> 控制整块遮罩；点击后进入独立「正在取消中」状态，直到引擎真正停止。</li>
         <li><b>多人农场</b>：当前 worker 文本里有 permille；如实时接入 progressPercent 就能升级为 determinate，否则保持 indeterminate。</li>
