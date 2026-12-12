@@ -714,11 +714,7 @@ Item {
                         anchors.bottom: parent.bottom
                         width: parent.width * Math.max(0, Math.min(1, backend.progressExact))
                         radius: actionBar.radius
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Theme.brand700 }
-                            GradientStop { position: 1.0; color: Theme.brand500 }
-                        }
+                        visible: false
                         Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     }
 
@@ -730,8 +726,12 @@ Item {
                                  && !backend.patternGpuActive && !actionBar.progressStalled
                         property real lineWidth: actionBar.width * 0.70
                         property real sheenStart: Date.now()
+                        property color fillStart: Theme.brand700
+                        property color fillEnd: Theme.brand500
                         onWidthChanged: requestPaint()
                         onHeightChanged: requestPaint()
+                        onFillStartChanged: requestPaint()
+                        onFillEndChanged: requestPaint()
                         onVisibleChanged: {
                             if (visible) sheenStart = Date.now()
                             requestPaint()
@@ -744,10 +744,11 @@ Item {
                         onPaint: {
                             var ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)
-                            // 高光只允许出现在按钮自身圆角矩形内部：
-                            // 不再按进度填充宽度裁切，早期/晚期都不会溢出按钮或消失。
+                            var pw = progressFill.width
+                            if (pw <= 0.5) return
                             var radius = Math.min(actionBar.radius, width / 2, height / 2)
                             ctx.save()
+                            // 1) 先裁到按钮自身的圆角矩形：进度条起点在左圆角内，不允许顶到方角。
                             ctx.beginPath()
                             ctx.moveTo(radius, 0)
                             ctx.lineTo(width - radius, 0)
@@ -760,6 +761,29 @@ Item {
                             ctx.quadraticCurveTo(0, 0, radius, 0)
                             ctx.closePath()
                             ctx.clip()
+                            // 2) 再裁到当前进度条的圆角形状：填充与高光都只在进度条内部，
+                            //    进度很窄时自动变成胶囊形；同时保留按钮圆角裁切。
+                            var pr = Math.min(actionBar.radius, pw / 2, height / 2)
+                            ctx.beginPath()
+                            ctx.moveTo(pr, 0)
+                            ctx.lineTo(pw - pr, 0)
+                            ctx.quadraticCurveTo(pw, 0, pw, pr)
+                            ctx.lineTo(pw, height - pr)
+                            ctx.quadraticCurveTo(pw, height, pw - pr, height)
+                            ctx.lineTo(pr, height)
+                            ctx.quadraticCurveTo(0, height, 0, height - pr)
+                            ctx.lineTo(0, pr)
+                            ctx.quadraticCurveTo(0, 0, pr, 0)
+                            ctx.closePath()
+                            ctx.clip()
+
+                            var fg = ctx.createLinearGradient(0, 0, width, 0)
+                            fg.addColorStop(0.0, highlightCanvas.fillStart)
+                            fg.addColorStop(1.0, highlightCanvas.fillEnd)
+                            ctx.fillStyle = fg
+                            ctx.fillRect(0, 0, pw, height)
+
+                            // 3) 高光也只在进度条内部扫过，左侧被按钮圆角裁掉。
                             var tt = ((Date.now() - highlightCanvas.sheenStart) % 1350) / 1350.0
                             var lx = -highlightCanvas.lineWidth + tt * tt
                                      * (actionBar.width + highlightCanvas.lineWidth)
