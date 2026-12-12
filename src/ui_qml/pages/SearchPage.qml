@@ -725,6 +725,7 @@ Item {
                     Canvas {
                         id: highlightCanvas
                         anchors.fill: parent
+                        clip: true
                         visible: backend.searchRunning && backend.progressDeterminate
                                  && !backend.patternGpuActive && !actionBar.progressStalled
                         property real lineWidth: actionBar.width * 0.70
@@ -743,17 +744,16 @@ Item {
                         onPaint: {
                             var ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)
-                            var pw = progressFill.width
-                            if (pw < 0.5) return
-                            var radius = Math.min(actionBar.radius, pw / 2, height / 2)
-                            // 裁切到进度填充的圆角形状，避免高光漏到按钮圆角外。
+                            // 高光只允许出现在按钮自身圆角矩形内部：
+                            // 不再按进度填充宽度裁切，早期/晚期都不会溢出按钮或消失。
+                            var radius = Math.min(actionBar.radius, width / 2, height / 2)
                             ctx.save()
                             ctx.beginPath()
                             ctx.moveTo(radius, 0)
-                            ctx.lineTo(pw - radius, 0)
-                            ctx.quadraticCurveTo(pw, 0, pw, radius)
-                            ctx.lineTo(pw, height - radius)
-                            ctx.quadraticCurveTo(pw, height, pw - radius, height)
+                            ctx.lineTo(width - radius, 0)
+                            ctx.quadraticCurveTo(width, 0, width, radius)
+                            ctx.lineTo(width, height - radius)
+                            ctx.quadraticCurveTo(width, height, width - radius, height)
                             ctx.lineTo(radius, height)
                             ctx.quadraticCurveTo(0, height, 0, height - radius)
                             ctx.lineTo(0, radius)
