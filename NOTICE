@@ -30,3 +30,5 @@ Third-party components
 - OpenCL-Headers (Khronos Group): Apache License 2.0.
 - Qt 6 (used by the prebuilt Windows binaries): LGPLv3 / GPLv3 / commercial;
   see the Qt distribution for details.
+- Noto Sans SC Variable: Copyright 2014-2021 Adobe, SIL Open Font License 1.1;
+  see assets/fonts/OFL.txt in the installed/portable package.

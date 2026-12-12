@@ -7,7 +7,7 @@ Item {
 
     property bool opened: false
     property string currentVersion: Qt.application.version.length > 0
-                                   ? Qt.application.version : "3.18.0.0"
+                                   ? Qt.application.version : "3.18.1.0"
 
     anchors.fill: parent
     visible: opened || opacity > 0.001
@@ -52,11 +52,11 @@ Item {
                 ColumnLayout {
                     spacing: 1
                     Text {
-                        text: "检查更新"; color: Theme.ink
+                        text: backend.tr("检查更新"); color: Theme.ink
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "当前版本 v" + root.currentVersion; color: Theme.muted
+                        text: backend.tr("当前版本 v") + root.currentVersion; color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
@@ -92,7 +92,7 @@ Item {
                         }
                         Text {
                             text: backend.updateStatus.length > 0
-                                  ? backend.updateStatus : "点击「重新检查」获取最新版本。"
+                                  ? backend.updateStatus : backend.tr("点击「重新检查」获取最新版本。")
                             color: backend.updateAvailable ? Theme.brand700 : Theme.muted
                             wrapMode: Text.WordWrap
                             font.family: Theme.fontFamily
@@ -103,14 +103,14 @@ Item {
                     }
                     Text {
                         visible: backend.updateLatestVersion.length > 0
-                        text: "最新版本：v" + backend.updateLatestVersion
+                        text: backend.tr("最新版本：v") + backend.updateLatestVersion
                         color: Theme.ink2
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
                     }
                     Item { Layout.fillHeight: true }
                     Text {
-                        text: "更新由 GitHub Releases 提供，下载后手动替换程序。"
+                        text: backend.tr("更新由 GitHub Releases 提供，下载后手动替换程序。")
                         color: Theme.faint
                         wrapMode: Text.WordWrap
                         font.family: Theme.fontFamily
@@ -123,15 +123,15 @@ Item {
             Item { Layout.fillHeight: true }
             RowLayout {
                 Layout.fillWidth: true
-                AppButton { text: "打开 GitHub Releases"; small: true; onClicked: backend.openReleasePage() }
+                AppButton { text: backend.tr("打开 GitHub Releases"); small: true; onClicked: backend.openReleasePage() }
                 Item { Layout.fillWidth: true }
                 AppButton {
-                    text: backend.updateChecking ? "检查中…" : "重新检查"
+                    text: backend.updateChecking ? backend.tr("检查中…") : backend.tr("重新检查")
                     small: true
                     busy: backend.updateChecking
                     onClicked: backend.checkUpdate()
                 }
-                AppButton { text: "关闭"; primary: true; onClicked: root.opened = false }
+                AppButton { text: backend.tr("关闭"); primary: true; onClicked: root.opened = false }
             }
         }
     }

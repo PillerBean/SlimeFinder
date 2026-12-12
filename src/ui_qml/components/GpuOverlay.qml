@@ -48,11 +48,11 @@ Item {
                 ColumnLayout {
                     spacing: 1
                     Text {
-                        text: "GPU 加速"; color: Theme.ink
+                        text: backend.tr("GPU 加速"); color: Theme.ink
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "设备状态与回退说明"; color: Theme.muted
+                        text: backend.tr("设备状态与回退说明"); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
@@ -70,13 +70,13 @@ Item {
                            : (backend.gpuEnabled ? Theme.amber : Theme.faint)
                 }
                 Text {
-                    text: backend.gpuAvailable ? "可用" : (backend.gpuEnabled ? "已启用 · 未就绪" : "未启用")
+                    text: backend.gpuAvailable ? backend.tr("可用") : (backend.gpuEnabled ? backend.tr("已启用 · 未就绪") : backend.tr("未启用"))
                     color: backend.gpuAvailable ? Theme.brand600 : Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
                 AppButton {
-                    text: backend.gpuProbing ? "检测中…" : "检测一次"
+                    text: backend.gpuProbing ? backend.tr("检测中…") : backend.tr("检测一次")
                     enabled: !backend.running
                     small: true; primary: true
                     busy: backend.gpuProbing
@@ -103,7 +103,7 @@ Item {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "设备"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text { text: backend.tr("设备"); color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
                         Text {
                             text: backend.gpuDevice.length > 0 ? backend.gpuDevice : "—"
                             color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
@@ -112,7 +112,7 @@ Item {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "显存"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text { text: backend.tr("显存"); color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
                         Text {
                             text: backend.gpuVram.length > 0 ? backend.gpuVram : "—"
                             color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
@@ -121,7 +121,7 @@ Item {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "计算单元"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
+                        Text { text: backend.tr("计算单元"); color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9; Layout.preferredWidth: 50 }
                         Text {
                             text: backend.gpuCompute.length > 0 ? backend.gpuCompute : "—"
                             color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 10
@@ -132,7 +132,7 @@ Item {
             }
 
             Text {
-                text: "GPU 检测通过不会自动启用；如需 GPU，请在左侧硬件面板切换。"
+                text: backend.tr("GPU 检测通过不会自动启用；如需 GPU，请在左侧硬件面板切换。")
                 color: Theme.muted; wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true
@@ -141,7 +141,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                AppButton { text: "关闭"; onClicked: root.opened = false }
+                AppButton { text: backend.tr("关闭"); onClicked: root.opened = false }
             }
         }
     }

@@ -6,7 +6,8 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
-| SlimeFinder v3.18.0.0（QML UI 正式版） | 正式版 | [v3.18.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.0.0) |
+| SlimeFinder v3.18.1.0（QML 多语言/字体正式版） | 正式版 | [v3.18.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.0) |
+| SlimeFinder v3.18.0.0（QML 测试版） | 测试版 | [v3.18.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.0.0) |
 | SlimeFinder v3.17.2.0 | 测试版 | [v3.17.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.2.0) |
 | SlimeFinder v3.17.1.0（测试版） | 测试版 | [v3.17.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.1.0) |
 | SlimeFinder v3.17.0.0（测试版） | 测试版 | [v3.17.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.0.0) |
@@ -190,4 +191,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 183 个已发布版本。
+共 184 个已发布版本。

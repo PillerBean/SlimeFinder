@@ -19,7 +19,7 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
 支持 **GPU 加速、超大范围搜索、图案匹配、单人/多人农场规划、三维群系与版本化基岩版刷怪机制**。  
 判定结果与已验证的参考实现逐位一致。
 
-自 **v3.18.0.0** 起默认使用全新的 QML 界面；经典界面仍可通过 `SlimeFinder.exe --classic` 回退。
+自 **v3.18.0.0** 起默认使用全新的 QML 界面；v3.18.1.0 起支持简体中文 / 繁體中文 / English，随包内置 Noto Sans SC 中文字体。经典界面仍可通过 `SlimeFinder.exe --classic` 回退。
 
 [下载](#下载) · **[📦 版本索引](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常见问题](#常见问题) · [问题反馈](https://github.com/PillerBean/SlimeFinder/issues)
 
@@ -56,8 +56,9 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
   预筛与 K3 上界剪枝；大范围搜索也不会把内存吃满。
 - **🎮 GPU 广兼容 + 大范围环形成绩加速**
   OpenCL 加速支持 AMD / NVIDIA / Intel 显卡；自动探测、失败自动回退 CPU。
-  基岩版/Java 环形搜索的采样覆盖在 GPU 内完成，常见范围实测约 10–17× 提速；
-  引擎判定统一走打包字瓦片，Java 大范围 GPU 扫描再快约 3×。
+  GPU 加速效果取决于范围、模式、显存与驱动，不存在通用倍数。v3.18.1 本机实测（Ryzen 5 5600 + RX 6750 GRE 10GB）：
+  严格图案 4096² Java CPU 5.7 ms → GPU 4.7 ms（约 1.2×），Bedrock CPU 47.4 ms → GPU 11.5 ms（约 4.1×）；
+  16384² Java CPU 59.1 ms → GPU 42.2 ms（约 1.4×）。环形/全图数据见 Wiki《GPU 与性能》。
 - **🗺️ 结果不只是坐标**  
   地图预览、环带覆盖、建议挂机高度、距离/覆盖率/折算面积排序，
   以及一键 `/tp` 传送命令，直接拿去用。
@@ -108,11 +109,11 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **测试版 / 历史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（带 `Pre-release` 标记的是测试版；历史版本为二进制归档） |
 
-- 本版完整更新说明：[docs/release_notes/v3.18.0.0.md](docs/release_notes/v3.18.0.0.md)；
+- 本版完整更新说明：[docs/release_notes/v3.18.1.0.md](docs/release_notes/v3.18.1.0.md)；
 - 平台：Windows 10 1809+ / 11 x64；
 - **仅提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；便携 zip 已停发，旧 zip 见历史 Release；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或安装；请手动下载 Setup 并核对 SHA256；
-- 当前正式版：**v3.18.0.0**；最新测试版：**无**（v3.18.0.0 已转正式版）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
+- 当前正式版：**v3.18.1.0**；最新测试版：**v3.18.0.0**（QML 测试版）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
 
 ## 快速开始
 
@@ -160,7 +161,7 @@ build\slime_tests.exe --unit
 
 ## 版本与发布规则
 
-- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 `v3.18.0.0`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
+- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 `v3.18.1.0`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
   发布前运行 `scripts/release/verify_package_content.ps1` 校验各版本字面量一致；
 - **正式发布**：Release 不勾 `Pre-release` ⇒ 成为 Latest（作为手动下载入口，不再自动更新）；
 - **测试发布**：勾选 `Pre-release` ⇒ 不会成为 Latest；
@@ -174,6 +175,7 @@ build\slime_tests.exe --unit
 - 任何复制、再分发或修改版必须保留版权声明与 Required Notice，并注明来源：
   **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - 商业使用（含付费产品或服务、商业运营）需作者另行书面授权
+- 内置字体：Noto Sans SC Variable（SIL Open Font License 1.1，见 `assets/fonts/OFL.txt`）。
 - 第三方组件：cubiomes（MIT）、OpenCL-Headers（Apache-2.0）、Qt 6（LGPLv3/GPLv3/商业许可，
   以发行包内 Qt 组件为准）；详见 [NOTICE](NOTICE)
 

@@ -172,10 +172,13 @@ void MainWindow::applyAppSettings(const AppSettings& s)
     //   其余老文案提示重启后彻底生效（不再假装需要重启，避免用户以为设置没保存）。
     if (!m_uiQuiet && old.language != s.language) {   // v3.5.27：自检里不切语言，保证断言稳定
         const QString lang = s.language.trimmed().toLower();
-        slime::ui::setLanguage(lang == QLatin1String("en") ? slime::ui::Language::English
-                                                           : (lang == QLatin1String("zh-tw") || lang == QLatin1String("tw"))
-                                                                 ? slime::ui::Language::Traditional
-                                                                 : slime::ui::Language::Chinese);
+        const bool enLang = (lang == QLatin1String("en") || lang == QLatin1String("en-us") ||
+                             lang == QLatin1String("en_us") || lang == QLatin1String("english"));
+        const bool twLang = (lang == QLatin1String("zh-tw") || lang == QLatin1String("zh_tw") ||
+                             lang == QLatin1String("tw") || lang == QLatin1String("zh-hant"));
+        slime::ui::setLanguage(enLang ? slime::ui::Language::English
+                                      : (twLang ? slime::ui::Language::Traditional
+                                                : slime::ui::Language::Chinese));
         retranslateModeUi();
         applyLanguage();
         setStatus(slime::ui::tr(slime::ui::t("ui.1f9090fec01f")));

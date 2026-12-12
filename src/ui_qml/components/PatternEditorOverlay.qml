@@ -66,16 +66,16 @@ Item {
                 ColumnLayout {
                     spacing: 1
                     Text {
-                        text: "编辑图案"; color: Theme.ink
+                        text: backend.tr("编辑图案"); color: Theme.ink
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "大尺寸图案自动缩小显示；先选画笔颜色再点格子，右键清灰。"; color: Theme.muted
+                        text: backend.tr("大尺寸图案自动缩小显示；先选画笔颜色再点格子，右键清灰。"); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
                 Text {
-                    text: "有效格 " + root.activeCount()
+                    text: backend.tr("有效格 ") + root.activeCount()
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -90,16 +90,16 @@ Item {
                 spacing: 8
                 Field {
                     id: rowsField
-                    label: "行"; Layout.preferredWidth: 56; Layout.fillWidth: false
+                    label: backend.tr("行"); Layout.preferredWidth: 56; Layout.fillWidth: false
                     text: String(backend.patternRows)
                 }
                 Field {
                     id: colsField
-                    label: "列"; Layout.preferredWidth: 56; Layout.fillWidth: false
+                    label: backend.tr("列"); Layout.preferredWidth: 56; Layout.fillWidth: false
                     text: String(backend.patternCols)
                 }
                 AppButton {
-                    text: "应用规格"
+                    text: backend.tr("应用规格")
                     small: false
                     Layout.alignment: Qt.AlignTop
                     Layout.topMargin: 16
@@ -110,7 +110,7 @@ Item {
                         root.sync()
                     }
                 }
-                Text { text: "画笔"; color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                Text { text: backend.tr("画笔"); color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9 }
                 Repeater {
                     model: [0, 1, 2]
                     Rectangle {
@@ -128,7 +128,7 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 Text {
-                    text: "方向固定"; color: Theme.ink2
+                    text: backend.tr("方向固定"); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 10
                 }
                 AppSwitch {
@@ -136,7 +136,7 @@ Item {
                     onToggled: backend.lockDirection = checked
                 }
                 AppButton {
-                    text: "清空"
+                    text: backend.tr("清空")
                     small: true
                     ghost: true
                     onClicked: {
@@ -220,15 +220,15 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "格子：" + backend.patternCols + " × " + backend.patternRows
+                    text: backend.tr("格子：") + backend.patternCols + " × " + backend.patternRows
                     color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
                     Layout.fillWidth: true
                 }
                 Text {
-                    text: "也可在命令终端使用 pattern 命令"
+                    text: backend.tr("也可在命令终端使用 pattern 命令")
                     color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
                 }
-                AppButton { text: "完成"; primary: true; onClicked: root.opened = false }
+                AppButton { text: backend.tr("完成"); primary: true; onClicked: root.opened = false }
             }
         }
     }

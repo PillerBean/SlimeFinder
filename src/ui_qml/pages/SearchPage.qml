@@ -34,7 +34,7 @@ Item {
             ColumnLayout {
                 spacing: 2
                 Text {
-                    text: "搜索工作台"
+                    text: backend.tr("搜索工作台")
                     color: Theme.ink
                     font.family: Theme.fontFamily
                     font.pixelSize: 21
@@ -42,8 +42,8 @@ Item {
                 }
                 Text {
                     text: backend.searchMode === 0
-                          ? "画出希望出现的史莱姆排列，在地图上找相同布局。"
-                          : "寻找一个或多个适合挂机的农场位置。"
+                          ? backend.tr("画出希望出现的史莱姆排列，在地图上找相同布局。")
+                          : backend.tr("寻找一个或多个适合挂机的农场位置。")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
@@ -91,9 +91,9 @@ Item {
                 AppCard {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 244
-                    title: "搜索设置"
-                    tag: backend.platform === 0 ? "Java" : "基岩"
-                    hint: "平台、版本与种子"
+                    title: backend.tr("搜索设置")
+                    tag: backend.platform === 0 ? "Java" : backend.tr("基岩")
+                    hint: backend.tr("平台、版本与种子")
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -105,9 +105,9 @@ Item {
                                       : (backend.gpuEnabled ? Theme.amber : Theme.faint))
                         }
                         Text {
-                            text: backend.gpuProbing ? "GPU 检测中…"
-                                  : (!backend.gpuEnabled ? "GPU 已关闭 · 使用 CPU"
-                                     : (backend.gpuAvailable ? "GPU 已启用" : "GPU 不可用 · 使用 CPU"))
+                            text: backend.gpuProbing ? backend.tr("GPU 检测中…")
+                                  : (!backend.gpuEnabled ? backend.tr("GPU 已关闭 · 使用 CPU")
+                                     : (backend.gpuAvailable ? backend.tr("GPU 已启用") : backend.tr("GPU 不可用 · 使用 CPU")))
                             color: backend.gpuEnabled && !backend.gpuAvailable ? Theme.amber : Theme.muted
                             font.family: Theme.fontFamily
                             font.pixelSize: 9
@@ -129,7 +129,7 @@ Item {
                         spacing: 8
                         SegmentedControl {
                             Layout.fillWidth: true
-                            options: ["Java", "基岩"]
+                            options: ["Java", backend.tr("基岩")]
                             currentIndex: backend.platform
                             onActivated: index => backend.platform = index
                         }
@@ -146,8 +146,8 @@ Item {
                     }
                     Field {
                         id: pageSeedField
-                        label: "世界种子"
-                        placeholder: "填写后显示地图"
+                        label: backend.tr("世界种子")
+                        placeholder: backend.tr("填写后显示地图")
                         text: backend.seed
                         onTextChanged: {
                             if (text !== backend.seed) backend.seed = text
@@ -166,12 +166,12 @@ Item {
                         spacing: 8
                         SegmentedControl {
                             Layout.fillWidth: true
-                            options: ["按图案寻找", "规划农场"]
+                            options: [backend.tr("按图案寻找"), backend.tr("规划农场")]
                             currentIndex: backend.searchMode === 0 ? 0 : 1
                             onActivated: index => backend.searchMode = index
                         }
                         AppButton {
-                            text: "更多选项"
+                            text: backend.tr("更多选项")
                             small: true
                             onClicked: advancedOverlay.opened = true
                         }
@@ -182,22 +182,22 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 124
                     visible: backend.searchMode === 0
-                    title: "希望出现的图案"
+                    title: backend.tr("希望出现的图案")
                     tag: backend.patternRows + " × " + backend.patternCols
-                    hint: "有效格 " + page.activeCells()
+                    hint: backend.tr("有效格 ") + page.activeCells()
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
                         AppButton {
-                            text: "编辑图案"
+                            text: backend.tr("编辑图案")
                             primary: true
                             small: true
                             onClicked: patternEditor.opened = true
                         }
                         Item { Layout.fillWidth: true }
                         AppButton {
-                            text: "清空"
+                            text: backend.tr("清空")
                             small: true
                             ghost: true
                             onClicked: backend.clearPattern()
@@ -208,13 +208,13 @@ Item {
                 AppCard {
                     Layout.fillWidth: true
                     visible: backend.searchMode > 0
-                    title: "农场规划"
-                    tag: backend.searchMode === 2 ? "多传送门 · BETA" : "单人农场"
-                    hint: "先选类型，再设定范围"
+                    title: backend.tr("农场规划")
+                    tag: backend.searchMode === 2 ? backend.tr("多传送门 · BETA") : backend.tr("单人农场")
+                    hint: backend.tr("先选类型，再设定范围")
 
                     SegmentedControl {
                         Layout.fillWidth: true
-                        options: ["单人农场", "多传送门农场"]
+                        options: [backend.tr("单人农场"), backend.tr("多传送门农场")]
                         currentIndex: backend.searchMode === 2 ? 1 : 0
                         onActivated: index => backend.searchMode = index === 0 ? 1 : 2
                     }
@@ -224,7 +224,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
-                    text: "搜索精度"
+                    text: backend.tr("搜索精度")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -232,16 +232,16 @@ Item {
                 }
                 SegmentedControl {
                     Layout.fillWidth: true
-                    options: ["快速", "平衡", "精确"]
+                    options: [backend.tr("快速"), backend.tr("平衡"), backend.tr("精确")]
                     currentIndex: backend.ringScanMode
                     onActivated: function(index) { backend.ringScanMode = index }
                 }
                 Text {
                     text: backend.ringScanMode === 0
-                          ? "快速：先找候选，适合大范围初查"
+                          ? backend.tr("快速：先找候选，适合大范围初查")
                           : (backend.ringScanMode === 1
-                             ? "平衡：先粗筛再复核，兼顾速度与精度"
-                             : "精确：逐项精算，最慢但结果最稳")
+                             ? backend.tr("平衡：先粗筛再复核，兼顾速度与精度")
+                             : backend.tr("精确：逐项精算，最慢但结果最稳"))
                     color: Theme.faint
                     wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily
@@ -255,7 +255,7 @@ Item {
                     spacing: 8
                     visible: backend.platform === 1
                     Text {
-                        text: "基岩模拟距离"; color: Theme.ink2
+                        text: backend.tr("基岩模拟距离"); color: Theme.ink2
                         font.family: Theme.fontFamily; font.pixelSize: 11
                         Layout.fillWidth: true
                     }
@@ -265,12 +265,12 @@ Item {
                         onEditingFinished: backend.setBedrockSimDistance(parseInt(text) || 8)
                     }
                     Text {
-                        text: "区块"; color: Theme.faint
+                        text: backend.tr("区块"); color: Theme.faint
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
                 Text {
-                    text: "寻找有效面积最大的单人挂机区域；结果会标出建议挂机点与 Y 高度。"
+                    text: backend.tr("寻找有效面积最大的单人挂机区域；结果会标出建议挂机点与 Y 高度。")
                     color: Theme.muted; wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
@@ -282,7 +282,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
-                    text: "BETA · 多人传送门农场仍在测试，请以游戏内实际结果校验。"
+                    text: backend.tr("BETA · 多人传送门农场仍在测试，请以游戏内实际结果校验。")
                     color: Theme.amber
                     wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily
@@ -293,12 +293,12 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Field {
-                        label: "搜索中心 X"; unit: "区块"
+                        label: backend.tr("搜索中心 X"); unit: backend.tr("区块")
                         text: String(backend.multiCenterX)
                         onEditingFinished: backend.setMultiCenterX(parseInt(text) || 0)
                     }
                     Field {
-                        label: "搜索中心 Z"; unit: "区块"
+                        label: backend.tr("搜索中心 Z"); unit: backend.tr("区块")
                         text: String(backend.multiCenterZ)
                         onEditingFinished: backend.setMultiCenterZ(parseInt(text) || 0)
                     }
@@ -307,12 +307,12 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Field {
-                        label: "搜索半区"; unit: "区块"
+                        label: backend.tr("搜索半区"); unit: backend.tr("区块")
                         text: String(backend.multiSearchHalf)
                         onEditingFinished: backend.setMultiSearchHalf(parseInt(text) || 128)
                     }
                     Field {
-                        label: "收集半区"; unit: "地狱格"
+                        label: backend.tr("收集半区"); unit: backend.tr("地狱格")
                         text: String(backend.multiScatterHalf)
                         onEditingFinished: backend.setMultiScatterHalf(parseInt(text) || 64)
                     }
@@ -321,12 +321,12 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Field {
-                        label: "传送门数量"; unit: "个"
+                        label: backend.tr("传送门数量"); unit: backend.tr("个")
                         text: String(backend.multiPortalCount)
                         onEditingFinished: backend.setMultiPortalCount(parseInt(text) || 4)
                     }
                     Field {
-                        label: "时间预算"; unit: "小时"
+                        label: backend.tr("时间预算"); unit: backend.tr("小时")
                         text: backend.multiTimeHours.toFixed(2)
                         onEditingFinished: backend.setMultiTimeHours(parseFloat(text) || 0.5)
                     }
@@ -335,7 +335,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Text {
-                        text: "无限时间"; color: Theme.ink2
+                        text: backend.tr("无限时间"); color: Theme.ink2
                         font.family: Theme.fontFamily; font.pixelSize: 11
                         Layout.fillWidth: true
                     }
@@ -345,7 +345,7 @@ Item {
                     }
                 }
                 Text {
-                    text: "搜索方式"
+                    text: backend.tr("搜索方式")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -353,12 +353,12 @@ Item {
                 }
                 AppComboBox {
                     Layout.fillWidth: true
-                    model: ["全量精确", "快速全图"]
+                    model: [backend.tr("全量精确"), backend.tr("快速全图")]
                     currentIndex: backend.multiMode
                     onActivated: function(index) { backend.multiMode = index }
                 }
                 Text {
-                    text: "同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。"
+                    text: backend.tr("同时规划多个农场与传送门；结果会给出窗口、传送门、假人坐标和建议挂机层。")
                     color: Theme.muted; wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
@@ -383,13 +383,13 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: "预计上限（估算）"; color: Theme.ink2
+                                text: backend.tr("预计上限（估算）"); color: Theme.ink2
                                 font.family: Theme.fontFamily; font.pixelSize: 11
                                 font.weight: Font.DemiBold
                                 Layout.fillWidth: true
                             }
                             Text {
-                                text: "未标定"; color: Theme.faint
+                                text: backend.tr("未标定"); color: Theme.faint
                                 font.family: Theme.fontFamily; font.pixelSize: 9
                             }
                             Field {
@@ -405,7 +405,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: "上界"; color: Theme.muted
+                                text: backend.tr("上界"); color: Theme.muted
                                 font.family: Theme.fontFamily; font.pixelSize: 9
                                 Layout.fillWidth: true
                             }
@@ -429,7 +429,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: "当前 / 上界 " + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
+                                text: backend.tr("当前 / 上界 ") + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
                                 color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 9
                                 Layout.fillWidth: true
                             }
@@ -459,13 +459,13 @@ Item {
                 AppCard {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 300
-                    title: "搜索范围"
+                    title: backend.tr("搜索范围")
                     hint: ""
 
                     Field {
                         id: radiusField
-                        label: "范围大小"
-                        unit: "区块"
+                        label: backend.tr("范围大小")
+                        unit: backend.tr("区块")
                         text: String(backend.radius)
                         onTextChanged: {
                             const v = parseInt(text)
@@ -483,7 +483,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 5
                         Repeater {
-                            model: ["附近", "局部", "全局", "世界"]
+                            model: [backend.tr("附近"), backend.tr("局部"), backend.tr("全局"), backend.tr("世界")]
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 24
@@ -517,8 +517,8 @@ Item {
                         spacing: 8
                         Field {
                             id: startXField
-                            label: "从哪附近找 X"
-                            unit: "方块"
+                            label: backend.tr("从哪附近找 X")
+                            unit: backend.tr("方块")
                             text: String(backend.startX)
                             onTextChanged: {
                                 const v = parseInt(text)
@@ -527,8 +527,8 @@ Item {
                         }
                         Field {
                             id: startZField
-                            label: "从哪附近找 Z"
-                            unit: "方块"
+                            label: backend.tr("从哪附近找 Z")
+                            unit: backend.tr("方块")
                             text: String(backend.startZ)
                             onTextChanged: {
                                 const v = parseInt(text)
@@ -538,8 +538,8 @@ Item {
                     }
                     Field {
                         id: targetField
-                        label: "最多找几个"
-                        unit: "个"
+                        label: backend.tr("最多找几个")
+                        unit: backend.tr("个")
                         text: String(backend.targetCount)
                         onTextChanged: {
                             const v = parseInt(text)
@@ -547,7 +547,7 @@ Item {
                         }
                     }
                     Text {
-                        text: "结果按距离从近到远排列；范围越大耗时越长。"
+                        text: backend.tr("结果按距离从近到远排列；范围越大耗时越长。")
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
@@ -576,7 +576,7 @@ Item {
                         spacing: 5
                         AppIcon { name: "info"; iconSize: 12; tone: "auto" }
                         Text {
-                            text: "耗时预测"
+                            text: backend.tr("耗时预测")
                             color: Theme.brand700
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
@@ -883,7 +883,7 @@ Item {
                     anchors.centerIn: parent
                     z: 7
                     visible: actionBar.cacheFxActive
-                    text: "缓存命中 · 正在复用候选种子"
+                    text: backend.tr("缓存命中 · 正在复用候选种子")
                     color: "#E8FFF0"
                     font.family: Theme.fontFamily
                     font.pixelSize: 12
@@ -1040,7 +1040,7 @@ Item {
                         }
                     }
                     Text {
-                        text: "正在搜索"
+                        text: backend.tr("正在搜索")
                         color: "#FFFFFF"
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
@@ -1048,7 +1048,7 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: "已用 " + actionBar.clockText(actionBar.elapsedTicks)
+                        text: backend.tr("已用 ") + actionBar.clockText(actionBar.elapsedTicks)
                         color: "#D7EBDD"
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -1071,8 +1071,8 @@ Item {
                         scale: 1
                     }
                     Text {
-                        text: actionBar.empty ? "没有找到结果"
-                              : (backend.canStart ? "开始搜索" : "缺少必要信息")
+                        text: actionBar.empty ? backend.tr("没有找到结果")
+                              : (backend.canStart ? backend.tr("开始搜索") : backend.tr("缺少必要信息"))
                         color: backend.canStart || actionBar.empty ? "#FFFFFF" : Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 13
@@ -1094,7 +1094,7 @@ Item {
                         spacing: 8
                         AppIcon { name: "stop"; tone: "white"; iconSize: 15 }
                         Text {
-                            text: "取消"
+                            text: backend.tr("取消")
                             color: "#FFFFFF"
                             font.family: Theme.fontFamily
                             font.pixelSize: 14
@@ -1126,7 +1126,7 @@ Item {
                             }
                         }
                         Text {
-                            text: "正在取消中…"
+                            text: backend.tr("正在取消中…")
                             color: "#FFFFFF"
                             font.family: Theme.fontFamily
                             font.pixelSize: 14
@@ -1194,20 +1194,20 @@ Item {
                             Layout.fillWidth: true
                             Layout.margins: 12
                             Text {
-                                text: "地图"
+                                text: backend.tr("地图")
                                 color: Theme.ink
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                             }
                             Text {
-                                text: backend.platform === 1 ? "基岩版" : "Java"
+                                text: backend.platform === 1 ? backend.tr("基岩版") : "Java"
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
                             }
                             Item { Layout.fillWidth: true }
-                            AppButton { text: "适配"; ghost: true; small: true; onClicked: mapView.resetView() }
+                            AppButton { text: backend.tr("适配"); ghost: true; small: true; onClicked: mapView.resetView() }
                         }
                         Item {
                             Layout.fillWidth: true
@@ -1237,7 +1237,7 @@ Item {
                             Text {
                                 anchors.centerIn: parent
                                 visible: backend.seed.trim().length === 0
-                                text: "请先填写世界种子，再显示地图"
+                                text: backend.tr("请先填写世界种子，再显示地图")
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 11
@@ -1273,21 +1273,21 @@ Item {
                             Layout.fillWidth: true
                             Layout.margins: 11
                             Text {
-                                text: "结果"
+                                text: backend.tr("结果")
                                 color: Theme.ink
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                             }
                             Text {
-                                text: backend.resultCount + " 个"
+                                text: backend.resultCount + backend.tr(" 个")
                                 color: Theme.brand700
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
                             }
                             Item { Layout.fillWidth: true }
                             Text {
-                                text: backend.resultCount > 0 ? "点击行复制 /tp 命令" : "还没有结果"
+                                text: backend.resultCount > 0 ? backend.tr("点击行复制 /tp 命令") : backend.tr("还没有结果")
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
@@ -1300,7 +1300,7 @@ Item {
                             Text {
                                 anchors.centerIn: parent
                                 visible: resultList.count === 0 && backend.searchMode !== 2
-                                text: "填写种子并开始搜索后，结果会显示在这里。"
+                                text: backend.tr("填写种子并开始搜索后，结果会显示在这里。")
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 11
@@ -1310,7 +1310,7 @@ Item {
                             anchors.margins: 8
                             visible: backend.searchMode === 2
                             readOnly: true
-                            text: backend.resultReport.length > 0 ? backend.resultReport : "多人农场方案会显示在这里。"
+                            text: backend.resultReport.length > 0 ? backend.resultReport : backend.tr("多人农场方案会显示在这里。")
                             color: Theme.muted
                             selectionColor: Theme.brand100
                             wrapMode: TextArea.WrapAnywhere
@@ -1368,7 +1368,7 @@ Item {
                                         Layout.preferredWidth: 150
                                     }
                                     Text {
-                                        text: modelData.ring ? modelData.coverage.toFixed(2) + "%" : "距离 " + modelData.distance.toFixed(0)
+                                        text: modelData.ring ? modelData.coverage.toFixed(2) + "%" : backend.tr("距离 ") + modelData.distance.toFixed(0)
                                         color: Theme.muted
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 10
@@ -1376,7 +1376,7 @@ Item {
                                     }
                                     Item { Layout.fillWidth: true }
                                     AppButton {
-                                        text: "复制 /tp"
+                                        text: backend.tr("复制 /tp")
                                         small: true
                                         ghost: true
                                         z: 2
@@ -1454,7 +1454,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "耗时预测说明"
+                    text: backend.tr("耗时预测说明")
                     color: Theme.ink
                     font.family: Theme.fontFamily
                     font.pixelSize: 12
@@ -1462,7 +1462,7 @@ Item {
                     Layout.fillWidth: true
                 }
                 Text {
-                    text: "本机样本"
+                    text: backend.tr("本机样本")
                     color: Theme.brand700
                     font.family: Theme.fontFamily
                     font.pixelSize: 9
@@ -1472,7 +1472,7 @@ Item {
             Text {
                 Layout.fillWidth: true
                 visible: !backend.settings.timingFitEnabled
-                text: "自动耗时拟合已关闭，不显示预测。"
+                text: backend.tr("自动耗时拟合已关闭，不显示预测。")
                 color: Theme.muted
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
@@ -1492,8 +1492,8 @@ Item {
                 }
                 Text {
                     text: timingPopup.d.hasInterval === true
-                          ? "区间 " + Number(timingPopup.d.lowSec).toFixed(1) + "–" + Number(timingPopup.d.highSec).toFixed(1) + "s"
-                          : "无区间"
+                          ? backend.tr("区间 ") + Number(timingPopup.d.lowSec).toFixed(1) + "–" + Number(timingPopup.d.highSec).toFixed(1) + "s"
+                          : backend.tr("无区间")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
@@ -1505,8 +1505,8 @@ Item {
                 Layout.fillWidth: true
                 visible: backend.settings.timingFitEnabled && !(timingPopup.d.ok === true)
                 text: timingPopup.d.kind === "multi"
-                      ? "多人农场搜索暂不提供耗时预测。"
-                      : "暂无本机样本，不显示模拟耗时。完成一次搜索后会写入第一份样本。"
+                      ? backend.tr("多人农场搜索暂不提供耗时预测。")
+                      : backend.tr("暂无本机样本，不显示模拟耗时。完成一次搜索后会写入第一份样本。")
                 color: Theme.muted
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
@@ -1526,17 +1526,17 @@ Item {
                 rowSpacing: 4
                 columnSpacing: 10
                 visible: backend.settings.timingFitEnabled && timingPopup.d.ok === true
-                Text { text: "样本"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
-                Text { text: (timingPopup.d.sampleCount || 0) + " 条本机记录"; color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
-                Text { text: "模型"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
-                Text { text: timingPopup.d.fromDefault === true ? "内置粗估校准" : (timingPopup.d.model || ""); color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
-                Text { text: "来源"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
-                Text { text: "本机历史搜索"; color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+                Text { text: backend.tr("样本"); color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: (timingPopup.d.sampleCount || 0) + backend.tr(" 条本机记录"); color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+                Text { text: backend.tr("模型"); color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: timingPopup.d.fromDefault === true ? backend.tr("内置粗估校准") : (timingPopup.d.model || ""); color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+                Text { text: backend.tr("来源"); color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: backend.tr("本机历史搜索"); color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
             }
 
             Text {
                 Layout.fillWidth: true
-                text: "预测来自本机历史样本，不是承诺。完成后会记录实际耗时并回写；无本机样本时不显示模拟时间。"
+                text: backend.tr("预测来自本机历史样本，不是承诺。完成后会记录实际耗时并回写；无本机样本时不显示模拟时间。")
                 color: Theme.muted
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily

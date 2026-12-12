@@ -108,7 +108,6 @@ target_link_libraries(SlimeFinderQml PRIVATE
     Qt6::QuickControls2
     Qt6::QuickLayouts
     Qt6::Svg
-    Qt6::QuickEffects
     Qt6::QuickDialogs2
     Qt6::Widgets
     Qt6::Network
@@ -135,6 +134,10 @@ add_custom_command(TARGET SlimeFinderQml POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/assets/prescan
             $<TARGET_FILE_DIR:SlimeFinderQml>/assets/prescan)
+add_custom_command(TARGET SlimeFinderQml POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts
+            $<TARGET_FILE_DIR:SlimeFinderQml>/assets/fonts)
 
 
 

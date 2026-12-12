@@ -30,7 +30,7 @@ QtObject {
     readonly property color amberSoft: dark ? "#2A2415" : "#FFF7E8"
     readonly property color danger: dark ? "#E08D8D" : "#B74949"
 
-    readonly property string fontFamily: "Microsoft YaHei UI"
+    readonly property string fontFamily: "Noto Sans SC"
     readonly property int radius: 12
     readonly property int radiusSmall: 8
     readonly property int controlHeight: 32

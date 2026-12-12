@@ -8,7 +8,7 @@
 # installer, but the payload is the QML build). The installer icon comes from
 # assets\appicon.ico and is written explicitly with the NSIS Icon directive.
 param(
-    [string]$Version = "3.18.0.0",
+    [string]$Version = "3.18.1.0",
     [string]$Repo = "",
     [string]$NsisDir = ""
 )

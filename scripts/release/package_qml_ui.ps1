@@ -78,7 +78,7 @@ foreach ($pl in @("qoffscreen.dll", "qminimal.dll")) {
     if (Test-Path $srcPl) { Copy-Item $srcPl (Join-Path $platDir $pl) -Force }
 }
 
-foreach ($sub in @("i18n", "help", "prescan")) {
+foreach ($sub in @("i18n", "help", "prescan", "fonts")) {
     $src = Join-Path $Repo ("assets\" + $sub)
     $dst = Join-Path $DistDir ("assets\" + $sub)
     if (Test-Path $src) {

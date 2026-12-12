@@ -64,21 +64,21 @@ Item {
             ColumnLayout {
                 spacing: 2
                 Text {
-                    text: "缓存中心"
+                    text: backend.tr("缓存中心")
                     color: Theme.ink
                     font.family: Theme.fontFamily
                     font.pixelSize: 21
                     font.weight: Font.DemiBold
                 }
                 Text {
-                    text: "优先下载官方缓存；也可以按范围本地构建。下载包与本地构建互不覆盖。"
+                    text: backend.tr("优先下载官方缓存；也可以按范围本地构建。下载包与本地构建互不覆盖。")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                 }
             }
             Item { Layout.fillWidth: true }
-            AppButton { text: "打开缓存目录"; small: true; onClicked: backend.openCacheDir() }
+            AppButton { text: backend.tr("打开缓存目录"); small: true; onClicked: backend.openCacheDir() }
         }
 
         Rectangle {
@@ -108,35 +108,35 @@ Item {
                     RowLayout {
                         spacing: 7
                         Text {
-                            text: "下载官方缓存"
+                            text: backend.tr("下载官方缓存")
                             color: Theme.ink
                             font.family: Theme.fontFamily
                             font.pixelSize: 16
                             font.weight: Font.DemiBold
                         }
                         Text {
-                            text: "优先推荐"
+                            text: backend.tr("优先推荐")
                             color: Theme.brand700
                             font.family: Theme.fontFamily
                             font.pixelSize: 9
                         }
                     }
                     Text {
-                        text: "免扫描、免等待；下载包独立存放，不占用本地构建上限。"
+                        text: backend.tr("免扫描、免等待；下载包独立存放，不占用本地构建上限。")
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                     }
                     Text {
-                        text: "已加载 " + backend.cachePacks.length + " 个缓存包 · " + page.localMB() + " MB"
+                        text: backend.tr("已加载 ") + backend.cachePacks.length + backend.tr(" 个缓存包 · ") + page.localMB() + " MB"
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
                     }
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: "下载官方缓存"; primary: true; onClicked: downloadOverlay.opened = true }
-                AppButton { text: "导入网盘缓存"; onClicked: zipDialog.open() }
+                AppButton { text: backend.tr("下载官方缓存"); primary: true; onClicked: downloadOverlay.opened = true }
+                AppButton { text: backend.tr("导入网盘缓存"); onClicked: zipDialog.open() }
             }
         }
 
@@ -155,19 +155,19 @@ Item {
                 AppCard {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 300
-                    title: "本地构建"
+                    title: backend.tr("本地构建")
                     hint: ""
 
                     Field {
                         id: buildRadius
-                        label: "范围大小"
-                        unit: "区块"
+                        label: backend.tr("范围大小")
+                        unit: backend.tr("区块")
                         text: String(backend.cacheBuildRadius)
                         onEditingFinished: backend.cacheBuildRadius = parseInt(text) || backend.cacheBuildRadius
                     }
                     Field {
                         id: buildMax
-                        label: "构建大小上限"
+                        label: backend.tr("构建大小上限")
                         unit: "MB"
                         text: String(backend.settings.cacheMaxMB)
                         onEditingFinished: backend.setSetting("cacheMaxMB", parseInt(text) || 5120)
@@ -184,7 +184,7 @@ Item {
                             anchors.margins: 9
                             spacing: 4
                             RowLayout {
-                                Text { text: "预计位图"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                                Text { text: backend.tr("预计位图"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
                                 Item { Layout.fillWidth: true }
                                 Text {
                                     text: "≈ " + Math.max(1, Math.round(backend.cacheBuildRadius * backend.cacheBuildRadius * 4 / 8 / 1048576)) + " MB"
@@ -192,7 +192,7 @@ Item {
                                 }
                             }
                             RowLayout {
-                                Text { text: "容量上限"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                                Text { text: backend.tr("容量上限"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10 }
                                 Item { Layout.fillWidth: true }
                                 Text {
                                     text: backend.settings.cacheMaxMB + " MB"
@@ -200,7 +200,7 @@ Item {
                                 }
                             }
                             Text {
-                                text: backend.running ? (backend.stage.length > 0 ? backend.stage : "构建中…") : "尚未构建 · 每段完成即写入磁盘"
+                                text: backend.running ? (backend.stage.length > 0 ? backend.stage : backend.tr("构建中…")) : backend.tr("尚未构建 · 每段完成即写入磁盘")
                                 color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
                                 Layout.fillWidth: true
                             }
@@ -210,13 +210,13 @@ Item {
                         Layout.fillWidth: true
                         spacing: 6
                         AppButton {
-                            text: backend.running ? "构建中…" : "开始构建"
+                            text: backend.running ? backend.tr("构建中…") : backend.tr("开始构建")
                             primary: true
                             busy: backend.running
                             enabled: !backend.running
                             onClicked: backend.startCacheBuild()
                         }
-                        AppButton { text: "取消"; enabled: backend.running; onClicked: backend.cancel() }
+                        AppButton { text: backend.tr("取消"); enabled: backend.running; onClicked: backend.cancel() }
                         Item { Layout.fillWidth: true }
                     }
                 }
@@ -227,18 +227,18 @@ Item {
             AppCard {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                title: "缓存管理"
-                hint: "下载包优先，本地构建包独立管理"
-                tag: "总计 " + backend.cachePacks.length + " 个包"
+                title: backend.tr("缓存管理")
+                hint: backend.tr("下载包优先，本地构建包独立管理")
+                tag: backend.tr("总计 ") + backend.cachePacks.length + backend.tr(" 个包")
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 16
                     Repeater {
                         model: [
-                            { label: "下载缓存", count: page.packsForTabCount("downloaded") },
-                            { label: "本地缓存", count: page.packsForTabCount("local") },
-                            { label: "预扫描缓存", count: backend.prescanCaches.length }
+                            { label: backend.tr("下载缓存"), count: page.packsForTabCount("downloaded") },
+                            { label: backend.tr("本地缓存"), count: page.packsForTabCount("local") },
+                            { label: backend.tr("预扫描缓存"), count: backend.prescanCaches.length }
                         ]
                         Text {
                             text: modelData.label + "  " + modelData.count
@@ -255,11 +255,11 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                     AppButton {
-                        text: "刷新"; small: true
+                        text: backend.tr("刷新"); small: true
                         onClicked: page.tab === 2 ? backend.refreshPrescan() : backend.refreshCache()
                     }
                     AppButton {
-                        text: "删除选中"
+                        text: backend.tr("删除选中")
                         small: true
                         visible: page.tab !== 2
                         enabled: page.selectedIndex >= 0
@@ -271,16 +271,16 @@ Item {
                         }
                     }
                     AppButton {
-                        text: "清空缓存"; small: true
+                        text: backend.tr("清空缓存"); small: true
                         visible: page.tab !== 2
                         onClicked: backend.clearCachePacks()
                     }
                     AppButton {
-                        text: "打开目录"; small: true; visible: page.tab === 2
+                        text: backend.tr("打开目录"); small: true; visible: page.tab === 2
                         onClicked: backend.openPrescanDir()
                     }
                     AppButton {
-                        text: "清空预扫描"; small: true; visible: page.tab === 2
+                        text: backend.tr("清空预扫描"); small: true; visible: page.tab === 2
                         onClicked: backend.clearPrescanCaches()
                     }
                 }
@@ -294,9 +294,9 @@ Item {
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
-                        Text { text: page.tab === 2 ? "文件 / 版本" : "范围"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                        Text { text: "大小"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 78 }
-                        Text { text: "创建时间"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 130 }
+                        Text { text: page.tab === 2 ? backend.tr("文件 / 版本") : backend.tr("范围"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                        Text { text: backend.tr("大小"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 78 }
+                        Text { text: backend.tr("创建时间"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 130 }
                     }
                 }
 
@@ -356,7 +356,7 @@ Item {
                                 Layout.preferredWidth: 130
                             }
                             AppButton {
-                                text: "删除"
+                                text: backend.tr("删除")
                                 small: true
                                 ghost: true
                                 onClicked: backend.removeCachePack(modelData.file)
@@ -370,7 +370,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         visible: packList.count === 0
-                        text: page.tab === 0 ? "还没有下载缓存。点击上方“下载官方缓存”。" : "还没有本地构建缓存。"
+                        text: page.tab === 0 ? backend.tr("还没有下载缓存。点击上方“下载官方缓存”。") : backend.tr("还没有本地构建缓存。")
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -415,7 +415,7 @@ Item {
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (modelData.appVersion ? "v" + modelData.appVersion : "未知版本") +
+                                    text: (modelData.appVersion ? "v" + modelData.appVersion : backend.tr("未知版本")) +
                                           (modelData.gameVersion ? " · " + modelData.gameVersion : "")
                                     color: Theme.faint
                                     font.family: Theme.fontFamily
@@ -439,7 +439,7 @@ Item {
                                 Layout.preferredWidth: 130
                             }
                             AppButton {
-                                text: "删除"; small: true; ghost: true
+                                text: backend.tr("删除"); small: true; ghost: true
                                 onClicked: backend.deletePrescan(modelData.file)
                             }
                         }
@@ -447,7 +447,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         visible: prescanList.count === 0
-                        text: "没有预扫描缓存。"
+                        text: backend.tr("没有预扫描缓存。")
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -464,8 +464,8 @@ Item {
 
     FileDialog {
         id: zipDialog
-        title: "导入网盘缓存 ZIP"
-        nameFilters: ["缓存压缩包 (*.zip)", "所有文件 (*.*)"]
+        title: backend.tr("导入网盘缓存 ZIP")
+        nameFilters: [backend.tr("缓存压缩包 (*.zip)"), backend.tr("所有文件 (*.*)")]
         onAccepted: backend.importCacheZip(selectedFile.toString())
     }
 

@@ -34,6 +34,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFile>
 #include <QDirIterator>
 #include <QTextStream>
@@ -353,6 +356,29 @@ bool QmlUiBridge::searchUsesGpu() const
     // 读取当前运行会话实际选择的后端；不能按“上次结果”或实时搜索模式推断。
     if (searchMode() == 1) return m_window->ringSearchUsesGpuNow();
     return m_window->m_activeSearchUsesGpu;
+}
+
+QString QmlUiBridge::tr(const QString& source) const
+{
+    if (!m_window) return source;
+    const QString lang = m_window->m_settings.language.trimmed();
+    if (lang.isEmpty() || lang == QLatin1String("zh-CN") || lang == QLatin1String("zh"))
+        return source;
+    if (m_qmlTranslationLang != lang) {
+        m_qmlTranslationLang = lang;
+        m_qmlTranslations.clear();
+        const QString path = QCoreApplication::applicationDirPath() +
+                             QStringLiteral("/assets/i18n/qml-") + lang + QStringLiteral(".json");
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                if (it.value().isString())
+                    m_qmlTranslations.insert(it.key(), it.value().toString());
+            }
+        }
+    }
+    return m_qmlTranslations.value(source, source);
 }
 
 QVariantMap QmlUiBridge::timingPreview() const
@@ -812,6 +838,7 @@ void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
     else if (key == QLatin1String("rememberWindow")) s.rememberWindow = b();
     else if (key == QLatin1String("autoRestart")) s.autoRestart = b();
     else if (key == QLatin1String("theme")) s.theme = str();
+    else if (key == QLatin1String("language")) s.language = str();
     else if (key == QLatin1String("fullscreenMode")) s.fullscreenMode = str();
     else if (key == QLatin1String("soundOnComplete")) s.soundOnComplete = b();
     else if (key == QLatin1String("soundVolume")) s.soundVolume = i();
@@ -860,15 +887,20 @@ void QmlUiBridge::resetSettings()
     emit settingsChanged();
 }
 
+void QmlUiBridge::restartApplication()
+{
+    if (m_window) m_window->restartApplication();
+}
+
 void QmlUiBridge::start()
 {
     if (!m_window || !m_window->m_w) return;
     if (seed().trimmed().isEmpty()) {
-        setError(QStringLiteral("请先填写世界种子"));
+        setError(tr(QStringLiteral("请先填写世界种子")));
         return;
     }
     if (searchMode() == 0 && (!m_window->m_patternSet || m_window->m_pattern.activeCount() <= 0)) {
-        setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
+        setError(tr(QStringLiteral("图案至少要有一个绿色或白色格子")));
         return;
     }
     // v3.18.x：精确档不再按 400 万格拒绝；规划器会用有界候选池/逐带处理，
@@ -1197,7 +1229,7 @@ bool QmlUiBridge::cacheDownloadActive() const
 void QmlUiBridge::loadCacheManifest()
 {
     if (!m_cacheClient || m_manifestLoading) return;
-    m_manifestStatus = QStringLiteral("正在获取缓存清单…");
+    m_manifestStatus = tr(QStringLiteral("正在获取缓存清单…"));
     m_manifestLoading = true;
     m_remotePacks.clear();
     m_remoteList.clear();
@@ -1209,7 +1241,7 @@ void QmlUiBridge::fetchManifestUrl(const QUrl& url, bool isFallback)
 {
     if (!m_cacheClient || url.isEmpty()) {
         m_manifestLoading = false;
-        m_manifestStatus = QStringLiteral("未配置缓存清单地址");
+        m_manifestStatus = tr(QStringLiteral("未配置缓存清单地址"));
         emit remoteCacheChanged();
         return;
     }
@@ -1232,18 +1264,18 @@ void QmlUiBridge::fetchManifestUrl(const QUrl& url, bool isFallback)
                 m_remoteList << row;
             }
             m_manifestLoading = false;
-            m_manifestStatus = QStringLiteral("已获取 %1 个缓存包").arg(packs.size());
+            m_manifestStatus = tr(QStringLiteral("已获取 %1 个缓存包")).arg(packs.size());
             emit remoteCacheChanged();
             return;
         }
         if (!isFallback && !CacheDownloadClient::fallbackManifestUrl().isEmpty()) {
-            m_manifestStatus = QStringLiteral("主源失败，正在尝试备用源…");
+            m_manifestStatus = tr(QStringLiteral("主源失败，正在尝试备用源…"));
             emit remoteCacheChanged();
             fetchManifestUrl(QUrl(CacheDownloadClient::fallbackManifestUrl()), true);
             return;
         }
         m_manifestLoading = false;
-        m_manifestStatus = error.isEmpty() ? QStringLiteral("获取缓存清单失败") : error;
+        m_manifestStatus = error.isEmpty() ? tr(QStringLiteral("获取缓存清单失败")) : error;
         emit remoteCacheChanged();
     });
 }
@@ -1255,7 +1287,7 @@ void QmlUiBridge::cancelCacheDownloads()
     m_downloadQueue.clear();
     m_downloadActive = false;
     m_cacheActive = 0;
-    m_downloadStatus = QStringLiteral("已取消下载");
+    m_downloadStatus = tr(QStringLiteral("已取消下载"));
     emit cacheDownloadChanged();
 }
 
@@ -1264,7 +1296,7 @@ void QmlUiBridge::cancelCacheManifest()
     if (!m_cacheClient) return;
     m_cacheClient->cancelManifestFetch();
     m_manifestLoading = false;
-    m_manifestStatus = QStringLiteral("已取消获取清单");
+    m_manifestStatus = tr(QStringLiteral("已取消获取清单"));
     emit remoteCacheChanged();
 }
 
@@ -1284,7 +1316,7 @@ void QmlUiBridge::downloadCachePacks(const QVariantList& indexes)
     m_downloadProgress = 0.0;
     m_downloadActive = true;
     if (m_cacheClient) m_cacheClient->resetDownloadCancellation();
-    m_downloadStatus = QStringLiteral("准备下载 %1 个缓存包…").arg(m_cacheTotal);
+    m_downloadStatus = tr(QStringLiteral("准备下载 %1 个缓存包…")).arg(m_cacheTotal);
     emit cacheDownloadChanged();
     beginNextCacheDownloads();
 }
@@ -1306,7 +1338,7 @@ void QmlUiBridge::beginNextCacheDownloads()
         const auto destPath = m_window->m_cacheStore->root() / "downloaded" / name.toStdWString();
         const QString dest = QString::fromStdWString(destPath.wstring());
         ++m_cacheActive;
-        m_downloadStatus = QStringLiteral("正在下载 %1 / %2 · %3").arg(m_cacheDone + 1).arg(m_cacheTotal).arg(name);
+        m_downloadStatus = tr(QStringLiteral("正在下载 %1 / %2 · %3")).arg(m_cacheDone + 1).arg(m_cacheTotal).arg(name);
         emit cacheDownloadChanged();
         m_cacheClient->downloadPackWithFallback(
             pack.url, pack.fallbackUrl, pack, dest,
@@ -1316,16 +1348,16 @@ void QmlUiBridge::beginNextCacheDownloads()
                 ++m_cacheDone;
                 if (!ok) {
                     ++m_cacheFailed;
-                    m_downloadStatus = QStringLiteral("下载失败：%1 · %2").arg(name, err);
+                    m_downloadStatus = tr(QStringLiteral("下载失败：%1 · %2")).arg(name, err);
                 } else {
                     std::string addErr;
                     if (!m_window->m_cacheStore->addPack(
                             m_window->m_cacheStore->root() / "downloaded" / name.toStdWString(),
                             slime::cache::CacheStore::kDownloadedDir, &addErr)) {
                         ++m_cacheFailed;
-                        m_downloadStatus = QStringLiteral("保存失败：%1 · %2").arg(name, QString::fromStdString(addErr));
+                        m_downloadStatus = tr(QStringLiteral("保存失败：%1 · %2")).arg(name, QString::fromStdString(addErr));
                     } else {
-                        m_downloadStatus = QStringLiteral("已下载 %1").arg(name);
+                        m_downloadStatus = tr(QStringLiteral("已下载 %1")).arg(name);
                     }
                 }
                 m_downloadProgress = m_cacheTotal > 0 ? static_cast<double>(m_cacheDone) / m_cacheTotal : 0.0;
@@ -1346,7 +1378,7 @@ void QmlUiBridge::finishCacheDownloads()
     m_cacheTotal = 0;
     m_downloadActive = false;
     m_downloadProgress = 1.0;
-    m_downloadStatus = QStringLiteral("下载完成：成功 %1 个，失败 %2 个")
+    m_downloadStatus = tr(QStringLiteral("下载完成：成功 %1 个，失败 %2 个"))
                            .arg(m_cacheDone - m_cacheFailed).arg(m_cacheFailed);
     refreshCache();
     emit cacheDownloadChanged();
@@ -1415,19 +1447,19 @@ QString QmlUiBridge::gpuSummary() const
     if (!m_window) return QString();
     QString out;
     if (m_window->m_gpuScan) {
-        out += QStringLiteral("状态：可用 · OpenCL 就绪\n");
-        out += QStringLiteral("设备：%1\n").arg(QString::fromStdString(m_window->m_gpuScan->deviceName()));
+        out += tr(QStringLiteral("状态：可用 · OpenCL 就绪\n"));
+        out += tr(QStringLiteral("设备：%1\n")).arg(QString::fromStdString(m_window->m_gpuScan->deviceName()));
         const uint64_t vram = m_window->m_gpuScan->globalMemBytes();
         if (vram > 0)
-            out += QStringLiteral("显存：%1 GB\n").arg(QString::number(vram / (1024.0 * 1024.0 * 1024.0), 'f', 1));
+            out += tr(QStringLiteral("显存：%1 GB\n")).arg(QString::number(vram / (1024.0 * 1024.0 * 1024.0), 'f', 1));
         const uint32_t cu = m_window->m_gpuScan->computeUnits();
-        if (cu > 0) out += QStringLiteral("计算单元：%1 CU\n").arg(cu);
-        out += QStringLiteral("\nGPU 不一定比 CPU 快；密集图案、缓存构建或内存不足时会自动回退 CPU，结果不受影响。");
+        if (cu > 0) out += tr(QStringLiteral("计算单元：%1 CU\n")).arg(cu);
+        out += tr(QStringLiteral("\nGPU 不一定比 CPU 快；密集图案、缓存构建或内存不足时会自动回退 CPU，结果不受影响。"));
     } else {
-        out += QStringLiteral("状态：未启用 / 未探测\n\n");
+        out += tr(QStringLiteral("状态：未启用 / 未探测\n\n"));
         if (!m_window->m_gpuProbeReason.empty())
-            out += QStringLiteral("原因：%1\n\n").arg(QString::fromStdString(m_window->m_gpuProbeReason));
-        out += QStringLiteral("可以在「更多选项」或设置中启用 GPU。首次启用会进行可用性探测。");
+            out += tr(QStringLiteral("原因：%1\n\n")).arg(QString::fromStdString(m_window->m_gpuProbeReason));
+        out += tr(QStringLiteral("可以在「更多选项」或设置中启用 GPU。首次启用会进行可用性探测。"));
     }
     return out;
 }
@@ -1463,12 +1495,12 @@ QString QmlUiBridge::gpuStatusText() const
     if (gpuAvailable()) {
         return m_window->m_w && m_window->m_w->gpuStatus
                    ? m_window->m_w->gpuStatus->text()
-                   : QStringLiteral("可用");
+                   : tr(QStringLiteral("可用"));
     }
     if (!m_window->m_gpuProbeReason.empty())
-        return QStringLiteral("不可用：%1").arg(QString::fromStdString(m_window->m_gpuProbeReason));
-    if (m_window->m_gpuScan) return QStringLiteral("已探测，但当前不可用");
-    return QStringLiteral("尚未检测，点击「检测一次」");
+        return tr(QStringLiteral("不可用：%1")).arg(QString::fromStdString(m_window->m_gpuProbeReason));
+    if (m_window->m_gpuScan) return tr(QStringLiteral("已探测，但当前不可用"));
+    return tr(QStringLiteral("尚未检测，点击「检测一次」"));
 }
 
 
@@ -1479,7 +1511,7 @@ void QmlUiBridge::checkUpdate()
     m_updateChecking = true;
     m_updateAvailable = false;
     m_updateLatestVersion.clear();
-    m_updateStatus = QStringLiteral("正在连接更新服务器…");
+    m_updateStatus = tr(QStringLiteral("正在连接更新服务器…"));
     emit updateChanged();
 
     QNetworkRequest req(QUrl(QStringLiteral("https://raw.githubusercontent.com/PillerBean/SlimeFinder/main/version-beta.json")));
@@ -1489,14 +1521,14 @@ void QmlUiBridge::checkUpdate()
         reply->deleteLater();
         m_updateChecking = false;
         if (reply->error() != QNetworkReply::NoError) {
-            m_updateStatus = QStringLiteral("检查失败：%1").arg(reply->errorString());
+            m_updateStatus = tr(QStringLiteral("检查失败：%1")).arg(reply->errorString());
             emit updateChanged();
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         const QString latest = doc.object().value(QStringLiteral("version")).toString();
         if (latest.isEmpty()) {
-            m_updateStatus = QStringLiteral("更新信息解析失败，请打开发布页查看。");
+            m_updateStatus = tr(QStringLiteral("更新信息解析失败，请打开发布页查看。"));
             emit updateChanged();
             return;
         }
@@ -1509,7 +1541,7 @@ void QmlUiBridge::checkUpdate()
             return out;
         };
         const QList<int> a = parts(latest);
-        const QList<int> b = parts(QStringLiteral("3.18.0.0"));
+        const QList<int> b = parts(QStringLiteral("3.18.1.0"));
         bool newer = false;
         for (int i = 0; i < qMax(a.size(), b.size()); ++i) {
             const int x = i < a.size() ? a[i] : 0;
@@ -1517,8 +1549,8 @@ void QmlUiBridge::checkUpdate()
             if (x != y) { newer = x > y; break; }
         }
         m_updateAvailable = newer;
-        m_updateStatus = newer ? QStringLiteral("发现新版本 v%1").arg(latest)
-                               : QStringLiteral("已是最新版本");
+        m_updateStatus = newer ? tr(QStringLiteral("发现新版本 v%1")).arg(latest)
+                               : tr(QStringLiteral("已是最新版本"));
         emit updateChanged();
     });
 }
@@ -1564,7 +1596,7 @@ void QmlUiBridge::probeGpu()
 {
     if (!m_window) return;
     if (running()) {
-        setError(QStringLiteral("搜索或缓存构建进行中，暂不能检测 GPU"));
+        setError(tr(QStringLiteral("搜索或缓存构建进行中，暂不能检测 GPU")));
         return;
     }
     m_gpuProbeVisualStart.restart();
@@ -1575,7 +1607,7 @@ void QmlUiBridge::probeGpu()
 
 QString QmlUiBridge::aboutSummary() const
 {
-    return QStringLiteral("SlimeFinder v3.18.0.0\n\n"
+    return QStringLiteral("SlimeFinder v3.18.1.0\n\n"
                           "史莱姆区块查找器\n"
                           "Java / 基岩版 · C++20 · Qt 6\n\n"
                           "许可：PolyForm Noncommercial 1.0.0\n"

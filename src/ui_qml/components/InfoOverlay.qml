@@ -93,11 +93,11 @@ Item {
                 Layout.fillWidth: true
                 Layout.margins: 14
                 Text {
-                    text: "Esc / 点击遮罩关闭"
+                    text: backend.tr("Esc / 点击遮罩关闭")
                     color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: "关闭"; onClicked: root.opened = false }
+                AppButton { text: backend.tr("关闭"); onClicked: root.opened = false }
             }
         }
     }

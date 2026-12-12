@@ -16,6 +16,7 @@ Item {
     readonly property bool gpuRunning: running && backend.searchUsesGpu
     readonly property bool unavailable: selectedGpu && !probing && !available
     property bool selfDemo: false
+    readonly property bool compact: height < 200
     property real fanAngle: 0
     property real heatPhase: 0
     property real heatOpacity: 0
@@ -70,13 +71,13 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.topMargin: 8
-        anchors.bottomMargin: 4
+        anchors.topMargin: panel.compact ? 4 : 8
+        anchors.bottomMargin: panel.compact ? 2 : 4
         spacing: 0
 
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 112
+            Layout.preferredHeight: panel.compact ? 86 : 112
 
             Item {
                 id: cpuIcon
@@ -248,14 +249,14 @@ Item {
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: panel.running
-                  ? (panel.backendGpu ? "GPU 计算中" : "CPU 计算中")
+                  ? (panel.backendGpu ? backend.tr("GPU 计算中") : backend.tr("CPU 计算中"))
                   : (panel.selectedGpu
-                     ? (panel.unavailable ? "GPU 不可用" : (panel.probing ? "GPU 检测中…" : "GPU 模式"))
-                     : "CPU 模式")
+                     ? (panel.unavailable ? backend.tr("GPU 不可用") : (panel.probing ? backend.tr("GPU 检测中…") : backend.tr("GPU 模式")))
+                     : backend.tr("CPU 模式"))
             color: panel.running && !panel.backendGpu ? "#FFE4C9"
                    : (panel.selectedGpu ? (panel.unavailable ? Theme.muted : Theme.brand500) : Theme.brand500)
             font.family: Theme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: panel.compact ? 10 : 12
             font.weight: Font.DemiBold
             Behavior on color { ColorAnimation { duration: 500 } }
         }
@@ -263,18 +264,18 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 2
             text: panel.running
-                  ? (panel.backendGpu ? "gfx · 风扇全速" : "CPU 核心升温 · 正在计算")
+                  ? (panel.backendGpu ? backend.tr("gfx · 风扇全速") : backend.tr("CPU 核心升温 · 正在计算"))
                   : (panel.selectedGpu
-                     ? (panel.unavailable ? "检测未通过 · 可切回 CPU" : "GPU 加速已开启 · 空闲")
-                     : "使用 CPU 搜索 · 空闲")
+                     ? (panel.unavailable ? backend.tr("检测未通过 · 可切回 CPU") : backend.tr("GPU 加速已开启 · 空闲"))
+                     : backend.tr("使用 CPU 搜索 · 空闲"))
             color: Theme.muted
             font.family: Theme.fontFamily
-            font.pixelSize: 9
+            font.pixelSize: panel.compact ? 8 : 9
         }
 
         Item {
             Layout.alignment: Qt.AlignHCenter
-            Layout.topMargin: 8
+            Layout.topMargin: panel.compact ? 4 : 8
             width: 100
             height: 22
 
@@ -322,7 +323,7 @@ Item {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 5
-            text: panel.running ? "搜索中 · 模式已锁定" : "点击开关切换模式"
+            text: panel.running ? backend.tr("搜索中 · 模式已锁定") : backend.tr("点击开关切换模式")
             color: Theme.faint
             font.family: Theme.fontFamily
             font.pixelSize: 8

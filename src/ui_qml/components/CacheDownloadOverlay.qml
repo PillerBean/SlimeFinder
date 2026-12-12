@@ -78,11 +78,11 @@ Item {
                 Layout.margins: 16
                 AppIcon { name: "download"; iconSize: 18; tone: "auto" }
                 Text {
-                    text: "下载官方缓存"; color: Theme.ink
+                    text: backend.tr("下载官方缓存"); color: Theme.ink
                     font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 Text {
-                    text: "优先 R2 主源，失败自动切换镜像"; color: Theme.muted
+                    text: backend.tr("优先 R2 主源，失败自动切换镜像"); color: Theme.muted
                     font.family: Theme.fontFamily; font.pixelSize: 10
                 }
                 Item { Layout.fillWidth: true }
@@ -99,7 +99,7 @@ Item {
                 Layout.margins: 14
                 spacing: 8
                 AppButton {
-                    text: backend.cacheManifestLoading ? "获取中…" : "获取清单"
+                    text: backend.cacheManifestLoading ? backend.tr("获取中…") : backend.tr("获取清单")
                     iconName: "refresh"
                     small: true
                     busy: backend.cacheManifestLoading
@@ -112,16 +112,16 @@ Item {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                 }
-                AppButton { text: "打开网盘"; iconName: "external"; small: true; onClicked: backend.openCacheNetdisk() }
+                AppButton { text: backend.tr("打开网盘"); iconName: "external"; small: true; onClicked: backend.openCacheNetdisk() }
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                Text { text: "范围"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                Text { text: "大小"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 110 }
-                Text { text: "状态"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 90 }
+                Text { text: backend.tr("范围"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                Text { text: backend.tr("大小"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 110 }
+                Text { text: backend.tr("状态"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10; Layout.preferredWidth: 90 }
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
@@ -162,8 +162,8 @@ Item {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: backend.cacheManifestLoading
-                                  ? "正在获取 R2 缓存清单…"
-                                  : "为避免频繁请求 R2，打开本页不会自动加载清单。"
+                                  ? backend.tr("正在获取 R2 缓存清单…")
+                                  : backend.tr("为避免频繁请求 R2，打开本页不会自动加载清单。")
                             color: Theme.muted
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
@@ -173,7 +173,7 @@ Item {
                             visible: !backend.cacheManifestLoading
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
-                            text: "如果 R2 下载较慢，也可以直接走网盘通道。"
+                            text: backend.tr("如果 R2 下载较慢，也可以直接走网盘通道。")
                             color: Theme.faint
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
@@ -182,7 +182,7 @@ Item {
                             Layout.alignment: Qt.AlignHCenter
                             spacing: 8
                             AppButton {
-                                text: backend.cacheManifestLoading ? "获取中…" : "获取清单"
+                                text: backend.cacheManifestLoading ? backend.tr("获取中…") : backend.tr("获取清单")
                                 primary: true
                                 iconName: "refresh"
                                 busy: backend.cacheManifestLoading
@@ -190,7 +190,7 @@ Item {
                                 onClicked: backend.loadCacheManifest()
                             }
                             AppButton {
-                                text: "打开网盘下载"
+                                text: backend.tr("打开网盘下载")
                                 iconName: "external"
                                 onClicked: backend.openCacheNetdisk()
                             }
@@ -235,7 +235,7 @@ Item {
                             Layout.preferredWidth: 80
                         }
                         Text {
-                            text: "可下载"; color: Theme.brand600
+                            text: backend.tr("可下载"); color: Theme.brand600
                             font.family: Theme.fontFamily; font.pixelSize: 10
                             Layout.preferredWidth: 64
                         }
@@ -272,13 +272,13 @@ Item {
                     Text {
                         text: backend.cacheDownloadStatus.length > 0
                               ? backend.cacheDownloadStatus
-                              : (root.selectedCount() > 0 ? "已选择 " + root.selectedCount() + " 个包" : "选择缓存包后开始下载")
+                              : (root.selectedCount() > 0 ? backend.tr("已选择 ") + root.selectedCount() + backend.tr(" 个包") : backend.tr("选择缓存包后开始下载"))
                         color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                     }
                     AppButton {
-                        text: "全选"
+                        text: backend.tr("全选")
                         small: true
                         ghost: true
                         enabled: remoteList.count > 0
@@ -289,14 +289,14 @@ Item {
                         }
                     }
                     AppButton {
-                        text: "清空选择"
+                        text: backend.tr("清空选择")
                         small: true
                         ghost: true
                         enabled: root.selectedCount() > 0
                         onClicked: root.clearSelection()
                     }
                     AppButton {
-                        text: backend.cacheDownloadActive ? "下载中…" : "下载选中"
+                        text: backend.cacheDownloadActive ? backend.tr("下载中…") : backend.tr("下载选中")
                         primary: true
                         enabled: !backend.cacheDownloadActive && root.selectedCount() > 0
                         onClicked: {
@@ -305,7 +305,7 @@ Item {
                         }
                     }
                     AppButton {
-                        text: "关闭"
+                        text: backend.tr("关闭")
                         onClicked: root.closeOverlay()
                     }
                 }

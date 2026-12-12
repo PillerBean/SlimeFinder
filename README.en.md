@@ -20,8 +20,7 @@ A slime chunk finder and farm planner for Minecraft **Java / Bedrock Edition**, 
 planning, 3D biomes, and versioned Bedrock spawning mechanics.**
 Results match the verified reference implementation bit-for-bit.
 
-Since **v3.18.0.0** the app uses the new QML interface by default; the classic UI remains available via
-`SlimeFinder.exe --classic`.
+Since **v3.18.0.0** the app uses the new QML interface by default; v3.18.1.0 adds Simplified Chinese / Traditional Chinese / English and bundles Noto Sans SC. The classic UI remains available via `SlimeFinder.exe --classic`.
 
 [Download](#downloads) · **[📦 Version index](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [Features](#features) · [FAQ](#faq) · [Issue tracker](https://github.com/PillerBean/SlimeFinder/issues)
 
@@ -58,8 +57,9 @@ Only public **optimization ideas** are referenced; implementations are independe
   large searches stay within a bounded memory budget.
 - **🎮 Broad GPU support + fast large-ring search**
   OpenCL acceleration on AMD / NVIDIA / Intel GPUs, automatic detection and CPU fallback.
-  Ring-search sampling runs on the GPU: measured roughly 10–17× faster in common ranges;
-  engine bitmap scans now use packed-word tiles, making large Java scans about 3× faster.
+  GPU speedup depends on range, mode, VRAM and driver; there is no universal multiplier. Measured on v3.18.1 with a Ryzen 5 5600 + RX 6750 GRE 10GB:
+  strict pattern 4096² Java CPU 5.7 ms → GPU 4.7 ms (≈1.2×), Bedrock CPU 47.4 ms → GPU 11.5 ms (≈4.1×);
+  16384² Java CPU 59.1 ms → GPU 42.2 ms (≈1.4×). See the GPU Performance wiki page for ring/full-map data.
 - **🗺️ More than coordinates**  
   Map preview, ring coverage, recommended AFK height, distance/coverage/area ranking, and one-click `/tp`.
 - **🧱 Java and Bedrock handled separately**  
@@ -112,11 +112,11 @@ Only public **optimization ideas** are referenced; implementations are independe
 | **Stable (Latest)** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
-- Full release notes: [docs/release_notes/v3.18.0.0.md](docs/release_notes/v3.18.0.0.md);
+- Full release notes: [docs/release_notes/v3.18.1.0.md](docs/release_notes/v3.18.1.0.md);
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.18.0.0**; latest test: **none** (v3.18.0.0 promoted to stable). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
+- Current stable: **v3.18.1.0**; latest test: **v3.18.0.0** (QML test build). Stable status of **v3.12.3 / v3.14.0** was withdrawn; always use Releases as the source of truth.
 
 ## Quick start
 
@@ -170,7 +170,7 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable version `v3.18.0.0`); see [docs/versioning.md](docs/versioning.md);
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable version `v3.18.1.0`); see [docs/versioning.md](docs/versioning.md);
   run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;
@@ -185,6 +185,7 @@ This project is **source-available for non-commercial use**:
   attribute the source: **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - Commercial use (including paid products/services or commercial operation) requires separate written
   permission from the author
+- Bundled font: Noto Sans SC Variable (SIL Open Font License 1.1; see `assets/fonts/OFL.txt`).
 - Third-party components: cubiomes (MIT), OpenCL-Headers (Apache-2.0), Qt 6 (LGPLv3/GPLv3/commercial;
   whichever Qt components are bundled in the release package); see [NOTICE](NOTICE)
 

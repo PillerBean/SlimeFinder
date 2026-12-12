@@ -46,11 +46,11 @@ Item {
                 ColumnLayout {
                     spacing: 1
                     Text {
-                        text: "更多选项"; color: Theme.ink
+                        text: backend.tr("更多选项"); color: Theme.ink
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "只放常用执行项；完整设置仍在设置页。"; color: Theme.muted
+                        text: backend.tr("只放常用执行项；完整设置仍在设置页。"); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
@@ -60,21 +60,21 @@ Item {
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
             Text {
-                text: "执行"; color: Theme.faint
+                text: backend.tr("执行"); color: Theme.faint
                 font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
                 Field {
-                    label: "线程数"; unit: ""
+                    label: backend.tr("线程数"); unit: ""
                     Layout.preferredWidth: 140
                     text: String(backend.threads)
                     onEditingFinished: backend.threads = parseInt(text) || backend.threads
                 }
                 Item { Layout.fillWidth: true }
                 Text {
-                    text: "GPU 状态"; color: Theme.ink2
+                    text: backend.tr("GPU 状态"); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 11
                 }
                 Rectangle {
@@ -83,7 +83,7 @@ Item {
                            : (backend.gpuEnabled ? Theme.amber : Theme.faint)
                 }
                 AppButton {
-                    text: backend.gpuProbing ? "检测中…" : "检测 GPU"
+                    text: backend.gpuProbing ? backend.tr("检测中…") : backend.tr("检测 GPU")
                     enabled: !backend.running
                     small: true
                     busy: backend.gpuProbing
@@ -93,14 +93,14 @@ Item {
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
             Text {
-                text: "结果"; color: Theme.faint
+                text: backend.tr("结果"); color: Theme.faint
                 font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
-                    text: "图案方向固定"; color: Theme.ink2
+                    text: backend.tr("图案方向固定"); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
                 }
@@ -113,7 +113,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
-                    text: "允许相似位置"; color: Theme.ink2
+                    text: backend.tr("允许相似位置"); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
                 }
@@ -126,7 +126,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
-                    text: "有效面积下限"; color: Theme.ink2
+                    text: backend.tr("有效面积下限"); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
                 }
@@ -144,13 +144,13 @@ Item {
                 Layout.fillWidth: true
                 spacing: 10
                 Field {
-                    label: "内存上限"; unit: "MB"
+                    label: backend.tr("内存上限"); unit: "MB"
                     Layout.preferredWidth: 160
                     text: String(backend.settings.memLimitMB)
                     onEditingFinished: backend.setSetting("memLimitMB", parseInt(text) || 0)
                 }
                 Text {
-                    text: "0 = 自动"; color: Theme.faint
+                    text: backend.tr("0 = 自动"); color: Theme.faint
                     font.family: Theme.fontFamily; font.pixelSize: 10
                 }
                 Item { Layout.fillWidth: true }
@@ -159,8 +159,8 @@ Item {
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
             Text {
                 text: backend.gpuEnabled || backend.threads > 0
-                      ? "修改后立即生效，并会用于下一次搜索。"
-                      : "所有搜索参数会立即生效。"
+                      ? backend.tr("修改后立即生效，并会用于下一次搜索。")
+                      : backend.tr("所有搜索参数会立即生效。")
                 color: Theme.muted; wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true
@@ -170,7 +170,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                AppButton { text: "完成"; primary: true; onClicked: root.opened = false }
+                AppButton { text: backend.tr("完成"); primary: true; onClicked: root.opened = false }
             }
         }
     }

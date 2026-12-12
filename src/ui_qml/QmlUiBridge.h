@@ -280,6 +280,7 @@ public:
     Q_INVOKABLE void openCredits();
     Q_INVOKABLE void openTelemetryInfo();
     Q_INVOKABLE void probeGpu();
+    Q_INVOKABLE QString tr(const QString& source) const;
     Q_INVOKABLE QVariantMap timingPreview() const;
     Q_INVOKABLE void checkUpdate();
     Q_INVOKABLE void openReleasePage();
@@ -287,6 +288,7 @@ public:
     Q_INVOKABLE void toggleFullscreen();
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
     Q_INVOKABLE void resetSettings();
+    Q_INVOKABLE void restartApplication();
     Q_INVOKABLE void refreshCache();
     Q_INVOKABLE void refreshPrescan();
     Q_INVOKABLE void deletePrescan(const QString& file);
@@ -397,6 +399,8 @@ private:
     bool m_patternGpuActive = false;
     bool m_searchUsesGpu = false;
     bool m_searchPrescanCacheHit = false;
+    mutable QString m_qmlTranslationLang;
+    mutable QHash<QString, QString> m_qmlTranslations;
     bool m_shutdownRequested = false;
     bool m_shutdownOk = true;
     bool m_gpuProbing = false;

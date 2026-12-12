@@ -11,7 +11,7 @@ Rectangle {
     property bool progressFollow: true
     // 进度列表按“最新在上、旧记录在下”展示；数据源仍是按时间追加的 progressLog。
     property string progressDisplayText: ""
-    property string terminalBuffer: "SlimeFinder 命令终端\n输入 help 查看命令；↑↓ 历史，Tab 补全。\n"
+    property string terminalBuffer: backend.tr("SlimeFinder 命令终端\n输入 help 查看命令；↑↓ 历史，Tab 补全。\n")
 
     Component.onCompleted: {
         const lines = backend.progressLog.split("\n")
@@ -51,11 +51,11 @@ Rectangle {
             spacing: 3
 
             Text {
-                text: "活动"; color: Theme.faint
+                text: backend.tr("活动"); color: Theme.faint
                 font.family: Theme.fontFamily; font.pixelSize: 9; rightPadding: 8
             }
             Repeater {
-                model: ["进度", "反馈", "日志", "命令终端"]
+                model: [backend.tr("进度"), backend.tr("反馈"), backend.tr("日志"), backend.tr("命令终端")]
                 Rectangle {
                     Layout.preferredWidth: tabText.implicitWidth + 14
                     height: 30
@@ -81,8 +81,8 @@ Rectangle {
             Item { Layout.fillWidth: true }
             Text {
                 text: backend.running
-                      ? (backend.stage.length > 0 ? backend.stage : "运行中")
-                      : (backend.resultCount > 0 ? "完成 · " + backend.resultCount + " 个结果" : "就绪")
+                      ? (backend.stage.length > 0 ? backend.stage : backend.tr("运行中"))
+                      : (backend.resultCount > 0 ? backend.tr("完成 · ") + backend.resultCount + backend.tr(" 个结果") : backend.tr("就绪"))
                 color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
             }
             AppButton { iconName: "close"; small: true; onClicked: root.expanded = false }
@@ -123,7 +123,7 @@ Rectangle {
                 TextArea {
                     width: parent.width
                     readOnly: true
-                    text: root.progressDisplayText.length > 0 ? root.progressDisplayText : "搜索开始后，这里会显示累积进度。"
+                    text: root.progressDisplayText.length > 0 ? root.progressDisplayText : backend.tr("搜索开始后，这里会显示累积进度。")
                     color: Theme.muted
                     selectionColor: Theme.brand100
                     wrapMode: TextArea.WrapAnywhere
@@ -152,7 +152,7 @@ Rectangle {
                 TextArea {
                     width: parent.width
                     readOnly: true
-                    text: backend.feedbackLog.length > 0 ? backend.feedbackLog : "暂无反馈。"
+                    text: backend.feedbackLog.length > 0 ? backend.feedbackLog : backend.tr("暂无反馈。")
                     color: Theme.muted
                     selectionColor: Theme.brand100
                     wrapMode: TextArea.Wrap
@@ -172,7 +172,7 @@ Rectangle {
                 TextArea {
                     width: parent.width
                     readOnly: true
-                    text: backend.logText.length > 0 ? backend.logText : "日志未启用。可在设置 → 日志中启用。"
+                    text: backend.logText.length > 0 ? backend.logText : backend.tr("日志未启用。可在设置 → 日志中启用。")
                     color: Theme.muted
                     selectionColor: Theme.brand100
                     wrapMode: TextArea.WrapAnywhere
@@ -248,7 +248,7 @@ Rectangle {
                             }
                         }
                         Text {
-                            text: "Tab 补全 · Enter 执行"
+                            text: backend.tr("Tab 补全 · Enter 执行")
                             color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
                         }
                     }
