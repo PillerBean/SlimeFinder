@@ -799,6 +799,21 @@ Item {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         var w = width, h = height
+                        // 与动作条相同的圆角裁剪：所有高光、闪光、粒子拖痕都不得越过圆角。
+                        var rr = Math.min(actionBar.radius, w / 2, h / 2)
+                        ctx.save()
+                        ctx.beginPath()
+                        ctx.moveTo(rr, 0)
+                        ctx.lineTo(w - rr, 0)
+                        ctx.quadraticCurveTo(w, 0, w, rr)
+                        ctx.lineTo(w, h - rr)
+                        ctx.quadraticCurveTo(w, h, w - rr, h)
+                        ctx.lineTo(rr, h)
+                        ctx.quadraticCurveTo(0, h, 0, h - rr)
+                        ctx.lineTo(0, rr)
+                        ctx.quadraticCurveTo(0, 0, rr, 0)
+                        ctx.closePath()
+                        ctx.clip()
                         var bg = ctx.createLinearGradient(0, 0, w, 0)
                         bg.addColorStop(0, "rgba(15,51,31,0.97)")
                         bg.addColorStop(0.55, "rgba(24,74,44,0.95)")
@@ -840,15 +855,15 @@ Item {
                             var phase = (t * speed + i / 12.0) % 1.0
                             var headX = w + 26 - phase * (w + 120)
                             var y = 7 + ((i * 53) % Math.max(1, h - 14))
-                            var size = 1.8 + ((i * 17) % 5)
-                            var tail = 16 + ((i * 19) % 26)
+                            var size = 0.9 + ((i * 17) % 4) * 0.32
+                            var tail = 12 + ((i * 19) % 20)
                             var alpha = Math.min(1.0, (1.0 - phase) * 1.6 + 0.25)
                             var tg = ctx.createLinearGradient(headX - tail, 0, headX, 0)
                             tg.addColorStop(0, "rgba(164,246,188,0)")
                             tg.addColorStop(0.55, "rgba(190,255,213," + (0.20 * alpha) + ")")
                             tg.addColorStop(1, "rgba(224,255,236," + (0.85 * alpha) + ")")
                             ctx.strokeStyle = tg
-                            ctx.lineWidth = Math.max(1, size * 0.55)
+                            ctx.lineWidth = Math.max(0.8, size * 0.5)
                             ctx.beginPath()
                             ctx.moveTo(headX - tail, y)
                             ctx.lineTo(headX, y)
@@ -857,10 +872,11 @@ Item {
                             ctx.arc(headX, y, size, 0, Math.PI * 2)
                             ctx.fillStyle = "rgba(228,255,238," + alpha + ")"
                             ctx.shadowColor = "rgba(150,245,181,0.9)"
-                            ctx.shadowBlur = 6
+                            ctx.shadowBlur = 4
                             ctx.fill()
                             ctx.shadowBlur = 0
                         }
+                        ctx.restore()
                     }
                 }
                 Text {
