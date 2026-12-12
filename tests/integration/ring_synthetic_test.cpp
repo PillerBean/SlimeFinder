@@ -608,6 +608,38 @@ void realSeedQualityMatrix(int& failures)
     }
 }
 
+// Large real-seed comparison: exact planner vs fast coarse planner on a
+// 256x256-chunk Java map (actual slime distribution) so the quality matrix is
+// not trivially dominated by a tiny synthetic grid.
+void largeRealPlanBench(int& failures)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto pred = [](int cx, int cz) { return slime::SlimeEngine::isSlimeChunk(slime::Version::Java, 42, cx, cz); };
+    AfkPlanOptions base = makeOptions();
+    base.area = slime::Rect{ 0, 255, 0, 255 };
+    base.topN = 1;
+    auto run = [&](AfkPlanOptions o, const char* name) {
+        const auto t0 = Clock::now();
+        const auto got = slime::AfkPlanner::plan(o, pred, nullptr);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        const int64_t cov = got.empty() ? 0 : static_cast<int64_t>(got.front().coveredBlocks);
+        std::printf("REAL-LARGE-PLAN strategy=%-8s coverage=%lld ms=%.1f\n", name, static_cast<long long>(cov), ms);
+        return cov;
+    };
+    AfkPlanOptions exact = base;
+    exact.scanStride = 1; exact.coarseStep = 1;
+    AfkPlanOptions fast = base;
+    fast.scanStride = 0; fast.coarseStep = 4;
+    const int64_t ce = run(exact, "exact");
+    const int64_t cf = run(fast, "fast");
+    if (cf <= 0) ++failures;
+    if (ce > 0) {
+        const double ratio = static_cast<double>(cf) / static_cast<double>(ce);
+        std::printf("REAL-LARGE-PLAN ratio=%.3f\n", ratio);
+        if (ratio < 0.5) { std::printf("REAL-LARGE-PLAN FAIL fast ratio=%.3f\n", ratio); ++failures; }
+    }
+}
+
 int main()
 {
     std::vector<Map> maps;
@@ -741,6 +773,7 @@ int main()
     strategyBench(maps, failures);
     qualityMatrixTest(maps, failures);
     realSeedQualityMatrix(failures);
+    largeRealPlanBench(failures);
     for (const auto& m : maps) runTrap(m, true);
 
     for (const auto& m : maps) {

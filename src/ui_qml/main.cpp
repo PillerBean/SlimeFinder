@@ -110,6 +110,8 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),
         qEnvironmentVariableIntValue("SLIME_QML_HEIGHT"));
+    engine.rootContext()->setContextProperty(QStringLiteral("sessionTraceEnabled"),
+        qEnvironmentVariableIntValue("SLIME_QML_STATE_TRACE") == 1);
     engine.loadFromModule("SlimeFinder", "Main");
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "SlimeFinderQml: QML root failed to load";

@@ -369,12 +369,20 @@ Window {
     Connections {
         target: backend
         function onSettingsChanged() { root.syncTheme() }
+        function onSessionChanged() {
+            if (typeof sessionTraceEnabled !== "undefined" && sessionTraceEnabled)
+                console.log("QML_SESSION", backend.sessionPhase, backend.sessionBackend,
+                            backend.sessionDeterminate, backend.sessionProgress.toFixed(3))
+        }
     }
 
     Component.onCompleted: {
         if (typeof initialWidth !== "undefined" && initialWidth > 0) width = initialWidth
         if (typeof initialHeight !== "undefined" && initialHeight > 0) height = initialHeight
         syncTheme()
+        if (typeof sessionTraceEnabled !== "undefined" && sessionTraceEnabled)
+            console.log("QML_SESSION", backend.sessionPhase, backend.sessionBackend,
+                        backend.sessionDeterminate, backend.sessionProgress.toFixed(3))
         if (backend.settings.fullscreenMode === "fullscreen") showFullScreen()
         if (typeof initialAbout !== "undefined" && initialAbout > 0)
             aboutOverlay.opened = true
