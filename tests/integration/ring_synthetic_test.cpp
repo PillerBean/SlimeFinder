@@ -484,6 +484,75 @@ void modeTimingBench(const Map& m, int& failures)
     }
 }
 
+// 穷举：平台 × topN × 预筛策略 × 地图。质量以同图 brute-force oracle 覆盖为分母。
+void qualityMatrixTest(const std::vector<Map>& maps, int& failures)
+{
+    struct Strategy {
+        const char* name;
+        int kind; // 0 exact, 1 fast, 2 square, 3 kernel, 4 hybrid
+        int K;
+        bool failQuality;
+    };
+    const Strategy strategies[] = {
+        { "exact", 0, 0, true },
+        { "fast", 1, 0, false },
+        { "square8", 2, 8, true },
+        { "square32", 2, 32, true },
+        { "kernel8", 3, 8, true },
+        { "hybrid32", 4, 32, true },
+    };
+    const slime::Platform platforms[] = { slime::Platform::Java, slime::Platform::Bedrock };
+    for (slime::Platform platform : platforms) {
+        for (int topN : { 1, 5 }) {
+            for (const Strategy& st : strategies) {
+                double sum = 0.0, worst = 10.0;
+                int n = 0, below = 0;
+                for (const Map& m : maps) {
+                    const AfkCandidate oracle = oracleFor(m);
+                    if (oracle.coveredBlocks <= 0) continue;
+                    std::vector<std::pair<int, int>> seeds;
+                    if (st.kind == 2) seeds = squareSeeds(m, st.K);
+                    if (st.kind == 3) {
+                        struct KS { int score, cx, cz; };
+                        std::vector<KS> all;
+                        for (int cz = 0; cz < kGrid; ++cz)
+                            for (int cx = 0; cx < kGrid; ++cx)
+                                all.push_back({ ringKernelScore(m, cx, cz), cx, cz });
+                        std::sort(all.begin(), all.end(), [](const KS& a, const KS& b) { return a.score > b.score; });
+                        std::vector<std::pair<int, std::pair<int, int>>> scored;
+                        for (const auto& k : all) scored.push_back({ k.score, { k.cx, k.cz } });
+                        seeds = kernelSeeds(m, st.K, scored);
+                    }
+                    if (st.kind == 4) seeds = hybridSeeds(m, st.K);
+                    AfkPlanOptions o = makeOptions();
+                    o.platform = platform;
+                    o.topN = topN;
+                    if (st.kind == 0) { o.scanStride = 1; o.coarseStep = 1; }
+                    else if (st.kind == 1) { o.scanStride = 0; o.coarseStep = 4; }
+                    else o.seedCandidates = seeds;
+                    const AutoPred pred = [&m](int cx, int cz) { return m.slime(cx, cz); };
+                    const auto got = slime::AfkPlanner::plan(o, pred, nullptr);
+                    const double ratio = got.empty() ? 0.0
+                        : static_cast<double>(got.front().coveredBlocks) / static_cast<double>(oracle.coveredBlocks);
+                    sum += ratio;
+                    worst = (std::min)(worst, ratio);
+                    if (ratio < 0.95) ++below;
+                    ++n;
+                }
+                const double mean = n ? sum / n : 0.0;
+                std::printf("QUALITY-MATRIX platform=%s topN=%d strategy=%-8s mean=%.3f worst=%.3f below95=%d\n",
+                            platform == slime::Platform::Bedrock ? "bedrock" : "java", topN, st.name,
+                            mean, worst, below);
+                if (st.failQuality && (n == 0 || mean < 0.99 || worst < 0.95)) {
+                    std::printf("QUALITY-MATRIX FAIL platform=%s topN=%d strategy=%s\n",
+                                platform == slime::Platform::Bedrock ? "bedrock" : "java", topN, st.name);
+                    ++failures;
+                }
+            }
+        }
+    }
+}
+
 int main()
 {
     std::vector<Map> maps;
@@ -615,6 +684,7 @@ int main()
     int failures = 0;
     int gaps = 0;
     strategyBench(maps, failures);
+    qualityMatrixTest(maps, failures);
     for (const auto& m : maps) runTrap(m, true);
 
     for (const auto& m : maps) {
