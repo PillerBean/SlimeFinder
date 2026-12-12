@@ -50,6 +50,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(bool searchWasCancelled READ searchWasCancelled NOTIFY searchWasCancelledChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(bool progressDeterminate READ progressDeterminate NOTIFY progressChanged)
+    Q_PROPERTY(bool patternGpuActive READ patternGpuActive NOTIFY patternGpuActiveChanged)
     Q_PROPERTY(QString progressInfo READ progressInfo NOTIFY progressChanged)
     Q_PROPERTY(QString progressPercentText READ progressPercentText NOTIFY progressChanged)
     Q_PROPERTY(QString progressElapsedText READ progressElapsedText NOTIFY progressChanged)
@@ -154,6 +155,7 @@ public:
     bool searchWasCancelled() const { return m_searchWasCancelled; }
     double progress() const;
     bool progressDeterminate() const;
+    bool patternGpuActive() const { return m_patternGpuActive; }
     QString progressInfo() const;
     QString progressPercentText() const;
     QString progressElapsedText() const;
@@ -302,6 +304,7 @@ signals:
     void canStartChanged();
     void runningChanged();
     void searchWasCancelledChanged();
+    void patternGpuActiveChanged();
     void progressChanged();
     void stageChanged();
     void statusChanged();
@@ -361,6 +364,7 @@ private:
     QHash<QString, QVariant> m_last;
     bool m_running = false;
     bool m_searchWasCancelled = false;
+    bool m_patternGpuActive = false;
     bool m_shutdownRequested = false;
     bool m_shutdownOk = true;
     bool m_gpuProbing = false;

@@ -1745,9 +1745,10 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
     const int tilesPerBand = (std::max)(1, 1024 / strideZ);
     const size_t local = 256;
     size_t dispatches = 0;
+    bool canceled = false;
     if (ok) {
         for (int startTileZ = 0; startTileZ < totalTilesZ; startTileZ += tilesPerBand) {
-            if (cancel.load(std::memory_order_relaxed)) break;
+            if (cancel.load(std::memory_order_relaxed)) { canceled = true; break; }
             const int tilesZBand = (std::min)(tilesPerBand, totalTilesZ - startTileZ);
             ozBase = startTileZ * strideZ;
             if (m_impl->api.pfnSetKernelArg(k, 8, sizeof(ozBase), &ozBase) != CL_SUCCESS) {
@@ -1763,7 +1764,21 @@ bool GpuSession::patternStream(int64_t worldSeed, bool bedrock, int rows, int co
                 break;
             }
             ++dispatches;
+            // 每 4 个批次同步一次，使取消/关窗能在当前小批次后返回，而不是等全部 GPU 批次跑完。
+            if ((dispatches % 4) == 0) {
+                if (m_impl->api.pfnFinish(m_impl->queue) != CL_SUCCESS) { ok = false; break; }
+                if (cancel.load(std::memory_order_relaxed)) { canceled = true; break; }
+            }
         }
+    }
+    if (canceled) {
+        m_impl->api.pfnFinish(m_impl->queue);
+        m_impl->api.pfnReleaseMemObject(dHits);
+        m_impl->api.pfnReleaseMemObject(dCounter);
+        m_impl->api.pfnReleaseMemObject(dEn);
+        m_impl->api.pfnReleaseMemObject(dGr);
+        if (err) *err = "cancelled";
+        return false;
     }
     const auto tDispatch = std::chrono::steady_clock::now();
     uint32_t total = 0;

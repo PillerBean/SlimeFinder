@@ -1,0 +1,147 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SlimeFinder · 计算硬件活动指示器</title>
+<style>
+  :root { color-scheme: dark; --bg:#07100a; --panel:#0c1a12; --line:#203528; --text:#e7f4e9; --muted:#89a391; --green:#45d483; --green2:#1c7c4b; --amber:#e0a94e; --amber2:#8a5a16; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(circle at 30% 20%, #14261a, #060d08 60%); font-family:"Segoe UI","Microsoft YaHei",sans-serif; color:var(--text); }
+  .stage { width:1280px; min-height:860px; margin:0 auto; display:flex; gap:20px; padding:28px; }
+  .sidebar { width:232px; flex:0 0 232px; background:#0a1710; border:1px solid #1b2e22; border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:14px; }
+  .brand { display:flex; align-items:center; gap:10px; padding:4px 2px 10px; }
+  .brand-mark { width:38px; height:38px; border-radius:11px; background:linear-gradient(145deg,#2f9e62,#164b31); display:grid; place-items:center; }
+  .brand b { font-size:14px; letter-spacing:.2px; }
+  .brand small { display:block; color:var(--muted); font-size:10px; margin-top:2px; }
+  .nav { display:flex; flex-direction:column; gap:4px; }
+  .nav div { padding:9px 10px; border-radius:8px; color:#9ab3a1; font-size:12px; }
+  .nav .on { background:#123a26; color:#e9fff0; }
+  .spacer { flex:1; }
+  .hw { position:relative; height:230px; border:1px solid #244231; border-radius:12px; padding:10px 11px 8px; background:linear-gradient(160deg,#0e2115,#08130d); overflow:hidden; display:flex; flex-direction:column; }
+  .hw::before { content:""; position:absolute; inset:0; background:radial-gradient(ellipse at 50% 35%, rgba(69,212,131,.10), transparent 62%); pointer-events:none; }
+  .hw-head { display:flex; justify-content:space-between; align-items:center; font-size:10px; letter-spacing:.12em; color:#7e9b86; position:relative; z-index:1; }
+  .hw-head .dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 0 4px rgba(69,212,131,.10); }
+  .orb-wrap { height:102px; display:grid; place-items:center; position:relative; margin-top:1px; flex:0 0 102px; }
+  .ring { position:absolute; width:94px; height:94px; border-radius:50%; border:1px solid #244c35; }
+  .ring::before { content:""; position:absolute; inset:-1px; border-radius:50%; border:1px solid transparent; border-top-color:var(--green); border-right-color:rgba(69,212,131,.45); transform:rotate(18deg); }
+  .ring.amber::before { border-top-color:var(--amber); border-right-color:rgba(224,169,78,.4); }
+  .chip { position:relative; width:50px; height:50px; border:1px solid #356b4b; border-radius:14px; background:linear-gradient(145deg,#12301f,#0a1b12); display:grid; place-items:center; box-shadow:0 0 24px rgba(69,212,131,.08) inset; }
+  .chip::after { content:""; position:absolute; width:22px; height:22px; border-radius:5px; border:1px solid #4e9a6b; }
+  .bars { display:flex; align-items:flex-end; justify-content:center; gap:5px; height:20px; position:relative; z-index:1; }
+  .bars i { width:6px; border-radius:3px 3px 1px 1px; background:linear-gradient(180deg,var(--green),var(--green2)); transform-origin:bottom; animation:wave 1.15s ease-in-out infinite; }
+  .bars i:nth-child(1){height:9px;animation-delay:-.20s} .bars i:nth-child(2){height:15px;animation-delay:-.35s} .bars i:nth-child(3){height:20px;animation-delay:-.52s} .bars i:nth-child(4){height:14px;animation-delay:-.70s} .bars i:nth-child(5){height:8px;animation-delay:-.86s}
+  .hw.cpu .bars i { background:linear-gradient(180deg,var(--amber),var(--amber2)); animation:step 1.05s steps(3,end) infinite; }
+  .hw.cpu .ring::before { border-top-color:var(--amber); border-right-color:rgba(224,169,78,.4); }
+  .hw.cpu .dot { background:var(--amber); box-shadow:0 0 0 4px rgba(224,169,78,.12); }
+  .hw.idle .bars i { animation:none; opacity:.55; transform:scaleY(.72); }
+  .hw.idle .ring::before { animation:none; opacity:.35; transform:rotate(26deg); }
+  .hw.off .ring::before { border-top-color:#62776a; opacity:.18; animation:none; }
+  .hw.off .bars i { background:#3a4c40; animation:none; opacity:.35; transform:scaleY(.5); }
+  .hw-state { text-align:center; margin-top:3px; position:relative; z-index:1; }
+  .hw-state b { display:block; font-size:12px; letter-spacing:.02em; }
+  .hw-state span { display:block; color:var(--muted); font-size:10px; margin-top:3px; }
+  .hw-foot { display:flex; justify-content:space-between; border-top:1px solid #1d3225; margin-top:auto; padding-top:6px; color:#7f9a87; font-size:9px; position:relative; z-index:1; }
+  .hw-foot b { color:#b8d5c0; font-weight:500; }
+  @keyframes wave { 0%,100%{transform:scaleY(.55)} 50%{transform:scaleY(1.25)} }
+  @keyframes step { 0%{transform:scaleY(.55)} 33%{transform:scaleY(.9)} 66%{transform:scaleY(1.25)} 100%{transform:scaleY(.55)} }
+  .main { flex:1; display:flex; flex-direction:column; gap:18px; }
+  .top { display:flex; align-items:flex-end; justify-content:space-between; border-bottom:1px solid #1a2c20; padding-bottom:14px; }
+  .top h1 { margin:0; font-size:22px; }
+  .top p { color:var(--muted); font-size:12px; margin:6px 0 0; }
+  .switches { display:flex; gap:8px; }
+  .switches button { border:1px solid #294335; background:#0d1a12; color:#b8d2bf; padding:8px 13px; border-radius:8px; font-size:12px; cursor:pointer; }
+  .switches button.on { border-color:#3b8a5b; background:#113522; color:#eafff0; }
+  .card { background:#0b1810; border:1px solid #1c3123; border-radius:14px; padding:20px; color:#a9c2b0; font-size:13px; line-height:1.8; }
+  .card b { color:#e7f4e9; }
+  .legend { display:flex; gap:24px; flex-wrap:wrap; margin-top:12px; }
+  .legend div { display:flex; align-items:center; gap:8px; font-size:12px; }
+  .legend i { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .g{background:var(--green)} .a{background:var(--amber)} .o{background:#62776a}
+  .note { color:#7f9a87; font-size:11px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="#eafff0" stroke-width="1.8"/><path d="M16 16l4 4" stroke="#eafff0" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.5" cy="10" r="1.1" fill="#eafff0"/><circle cx="13.5" cy="10" r="1.1" fill="#eafff0"/><path d="M8.5 13c.8.8 2 1.2 3 1.2s2.2-.4 3-1.2" stroke="#eafff0" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+      <div><b>SlimeFinder</b><small>史莱姆区块查找器</small></div>
+    </div>
+    <div class="nav"><div class="on">搜索工作台</div><div>缓存中心</div><div>设置</div></div>
+    <div class="spacer"></div>
+
+    <section class="hw idle" id="hw">
+      <div class="hw-head"><span>计算后端</span><span class="dot"></span></div>
+      <div class="orb-wrap">
+        <div class="ring" id="ring"></div>
+        <div class="chip"><svg width="28" height="28" viewBox="0 0 28 28" fill="none"><rect x="7" y="7" width="14" height="14" rx="3" stroke="#6edb9b" stroke-width="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5" fill="#6edb9b" opacity=".8"/><path d="M10 3v4M14 3v4M18 3v4M10 21v4M14 21v4M18 21v4M3 10h4M3 14h4M3 18h4M21 10h4M21 14h4M21 18h4" stroke="#6edb9b" stroke-width="1.1" stroke-linecap="round" opacity=".7"/></svg></div>
+      </div>
+      <div class="bars"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="hw-state"><b id="stateTitle">GPU 就绪</b><span id="stateSub">gfx1031 · 等待搜索</span></div>
+      <div class="hw-foot"><span>算力 <b id="statePower">—</b></span><span id="statePhase">IDLE</span></div>
+    </section>
+
+    <div class="note">侧栏空白区 · 硬件活动指示器</div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div><h1>计算硬件活动指示器</h1><p>放在侧栏红框区域，用真实执行后端驱动；不是只看 GPU 开关。</p></div>
+      <div class="switches">
+        <button data-state="idle" class="on">GPU 就绪</button>
+        <button data-state="gpu">GPU 计算中</button>
+        <button data-state="cpu">CPU 计算中</button>
+        <button data-state="off">GPU 不可用</button>
+      </div>
+    </div>
+    <div class="card">
+      <b>设计规则</b><br>
+      · 空闲：静态绿色状态点，显示“GPU 就绪”，不持续闪烁；<br>
+      · GPU 搜索：环形扫描线 + 三柱绿色波浪，文案“GPU 计算中”；<br>
+      · CPU 搜索：环形与三柱转琥珀色，文案“CPU 计算中”；<br>
+      · GPU 不可用 / 仅 CPU：灰暗降级态，文案“仅 CPU”；<br>
+      · 搜索结束或取消：动画停止，保留最后一次实际硬件状态；<br>
+      · 数据必须来自后台真实执行路径，GPU 失败不得伪装成 GPU 计算中。
+      <div class="legend">
+        <div><i class="g"></i>GPU 实际执行</div>
+        <div><i class="a"></i>CPU 实际执行</div>
+        <div><i class="o"></i>不可用 / 空闲降级</div>
+      </div>
+    </div>
+    <div class="card">
+      <b>建议尺寸</b><br>
+      侧栏宽 232px 时，面板占满内宽约 204px，高度 230px；核心环 94px，芯片 50px，底部信息保持单行。
+    </div>
+  </main>
+</div>
+<script>
+  const hw = document.getElementById('hw');
+  const title = document.getElementById('stateTitle');
+  const sub = document.getElementById('stateSub');
+  const power = document.getElementById('statePower');
+  const phase = document.getElementById('statePhase');
+  const ring = document.getElementById('ring');
+  const labels = {
+    idle: ['GPU 就绪', 'gfx1031 · 等待搜索', '—', 'IDLE'],
+    gpu: ['GPU 计算中', 'gfx1031 · 图案扫描', '100%', 'RUNNING'],
+    cpu: ['CPU 计算中', '12 线程 · 图案扫描', '100%', 'RUNNING'],
+    off: ['仅 CPU', '未检测到可用 GPU', '100%', 'FALLBACK']
+  };
+  function setState(s) {
+    hw.classList.remove('idle','gpu','cpu','off');
+    hw.classList.add(s === 'gpu' || s === 'idle' ? 'gpu' : s);
+    title.textContent = labels[s][0];
+    sub.textContent = labels[s][1];
+    power.textContent = labels[s][2];
+    phase.textContent = labels[s][3];
+    if (s === 'idle') hw.classList.add('idle');
+    if (s === 'cpu') { ring.classList.add('amber'); } else { ring.classList.remove('amber'); }
+    document.querySelectorAll('.switches button').forEach(b => b.classList.toggle('on', b.dataset.state === s));
+  }
+  document.querySelectorAll('.switches button').forEach(b => b.addEventListener('click', () => setState(b.dataset.state)));
+  const q = new URLSearchParams(location.search).get("state"); setState(q || "idle");
+</script>
+</body>
+</html>
+
+

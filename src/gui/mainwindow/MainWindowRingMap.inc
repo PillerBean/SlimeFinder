@@ -37,6 +37,7 @@ struct MainWindow::RingSearchResult {
     bool prescanFallback = false;
     // v3.15.x（flow-k3-cache）：预筛种子来自缓存位图（cachePrescanSeeds）而非 GPU 全图扫描。
     bool cachePrescanUsed = false;
+    bool cpuPrescanUsed = false;   // v3.18.x：无 GPU 时的 CPU 正方形预筛
     // v3.15.x（UX：撒点抽取随机化）：本档是否使用随机撒点、样本数与随机种子（日志/提示用）。
     bool scatterUsed = false;
     int scatterSamples = 0;
@@ -88,6 +89,71 @@ QString ringPhaseName(int phase)
     default: return slime::ui::t("ui.ring_phase_prepare");
     }
 }
+
+// CPU 正方形窗口预筛：无 GPU / 无缓存时的质量回退。
+// 以自适应步长覆盖全范围采样 15x15 窗口，取覆盖率最高的若干窗口种子；
+// 之后仍走 K3 上界复核 + 逐 chink 精修，而不是直接退化为随机快速抽样。
+std::vector<slime::PrescanSeed> cpuSquarePrescanSeeds(const slime::AfkPlanOptions& o,
+                                                       int minX, int maxX, int minZ, int maxZ,
+                                                       int windowSize, double minCoverage,
+                                                       int maxSeeds, const std::atomic<bool>* cancel)
+{
+    struct RankedSeed { int count; int cx; int cz; };
+    struct Cmp {
+        bool operator()(const RankedSeed& a, const RankedSeed& b) const { return a.count > b.count; }
+    };
+    const int win = (std::max)(3, (std::min)(15, windowSize));
+    const int half = win / 2;
+    const long long spanX = static_cast<long long>(maxX) - minX + 1;
+    const long long spanZ = static_cast<long long>(maxZ) - minZ + 1;
+    const long long axMax = maxX - win + 1;
+    const long long azMax = maxZ - win + 1;
+    if (spanX <= 0 || spanZ <= 0 || axMax < minX || azMax < minZ) return {};
+    const long long cells = spanX * spanZ;
+    const long long anchorTarget = 300000;
+    int step = 1;
+    if (cells > anchorTarget) {
+        step = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(cells) /
+                                                    static_cast<double>(anchorTarget))));
+        step = (std::max)(1, step);
+    }
+    int minCount = static_cast<int>(std::ceil(minCoverage * win * win));
+    // 大范围时采样窗很稀疏；沿用 20% 阈值可能一个种子都找不到。降低到 10% 再交给 K3 复核，
+    // 比回退随机快速抽样更接近完整预筛的分发质量。
+    if (cells > 4000000LL) minCount = (std::max)(8, minCount / 2);
+    std::priority_queue<RankedSeed, std::vector<RankedSeed>, Cmp> top;
+    long long inspected = 0;
+    for (long long az = minZ; az <= azMax; az += step) {
+        for (long long ax = minX; ax <= axMax; ax += step) {
+            if ((++inspected & 1023) == 0 && cancel && cancel->load(std::memory_order_relaxed))
+                return {};
+            int count = 0;
+            for (int dz = 0; dz < win; ++dz) {
+                for (int dx = 0; dx < win; ++dx) {
+                    if (slime::SlimeEngine::isSlimeChunk(o.version, o.worldSeed,
+                                                         static_cast<int>(ax + dx),
+                                                         static_cast<int>(az + dz)))
+                        ++count;
+                }
+            }
+            if (count < minCount) continue;
+            const RankedSeed rs{ count, static_cast<int>(ax + half), static_cast<int>(az + half) };
+            top.push(rs);
+            while (static_cast<int>(top.size()) > maxSeeds) top.pop();
+        }
+    }
+    std::vector<RankedSeed> ranked;
+    ranked.reserve(top.size());
+    while (!top.empty()) { ranked.push_back(top.top()); top.pop(); }
+    std::sort(ranked.begin(), ranked.end(), [](const RankedSeed& a, const RankedSeed& b) {
+        return a.count > b.count;
+    });
+    std::vector<slime::PrescanSeed> out;
+    out.reserve(ranked.size());
+    for (const RankedSeed& r : ranked) out.push_back(slime::PrescanSeed{ r.cx, r.cz, r.count });
+    return out;
+}
+
 } // namespace
 
 void MainWindow::runRingSearch()
@@ -684,6 +750,14 @@ void MainWindow::runRingSearch()
                 //      （确定性种子、免 GPU 依赖；无 GPU 用户首次获得完整质量的预筛精修/k3 档）；
                 //   3) 两路都不可用 ⇒ 回退快速抽样（原行为，语义不变）。
                 // 数据与取舍见 docs/planning/k3_cache_prescan.md §6/§7。
+                if (prescanFromSeedCache &&
+                    static_cast<int>(seeds.size()) < (std::max)(8, state->requestedTopN)) {
+                    std::fprintf(stderr, "[环形] 预筛种子缓存过少（%zu < %d），忽略并重新预筛\n",
+                                 seeds.size(), (std::max)(8, state->requestedTopN));
+                    seeds.clear();
+                    prescanFromSeedCache = false;
+                    state->prescanCacheHit = false;
+                }
                 const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
                                            state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
                 bool cachePrescanOk = false;
@@ -697,8 +771,23 @@ void MainWindow::runRingSearch()
                                      cerr.empty() ? "原因未知" : cerr.c_str());
                     }
                 }
-                if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk) && !seeds.empty() &&
-                    !cancelRequested()) {
+                // 无 GPU / GPU 预筛失败 / 无缓存时，用 CPU 正方形窗口预筛保住 K3 质量，
+                // 不再直接退化为随机快速抽样。
+                bool cpuPrescanOk = false;
+                if (!prescanFromSeedCache && !gpuPrescanOk && !cachePrescanOk &&
+                    seeds.empty() && !cancelRequested()) {
+                    seeds = cpuSquarePrescanSeeds(o, minX, maxX, minZ, maxZ, pp.windowSize,
+                                                  pp.minCoverage, pp.maxSeeds, ringCancel.get());
+                    cpuPrescanOk = !seeds.empty();
+                    if (!cpuPrescanOk) perr = "CPU 正方形预筛未得到种子";
+                    else {
+                        state->cpuPrescanUsed = true;
+                        std::fprintf(stderr, "[环形] CPU 正方形预筛：%zu 个种子（阈值 %.2f）\n",
+                                     seeds.size(), pp.minCoverage);
+                    }
+                }
+                if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk || cpuPrescanOk) &&
+                    !seeds.empty() && !cancelRequested()) {
                     if (!prescanFromSeedCache && !state->prescanCacheDir.empty() && state->recordPrescanCache) {
                         const std::string cacheKey =
                             bedrock ? slime::prescanSeedCacheKey(pp) : slime::javaPrescanSeedCacheKey(pp);
@@ -1177,7 +1266,8 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     if (result->autoPrescan && result->prescanUsed) {
         std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s seedCache=%s）\n",
                      result->prescanCacheHit ? "预筛种子缓存"
-                                             : (result->cachePrescanUsed ? "缓存位图" : "GPU"),
+                                             : (result->cpuPrescanUsed ? "CPU 正方形预筛"
+                                                                       : (result->cachePrescanUsed ? "缓存位图" : "GPU")),
                      result->cachePrescanUsed ? "true" : "false",
                      result->prescanCacheHit ? "true" : "false");
     }

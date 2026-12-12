@@ -148,6 +148,10 @@
 #include <psapi.h>
 #endif
 
+#include <queue>
+#include <cmath>
+#include <algorithm>
+
 namespace slime {
 
 // v3.3.5（Bug 6）：基准用的 CPU 端扫描（文件作用域函数，便于使用 OpenMP pragma ——

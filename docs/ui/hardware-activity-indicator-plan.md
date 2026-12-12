@@ -109,3 +109,8 @@ backend.lastComputeBackend
 1. 先实现数据上报与单元/日志断言；
 2. 再在按钮 busy 态加入三柱动画；
 3. 最后在 determinate 态加状态点并做深浅色对比度检查。
+
+## HTML 预览
+
+交互预览：docs/ui/hardware-activity-preview.html（支持 ?state=idle|gpu|cpu|off）。
+

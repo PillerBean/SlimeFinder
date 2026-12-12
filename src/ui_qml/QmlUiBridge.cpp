@@ -748,6 +748,13 @@ void QmlUiBridge::start()
     }
     m_window->startSearch();
     m_running = m_window->m_running;
+    {
+        const bool gpuPattern = (searchMode() == 0) && m_window->m_lastSearchGpuInjected;
+        if (gpuPattern != m_patternGpuActive) {
+            m_patternGpuActive = gpuPattern;
+            emit patternGpuActiveChanged();
+        }
+    }
     emit runningChanged();
     emit canStartChanged();
 }

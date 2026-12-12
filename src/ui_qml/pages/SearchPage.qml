@@ -700,7 +700,7 @@ Item {
                 Item {
                     id: determinateLayer
                     anchors.fill: parent
-                    visible: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
+                    visible: backend.searchRunning && backend.progressDeterminate && !backend.patternGpuActive && !actionBar.progressStalled
                     z: 1
 
                     Rectangle {
@@ -748,7 +748,7 @@ Item {
                                 GradientStop { position: 1.00; color: "transparent" }
                             }
                             SequentialAnimation on x {
-                                running: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
+                                running: backend.searchRunning && backend.progressDeterminate && !backend.patternGpuActive && !actionBar.progressStalled
                                 loops: Animation.Infinite
                                 NumberAnimation {
                                     from: -highlightLine.width
@@ -764,7 +764,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     z: 6
-                    visible: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
+                    visible: backend.searchRunning && backend.progressDeterminate && !backend.patternGpuActive && !actionBar.progressStalled
                     text: (backend.progress * 100).toFixed(2) + "%"
                     color: "#FFFFFF"
                     font.family: Theme.fontFamily
@@ -777,7 +777,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 16
                     spacing: 10
-                    visible: backend.searchRunning && (!backend.progressDeterminate || actionBar.progressStalled)
+                    visible: backend.searchRunning && (backend.patternGpuActive || !backend.progressDeterminate || actionBar.progressStalled)
                     z: 4
 
                     AppIcon {
@@ -790,7 +790,7 @@ Item {
                             to: 360
                             duration: 1100
                             loops: Animation.Infinite
-                            running: backend.searchRunning && (!backend.progressDeterminate || actionBar.progressStalled)
+                            running: backend.searchRunning && (backend.patternGpuActive || !backend.progressDeterminate || actionBar.progressStalled)
                         }
                     }
                     Text {

@@ -1546,6 +1546,11 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         if (!mOk) {
                             allOk = false;
                             if (opt.gpuRequired) {
+                                if (cancel.load(std::memory_order_relaxed)) {
+                                    out.cancelled = true;
+                                    out.stats.totalMs = patMs();
+                                    return;
+                                }
                                 out.ok = false;
                                 out.cancelled = false;
                                 out.error = "GPU 图案匹配失败，已停止（未回退 CPU）：" + gerr;
@@ -1823,6 +1828,10 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
         out.gpuFallbackReason = "扫描：" + gpuStageErr;
     }
     if (opt.gpuRequired && gpuStage == 0) {
+        if (cancel.load(std::memory_order_relaxed)) {
+            out.cancelled = true;
+            return;
+        }
         out.ok = false;
         out.error = "GPU 扫描失败，已停止（未回退 CPU）：" + gpuStageErr;
         out.gpuFallbackReason = "GPU 扫描失败（未回退 CPU）：" + gpuStageErr;
