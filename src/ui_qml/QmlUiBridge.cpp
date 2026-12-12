@@ -1,5 +1,6 @@
 ﻿#include "QmlUiBridge.h"
 
+#include "i18n/UiText.h"
 #include "gui/mainwindow/MainWindow.h"
 #include "gui/mainwindow/MainWindowWidgets.h"
 #include "gui/widgets/PatternEditorPanel.h"
@@ -349,6 +350,7 @@ bool QmlUiBridge::searchUsesGpu() const
 {
     if (!searchRunning() || !m_window) return false;
     // 读取当前运行会话实际选择的后端；不能按“上次结果”或实时搜索模式推断。
+    if (searchMode() == 1) return m_window->ringSearchUsesGpuNow();
     return m_window->m_activeSearchUsesGpu;
 }
 
@@ -358,6 +360,68 @@ bool QmlUiBridge::running() const
                         m_window->m_multiFarmSearching || m_window->m_buildActive);
 }
 
+
+QString QmlUiBridge::sessionPhase() const
+{
+    return QString::fromLatin1(slime::searchSessionPhaseKey(m_session.phase()));
+}
+QString QmlUiBridge::sessionBackend() const
+{
+    return QString::fromLatin1(slime::searchSessionBackendKey(m_session.backend()));
+}
+bool QmlUiBridge::sessionDeterminate() const { return m_session.determinate(); }
+double QmlUiBridge::sessionProgress() const { return m_session.progress(); }
+QString QmlUiBridge::sessionError() const { return QString::fromStdString(m_session.error()); }
+QString QmlUiBridge::contactHtml() const
+{
+    return slime::ui::t("ui.8be6653c4033").arg(QStringLiteral("liguodong1209@163.com"));
+}
+
+QString QmlUiBridge::creditsHtml() const
+{
+    return slime::ui::t("ui.b857b5d1e865");
+}
+
+QString QmlUiBridge::telemetryHtml() const
+{
+    return QStringLiteral("<p>%1</p><p>%2</p><p>%3</p>")
+        .arg(slime::ui::t("ui.ca9adb9a211a"), slime::ui::t("ui.19e2f2997722"),
+             slime::ui::t("ui.95f20e8a62c3"));
+}
+
+
+
+void QmlUiBridge::syncSearchSession()
+{
+    const auto before = m_session.snapshot();
+    if (running()) {
+        if (m_session.phase() == slime::SearchSessionPhase::Idle) {
+            m_session.begin(searchUsesGpu() ? slime::SearchSessionBackend::GPU
+                                            : slime::SearchSessionBackend::CPU,
+                            progressDeterminate());
+        } else {
+            m_session.setBackend(searchUsesGpu() ? slime::SearchSessionBackend::GPU
+                                                 : slime::SearchSessionBackend::CPU);
+            if (m_searchWasCancelled) m_session.requestCancel();
+            m_session.setDeterminate(progressDeterminate());
+            if (progressDeterminate()) m_session.setProgress(progressExact());
+        }
+    } else if (m_session.active()) {
+        if (m_searchWasCancelled) {
+            m_session.finishCancelled();
+        } else if (!m_lastError.isEmpty()) {
+            m_session.finish(false, false, m_lastError.toStdString());
+        } else {
+            m_session.finish(true, resultCount() == 0);
+        }
+    }
+    const auto& after = m_session.snapshot();
+    if (before.phase != after.phase || before.backend != after.backend ||
+        before.determinate != after.determinate || before.progress != after.progress ||
+        before.error != after.error) {
+        emit sessionChanged();
+    }
+}
 
 bool QmlUiBridge::progressDeterminate() const
 {
@@ -1614,6 +1678,7 @@ void QmlUiBridge::poll()
 
     emitIfChanged("progress", progress(), "progressChanged");
     emitIfChanged("progressExact", progressExact(), "progressChanged");
+    syncSearchSession();
     emitIfChangedBool("progressDeterminate", progressDeterminate(), "progressChanged");
     // progressInfo/percent/elapsed/eta are all NOTIFY progressChanged.  The
     // numeric progress can stay at 0 while these labels update (pattern

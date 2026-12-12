@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QElapsedTimer>
+#include "gui/SearchSessionState.h"
 #include <QPointer>
 #include <QTimer>
 #include <QString>
@@ -46,6 +47,14 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(int patternCols READ patternCols NOTIFY patternChanged)
     Q_PROPERTY(QVariantList patternCells READ patternCells NOTIFY patternChanged)
     Q_PROPERTY(bool canStart READ canStart NOTIFY canStartChanged)
+    Q_PROPERTY(QString sessionPhase READ sessionPhase NOTIFY sessionChanged)
+    Q_PROPERTY(QString sessionBackend READ sessionBackend NOTIFY sessionChanged)
+    Q_PROPERTY(bool sessionDeterminate READ sessionDeterminate NOTIFY sessionChanged)
+    Q_PROPERTY(double sessionProgress READ sessionProgress NOTIFY sessionChanged)
+    Q_PROPERTY(QString sessionError READ sessionError NOTIFY sessionChanged)
+    Q_PROPERTY(QString contactHtml READ contactHtml CONSTANT)
+    Q_PROPERTY(QString creditsHtml READ creditsHtml CONSTANT)
+    Q_PROPERTY(QString telemetryHtml READ telemetryHtml CONSTANT)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool searchRunning READ searchRunning NOTIFY runningChanged)
     Q_PROPERTY(bool searchWasCancelled READ searchWasCancelled NOTIFY searchWasCancelledChanged)
@@ -159,6 +168,15 @@ public:
     double progress() const;
     double progressExact() const;
     bool progressDeterminate() const;
+    QString sessionPhase() const;
+    QString sessionBackend() const;
+    bool sessionDeterminate() const;
+    double sessionProgress() const;
+    QString sessionError() const;
+    QString contactHtml() const;
+    QString creditsHtml() const;
+    QString telemetryHtml() const;
+    void syncSearchSession();
     bool patternGpuActive() const { return m_patternGpuActive; }
     bool searchUsesGpu() const;
     QString progressInfo() const;
@@ -312,6 +330,7 @@ signals:
     void patternGpuActiveChanged();
     void searchUsesGpuChanged();
     void progressChanged();
+    void sessionChanged();
     void stageChanged();
     void statusChanged();
     void etaChanged();
@@ -370,6 +389,7 @@ private:
     QHash<QString, QVariant> m_last;
     bool m_running = false;
     bool m_searchWasCancelled = false;
+    SearchSessionState m_session;
     bool m_patternGpuActive = false;
     bool m_searchUsesGpu = false;
     bool m_shutdownRequested = false;

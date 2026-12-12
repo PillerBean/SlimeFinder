@@ -8,6 +8,7 @@
 //   - 细环
 //   - 均匀噪声
 #include "core/AfkPlanner.h"
+#include "core/SlimeEngine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -553,6 +554,60 @@ void qualityMatrixTest(const std::vector<Map>& maps, int& failures)
     }
 }
 
+// Real-seed quality matrix: actual Java/Bedrock slime distributions, not synthetic traps.
+void realSeedQualityMatrix(int& failures)
+{
+    struct Case { slime::Version version; int64_t seed; const char* name; slime::Platform platform; };
+    const Case cases[] = {
+        { slime::Version::Java, 0, "java-seed0", slime::Platform::Java },
+        { slime::Version::Java, 42, "java-seed42", slime::Platform::Java },
+        { slime::Version::Java, 12345, "java-seed12345", slime::Platform::Java },
+        { slime::Version::Bedrock, 0, "bedrock-seed0", slime::Platform::Bedrock },
+        { slime::Version::Bedrock, 7, "bedrock-seed7", slime::Platform::Bedrock },
+    };
+    std::vector<Map> realMaps;
+    std::vector<slime::Platform> platforms;
+    for (const Case& c : cases) {
+        const slime::Version ver = c.version;
+        const int64_t seed = c.seed;
+        realMaps.push_back(makeMap(c.name, [ver, seed](int cx, int cz) {
+            return slime::SlimeEngine::isSlimeChunk(ver, seed, cx, cz);
+        }, kGrid / 2, kGrid / 2));
+        platforms.push_back(c.platform);
+    }
+    const char* names[] = { "exact", "fast", "square32", "hybrid32" };
+    for (int kind = 0; kind < 4; ++kind) {
+        double sum = 0.0, worst = 10.0;
+        int n = 0;
+        for (size_t i = 0; i < realMaps.size(); ++i) {
+            const Map& m = realMaps[i];
+            const AfkCandidate oracle = oracleFor(m);
+            if (oracle.coveredBlocks <= 0) continue;
+            AfkPlanOptions o = makeOptions();
+            o.platform = platforms[i];
+            o.topN = 1;
+            if (kind == 0) { o.scanStride = 1; o.coarseStep = 1; }
+            else if (kind == 1) { o.scanStride = 0; o.coarseStep = 4; }
+            else if (kind == 2) o.seedCandidates = squareSeeds(m, 32);
+            else o.seedCandidates = hybridSeeds(m, 32);
+            const AutoPred pred = [&m](int cx, int cz) { return m.slime(cx, cz); };
+            const auto got = slime::AfkPlanner::plan(o, pred, nullptr);
+            const double ratio = got.empty() ? 0.0
+                : static_cast<double>(got.front().coveredBlocks) / static_cast<double>(oracle.coveredBlocks);
+            std::printf("REAL-SEED-MATRIX map=%-16s strategy=%-8s ratio=%.3f\n",
+                        m.name.c_str(), names[kind], ratio);
+            sum += ratio; worst = (std::min)(worst, ratio); ++n;
+            if (kind == 0 && ratio < 0.999) {
+                std::printf("REAL-SEED-MATRIX FAIL exact map=%s ratio=%.3f\n", m.name.c_str(), ratio);
+                ++failures;
+            }
+        }
+        const double mean = n ? sum / n : 0.0;
+        std::printf("REAL-SEED-MATRIX SUMMARY strategy=%-8s mean=%.3f worst=%.3f n=%d\n",
+                    names[kind], mean, worst, n);
+    }
+}
+
 int main()
 {
     std::vector<Map> maps;
@@ -685,6 +740,7 @@ int main()
     int gaps = 0;
     strategyBench(maps, failures);
     qualityMatrixTest(maps, failures);
+    realSeedQualityMatrix(failures);
     for (const auto& m : maps) runTrap(m, true);
 
     for (const auto& m : maps) {

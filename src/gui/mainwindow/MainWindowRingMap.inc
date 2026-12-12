@@ -33,6 +33,8 @@ struct MainWindow::RingSearchResult {
     bool bedrock = false;
     bool useBiomeWeight = true;   // v3.15.x：Java 环形是否按群系权重（默认开 = 旧行为）
     bool gpuScanEnabled = false;
+    std::atomic<bool> gpuRuntimeUsed{ false };
+    // 本次运行 GPU 是否真正参与预筛（QML 面板用）
     bool prescanUsed = false;
     bool prescanFallback = false;
     // v3.15.x（flow-k3-cache）：预筛种子来自缓存位图（cachePrescanSeeds）而非 GPU 全图扫描。
@@ -73,6 +75,12 @@ struct MainWindow::RingSearchResult {
     std::string appDir;
     uint64_t runId = 0;
 };
+
+bool MainWindow::ringSearchUsesGpuNow() const
+{
+    return m_ringSearching && m_ringUiState &&
+           m_ringUiState->gpuRuntimeUsed.load(std::memory_order_relaxed);
+}
 
 namespace {
 // v3.15.x（UX-4）：环形搜索阶段名 —— 顶部进度行 progressStage 与底部「进度」流水共用，

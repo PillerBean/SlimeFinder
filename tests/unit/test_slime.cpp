@@ -27,6 +27,7 @@
 #include "core/BiomeMap.h"
 #include "core/SpawnWeights.h"
 #include "core/SlimeEngine.h"
+#include "gui/SearchSessionState.h"
 #include "core/JavaRare.h"
 #include "core/SearchPlan.h"   // v3.9.10：结果要求/运行环境模型
 #include "core/PerfLog.h" // v3.4.13：CPU 采样线程安全单测
@@ -696,6 +697,39 @@ static void testChunkedEquality()
 // v3.2.0：GPU 引擎等价（CPU 路径 vs GPU 路径结果完全一致；无设备时跳过）
 // 注：本组验证「GPU 判定扫描」适配器的逐位正确性（直接对照）以及引擎 CPU/GPU 结果一致性；
 //     GPU 图案流式匹配默认关闭，本组不覆盖。
+static void testSearchSessionState()
+{
+    using slime::SearchSessionBackend;
+    using slime::SearchSessionPhase;
+    using slime::SearchSessionState;
+    std::printf("[48] Search session state machine...\n");
+    SearchSessionState st;
+    CHECK(st.phase() == SearchSessionPhase::Idle, "session: initial Idle");
+    st.begin(SearchSessionBackend::GPU, true);
+    CHECK(st.phase() == SearchSessionPhase::Running, "session: begin Running");
+    CHECK(st.backend() == SearchSessionBackend::GPU, "session: GPU backend");
+    st.setProgress(0.42);
+    CHECK(st.determinate() && std::abs(st.progress() - 0.42) < 1e-9, "session: determinate progress");
+    st.setProgress(2.0);
+    CHECK(st.progress() == 1.0, "session: progress clamped");
+    st.requestCancel();
+    CHECK(st.phase() == SearchSessionPhase::Cancelling, "session: cancelling");
+    st.finishCancelled();
+    CHECK(st.phase() == SearchSessionPhase::Idle, "session: cancelled -> Idle, never Empty");
+
+    st.begin(SearchSessionBackend::CPU, false);
+    st.finish(true, true);
+    CHECK(st.phase() == SearchSessionPhase::Empty, "session: completed with zero results -> Empty");
+    st.reset();
+    st.begin(SearchSessionBackend::CPU, false);
+    st.finish(false, false, "boom");
+    CHECK(st.phase() == SearchSessionPhase::Failed && st.error() == "boom", "session: failure reason kept");
+    st.reset();
+    st.begin(SearchSessionBackend::CPU, false);
+    st.finish(true, false);
+    CHECK(st.phase() == SearchSessionPhase::Completed, "session: results -> Completed");
+}
+
 static void testGpuEngineParity()
 {
     std::printf("[13] GPU 引擎等价（CPU vs GPU 完整搜索结果一致）…\n");

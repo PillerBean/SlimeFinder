@@ -329,6 +329,14 @@ Window {
     AboutOverlay {
         id: aboutOverlay
         anchors.fill: parent
+        onShowInfo: function(title, subtitle, body, richText) {
+            infoOverlay.title = title
+            infoOverlay.subtitle = subtitle
+            infoOverlay.body = body
+            infoOverlay.richText = richText
+            infoOverlay.iconName = "info"
+            infoOverlay.opened = true
+        }
     }
 
     GpuOverlay {

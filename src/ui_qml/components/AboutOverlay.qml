@@ -6,6 +6,7 @@ Item {
     id: root
 
     property bool opened: false
+    signal showInfo(string title, string subtitle, string body, bool richText)
     visible: opened || opacity > 0.001
     enabled: opened
     opacity: opened ? 1 : 0
@@ -114,10 +115,15 @@ Item {
                                     Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/releases")
                                 else if (modelData.action === "license")
                                     Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/blob/main/LICENSE")
-                                else if (modelData.action === "credits")
-                                    backend.openContact()
-                                else
-                                    backend.openTelemetryInfo()
+                                else if (modelData.action === "credits") {
+                                    root.opened = false
+                                    root.showInfo("联系与鸣谢", "反馈渠道与贡献者",
+                                                  backend.contactHtml + backend.creditsHtml, true)
+                                } else {
+                                    root.opened = false
+                                    root.showInfo("匿名统计说明", "默认关闭；只在你主动开启后发送",
+                                                  backend.telemetryHtml, true)
+                                }
                             }
                         }
                     }
