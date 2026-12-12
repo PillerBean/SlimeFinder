@@ -722,45 +722,72 @@ Item {
                         Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     }
 
-                    Item {
-                        id: highlightClip
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        x: actionBar.radius
-                        // 两侧各让开圆角半径；进度太窄时不画高光，避免越过圆角。
-                        width: Math.max(0, progressFill.width - 2 * actionBar.radius)
-                        clip: true
-                        Rectangle {
-                            id: highlightLine
-                            width: actionBar.width * 0.70
-                            height: parent.height
-                            x: -width
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.000; color: "transparent" }
-                                GradientStop { position: 0.070; color: "#05FFFFFF" }
-                                GradientStop { position: 0.200; color: "#0DFFFFFF" }
-                                GradientStop { position: 0.330; color: "#17FFFFFF" }
-                                GradientStop { position: 0.470; color: "#2BFFFFFF" }
-                                GradientStop { position: 0.580; color: "#4DFFFFFF" }
-                                GradientStop { position: 0.670; color: "#8CFFFFFF" }
-                                GradientStop { position: 0.740; color: "#D1FFFFFF" }
-                                GradientStop { position: 0.800; color: "#FAFFFFFF" }
-                                GradientStop { position: 0.835; color: "#FFFFFFFF" }
-                                GradientStop { position: 0.843; color: "#FFFFFFFF" }
-                                GradientStop { position: 0.845; color: "#00FFFFFF" }
-                                GradientStop { position: 1.000; color: "transparent" }
-                            }
-                            NumberAnimation on x {
-                                running: backend.searchRunning && backend.progressDeterminate
-                                         && !backend.patternGpuActive && !actionBar.progressStalled
-                                from: -highlightLine.width
-                                to: actionBar.width
-                                duration: 1350
-                                loops: Animation.Infinite
-                                easing.type: Easing.InQuad
-                            }
+                    Canvas {
+                        id: highlightCanvas
+                        anchors.fill: parent
+                        visible: backend.searchRunning && backend.progressDeterminate
+                                 && !backend.patternGpuActive && !actionBar.progressStalled
+                        property real lineWidth: actionBar.width * 0.70
+                        property real sheenStart: Date.now()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onVisibleChanged: {
+                            if (visible) sheenStart = Date.now()
+                            requestPaint()
                         }
+                        Component.onCompleted: requestPaint()
+                        Connections {
+                            target: progressFill
+                            function onWidthChanged() { highlightCanvas.requestPaint() }
+                        }
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            var pw = progressFill.width
+                            if (pw < 0.5) return
+                            var radius = Math.min(actionBar.radius, pw / 2, height / 2)
+                            // 裁切到进度填充的圆角形状，避免高光漏到按钮圆角外。
+                            ctx.save()
+                            ctx.beginPath()
+                            ctx.moveTo(radius, 0)
+                            ctx.lineTo(pw - radius, 0)
+                            ctx.quadraticCurveTo(pw, 0, pw, radius)
+                            ctx.lineTo(pw, height - radius)
+                            ctx.quadraticCurveTo(pw, height, pw - radius, height)
+                            ctx.lineTo(radius, height)
+                            ctx.quadraticCurveTo(0, height, 0, height - radius)
+                            ctx.lineTo(0, radius)
+                            ctx.quadraticCurveTo(0, 0, radius, 0)
+                            ctx.closePath()
+                            ctx.clip()
+                            var tt = ((Date.now() - highlightCanvas.sheenStart) % 1350) / 1350.0
+                            var lx = -highlightCanvas.lineWidth + tt * tt
+                                     * (actionBar.width + highlightCanvas.lineWidth)
+                            ctx.translate(lx, 0)
+                            var g = ctx.createLinearGradient(0, 0, highlightCanvas.lineWidth, 0)
+                            g.addColorStop(0.000, "rgba(255,255,255,0)")
+                            g.addColorStop(0.070, "rgba(255,255,255,0.02)")
+                            g.addColorStop(0.200, "rgba(255,255,255,0.05)")
+                            g.addColorStop(0.330, "rgba(255,255,255,0.09)")
+                            g.addColorStop(0.470, "rgba(255,255,255,0.17)")
+                            g.addColorStop(0.580, "rgba(255,255,255,0.30)")
+                            g.addColorStop(0.670, "rgba(255,255,255,0.55)")
+                            g.addColorStop(0.740, "rgba(255,255,255,0.82)")
+                            g.addColorStop(0.800, "rgba(255,255,255,0.98)")
+                            g.addColorStop(0.835, "rgba(255,255,255,1)")
+                            g.addColorStop(0.843, "rgba(255,255,255,1)")
+                            g.addColorStop(0.845, "rgba(255,255,255,0)")
+                            g.addColorStop(1.000, "rgba(255,255,255,0)")
+                            ctx.fillStyle = g
+                            ctx.fillRect(0, 0, highlightCanvas.lineWidth, height)
+                            ctx.restore()
+                        }
+                    }
+                    Timer {
+                        interval: 16
+                        repeat: true
+                        running: highlightCanvas.visible
+                        onTriggered: highlightCanvas.requestPaint()
                     }
                 }
 
