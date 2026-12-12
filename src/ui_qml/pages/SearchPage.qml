@@ -644,6 +644,15 @@ Item {
                     function onJavaVersionChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onBedrockVersionChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onGpuEnabledChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onSessionChanged() {
+                        // 统一状态机是空结果/取消的最终事实来源；本地 timer 只负责动画时序。
+                        if (backend.sessionPhase === "empty" && actionBar.hadSearch &&
+                                !actionBar.cancelledLastSearch && !actionBar.cancelRequested) {
+                            actionBar.empty = true
+                        } else if (backend.sessionPhase === "idle" || backend.sessionPhase === "cancelling") {
+                            actionBar.empty = false
+                        }
+                    }
                 }
 
                 Timer {

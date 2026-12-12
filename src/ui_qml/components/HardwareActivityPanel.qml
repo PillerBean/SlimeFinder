@@ -31,7 +31,7 @@ Item {
         running: panel.gpuRunning || panel.selfDemo || panel.cpuRunning
         onTriggered: {
             if (panel.gpuRunning || panel.selfDemo)
-                panel.fanAngle = (panel.fanAngle + 24) % 360
+                panel.fanAngle = (panel.fanAngle + 32) % 360
             if (panel.cpuRunning)
                 panel.heatPhase += 0.08
         }
@@ -296,17 +296,17 @@ Item {
                 id: modeSwitch
                 width: 42; height: 21; radius: 11
                 anchors.centerIn: parent
-                color: panel.selectedGpu ? (panel.unavailable ? Theme.amberSoft : Theme.brand700)
-                                          : (panel.cpuRunning ? Theme.amberSoft : Theme.brand800)
+                color: panel.selectedGpu ? (panel.unavailable ? Theme.amber : Theme.brand700)
+                                          : (panel.cpuRunning ? Theme.brand700 : Theme.brand800)
                 border.width: 1
                 border.color: panel.selectedGpu ? (panel.unavailable ? Theme.amber : Theme.brand600)
-                                                 : (panel.cpuRunning ? Theme.amber : Theme.brand500)
+                                                 : (panel.cpuRunning ? Theme.brand500 : Theme.brand500)
                 Behavior on color { ColorAnimation { duration: 260 } }
                 Rectangle {
                     width: 15; height: 15; radius: 8
                     y: 2
                     x: panel.selectedGpu ? 24 : 2
-                    color: panel.selectedGpu ? "#FFFFFF" : (panel.cpuRunning ? Theme.amber : Theme.brand500)
+                    color: panel.selectedGpu ? "#FFFFFF" : (panel.cpuRunning ? "#F1F8F2" : Theme.brand500)
                     Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     Behavior on color { ColorAnimation { duration: 260 } }
                 }
