@@ -834,10 +834,10 @@ Item {
                         ctx.stroke()
                         ctx.restore()
 
-                        // 14 meteors (template C, doubled): heads right, trails left, all moving left
-                        for (var i = 0; i < 14; ++i) {
+                        // 12 meteors (template C, doubled): heads right, trails left, all moving left
+                        for (var i = 0; i < 12; ++i) {
                             var speed = 0.72 + ((i * 37) % 13) / 18.0
-                            var phase = (t * speed + i / 14.0) % 1.0
+                            var phase = (t * speed + i / 12.0) % 1.0
                             var headX = w + 26 - phase * (w + 120)
                             var y = 7 + ((i * 53) % Math.max(1, h - 14))
                             var size = 1.8 + ((i * 17) % 5)
