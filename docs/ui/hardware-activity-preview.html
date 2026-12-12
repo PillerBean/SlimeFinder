@@ -1,0 +1,255 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SlimeFinder · GPU 模式开关动画</title>
+<style>
+  :root { color-scheme:dark; --text:#e8f5ea; --muted:#87a08e; --green:#45d483; --amber:#e4a055; --hot:#f07a3c; --track:#1b3324; --track-on:#2f7a4e; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(circle at 28% 18%, #14261a, #060d08 62%); font-family:"Segoe UI","Microsoft YaHei",sans-serif; color:var(--text); }
+  .stage { width:1280px; min-height:860px; margin:0 auto; display:flex; gap:20px; padding:28px; }
+  .sidebar { width:232px; flex:0 0 232px; background:#0a1710; border:1px solid #1b2e22; border-radius:14px; padding:14px; display:flex; flex-direction:column; }
+  .brand { display:flex; align-items:center; gap:10px; padding:4px 2px 10px; }
+  .brand-mark { width:38px; height:38px; border-radius:11px; background:linear-gradient(145deg,#2f9e62,#164b31); display:grid; place-items:center; }
+  .brand b { font-size:14px; }
+  .brand small { display:block; color:var(--muted); font-size:10px; margin-top:2px; }
+  .nav { display:flex; flex-direction:column; gap:4px; }
+  .nav div { padding:9px 10px; border-radius:8px; color:#9ab3a1; font-size:12px; }
+  .nav .on { background:#123a26; color:#e9fff0; }
+  .spacer { flex:0 0 214px; }
+
+  /* ===== 红框内：图标 + 状态 + GPU 开关 ===== */
+  .hw { height:230px; display:flex; flex-direction:column; align-items:center; justify-content:center; position:relative; user-select:none; }
+  .device { position:relative; width:112px; height:104px; display:grid; place-items:center; }
+  .device > svg { position:absolute; inset:0; width:112px; height:104px; overflow:visible; transition:opacity .26s ease, transform .36s cubic-bezier(.2,.8,.2,1), filter .2s ease; }
+  .icon-cpu { opacity:0; transform:scale(.72) translateY(5px); filter:blur(2px); }
+  .icon-gpu { opacity:0; transform:scale(.72) translateY(5px); filter:blur(2px); }
+  .hw.mode-gpu .icon-gpu { opacity:1; transform:scale(1) translateY(0); filter:none; }
+  .hw.mode-cpu .icon-cpu { opacity:1; transform:scale(1) translateY(0); filter:none; }
+  .hw.mode-gpu .icon-cpu { opacity:0; transform:scale(.70) translateY(-4px); }
+  .hw.mode-cpu .icon-gpu { opacity:0; transform:scale(.68) translateY(4px) rotate(-8deg); }
+  .hw.unavailable .icon-gpu { opacity:.2; filter:grayscale(1); }
+  .hw.switching .device > svg { filter:blur(1.2px); }
+
+  /* GPU：极简显卡 + 小风扇 */
+  .gpu-body { fill:none; stroke:#49c984; stroke-width:1.5; }
+  .gpu-bracket { fill:none; stroke:#49c984; stroke-width:1.3; }
+  .fan-ring { fill:none; stroke:#49c984; stroke-width:1.3; }
+  .fan-blades { transform-box:view-box; transform-origin:27px 25px; }
+  .fan-blade { fill:#49c984; }
+  .hw.spin .fan-blades { animation:fanSpin .18s linear infinite; }
+  .hw:not(.spin) .fan-blades { opacity:.35; }
+  .gold-fingers path { stroke:#c9a24a; stroke-width:1.5; stroke-linecap:round; opacity:.9; }
+  .hw.unavailable .gold-fingers path { stroke:#586b5d; opacity:.5; }
+  .hw.unavailable .gpu-body, .hw.unavailable .gpu-bracket, .hw.unavailable .fan-ring { stroke:#586b5d; }
+  @keyframes fanSpin { to { transform:rotate(360deg); } }
+
+  /* CPU：极简芯片 + 热浪 */
+  .cpu-body { fill:none; stroke:#49c984; stroke-width:1.5; transition:stroke 2.2s ease; }
+  .cpu-core { fill:#49c984; opacity:.85; transition:fill 2.2s ease, opacity 2.2s ease; }
+  .cpu-pin { stroke:#3f9c66; stroke-width:1.1; stroke-linecap:round; opacity:.4; transition:stroke 2.2s ease; }
+  .hw.heat .cpu-body { stroke:#e4a055; }
+  .hw.heat .cpu-core { fill:#e4a055; }
+  .hw.heat .cpu-pin { stroke:#b97b3d; }
+  .heat-lines { opacity:0; transition:opacity 1.5s ease; }
+  .hw.heat .heat-lines { opacity:1; transition-delay:1.1s; }
+  .heat-lines path { fill:none; stroke:#f08a48; stroke-width:1.3; stroke-linecap:round; opacity:0; transform-box:fill-box; transform-origin:center; }
+  .hw.heat .heat-lines path { animation:heatRise 2.6s ease-out infinite; }
+  .hw.heat .heat-lines path:nth-child(1) { animation-delay:-.10s; }
+  .hw.heat .heat-lines path:nth-child(2) { animation-delay:-.95s; }
+  .hw.heat .heat-lines path:nth-child(3) { animation-delay:-1.80s; }
+  .hw.heat .cpu-core { animation:coreHeat 1.8s ease-in-out infinite; }
+  @keyframes heatRise { 0%{opacity:0; transform:translateY(5px)} 25%{opacity:.9} 100%{opacity:0; transform:translateY(-9px)} }
+  @keyframes coreHeat { 0%,100%{opacity:.5} 50%{opacity:1} }
+
+  .hw-state { text-align:center; min-height:34px; margin-top:2px; transition:opacity .16s ease, transform .22s ease; }
+  .hw-state b { display:block; font-size:12px; color:#d9f8e5; transition:color .32s ease; }
+  .hw-state span { display:block; color:var(--muted); font-size:10px; margin-top:3px; }
+  .hw.mode-cpu .hw-state b { color:#9fe7bd; transition:color 2.2s ease; }
+  .hw.heat .hw-state b { color:#ffe4c9; }
+  .hw.switching .hw-state { opacity:0; transform:translateY(3px); }
+
+  /* 开关放在动画内 */
+  .mode-row { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:10px; color:#7f9a87; }
+  .mode-row .side { transition:color .25s ease; }
+  .hw.mode-cpu .cpu-side { color:#73e0a4; transition:color 2.2s ease; }
+  .hw.heat .cpu-side { color:#f0b56a; }
+  .hw.mode-gpu .gpu-side { color:#73e0a4; }
+  .mode-toggle { width:44px; height:22px; border-radius:999px; border:1px solid #2c513a; background:var(--track); position:relative; cursor:pointer; padding:0; transition:background .3s ease, border-color .3s ease; }
+  .mode-toggle:disabled { cursor:default; opacity:.55; }
+  .mode-toggle .knob { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#c9f2d8; transition:transform .3s cubic-bezier(.2,.8,.2,1), background .3s ease; }
+  .hw.mode-gpu .mode-toggle { background:var(--track-on); border-color:#4ba974; }
+  .hw.mode-gpu .mode-toggle .knob { transform:translateX(22px); background:#eafff0; }
+  .hw.mode-cpu .mode-toggle { background:#1e3a28; border-color:#3f9c66; transition:background 2.2s ease, border-color 2.2s ease; }
+  .hw.mode-cpu .mode-toggle .knob { transform:translateX(0); background:#8ce9b4; transition:transform .3s cubic-bezier(.2,.8,.2,1), background 2.2s ease; }
+  .hw.heat .mode-toggle { background:#3a2a16; border-color:#8a6128; }
+  .hw.heat .mode-toggle .knob { background:#f0b56a; }
+  .mode-hint { font-size:9px; color:#6e8877; margin-top:6px; }
+
+  .main { flex:1; display:flex; flex-direction:column; gap:18px; }
+  .top { display:flex; align-items:flex-end; justify-content:space-between; border-bottom:1px solid #1a2c20; padding-bottom:14px; }
+  .top h1 { margin:0; font-size:22px; }
+  .top p { color:var(--muted); font-size:12px; margin:6px 0 0; }
+  .switches { display:flex; gap:8px; flex-wrap:wrap; }
+  .switches button { border:1px solid #294335; background:#0d1a12; color:#b8d2bf; padding:8px 13px; border-radius:8px; font-size:12px; cursor:pointer; }
+  .switches button.on { border-color:#3b8a5b; background:#113522; color:#eafff0; }
+  .card { background:#0b1810; border:1px solid #1c3123; border-radius:14px; padding:20px; color:#a9c2b0; font-size:13px; line-height:1.85; }
+  .card b { color:#e7f4e9; }
+  .legend { display:flex; gap:24px; flex-wrap:wrap; margin-top:12px; }
+  .legend div { display:flex; align-items:center; gap:8px; font-size:12px; }
+  .legend i { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .g{background:var(--green)} .a{background:var(--hot)} .o{background:#586b5d}
+</style>
+</head>
+<body>
+<div class="stage">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="#eafff0" stroke-width="1.8"/><path d="M16 16l4 4" stroke="#eafff0" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.5" cy="10" r="1.1" fill="#eafff0"/><circle cx="13.5" cy="10" r="1.1" fill="#eafff0"/><path d="M8.5 13c.8.8 2 1.2 3 1.2s2.2-.4 3-1.2" stroke="#eafff0" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+      <div><b>SlimeFinder</b><small>史莱姆区块查找器</small></div>
+    </div>
+    <div class="nav"><div class="on">搜索工作台</div><div>缓存中心</div><div>设置</div></div>
+    <div class="spacer"></div>
+
+    <section class="hw mode-gpu" id="hw">
+      <div class="device">
+        <svg class="icon-cpu" viewBox="0 0 84 76" fill="none">
+          <g class="heat-lines">
+            <path d="M27 33c-5-5 5-9 0-16"/>
+            <path d="M42 29c-5-5 5-9 0-16"/>
+            <path d="M57 33c-5-5 5-9 0-16"/>
+          </g>
+          <rect class="cpu-body" x="25" y="39" width="34" height="28" rx="4"/>
+          <rect class="cpu-core" x="35" y="48" width="14" height="11" rx="2"/>
+          <path class="cpu-pin" d="M31 34v5M42 34v5M53 34v5M31 67v5M42 67v5M53 67v5M20 46h5M20 58h5M59 46h5M59 58h5"/>
+        </svg>
+        <svg class="icon-gpu" viewBox="0 0 84 58" fill="none">
+          <rect class="gpu-body" x="8" y="10" width="58" height="30" rx="4"/>
+          <g class="gold-fingers">
+            <path d="M14 40v6M18 40v6M22 40v6M26 40v6M30 40v6M34 40v6M38 40v6M42 40v6M46 40v6M50 40v6M54 40v6M58 40v6"/>
+          </g>
+          <circle class="fan-ring" cx="27" cy="25" r="11.5"/>
+          <g class="fan-blades">
+            <path class="fan-blade" d="M27 25c0-5 2-8 6-9-1 5-1 8 0 10-3 1-5 1-6-1Z"/>
+            <path class="fan-blade" d="M27 25c5 0 8 2 9 6-5-1-8-1-10 0-1-3-1-5 1-6Z"/>
+            <path class="fan-blade" d="M27 25c0 5-2 8-6 9 1-5 1-8 0-10 3-1 5-1 6 1Z"/>
+            <path class="fan-blade" d="M27 25c-5 0-8-2-9-6 5 1 8 1 10 0 1 3 1 5-1 6Z"/>
+          </g>
+          <circle cx="27" cy="25" r="2.2" fill="#0c1a12" stroke="#49c984" stroke-width="1.3"/>
+        </svg>
+      </div>
+      <div class="hw-state"><b id="stateTitle">GPU 模式</b><span id="stateSub">GPU 加速已开启 · 空闲</span></div>
+      <div class="mode-row">
+        <span class="side cpu-side">CPU</span>
+        <button class="mode-toggle" id="modeToggle" aria-label="切换 GPU 加速"><span class="knob"></span></button>
+        <span class="side gpu-side">GPU</span>
+      </div>
+      <div class="mode-hint" id="modeHint">点击开关切换模式</div>
+    </section>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div><h1>GPU 开关 = 硬件动画面板</h1><p>空闲时点击面板内的开关，动画会立即演示切换后的模式；搜索中开关锁定。</p></div>
+      <div class="switches">
+        <button id="searchBtn">模拟搜索中</button>
+        <button id="autoBtn">自动切换演示</button>
+      </div>
+    </div>
+    <div class="card">
+      <b>交互规则</b><br>
+      · 空闲 GPU 模式：显卡图标静止（底部金手指不发光），标题“GPU 模式”，开关在 GPU 侧；<br>
+      · 空闲 CPU 模式：芯片为绿色，标题“CPU 模式”，开关在 CPU 侧；<br>
+      · 点击开关：开关滑块移动，旧图标缩小淡出，新图标放大淡入；<br>
+      · 切到 GPU 时短暂起转一次风扇；切到 CPU 时不做自检动画（CPU 默认可用）；<br>
+      · 搜索中：GPU 风扇持续高速旋转；CPU 芯片从绿色渐变成橙色并升起热浪，开关锁定；<br>
+      · 搜索结束或取消：恢复所选模式，CPU 从橙色渐变回绿色；<br>
+      · GPU 不可用时：GPU 侧灰暗，开关仍可切回 CPU。
+      <div class="legend">
+        <div><i class="g"></i>GPU 实际执行</div>
+        <div><i class="a"></i>CPU 实际执行</div>
+        <div><i class="o"></i>不可用 / 空闲降级</div>
+      </div>
+    </div>
+    <div class="card">
+      <b>红框内容</b><br>
+      图标约 112 × 104px；标题 12px；副标题 10px；开关 44 × 22px。除图标、状态文字、GPU 开关外不再保留其他元素。
+    </div>
+  </main>
+</div>
+<script>
+  const hw = document.getElementById('hw');
+  const title = document.getElementById('stateTitle');
+  const sub = document.getElementById('stateSub');
+  const hint = document.getElementById('modeHint');
+  const toggle = document.getElementById('modeToggle');
+  const searchBtn = document.getElementById('searchBtn');
+  const autoBtn = document.getElementById('autoBtn');
+  let mode = 'gpu';
+  let running = false;
+  let autoTimer = null;
+
+  function render(change = false) {
+    hw.classList.remove('mode-gpu','mode-cpu');
+    hw.classList.add(mode === 'gpu' ? 'mode-gpu' : 'mode-cpu');
+    hw.classList.toggle('spin', running && mode === 'gpu');
+    hw.classList.toggle('heat', running && mode === 'cpu');
+    toggle.disabled = running;
+    if (running) {
+      title.textContent = mode === 'gpu' ? 'GPU 计算中' : 'CPU 计算中';
+      sub.textContent = mode === 'gpu' ? 'gfx1031 · 风扇全速' : 'CPU 核心升温 · 正在计算';
+      hint.textContent = '搜索中 · 模式已锁定';
+    } else {
+      title.textContent = mode === 'gpu' ? 'GPU 模式' : 'CPU 模式';
+      sub.textContent = mode === 'gpu' ? 'GPU 加速已开启 · 空闲' : '使用 CPU 搜索 · 空闲';
+      hint.textContent = '点击开关切换模式';
+    }
+    if (change) {
+      hw.classList.add('switching');
+      if (!running && mode === 'gpu') {
+        // GPU 需要一次自检式起转；CPU 默认可用，切换时不播自检动画。
+        hw.classList.add('spin');
+        setTimeout(() => { if (!running && mode === 'gpu') hw.classList.remove('spin'); }, 900);
+      }
+      setTimeout(() => hw.classList.remove('switching'), 360);
+    }
+  }
+
+  toggle.addEventListener('click', () => {
+    if (running) return;
+    mode = mode === 'gpu' ? 'cpu' : 'gpu';
+    render(true);
+  });
+
+  searchBtn.addEventListener('click', () => {
+    running = !running;
+    searchBtn.classList.toggle('on', running);
+    searchBtn.textContent = running ? '结束模拟搜索' : '模拟搜索中';
+    render(false);
+  });
+
+  autoBtn.addEventListener('click', () => {
+    if (autoTimer) {
+      clearInterval(autoTimer); autoTimer = null;
+      autoBtn.classList.remove('on');
+      return;
+    }
+    autoBtn.classList.add('on');
+    if (running) { running = false; searchBtn.classList.remove('on'); searchBtn.textContent = '模拟搜索中'; render(false); }
+    autoTimer = setInterval(() => {
+      mode = mode === 'gpu' ? 'cpu' : 'gpu';
+      render(true);
+    }, 2400);
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('mode') === 'cpu') mode = 'cpu';
+  if (params.get('running') === '1') {
+    running = true;
+    searchBtn.classList.add('on');
+    searchBtn.textContent = '结束模拟搜索';
+  }
+  render(false);
+</script>
+</body>
+</html>

@@ -1545,6 +1545,19 @@ void SlimeEngine::run(const SearchOptions& optIn,
                         tMatchMs += patMs() - mBefore;
                         if (!mOk) {
                             allOk = false;
+                            if (opt.gpuRequired) {
+                                if (cancel.load(std::memory_order_relaxed)) {
+                                    out.cancelled = true;
+                                    out.stats.totalMs = patMs();
+                                    return;
+                                }
+                                out.ok = false;
+                                out.cancelled = false;
+                                out.error = "GPU 图案匹配失败，已停止（未回退 CPU）：" + gerr;
+                                out.gpuFallbackReason = "GPU 图案匹配失败（未回退 CPU）：" + gerr;
+                                out.stats.totalMs = patMs();
+                                return;
+                            }
                             if (std::getenv("SLIME_DEBUG")) {
                                 std::fprintf(stderr, "[engine] GPU 图案流式不可用，回退 CPU：%s\n",
                                              gerr.c_str());
@@ -1813,6 +1826,16 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     }
     if (gpuStage == 0 && !gpuStageErr.empty() && out.gpuFallbackReason.empty()) {
         out.gpuFallbackReason = "扫描：" + gpuStageErr;
+    }
+    if (opt.gpuRequired && gpuStage == 0) {
+        if (cancel.load(std::memory_order_relaxed)) {
+            out.cancelled = true;
+            return;
+        }
+        out.ok = false;
+        out.error = "GPU 扫描失败，已停止（未回退 CPU）：" + gpuStageErr;
+        out.gpuFallbackReason = "GPU 扫描失败（未回退 CPU）：" + gpuStageErr;
+        return;
     }
     if (gpuStage != 1) {
     // v3.1.0：x 尾项预计算表（Java 版，x 项与 z 无关，所有行共享），

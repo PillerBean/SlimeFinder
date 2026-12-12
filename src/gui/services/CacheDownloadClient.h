@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QUrl>
+#include <QSet>
 #include <QVector>
 
 #include <functional>
@@ -59,6 +60,9 @@ public:
     // cancelManifestFetch() 立即中止当前请求（流式/普通 manifest 均适用），
     // 请求会以失败回调结束，lastManifestCancelled() 为 true；无活动请求时无操作。
     void cancelManifestFetch();
+    // Cancel all active pack downloads (used when the download overlay is closed).
+    void cancelAllDownloads();
+    void resetDownloadCancellation();
     bool isManifestFetchActive() const { return m_manifestReply != nullptr; }
     // 最近一次 manifest 请求的结束原因（每次开始新请求时重置）。
     bool lastManifestTimedOut() const { return m_manifestTimedOut; }
@@ -86,4 +90,6 @@ private:
     bool m_manifestCancelled = false;
     bool m_manifestCancelRequested = false;
     quint64 m_manifestRequestSerial = 0;
+    QSet<QNetworkReply*> m_activeReplies;
+    bool m_downloadCancelled = false;
 };

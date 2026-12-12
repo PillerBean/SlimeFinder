@@ -72,11 +72,12 @@ void MainWindow::buildUi()
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.4afad877551a"));
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.ee266fcea944"));
     m_w->rateUnitCombo->addItem(slime::ui::t("ui.2d629d28eb4c"));
-    m_w->rateUnitCombo->setCurrentIndex(std::clamp(m_settings.rateUnit, 0, 2));
+    m_w->rateUnitCombo->addItem(QStringLiteral("K/M/B/秒"));
+    m_w->rateUnitCombo->setCurrentIndex(std::clamp(m_settings.rateUnit, 0, 3));
     m_w->rateUnitCombo->setFixedWidth(76);
     m_w->rateUnitCombo->setToolTip(slime::ui::t("ui.38a03968acf8"));
     connect(m_w->rateUnitCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        m_settings.rateUnit = std::clamp(idx, 0, 2);
+        m_settings.rateUnit = std::clamp(idx, 0, 3);
         if (m_w->progressInfo) m_w->progressInfo->setToolTip(m_w->progressInfo->text());
     });
     progRow->addWidget(m_w->rateUnitCombo);
@@ -656,6 +657,7 @@ void MainWindow::buildUi()
         m_w->ringScanCombo->addItem(slime::ui::t("ui.ring_scan_k3"), 3);
         m_w->ringScanCombo->addItem(slime::ui::text(slime::ui::Key::RingScanExact), 1);
         m_w->ringScanCombo->setToolTip(slime::ui::t("ui.5201f6ebf6aa"));
+        m_w->ringScanCombo->setCurrentIndex(1);   // default: balanced K3 compromise
         ringModeRow->addWidget(m_w->ringScanCombo);
         ringModeRow->addStretch();
     }
@@ -1748,8 +1750,7 @@ void MainWindow::resetAllSettings()
     m_settingsPage->setValues(def);
     m_settings = m_settingsPage->currentValues();
     applyAppSettings(m_settings);
-    // v3.15.4（设置开关审计）：出厂默认 GPU = 关闭。旧实现只把 settings.defaultGpu 复位，
-    //   若用户此前手动勾选过 GPU（与 defaultGpu 无关），「恢复所有设置」后 GPU 仍保持启用。
+    // v3.18.x：出厂默认 GPU = 关闭；恢复默认设置时不再自动开启。
     if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
     writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(),
                     m_terminal ? m_terminal->history() : QStringList());

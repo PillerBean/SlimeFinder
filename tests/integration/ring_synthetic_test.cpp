@@ -16,6 +16,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <chrono>
 
 namespace {
 
@@ -335,7 +336,7 @@ double planRatio(const Map& m, const std::vector<std::pair<int, int>>& seeds, co
     return static_cast<double>(got.front().coveredBlocks) / static_cast<double>(oracle.coveredBlocks);
 }
 
-void strategyBench(const std::vector<Map>& maps)
+void strategyBench(const std::vector<Map>& maps, int& failures)
 {
     struct Row { std::string name; double mean; double worst; int below95; };
     std::vector<Row> rows;
@@ -374,9 +375,15 @@ void strategyBench(const std::vector<Map>& maps)
             rows.push_back({ name, n ? sum / n : 0.0, worst, below });
         }
     }
-    for (const auto& r : rows)
+    for (const auto& r : rows) {
         std::printf("STRATEGY %-10s mean=%.3f worst=%.3f below95=%d\n", r.name.c_str(), r.mean,
                     r.worst, r.below95);
+        // Quality baseline recorded in benchmarks/ring/README.md (mean 1.003, worst 1.000).
+        if (r.mean < 0.99 || r.worst < 0.95) {
+            std::printf("QUALITY-FAIL %-10s mean=%.3f worst=%.3f\n", r.name.c_str(), r.mean, r.worst);
+            ++failures;
+        }
+    }
 }
 
 void overfullDecoyTest(int& gaps)
@@ -439,6 +446,110 @@ void overfullDecoyTest(int& gaps)
                     static_cast<long long>(target.coveredBlocks), gotBlocks,
                     static_cast<long long>(target.coveredBlocks) - gotBlocks);
         ++gaps;
+    }
+}
+
+void modeTimingBench(const Map& m, int& failures)
+{
+    const AutoPred pred = [&m](int cx, int cz) { return m.slime(cx, cz); };
+    AfkPlanOptions exact = makeOptions();
+    exact.coarseStep = 1;
+    exact.scanStride = 1;
+    AfkPlanOptions fast = makeOptions();
+    fast.coarseStep = 4;
+    fast.scanStride = 0;
+
+    const auto run = [&](const AfkPlanOptions& o, double& ms, long long& blocks) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto got = slime::AfkPlanner::plan(o, pred, nullptr);
+        const auto t1 = std::chrono::steady_clock::now();
+        ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        blocks = got.empty() ? 0 : static_cast<long long>(got.front().coveredBlocks);
+        return got;
+    };
+    double exactMs = 0.0, fastMs = 0.0;
+    long long exactBlocks = 0, fastBlocks = 0;
+    run(exact, exactMs, exactBlocks);
+    run(fast, fastMs, fastBlocks);
+    std::printf("MODE-BENCH exact_ms=%.1f exact_blocks=%lld fast_ms=%.1f fast_blocks=%lld\n",
+                exactMs, exactBlocks, fastMs, fastBlocks);
+    // Quality/time baseline guard: exact must not lose blocks to the coarse path,
+    // and the coarse path must stay measurably cheaper on the same map.
+    if (exactBlocks <= 0 || fastBlocks <= 0 || exactBlocks < fastBlocks) {
+        std::printf("MODE-BENCH FAIL exact=%lld fast=%lld\n", exactBlocks, fastBlocks);
+        ++failures;
+    }
+    if (fastMs > exactMs * 1.5 && exactMs > 2.0) {
+        std::printf("MODE-BENCH SLOW fast=%.1f exact=%.1f\n", fastMs, exactMs);
+    }
+}
+
+// 穷举：平台 × topN × 预筛策略 × 地图。质量以同图 brute-force oracle 覆盖为分母。
+void qualityMatrixTest(const std::vector<Map>& maps, int& failures)
+{
+    struct Strategy {
+        const char* name;
+        int kind; // 0 exact, 1 fast, 2 square, 3 kernel, 4 hybrid
+        int K;
+        bool failQuality;
+    };
+    const Strategy strategies[] = {
+        { "exact", 0, 0, true },
+        { "fast", 1, 0, false },
+        { "square8", 2, 8, true },
+        { "square32", 2, 32, true },
+        { "kernel8", 3, 8, true },
+        { "hybrid32", 4, 32, true },
+    };
+    const slime::Platform platforms[] = { slime::Platform::Java, slime::Platform::Bedrock };
+    for (slime::Platform platform : platforms) {
+        for (int topN : { 1, 5 }) {
+            for (const Strategy& st : strategies) {
+                double sum = 0.0, worst = 10.0;
+                int n = 0, below = 0;
+                for (const Map& m : maps) {
+                    const AfkCandidate oracle = oracleFor(m);
+                    if (oracle.coveredBlocks <= 0) continue;
+                    std::vector<std::pair<int, int>> seeds;
+                    if (st.kind == 2) seeds = squareSeeds(m, st.K);
+                    if (st.kind == 3) {
+                        struct KS { int score, cx, cz; };
+                        std::vector<KS> all;
+                        for (int cz = 0; cz < kGrid; ++cz)
+                            for (int cx = 0; cx < kGrid; ++cx)
+                                all.push_back({ ringKernelScore(m, cx, cz), cx, cz });
+                        std::sort(all.begin(), all.end(), [](const KS& a, const KS& b) { return a.score > b.score; });
+                        std::vector<std::pair<int, std::pair<int, int>>> scored;
+                        for (const auto& k : all) scored.push_back({ k.score, { k.cx, k.cz } });
+                        seeds = kernelSeeds(m, st.K, scored);
+                    }
+                    if (st.kind == 4) seeds = hybridSeeds(m, st.K);
+                    AfkPlanOptions o = makeOptions();
+                    o.platform = platform;
+                    o.topN = topN;
+                    if (st.kind == 0) { o.scanStride = 1; o.coarseStep = 1; }
+                    else if (st.kind == 1) { o.scanStride = 0; o.coarseStep = 4; }
+                    else o.seedCandidates = seeds;
+                    const AutoPred pred = [&m](int cx, int cz) { return m.slime(cx, cz); };
+                    const auto got = slime::AfkPlanner::plan(o, pred, nullptr);
+                    const double ratio = got.empty() ? 0.0
+                        : static_cast<double>(got.front().coveredBlocks) / static_cast<double>(oracle.coveredBlocks);
+                    sum += ratio;
+                    worst = (std::min)(worst, ratio);
+                    if (ratio < 0.95) ++below;
+                    ++n;
+                }
+                const double mean = n ? sum / n : 0.0;
+                std::printf("QUALITY-MATRIX platform=%s topN=%d strategy=%-8s mean=%.3f worst=%.3f below95=%d\n",
+                            platform == slime::Platform::Bedrock ? "bedrock" : "java", topN, st.name,
+                            mean, worst, below);
+                if (st.failQuality && (n == 0 || mean < 0.99 || worst < 0.95)) {
+                    std::printf("QUALITY-MATRIX FAIL platform=%s topN=%d strategy=%s\n",
+                                platform == slime::Platform::Bedrock ? "bedrock" : "java", topN, st.name);
+                    ++failures;
+                }
+            }
+        }
     }
 }
 
@@ -572,7 +683,8 @@ int main()
 
     int failures = 0;
     int gaps = 0;
-    strategyBench(maps);
+    strategyBench(maps, failures);
+    qualityMatrixTest(maps, failures);
     for (const auto& m : maps) runTrap(m, true);
 
     for (const auto& m : maps) {
@@ -626,6 +738,7 @@ int main()
         if (m.name == "shell_vs_singles") kernelRecoveryTest(m, failures);
     overfullDecoyTest(gaps);
     exactSmallMapTest(failures);
+    modeTimingBench(maps.front(), failures);
     std::printf("SYNTHETIC-RING %s failures=%d known_gaps=%d traps=%zu\n",
                 failures == 0 ? "OK" : "FAIL", failures, gaps, maps.size());
     return failures == 0 ? 0 : 1;

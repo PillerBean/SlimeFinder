@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(SlimeFinder
-    VERSION 3.17.2.0
+    VERSION 3.18.0.0
     DESCRIPTION "史莱姆区块查找器 - Slime Chunk Finder (C++/Qt)"
     LANGUAGES CXX C)
 
@@ -17,10 +17,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Quick QuickControls2 QuickLayouts Svg QuickEffects QuickDialogs2)
 find_package(OpenMP REQUIRED)
 
 # ---------------------------------------------------------------- 核心引擎（Qt 无关）
 
 # v3.12.0：目标定义在 cmake/Targets.cmake
 include(cmake/Targets.cmake)
+
+# v3.18.0: Qt Quick/QML presentation-layer prototype (opt-in target during migration).
+include(cmake/QmlUi.cmake)

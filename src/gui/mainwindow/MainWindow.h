@@ -87,6 +87,8 @@ namespace gui {
 class TelemetryClient;
 }
 
+class QmlUiBridge;
+
 class MainWindow : public QMainWindow, public CommandHost {
     Q_OBJECT
 public:
@@ -123,6 +125,7 @@ protected:
     void resizeEvent(QResizeEvent* ev) override; // v3.3.0：窗口尺寸变化后重算换行标签高度
 
 private slots:
+    friend class QmlUiBridge;
     void onVersionChanged();
     void onModeChanged();
     void editPattern();
@@ -130,6 +133,8 @@ private slots:
     void clearCache();
     void startSearch();
     void cancelSearch();
+    // QML 窗口关闭：取消并等待后台搜索/构建结束；返回 false 表示 5s 内仍有任务未停。
+    bool shutdownForExit(int timeoutMs = 5000);
     void copyResults();
     void updateCacheStatusUi();
     void updateMemoryBudgetUi();   // v3.15.x：搜索页 C 组 RAM 预算摘要（只读）
@@ -454,6 +459,9 @@ private:
     Pattern m_pattern;      // 当前绘制图案（strict 模式）
     bool m_patternSet = false;
     bool m_running = false;
+    // v3.18.x: precise engine progress for QML two-decimal display (not the 0.1%-step widget bar).
+    double m_exactProgress = 0.0;
+    bool m_exactProgressValid = false;
     bool m_uiQuiet = false; // 自检时抑制模态对话框
     int64_t m_searchStartMs = 0; // 本次搜索开始时刻（epoch ms，性能日志用）
     bool m_pendingEstimateValid = false;

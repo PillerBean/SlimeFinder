@@ -39,7 +39,7 @@ int64_t MainWindow::cacheMaxBytes() const
 
 // ---------------- v3.2.1：GPU 开关与可用性探测 ----------------
 
-// config.json gpu.enabled（缺省 false；环境变量 SLIME_GPU=0/1 可强制覆盖，仅供排障）
+// config.json gpu.enabled（缺省 false；GPU 只由侧栏开关启用，检测通过不自动开启）
 bool MainWindow::gpuEnabledFromConfig() const
 {
     const char* env = std::getenv("SLIME_GPU");
@@ -47,7 +47,7 @@ bool MainWindow::gpuEnabledFromConfig() const
         if (std::string(env) == "0") return false;
         if (std::string(env) == "1") return true;
     }
-    bool enabled = false; // v3.2.1：默认关闭
+    bool enabled = false; // v3.18.x：默认关闭；只在用户切换侧栏开关后启用
     // v3.3.0：改为精确取值 —— 旧写法“取 enabled 之后整段文本里是否含 1/true”会被其它配置块的数字误判为启用。
     enabled = cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false);
     return enabled;
@@ -307,15 +307,17 @@ void MainWindow::maybeAutoCheckGpuAtStartup()
         startGpuProbeAsync();
         return;
     }
-    updateGpuStatusUi();   // 「GPU：未启用」；不再用「未检测」冒充已恢复状态
-    Logger::info("启动时 GPU 未启用（不探测 OpenCL；勾选「启用 GPU 加速」时即时检测）");
-    slime::IncidentLog::note("启动检测 GPU：未启用（跳过探测）");
+    // GPU 未启用时不在启动阶段初始化 OpenCL：异常驱动可能直接崩溃原生代码，
+    // 且未启用时没有任何运行时收益。需要检测时由用户点击“检测一次”显式触发。
+    updateGpuStatusUi(); // 明确显示「未启用」，而不是保留上一次的检测文案
+    Logger::info("启动时 GPU 未启用：跳过 OpenCL 初始化，等待用户手动检测");
+    slime::IncidentLog::note("启动未检测 GPU：未启用，避免驱动初始化风险");
 }
 
 void MainWindow::startGpuProbeAsync()
 {
     if (m_gpuProbeFuture.valid()) return;
-    if (!m_w || !m_w->gpuCheck || !m_w->gpuCheck->isChecked()) return;
+    if (!m_w || !m_w->gpuCheck) return;
     m_gpuProbeDone = false;
     m_gpuAvailable = false;
     m_gpuProbeReason.clear();

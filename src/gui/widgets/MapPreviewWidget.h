@@ -57,6 +57,11 @@ public:
     void setAfkFocusHandler(std::function<void(int)> fn) { m_afkFocusHandler = std::move(fn); }
     // v3.5.28：无种子/无数据时的居中占位提示（空串=不显示）
     void setPlaceholderText(const QString& t) { if (m_placeholder == t) return; m_placeholder = t; update(); }
+    void setShowMapOverlays(bool info, bool scale)
+    {
+        if (m_showInfo == info && m_showScale == scale) return;
+        m_showInfo = info; m_showScale = scale; update();
+    }
     QString placeholderText() const { return m_placeholder; }
     bool setBiomeSource(int versionId, int64_t seed);
     // v3.15.0：多人农场覆盖显示（大/小方形、K 个窗口、映射中心、工具人）
@@ -171,6 +176,8 @@ private:
     int m_hoverCellKey = 0;
     QString m_placeholder;   // v3.5.28：居中占位提示
     bool m_biomeParity = false;   // v3.5.21：基岩版群系（按 Java 同种子推导）
+    bool m_showInfo = true;
+    bool m_showScale = true;
     MultiFarmOverlay m_multiFarm;
     UnionBoundary m_multiFarmUnion;   // v3.15.2：K 个窗口的并集边界（setMultiFarmOverlay 时重算）
     int m_hoverBiome = -1;

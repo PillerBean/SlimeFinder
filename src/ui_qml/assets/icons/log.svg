@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#23302A" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <title>Log</title>
+  <path d="M13.6 4.2H6.8A1.8 1.8 0 0 0 5 6v12.2a1.8 1.8 0 0 0 1.8 1.8h10.4a1.8 1.8 0 0 0 1.8-1.8V9.4L13.6 4.2z"/>
+  <path d="M13.6 4.2v5.2H19"/>
+  <path d="M8.6 13.2h6.8M8.6 16.4h4.4"/>
+</svg>

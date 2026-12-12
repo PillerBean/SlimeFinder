@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#23302A" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <title>Delete</title>
+  <path d="M4.6 7h14.8"/>
+  <path d="M9.7 7V5.6a1.5 1.5 0 0 1 1.5-1.5h1.6a1.5 1.5 0 0 1 1.5 1.5V7"/>
+  <path d="M6.7 7l.8 11.4a1.8 1.8 0 0 0 1.8 1.7h5.4a1.8 1.8 0 0 0 1.8-1.7L17.3 7"/>
+  <path d="M10.1 10.6v6.1M13.9 10.6v6.1"/>
+</svg>
