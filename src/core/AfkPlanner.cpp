@@ -1088,15 +1088,9 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         return none;
     }
 
-    // v3.5.29（用户反馈：大范围精确搜索跑久了崩溃）：精确模式是逐区块铺占用图，
-    //   候选命中表会按「几乎每个位置都有分」增长（4 亿位置 × 16B ≈ 6 GB）→ OOM。
-    //   这里给精确模式一个**可承受的规模上限**（400 万区块 ≈ 2000×2000），超过就明确拒绝；
-    //   大范围请用「快速」模式（抽样，内存有界）。
-    if (opt.scanStride == 1 && totalCells > 4000000LL) {
-        std::fprintf(stderr, "[环形] 精确模式范围过大（%d x %d = %.1f 万区块，上限 400 万），已拒绝\n",
-                     spanX, spanZ, static_cast<double>(totalCells) / 10000.0);
-        return none;
-    }
+    // v3.18.x：精确档不再设置 400 万格硬上限。候选命中表按 z 带/列带只保留
+    //   top-M（Mplan/M），内存有界；超大范围只增加扫描时间，不增加候选表规模。
+    //   取消检查按带/批次执行，取消后不提交半成品结果。
 
     const int R = opt.radius;
     // v3.5.13：窗口其实装得进块级精确路径时优先给精确解。注意这里只在「直接调用本函数」时生效 ——

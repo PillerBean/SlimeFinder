@@ -558,6 +558,42 @@ Item {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                Rectangle {
+                    id: timingHintChip
+                    implicitWidth: timingHintRow.implicitWidth + 18
+                    implicitHeight: 25
+                    radius: 13
+                    color: Theme.brand50
+                    border.width: 1
+                    border.color: Theme.dark ? "#2C4A35" : "#D4E6D6"
+                    RowLayout {
+                        id: timingHintRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        AppIcon { name: "info"; iconSize: 12; tone: "auto" }
+                        Text {
+                            text: "耗时预测"
+                            color: Theme.brand700
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            timingPopup.timingData = backend.timingPreview()
+                            timingPopup.open()
+                        }
+                    }
+                }
+            }
+
             Rectangle {
                 id: actionBar
                 Layout.fillWidth: true
@@ -586,6 +622,27 @@ Item {
                 property bool progressStalled: false
                 property real lastProgress: -1
                 property int progressStallTicks: 0
+                property bool cacheFxActive: false
+                property real cacheFxStart: 0
+                Component.onCompleted: {
+                    if (typeof cacheFxPreview !== "undefined" && cacheFxPreview) {
+                        actionBar.cacheFxStart = Date.now()
+                        actionBar.cacheFxActive = true
+                        cacheFxEndTimer.restart()
+                        cacheFxPaintTimer.start()
+                    }
+                }
+
+                function playCacheFx() {
+                    cacheFxStart = Date.now()
+                    cacheFxActive = true
+                    cacheFxEndTimer.restart()
+                    cacheFxPaintTimer.start()
+                }
+                function stopCacheFx() {
+                    cacheFxActive = false
+                    cacheFxPaintTimer.stop()
+                }
 
                 function clockText(sec) {
                     const s = Math.max(0, Math.floor(sec))
@@ -624,6 +681,7 @@ Item {
                             actionBar.progressStallTicks = 0
                         } else if (!actionBar.cancelledLastSearch) {
                             actionBar.cancelRequested = false
+                            actionBar.stopCacheFx()
                             emptyCheckTimer.restart()
                         } else {
                             actionBar.cancelRequested = false
@@ -650,6 +708,9 @@ Item {
                     function onJavaVersionChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onBedrockVersionChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onGpuEnabledChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onSearchPrescanCacheHitChanged() {
+                        if (backend.searchPrescanCacheHit) actionBar.playCacheFx()
+                    }
                     function onSessionChanged() {
                         // 统一状态机是空结果/取消的最终事实来源；本地 timer 只负责动画时序。
                         if (backend.sessionPhase === "empty" && actionBar.hadSearch &&
@@ -695,6 +756,19 @@ Item {
                     repeat: false
                     onTriggered: actionBar.markEmpty()
                 }
+                Timer {
+                    id: cacheFxEndTimer
+                    interval: 2100
+                    repeat: false
+                    onTriggered: actionBar.stopCacheFx()
+                }
+                Timer {
+                    id: cacheFxPaintTimer
+                    interval: 16
+                    repeat: true
+                    running: false
+                    onTriggered: cacheFxCanvas.requestPaint()
+                }
 
                 MouseArea {
                     id: actionMouse
@@ -713,6 +787,93 @@ Item {
                             backend.start()
                         }
                     }
+                }
+
+                /* ---- cache hit relative-motion effect: fixed bolt at left, meteors move left ---- */
+                Canvas {
+                    id: cacheFxCanvas
+                    anchors.fill: parent
+                    z: 5
+                    visible: actionBar.cacheFxActive
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        var w = width, h = height
+                        var bg = ctx.createLinearGradient(0, 0, w, 0)
+                        bg.addColorStop(0, "rgba(15,51,31,0.97)")
+                        bg.addColorStop(0.55, "rgba(24,74,44,0.95)")
+                        bg.addColorStop(1, "rgba(11,38,23,0.97)")
+                        ctx.fillStyle = bg
+                        ctx.fillRect(0, 0, w, h)
+
+                        var t = Math.max(0, Math.min(1.25, (Date.now() - actionBar.cacheFxStart) / 2100))
+                        // moving highlight band, also drifting left with the meteor stream
+                        var bx = w * (1.10 - t * 1.35)
+                        var hg = ctx.createLinearGradient(bx - w * 0.34, 0, bx + w * 0.10, 0)
+                        hg.addColorStop(0, "rgba(133,242,167,0)")
+                        hg.addColorStop(0.55, "rgba(148,247,180,0.06)")
+                        hg.addColorStop(0.82, "rgba(201,255,219,0.20)")
+                        hg.addColorStop(1, "rgba(133,242,167,0)")
+                        ctx.fillStyle = hg
+                        ctx.fillRect(0, 0, w, h)
+
+                        // fixed ship / bolt at far left
+                        ctx.save()
+                        ctx.translate(24, h / 2 - 14)
+                        ctx.shadowColor = "rgba(151,246,182,0.85)"
+                        ctx.shadowBlur = 14
+                        ctx.beginPath()
+                        ctx.moveTo(13, 0); ctx.lineTo(1, 16); ctx.lineTo(9, 16)
+                        ctx.lineTo(7, 28); ctx.lineTo(21, 10); ctx.lineTo(12, 10)
+                        ctx.lineTo(16, 0); ctx.closePath()
+                        ctx.fillStyle = "#d7ffe4"
+                        ctx.fill()
+                        ctx.shadowBlur = 0
+                        ctx.strokeStyle = "rgba(148,247,180,0.85)"
+                        ctx.lineWidth = 1
+                        ctx.stroke()
+                        ctx.restore()
+
+                        // 14 meteors (template C, doubled): heads right, trails left, all moving left
+                        for (var i = 0; i < 14; ++i) {
+                            var speed = 0.72 + ((i * 37) % 13) / 18.0
+                            var phase = (t * speed + i / 14.0) % 1.0
+                            var headX = w + 26 - phase * (w + 120)
+                            var y = 7 + ((i * 53) % Math.max(1, h - 14))
+                            var size = 1.8 + ((i * 17) % 5)
+                            var tail = 16 + ((i * 19) % 26)
+                            var alpha = Math.min(1.0, (1.0 - phase) * 1.6 + 0.25)
+                            var tg = ctx.createLinearGradient(headX - tail, 0, headX, 0)
+                            tg.addColorStop(0, "rgba(164,246,188,0)")
+                            tg.addColorStop(0.55, "rgba(190,255,213," + (0.20 * alpha) + ")")
+                            tg.addColorStop(1, "rgba(224,255,236," + (0.85 * alpha) + ")")
+                            ctx.strokeStyle = tg
+                            ctx.lineWidth = Math.max(1, size * 0.55)
+                            ctx.beginPath()
+                            ctx.moveTo(headX - tail, y)
+                            ctx.lineTo(headX, y)
+                            ctx.stroke()
+                            ctx.beginPath()
+                            ctx.arc(headX, y, size, 0, Math.PI * 2)
+                            ctx.fillStyle = "rgba(228,255,238," + alpha + ")"
+                            ctx.shadowColor = "rgba(150,245,181,0.9)"
+                            ctx.shadowBlur = 6
+                            ctx.fill()
+                            ctx.shadowBlur = 0
+                        }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    z: 7
+                    visible: actionBar.cacheFxActive
+                    text: "缓存命中 · 正在复用候选种子"
+                    color: "#E8FFF0"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    style: Text.Outline
+                    styleColor: "#8C092315"
                 }
 
                 /* ---- determinate: background fill + centered two-decimal percent ---- */
@@ -1240,6 +1401,134 @@ Item {
         message: backend.lastError
     }
 
+
+    Popup {
+        id: timingPopup
+        width: 360
+        height: Math.max(180, contentItem ? contentItem.implicitHeight + 26 : 180)
+        padding: 13
+        modal: false
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        property var timingData: ({})
+        property var d: timingData
+
+        x: {
+            const p = timingHintChip.mapToItem(page, 0, 0)
+            return Math.max(8, Math.min(page.width - width - 8, p.x + timingHintChip.width - width))
+        }
+        y: Math.max(8, page.height - height - 76)
+
+        onOpened: timingData = backend.timingPreview()
+        Component.onCompleted: {
+            if (typeof timingBubblePreview !== "undefined" && timingBubblePreview)
+                Qt.callLater(function() { timingPopup.timingData = backend.timingPreview(); timingPopup.open() })
+        }
+
+        background: Rectangle {
+            radius: 13
+            color: Theme.paper
+            border.width: 1
+            border.color: Theme.lineStrong
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 7
+            implicitWidth: 330
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "耗时预测说明"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: "本机样本"
+                    color: Theme.brand700
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 9
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: !backend.settings.timingFitEnabled
+                text: "自动耗时拟合已关闭，不显示预测。"
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: backend.settings.timingFitEnabled && timingPopup.d.ok === true
+                spacing: 8
+                Text {
+                    text: timingPopup.d.ok === true ? Number(timingPopup.d.seconds).toFixed(1) + "s" : "—"
+                    color: Theme.brand700
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 22
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    text: timingPopup.d.hasInterval === true
+                          ? "区间 " + Number(timingPopup.d.lowSec).toFixed(1) + "–" + Number(timingPopup.d.highSec).toFixed(1) + "s"
+                          : "无区间"
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    Layout.alignment: Qt.AlignBottom
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: backend.settings.timingFitEnabled && !(timingPopup.d.ok === true)
+                text: timingPopup.d.kind === "multi"
+                      ? "多人农场搜索暂不提供耗时预测。"
+                      : "暂无本机样本，不显示模拟耗时。完成一次搜索后会写入第一份样本。"
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: Theme.line
+                visible: backend.settings.timingFitEnabled && timingPopup.d.ok === true
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                rowSpacing: 4
+                columnSpacing: 10
+                visible: backend.settings.timingFitEnabled && timingPopup.d.ok === true
+                Text { text: "样本"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: (timingPopup.d.sampleCount || 0) + " 条本机记录"; color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+                Text { text: "模型"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: timingPopup.d.fromDefault === true ? "内置粗估校准" : (timingPopup.d.model || ""); color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+                Text { text: "来源"; color: Theme.faint; font.pixelSize: 9; font.family: Theme.fontFamily }
+                Text { text: "本机历史搜索"; color: Theme.ink2; font.pixelSize: 9; font.family: Theme.fontFamily; Layout.fillWidth: true }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "预测来自本机历史样本，不是承诺。完成后会记录实际耗时并回写；无本机样本时不显示模拟时间。"
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily
+                font.pixelSize: 9
+            }
+        }
+    }
+
     Component.onCompleted: {
         if (typeof initialAdvanced !== "undefined" && initialAdvanced > 0)
             advancedOverlay.opened = true
@@ -1250,6 +1539,11 @@ Item {
     Connections {
         target: backend
         function onResultsChanged() { page.activeResultIndex = -1 }
+        function onRadiusChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
+        function onSearchModeChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
+        function onRingScanModeChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
+        function onTargetCountChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
+        function onPlatformChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
     }
 
     function activeCells() {

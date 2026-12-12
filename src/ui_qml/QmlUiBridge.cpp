@@ -5,6 +5,7 @@
 #include "gui/mainwindow/MainWindowWidgets.h"
 #include "gui/widgets/PatternEditorPanel.h"
 #include "core/SlimeEngine.h"
+#include "core/TimingModel.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -352,6 +353,57 @@ bool QmlUiBridge::searchUsesGpu() const
     // 读取当前运行会话实际选择的后端；不能按“上次结果”或实时搜索模式推断。
     if (searchMode() == 1) return m_window->ringSearchUsesGpuNow();
     return m_window->m_activeSearchUsesGpu;
+}
+
+QVariantMap QmlUiBridge::timingPreview() const
+{
+    QVariantMap out;
+    out.insert(QStringLiteral("ok"), false);
+    out.insert(QStringLiteral("noLocalData"), true);
+    if (!m_window || !m_window->m_w) return out;
+    if (searchMode() == 2) {
+        out.insert(QStringLiteral("kind"), QStringLiteral("multi"));
+        return out;
+    }
+    slime::TimingContext tc;
+    tc.version = platform() == 1 ? slime::Version::Bedrock : slime::Version::Java;
+    tc.threads = (std::max)(1, threads());
+    tc.targetCount = (std::max)(1, targetCount());
+    const qint64 spanBlocks = static_cast<qint64>(radius()) * 2 + 1;
+    const qint64 spanChunks = (spanBlocks + 15) / 16;
+    tc.workChunks = (std::max)(qint64{ 1 }, spanChunks * spanChunks);
+    if (searchMode() == 1) {
+        tc.kind = slime::TimingKind::Ring;
+        tc.variant = ringScanMode() == 2 ? 1 : (ringScanMode() == 1 ? 2 : 0);
+        tc.sourceClass = (gpuEnabled() && gpuAvailable()) ? 1 : 0;
+        tc.gpuUsed = tc.sourceClass == 1;
+        tc.cacheUsed = false;
+        out.insert(QStringLiteral("kind"), QStringLiteral("ring"));
+    } else {
+        tc.kind = slime::TimingKind::Window;
+        tc.sourceClass = (gpuEnabled() && gpuAvailable()) ? 1 : 0;
+        tc.gpuUsed = tc.sourceClass == 1;
+        tc.cacheUsed = false;
+        out.insert(QStringLiteral("kind"), QStringLiteral("pattern"));
+    }
+    const auto pred = slime::TimingModel::instance().predict(tc);
+    out.insert(QStringLiteral("ok"), pred.ok);
+    out.insert(QStringLiteral("noLocalData"), pred.noLocalData);
+    out.insert(QStringLiteral("seconds"), pred.seconds);
+    out.insert(QStringLiteral("lowSec"), pred.lowSec);
+    out.insert(QStringLiteral("highSec"), pred.highSec);
+    out.insert(QStringLiteral("sampleCount"), pred.sampleCount);
+    out.insert(QStringLiteral("model"), QString::fromStdString(pred.modelName));
+    out.insert(QStringLiteral("fromDefault"), pred.fromDefault);
+    out.insert(QStringLiteral("hasInterval"), pred.hasInterval);
+    out.insert(QStringLiteral("workChunks"), QVariant::fromValue(tc.workChunks));
+    return out;
+}
+
+bool QmlUiBridge::searchPrescanCacheHit() const
+{
+    if (!searchRunning() || !m_window || searchMode() != 1) return false;
+    return m_window->ringPrescanCacheHitNow();
 }
 
 bool QmlUiBridge::running() const
@@ -819,14 +871,8 @@ void QmlUiBridge::start()
         setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
     }
-    // 精确模式不能用抽样预筛冒充精确；超出逐区块 4M 上限时明确拒绝。
-    if (searchMode() == 1 && ringScanMode() == 2) {
-        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
-        if (span * span > 4000000LL) {
-            setError(QStringLiteral("精确模式范围超过 400 万格；精确模式不会使用抽样预筛，请缩小范围或改用平衡/快速"));
-            return;
-        }
-    }
+    // v3.18.x：精确档不再按 400 万格拒绝；规划器会用有界候选池/逐带处理，
+    // 超大范围允许启动并可通过取消停止。精确语义仍是逐区块、不抽样。
     m_lastError.clear();
     emit lastErrorChanged();
     // Make sure the hidden controller's X/Z range matches the QML radius before
@@ -1663,6 +1709,10 @@ void QmlUiBridge::poll()
     if (m_searchUsesGpu != searchUsesGpu()) {
         m_searchUsesGpu = searchUsesGpu();
         emit searchUsesGpuChanged();
+    }
+    if (m_searchPrescanCacheHit != searchPrescanCacheHit()) {
+        m_searchPrescanCacheHit = searchPrescanCacheHit();
+        emit searchPrescanCacheHitChanged();
     }
     if (m_running != running()) {
         m_running = running();

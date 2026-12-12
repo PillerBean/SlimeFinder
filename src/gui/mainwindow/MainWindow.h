@@ -253,6 +253,7 @@ private:
     bool stopRingSearchForShutdown(int timeoutMs);
     bool waitForRingSearchIdle(int timeoutMs);   // GUI 自检：泵事件直到环形任务结束
     bool ringSearchUsesGpuNow() const;           // QML 硬件面板：本次环形运行中 GPU 是否真正参与
+    bool ringPrescanCacheHitNow() const;         // QML 动效：本次运行是否命中预筛种子/位图缓存
     void showRingInterimResults();                // v3.15.x：消费渐进式中间候选并刷新结果列表
     void updateSearchShapeEnabled(); // v3.5.6：环形模式下置灰无关选项
     // v3.16.x：搜索大类 / 农场子模式

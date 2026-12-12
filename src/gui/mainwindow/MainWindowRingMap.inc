@@ -67,6 +67,7 @@ struct MainWindow::RingSearchResult {
     bool interimAvailable = false;
     // v3.15.x（基岩精确提速）：基岩预筛种子与种子无关，可跨搜索复用（命中即免整图扫描）。
     std::atomic<bool> prescanCacheHit{ false };
+    std::atomic<bool> cachePrescanHit{ false };
     bool recordPrescanCache = true;
     uint64_t prescanCacheMaxBytes = 0;
     std::atomic<bool> cacheNoticeShown{ false };
@@ -75,6 +76,12 @@ struct MainWindow::RingSearchResult {
     std::string appDir;
     uint64_t runId = 0;
 };
+
+bool MainWindow::ringPrescanCacheHitNow() const
+{
+    return m_ringUiState && (m_ringUiState->prescanCacheHit.load(std::memory_order_relaxed) ||
+                             m_ringUiState->cachePrescanHit.load(std::memory_order_relaxed));
+}
 
 bool MainWindow::ringSearchUsesGpuNow() const
 {
@@ -437,13 +444,8 @@ void MainWindow::runRingSearch()
         std::fprintf(stderr, "[环形] 撒点抽取：随机撒点 %d 个（种子 %llu，范围 %lld 区块）\n",
                      o.scatterSamples, static_cast<unsigned long long>(seed), cells);
     }
-    // CPU 大范围不再直接拒绝：逐区块占用图超过规划器 400 万格上限时，
-    // 自动切到有界抽样扫描（仍由 CPU 执行），保证无 GPU 用户也能搜索。
-    if (o.scanStride == 1 && static_cast<long long>(spanX) * spanZ > 4000000LL) {
-        setStatus(QStringLiteral("精确模式范围超过 400 万格；精确模式不会使用抽样预筛，请缩小范围或改用平衡/快速"));
-        std::fprintf(stderr, "[环形] 精确范围 %dx%d 超过 400 万格，拒绝抽样降级\n", spanX, spanZ);
-        return;
-    }
+    // v3.18.x：精确档解除 400 万格拦截。规划器使用有界候选池/逐带扫描，
+    // 大范围允许启动；取消检查保持不变，绝不自动降级为抽样。
     const slime::Version v = bedrock ? slime::Version::Bedrock : slime::Version::Java;
     o.version = v;
     o.worldSeed = seed;
@@ -819,6 +821,7 @@ void MainWindow::runRingSearch()
                     prescanUsed = true;
                     if (cachePrescanOk) {
                         state->cachePrescanUsed = true;
+                        state->cachePrescanHit.store(true, std::memory_order_relaxed);
                         std::fprintf(stderr, "[环形] 缓存预筛：%zu 个分散种子（阈值 %.2f）\n",
                                      seeds.size(), pp.minCoverage);
                     } else {

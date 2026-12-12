@@ -63,6 +63,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(bool progressDeterminate READ progressDeterminate NOTIFY progressChanged)
     Q_PROPERTY(bool patternGpuActive READ patternGpuActive NOTIFY patternGpuActiveChanged)
     Q_PROPERTY(bool searchUsesGpu READ searchUsesGpu NOTIFY searchUsesGpuChanged)
+    Q_PROPERTY(bool searchPrescanCacheHit READ searchPrescanCacheHit NOTIFY searchPrescanCacheHitChanged)
     Q_PROPERTY(QString progressInfo READ progressInfo NOTIFY progressChanged)
     Q_PROPERTY(QString progressPercentText READ progressPercentText NOTIFY progressChanged)
     Q_PROPERTY(QString progressElapsedText READ progressElapsedText NOTIFY progressChanged)
@@ -179,6 +180,7 @@ public:
     void syncSearchSession();
     bool patternGpuActive() const { return m_patternGpuActive; }
     bool searchUsesGpu() const;
+    bool searchPrescanCacheHit() const;
     QString progressInfo() const;
     QString progressPercentText() const;
     QString progressElapsedText() const;
@@ -278,6 +280,7 @@ public:
     Q_INVOKABLE void openCredits();
     Q_INVOKABLE void openTelemetryInfo();
     Q_INVOKABLE void probeGpu();
+    Q_INVOKABLE QVariantMap timingPreview() const;
     Q_INVOKABLE void checkUpdate();
     Q_INVOKABLE void openReleasePage();
     Q_INVOKABLE void applyFullscreen(bool fullscreen);
@@ -329,6 +332,7 @@ signals:
     void searchWasCancelledChanged();
     void patternGpuActiveChanged();
     void searchUsesGpuChanged();
+    void searchPrescanCacheHitChanged();
     void progressChanged();
     void sessionChanged();
     void stageChanged();
@@ -392,6 +396,7 @@ private:
     SearchSessionState m_session;
     bool m_patternGpuActive = false;
     bool m_searchUsesGpu = false;
+    bool m_searchPrescanCacheHit = false;
     bool m_shutdownRequested = false;
     bool m_shutdownOk = true;
     bool m_gpuProbing = false;
