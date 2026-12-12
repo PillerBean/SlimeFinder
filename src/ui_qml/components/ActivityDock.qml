@@ -9,7 +9,14 @@ Rectangle {
     property bool expanded: false
     property int tab: 0
     property bool progressFollow: true
+    // 进度列表按“最新在上、旧记录在下”展示；数据源仍是按时间追加的 progressLog。
+    property string progressDisplayText: ""
     property string terminalBuffer: "SlimeFinder 命令终端\n输入 help 查看命令；↑↓ 历史，Tab 补全。\n"
+
+    Component.onCompleted: {
+        const lines = backend.progressLog.split("\n")
+        root.progressDisplayText = lines.reverse().join("\n")
+    }
 
     height: expanded ? 300 : 0
     visible: height > 0.5
@@ -98,38 +105,39 @@ Rectangle {
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                function scrollToBottom() {
-                    if (!contentItem) return
-                    contentItem.contentY = Math.max(0, contentItem.contentHeight - contentItem.height)
+                function scrollToTop() {
+                    if (contentItem) contentItem.contentY = 0
                 }
                 onVisibleChanged: {
-                    if (visible && root.progressFollow) Qt.callLater(scrollToBottom)
+                    if (visible && root.progressFollow) Qt.callLater(scrollToTop)
                 }
                 Connections {
                     target: progressScroll.contentItem
                     function onContentYChanged() {
                         const ci = progressScroll.contentItem
                         if (!ci) return
-                        root.progressFollow = ci.contentY >= ci.contentHeight - ci.height - 2
+                        root.progressFollow = ci.contentY <= 2
                     }
                 }
 
                 TextArea {
                     width: parent.width
                     readOnly: true
-                    text: backend.progressLog.length > 0 ? backend.progressLog : "搜索开始后，这里会显示累积进度。"
+                    text: root.progressDisplayText.length > 0 ? root.progressDisplayText : "搜索开始后，这里会显示累积进度。"
                     color: Theme.muted
                     selectionColor: Theme.brand100
                     wrapMode: TextArea.WrapAnywhere
                     font.family: "Consolas"
                     font.pixelSize: 10
                     background: null
-                    onTextChanged: if (root.progressFollow) Qt.callLater(progressScroll.scrollToBottom)
+                    onTextChanged: if (root.progressFollow) Qt.callLater(progressScroll.scrollToTop)
                 }
                 Connections {
                     target: backend
                     function onProgressLogChanged() {
-                        if (root.progressFollow) Qt.callLater(progressScroll.scrollToBottom)
+                        const lines = backend.progressLog.split("\n")
+                        root.progressDisplayText = lines.reverse().join("\n")
+                        if (root.progressFollow) Qt.callLater(progressScroll.scrollToTop)
                     }
                 }
             }
