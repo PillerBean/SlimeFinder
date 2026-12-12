@@ -25,5 +25,5 @@ find_package(OpenMP REQUIRED)
 # v3.12.0：目标定义在 cmake/Targets.cmake
 include(cmake/Targets.cmake)
 
-# v3.18.0: Qt Quick/QML presentation-layer prototype (opt-in target during migration).
+# v3.18.0: Qt Quick/QML presentation layer, now the default UI; classic Widgets remains as fallback.
 include(cmake/QmlUi.cmake)

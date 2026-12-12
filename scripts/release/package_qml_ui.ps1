@@ -69,6 +69,15 @@ Write-Host "  + windeployqt (with QML scan)"
     --qmldir (Join-Path $Repo "src\ui_qml") --dir $DistDir (Join-Path $DistDir "SlimeFinderQml.exe") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
+# Keep offscreen/minimal platform plugins in the official package so in-package GUI
+# self-tests and headless verification work (same contract as the classic package).
+$platDir = Join-Path $DistDir "platforms"
+if (-not (Test-Path $platDir)) { New-Item -ItemType Directory -Force -Path $platDir | Out-Null }
+foreach ($pl in @("qoffscreen.dll", "qminimal.dll")) {
+    $srcPl = Join-Path $QtDir ("plugins\platforms\" + $pl)
+    if (Test-Path $srcPl) { Copy-Item $srcPl (Join-Path $platDir $pl) -Force }
+}
+
 foreach ($sub in @("i18n", "help", "prescan")) {
     $src = Join-Path $Repo ("assets\" + $sub)
     $dst = Join-Path $DistDir ("assets\" + $sub)

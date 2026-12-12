@@ -2,10 +2,11 @@
 
 > GitHub Releases 页面默认按**发布时间**排序（补传历史版本会打乱顺序），
 > 本页按版本号从新到旧排列，便于查找和下载。
-> 本页由 `scripts/gen_version_index.py` 自动生成。
+> 本页由 `scripts/release/gen_version_index.py` 自动生成（正式版发布后重新运行）。
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
+| SlimeFinder v3.18.0.0（QML UI 正式版） | 正式版 | [v3.18.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.0.0) |
 | SlimeFinder v3.17.2.0 | 测试版 | [v3.17.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.2.0) |
 | SlimeFinder v3.17.1.0（测试版） | 测试版 | [v3.17.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.1.0) |
 | SlimeFinder v3.17.0.0（测试版） | 测试版 | [v3.17.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.0.0) |
@@ -189,4 +190,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 182 个已发布版本。
+共 183 个已发布版本。

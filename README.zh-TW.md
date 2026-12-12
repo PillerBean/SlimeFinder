@@ -19,6 +19,8 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 支援 **GPU 加速、超大範圍搜尋、圖案匹配、單人/多人農場規劃、三維群系與版本化基岩版刷怪機制**。  
 判定結果與已驗證的參考實作逐位一致。
 
+自 **v3.18.0.0** 起預設使用全新的 QML 介面；經典介面仍可透過 `SlimeFinder.exe --classic` 回溯。
+
 [下載](#下載) · **[📦 版本索引](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常見問題](#常見問題) · [問題回饋](https://github.com/PillerBean/SlimeFinder/issues)
 
 ![SlimeFinder 介面](docs/images/screenshot.png)
@@ -106,10 +108,11 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **測試版 / 歷史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（帶 `Pre-release` 標記的是測試版；歷史版本為二進位封存） |
 
+- 本版完整更新說明：[docs/release_notes/v3.18.0.0.md](docs/release_notes/v3.18.0.0.md)；
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.15.6.1**；最新測試版：**v3.18.0.0**（Pre-release）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 目前正式版：**v3.18.0.0**；最新測試版：**v3.18.0.0**（已轉正式版）。**v3.12.3 / v3.14.0 已撤回正式版資格**；全部版本以 Releases 頁面為準。
 
 ## 快速開始
 
@@ -161,7 +164,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前開發版 `v3.18.0.0`）；詳見 [docs/versioning.md](docs/versioning.md)；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前正式版 `v3.18.0.0`）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；

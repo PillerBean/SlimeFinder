@@ -66,7 +66,7 @@ VIAddVersionKey "LegalCopyright" "PolyForm Noncommercial 1.0.0"
 !define ERR_ENV_DISK_1033 "Not enough free disk space on the installation drive.$\r$\nSlimeFinder requires at least 300 MB of free space; free up disk space or choose another install location and try again."
 
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "..\..\dist\SlimeFinder-${APP_VERSION}-QML-Setup.exe"
+OutFile "..\..\dist\SlimeFinder-${APP_VERSION}-Setup.exe"
 InstallDir "$PROGRAMFILES64\${APP_KEY}"
 InstallDirRegKey HKLM "Software\${APP_KEY}" "InstallDir"
 RequestExecutionLevel admin

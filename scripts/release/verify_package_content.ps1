@@ -308,17 +308,33 @@ if (-not (Test-Path $PayloadDir)) {
 if ($payloadChecks) {
     $PayloadDir = (Resolve-Path $PayloadDir).Path
     Write-Host "payload: $PayloadDir"
-    $requiredGroups = @(
-        @{ Name = "core executables"; Files = @("SlimeFinder.exe", "slime_tests.exe", "slime_ocl_probe.exe", "slime_kernel_tests.exe", "slime_bedrock_biome_query.exe") },
-        @{ Name = "Qt runtime DLLs"; Files = @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll") },
-        @{ Name = "Qt platform plugins"; Files = @("platforms\qwindows.dll", "platforms\qoffscreen.dll", "platforms\qminimal.dll") },
-        @{ Name = "app-local MSVC runtime (required)"; Files = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "vcomp140.dll") },
-        @{ Name = "i18n language packs"; Files = @("assets\i18n\zh-CN.json", "assets\i18n\zh-TW.json", "assets\i18n\en-US.json") },
-        @{ Name = "help pages"; Files = @("assets\help\tutorial-zh-CN.html", "assets\help\tutorial-zh-TW.html", "assets\help\tutorial-en-US.html") },
-        @{ Name = "Bedrock prescan seed table"; Files = @("assets\prescan\bedrock_fullmap.seeds") },
-        @{ Name = "per-language default configs"; Files = @("config.zh.json", "config.zh-TW.json", "config.en.json") },
-        @{ Name = "release metadata"; Files = @("build_date.txt") }
-    )
+    $isQmlPayload = Test-Path (Join-Path $PayloadDir "SlimeFinderQml.exe")
+    if ($isQmlPayload) {
+        $requiredGroups = @(
+            @{ Name = "QML executables"; Files = @("SlimeFinder.exe", "SlimeFinderQml.exe") },
+            @{ Name = "Qt runtime DLLs (QML)"; Files = @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Network.dll", "Qt6Qml.dll", "Qt6Quick.dll", "Qt6QuickControls2.dll", "Qt6Svg.dll") },
+            @{ Name = "Qt platform plugins"; Files = @("platforms\qwindows.dll", "platforms\qoffscreen.dll", "platforms\qminimal.dll") },
+            @{ Name = "QML runtime modules"; Files = @("qml\QtQuick\qmldir", "SlimeFinder\qmldir") },
+            @{ Name = "app-local MSVC runtime (required)"; Files = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll") },
+            @{ Name = "i18n language packs"; Files = @("assets\i18n\zh-CN.json", "assets\i18n\zh-TW.json", "assets\i18n\en-US.json") },
+            @{ Name = "help pages"; Files = @("assets\help\tutorial-zh-CN.html", "assets\help\tutorial-zh-TW.html", "assets\help\tutorial-en-US.html") },
+            @{ Name = "Bedrock prescan seed table"; Files = @("assets\prescan\bedrock_fullmap.seeds") },
+            @{ Name = "release metadata"; Files = @("build_date.txt") }
+        )
+        Pass "payload" "QML package detected" "validating QML payload (no per-language config files required)"
+    } else {
+        $requiredGroups = @(
+            @{ Name = "core executables"; Files = @("SlimeFinder.exe", "slime_tests.exe", "slime_ocl_probe.exe", "slime_kernel_tests.exe", "slime_bedrock_biome_query.exe") },
+            @{ Name = "Qt runtime DLLs"; Files = @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll") },
+            @{ Name = "Qt platform plugins"; Files = @("platforms\qwindows.dll", "platforms\qoffscreen.dll", "platforms\qminimal.dll") },
+            @{ Name = "app-local MSVC runtime (required)"; Files = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "vcomp140.dll") },
+            @{ Name = "i18n language packs"; Files = @("assets\i18n\zh-CN.json", "assets\i18n\zh-TW.json", "assets\i18n\en-US.json") },
+            @{ Name = "help pages"; Files = @("assets\help\tutorial-zh-CN.html", "assets\help\tutorial-zh-TW.html", "assets\help\tutorial-en-US.html") },
+            @{ Name = "Bedrock prescan seed table"; Files = @("assets\prescan\bedrock_fullmap.seeds") },
+            @{ Name = "per-language default configs"; Files = @("config.zh.json", "config.zh-TW.json", "config.en.json") },
+            @{ Name = "release metadata"; Files = @("build_date.txt") }
+        )
+    }
     foreach ($g in $requiredGroups) {
         $missing = @()
         foreach ($rel in $g.Files) {

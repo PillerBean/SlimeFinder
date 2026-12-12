@@ -7,7 +7,7 @@
 
 // APP_VERSION 是本仓库「当前构建版本」的单一事实来源（scripts/audit_corruption.py 读取它，
 // 再用它校验 main.cpp / README / CMakeLists / install.nsi 中的版本字面量）。
-#define APP_VERSION "3.18.0.0"  // 4 段式发布版本 a.b.c.d（当前 3.17.2.0）
+#define APP_VERSION "3.18.0.0"  // 4 段式发布版本 a.b.c.d（当前 3.18.0.0 正式版）
 
 #include <windows.h>
 

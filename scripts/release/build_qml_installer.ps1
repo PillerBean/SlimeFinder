@@ -1,4 +1,4 @@
-# build_qml_installer.ps1 - build the QML test-version Setup.exe from dist\SlimeFinderQML.
+# build_qml_installer.ps1 - build the official QML Setup.exe from dist\SlimeFinderQML.
 #
 # Usage (from the repository root):
 #   powershell -ExecutionPolicy Bypass -File scripts\release\build_qml_installer.ps1
@@ -21,7 +21,7 @@ Set-Location $Repo
 
 $src = Join-Path $Repo "dist\SlimeFinderQML"
 $payload = Join-Path $Repo "dist\SlimeFinderQMLInstallerPayload"
-$setup = Join-Path $Repo ("dist\SlimeFinder-{0}-QML-Setup.exe" -f $Version)
+$setup = Join-Path $Repo ("dist\SlimeFinder-{0}-Setup.exe" -f $Version)
 if (-not (Test-Path (Join-Path $src "SlimeFinderQml.exe"))) {
     throw "missing QML package: run scripts\release\package_qml_ui.ps1 first"
 }
