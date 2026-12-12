@@ -508,6 +508,8 @@ void MainWindow::runMultiFarmSearch()
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
+    m_exactProgress = 0.0;
+    m_exactProgressValid = false;
     m_multiStreamLastMs = 0;
     clearResultsForNewSearch();
     setRunningUi(true);

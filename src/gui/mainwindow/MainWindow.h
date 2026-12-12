@@ -459,6 +459,9 @@ private:
     Pattern m_pattern;      // 当前绘制图案（strict 模式）
     bool m_patternSet = false;
     bool m_running = false;
+    // v3.18.x: precise engine progress for QML two-decimal display (not the 0.1%-step widget bar).
+    double m_exactProgress = 0.0;
+    bool m_exactProgressValid = false;
     bool m_uiQuiet = false; // 自检时抑制模态对话框
     int64_t m_searchStartMs = 0; // 本次搜索开始时刻（epoch ms，性能日志用）
     bool m_pendingEstimateValid = false;

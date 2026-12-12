@@ -81,58 +81,19 @@ Item {
             Item {
                 id: cpuIcon
                 anchors.centerIn: parent
-                width: 112
-                height: 106
+                width: 96
+                height: 82
                 opacity: panel.activeGpu ? 0 : 1
                 scale: panel.activeGpu ? 0.72 : 1
                 Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 Behavior on scale { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
 
-                Rectangle {
-                    id: cpuChip
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 10
-                    width: 44
-                    height: 34
-                    radius: 5
-                    color: "transparent"
-                    border.width: 1.6
-                    border.color: panel.cpuColor
-                    Behavior on border.color { ColorAnimation { duration: 2200 } }
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 17
-                        height: 13
-                        radius: 2
-                        color: panel.cpuColor
-                        opacity: panel.cpuRunning ? (0.55 + 0.45 * Math.abs(Math.sin(panel.heatPhase * 1.2))) : 0.9
-                        Behavior on color { ColorAnimation { duration: 2200 } }
-                    }
-                }
-
-                Repeater {
-                    model: [
-                        { x: -14, y: 0 }, { x: -3, y: 0 }, { x: 8, y: 0 },
-                        { x: -14, y: 26 }, { x: -3, y: 26 }, { x: 8, y: 26 },
-                        { x: -24, y: 0 }, { x: -24, y: 12 }, { x: 20, y: 0 }, { x: 20, y: 12 }
-                    ]
-                    Rectangle {
-                        width: 7; height: 1.6; radius: 0.8
-                        color: panel.cpuColor
-                        opacity: 0.45
-                        x: 55 + modelData.x
-                        y: 48 + modelData.y
-                        Behavior on color { ColorAnimation { duration: 2200 } }
-                    }
-                }
-
                 Canvas {
                     id: heatCanvas
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: -2
-                    width: 62
-                    height: 30
+                    y: 0
+                    width: 70
+                    height: 34
                     opacity: panel.heatOpacity
                     Behavior on opacity { NumberAnimation { duration: 1500; easing.type: Easing.InOutQuad } }
                     onPaint: {
@@ -143,11 +104,11 @@ Item {
                         ctx.lineCap = "round"
                         ctx.strokeStyle = Theme.amber
                         for (var i = 0; i < 3; i++) {
-                            var baseX = 18 + i * 13
+                            var baseX = 20 + i * 15
                             ctx.beginPath()
                             ctx.globalAlpha = (0.55 + 0.35 * Math.sin(panel.heatPhase + i * 1.7))
                             for (var k = 0; k <= 6; k++) {
-                                var yy = 26 - k * 4
+                                var yy = 30 - k * 4
                                 var xx = baseX + Math.sin(panel.heatPhase * 1.4 + k * 0.9 + i) * 2.4
                                 if (k === 0) ctx.moveTo(xx, yy)
                                 else ctx.lineTo(xx, yy)
@@ -156,24 +117,69 @@ Item {
                         }
                     }
                 }
+
+                Rectangle {
+                    id: cpuChip
+                    anchors.centerIn: parent
+                    width: 44
+                    height: 30
+                    radius: 5
+                    color: "transparent"
+                    border.width: 1.6
+                    border.color: panel.cpuColor
+                    Behavior on border.color { ColorAnimation { duration: 2200 } }
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 16
+                        height: 11
+                        radius: 2
+                        color: panel.cpuColor
+                        opacity: panel.cpuRunning ? (0.55 + 0.45 * Math.abs(Math.sin(panel.heatPhase * 1.2))) : 0.9
+                        Behavior on color { ColorAnimation { duration: 2200 } }
+                    }
+                }
+
+                Repeater {
+                    model: [
+                        { px: 32, py: 20, w: 6, h: 2 },
+                        { px: 45, py: 20, w: 6, h: 2 },
+                        { px: 58, py: 20, w: 6, h: 2 },
+                        { px: 32, py: 58, w: 6, h: 2 },
+                        { px: 45, py: 58, w: 6, h: 2 },
+                        { px: 58, py: 58, w: 6, h: 2 },
+                        { px: 15, py: 34, w: 2, h: 6 },
+                        { px: 15, py: 48, w: 2, h: 6 },
+                        { px: 79, py: 34, w: 2, h: 6 },
+                        { px: 79, py: 52, w: 2, h: 6 }
+                    ]
+                    Rectangle {
+                        x: modelData.px; y: modelData.py
+                        width: modelData.w; height: modelData.h
+                        radius: 1
+                        color: panel.cpuColor
+                        opacity: 0.5
+                        Behavior on color { ColorAnimation { duration: 2200 } }
+                    }
+                }
             }
 
             Item {
                 id: gpuIcon
                 anchors.centerIn: parent
-                width: 124
-                height: 106
+                width: 104
+                height: 82
                 opacity: panel.activeGpu ? 1 : 0
                 scale: panel.activeGpu ? 1 : 0.72
                 Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 Behavior on scale { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
 
                 Rectangle {
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 3
-                    width: 68
-                    height: 36
+                    width: 64
+                    height: 30
                     radius: 5
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 20
                     color: "transparent"
                     border.width: 1.6
                     border.color: panel.gpuColor
@@ -182,19 +188,22 @@ Item {
                 Repeater {
                     model: 12
                     Rectangle {
-                        width: 2.2; height: 5; radius: 0.6
+                        width: 2.4
+                        height: 5
+                        radius: 0.6
                         color: "#C9A24A"
-                        opacity: panel.unavailable ? 0.25 : 0.9
-                        x: 40 + index * 4.5
-                        y: 62
+                        opacity: panel.unavailable ? 0.2 : 0.9
+                        x: 23 + index * 4.7
+                        y: 52
                     }
                 }
 
                 Canvas {
                     id: fanCanvas
-                    width: 42; height: 42
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 3
+                    width: 44
+                    height: 44
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 13
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)

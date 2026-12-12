@@ -49,6 +49,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(bool searchRunning READ searchRunning NOTIFY runningChanged)
     Q_PROPERTY(bool searchWasCancelled READ searchWasCancelled NOTIFY searchWasCancelledChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(double progressExact READ progressExact NOTIFY progressChanged)
     Q_PROPERTY(bool progressDeterminate READ progressDeterminate NOTIFY progressChanged)
     Q_PROPERTY(bool patternGpuActive READ patternGpuActive NOTIFY patternGpuActiveChanged)
     Q_PROPERTY(bool searchUsesGpu READ searchUsesGpu NOTIFY searchUsesGpuChanged)
@@ -155,6 +156,7 @@ public:
     bool searchRunning() const;
     bool searchWasCancelled() const { return m_searchWasCancelled; }
     double progress() const;
+    double progressExact() const;
     bool progressDeterminate() const;
     bool patternGpuActive() const { return m_patternGpuActive; }
     bool searchUsesGpu() const;

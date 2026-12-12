@@ -566,7 +566,10 @@ Item {
                 }
                 border.width: backend.canStart || backend.searchRunning || empty ? 0 : 1
                 border.color: Theme.line
-                Behavior on color { ColorAnimation { duration: 280 } }
+                Behavior on color {
+                    enabled: backend.searchRunning || actionBar.empty || backend.canStart
+                    ColorAnimation { duration: 240 }
+                }
 
                 property bool empty: false
                 property bool cancelledLastSearch: false
@@ -611,7 +614,7 @@ Item {
                             actionBar.cancelledLastSearch = false
                             actionBar.elapsedTicks = 0
                             actionBar.progressStalled = false
-                            actionBar.lastProgress = backend.progress
+                            actionBar.lastProgress = backend.progressExact
                             actionBar.progressStallTicks = 0
                         } else if (!actionBar.cancelledLastSearch) {
                             actionBar.cancelRequested = false
@@ -622,8 +625,9 @@ Item {
                         }
                     }
                     function onResultCountChanged() {
+                        // 结果表被清空不等于“搜索完成且 0 结果”（例如切换搜索模式）。
+                        // 只在 running -> false 的完成回调里检查空结果。
                         if (backend.resultCount > 0) actionBar.empty = false
-                        else if (!backend.searchRunning) actionBar.markEmpty()
                     }
                     function onResultReportChanged() {
                         if (backend.resultReport.length > 0) actionBar.empty = false
@@ -655,12 +659,12 @@ Item {
                     onTriggered: {
                         if (!backend.progressDeterminate) {
                             actionBar.progressStallTicks = 0
-                            actionBar.lastProgress = backend.progress
+                            actionBar.lastProgress = backend.progressExact
                             actionBar.progressStalled = false
                             return
                         }
-                        if (Math.abs(backend.progress - actionBar.lastProgress) > 0.00005) {
-                            actionBar.lastProgress = backend.progress
+                        if (Math.abs(backend.progressExact - actionBar.lastProgress) > 0.00005) {
+                            actionBar.lastProgress = backend.progressExact
                             actionBar.progressStallTicks = 0
                             actionBar.progressStalled = false
                         } else {
@@ -708,7 +712,7 @@ Item {
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        width: parent.width * Math.max(0, Math.min(1, backend.progress))
+                        width: parent.width * Math.max(0, Math.min(1, backend.progressExact))
                         radius: actionBar.radius
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
@@ -720,12 +724,12 @@ Item {
 
                     Item {
                         id: highlightClip
-                        anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        width: progressFill.width
+                        x: actionBar.radius
+                        // 两侧各让开圆角半径；进度太窄时不画高光，避免越过圆角。
+                        width: Math.max(0, progressFill.width - 2 * actionBar.radius)
                         clip: true
-
                         Rectangle {
                             id: highlightLine
                             width: actionBar.width * 0.70
@@ -733,29 +737,28 @@ Item {
                             x: -width
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
-                                GradientStop { position: 0.00; color: "transparent" }
-                                GradientStop { position: 0.07; color: "#02FFFFFF" }
-                                GradientStop { position: 0.20; color: "#05FFFFFF" }
-                                GradientStop { position: 0.33; color: "#0BFFFFFF" }
-                                GradientStop { position: 0.47; color: "#17FFFFFF" }
-                                GradientStop { position: 0.58; color: "#2BFFFFFF" }
-                                GradientStop { position: 0.67; color: "#4DFFFFFF" }
-                                GradientStop { position: 0.74; color: "#85FFFFFF" }
-                                GradientStop { position: 0.80; color: "#D6FFFFFF" }
+                                GradientStop { position: 0.000; color: "transparent" }
+                                GradientStop { position: 0.070; color: "#05FFFFFF" }
+                                GradientStop { position: 0.200; color: "#0DFFFFFF" }
+                                GradientStop { position: 0.330; color: "#17FFFFFF" }
+                                GradientStop { position: 0.470; color: "#2BFFFFFF" }
+                                GradientStop { position: 0.580; color: "#4DFFFFFF" }
+                                GradientStop { position: 0.670; color: "#8CFFFFFF" }
+                                GradientStop { position: 0.740; color: "#D1FFFFFF" }
+                                GradientStop { position: 0.800; color: "#FAFFFFFF" }
                                 GradientStop { position: 0.835; color: "#FFFFFFFF" }
                                 GradientStop { position: 0.843; color: "#FFFFFFFF" }
                                 GradientStop { position: 0.845; color: "#00FFFFFF" }
-                                GradientStop { position: 1.00; color: "transparent" }
+                                GradientStop { position: 1.000; color: "transparent" }
                             }
-                            SequentialAnimation on x {
-                                running: backend.searchRunning && backend.progressDeterminate && !backend.patternGpuActive && !actionBar.progressStalled
+                            NumberAnimation on x {
+                                running: backend.searchRunning && backend.progressDeterminate
+                                         && !backend.patternGpuActive && !actionBar.progressStalled
+                                from: -highlightLine.width
+                                to: actionBar.width
+                                duration: 1350
                                 loops: Animation.Infinite
-                                NumberAnimation {
-                                    from: -highlightLine.width
-                                    to: actionBar.width
-                                    duration: 1350
-                                    easing.type: Easing.InQuad
-                                }
+                                easing.type: Easing.InQuad
                             }
                         }
                     }
@@ -765,7 +768,7 @@ Item {
                     anchors.centerIn: parent
                     z: 6
                     visible: backend.searchRunning && backend.progressDeterminate && !backend.patternGpuActive && !actionBar.progressStalled
-                    text: (backend.progress * 100).toFixed(2) + "%"
+                    text: (backend.progressExact * 100).toFixed(2) + "%"
                     color: "#FFFFFF"
                     font.family: Theme.fontFamily
                     font.pixelSize: 25

@@ -160,6 +160,8 @@ void MainWindow::runRingSearch()
 {
     if (!m_w) return;
     m_lastRingGpuInjected = false;   // v3.15.4：每次运行重新判定 GPU 注入（诊断）
+    m_exactProgress = 0.0;
+    m_exactProgressValid = false;
     // v3.14.5：环形规划在后台运行，同一时刻只允许一个。重复入口（命令终端/快捷键）
     //   等价于「取消当前」：先两阶段取消，完成后由 finishRingSearch 复位按钮。
     if (m_ringSearching || m_ringJob.active()) {
@@ -430,8 +432,9 @@ void MainWindow::runRingSearch()
     // CPU 大范围不再直接拒绝：逐区块占用图超过规划器 400 万格上限时，
     // 自动切到有界抽样扫描（仍由 CPU 执行），保证无 GPU 用户也能搜索。
     if (o.scanStride == 1 && static_cast<long long>(spanX) * spanZ > 4000000LL) {
-        o.scanStride = 0;
-        std::fprintf(stderr, "[环形] 精确范围 %dx%d 超过 400 万格，CPU 改用有界抽样扫描\n", spanX, spanZ);
+        setStatus(QStringLiteral("精确模式范围超过 400 万格；精确模式不会使用抽样预筛，请缩小范围或改用平衡/快速"));
+        std::fprintf(stderr, "[环形] 精确范围 %dx%d 超过 400 万格，拒绝抽样降级\n", spanX, spanZ);
+        return;
     }
     const slime::Version v = bedrock ? slime::Version::Bedrock : slime::Version::Java;
     o.version = v;

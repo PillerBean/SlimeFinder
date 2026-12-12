@@ -369,6 +369,13 @@ bool QmlUiBridge::progressDeterminate() const
     return m_window->m_w->progress->maximum() > 0;
 }
 
+double QmlUiBridge::progressExact() const
+{
+    if (m_window && m_window->m_exactProgressValid)
+        return std::clamp(m_window->m_exactProgress, 0.0, 1.0);
+    return progress();
+}
+
 QString QmlUiBridge::progressInfo() const
 {
     return m_window && m_window->m_w && m_window->m_w->progressInfo
@@ -745,6 +752,14 @@ void QmlUiBridge::start()
     if (searchMode() == 0 && (!m_window->m_patternSet || m_window->m_pattern.activeCount() <= 0)) {
         setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
+    }
+    // 精确模式不能用抽样预筛冒充精确；超出逐区块 4M 上限时明确拒绝。
+    if (searchMode() == 1 && ringScanMode() == 2) {
+        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
+        if (span * span > 4000000LL) {
+            setError(QStringLiteral("精确模式范围超过 400 万格；精确模式不会使用抽样预筛，请缩小范围或改用平衡/快速"));
+            return;
+        }
     }
     m_lastError.clear();
     emit lastErrorChanged();
@@ -1583,6 +1598,7 @@ void QmlUiBridge::poll()
     }
 
     emitIfChanged("progress", progress(), "progressChanged");
+    emitIfChanged("progressExact", progressExact(), "progressChanged");
     emitIfChangedBool("progressDeterminate", progressDeterminate(), "progressChanged");
     // progressInfo/percent/elapsed/eta are all NOTIFY progressChanged.  The
     // numeric progress can stay at 0 while these labels update (pattern
