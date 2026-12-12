@@ -22,8 +22,8 @@
 
 | 状态 | 颜色 | 动画 | 文案 |
 |---|---|---|---|
-| GPU 运行 | 绿色 | 圆点呼吸 + 两道向外扩散的细环，1.2s | GPU 计算中 |
-| CPU 运行 | 琥珀色 | 圆点按三段阶梯脉冲，1.1s | CPU 计算中 |
+| GPU 运行 | 绿色 | 简约显卡图标 + 小风扇高速旋转（约 0.22s/圈）+ 卡体泛光 | GPU 计算中 |
+| CPU 运行 | 琥珀色 | 简约芯片图标 + 核心脉冲 + 四组引脚依次点亮 + 信号环扩散 | CPU 计算中 |
 | GPU 预筛 → CPU 扫描 | 绿色 → 琥珀色 | 颜色 250ms 过渡，标签同步切换 | 预筛 GPU / 扫描 CPU |
 | GPU 已启用但不可用 | 灰色 | 无动画 | GPU 不可用 |
 | 空闲 | 按配置 | 无动画 | 优先 GPU / 仅 CPU |
@@ -114,3 +114,4 @@ backend.lastComputeBackend
 
 交互预览：docs/ui/hardware-activity-preview.html（支持 ?state=idle|gpu|cpu|off）。
 
+\n完整侧栏交互预览：docs/ui/hardware-activity-preview.html。\n
