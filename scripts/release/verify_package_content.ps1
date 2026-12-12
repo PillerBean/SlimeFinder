@@ -174,11 +174,13 @@ foreach ($rc in $readmeStatementChecks) {
     $text = Read-AnyText $p
     $stableFound = Find-TextGroup $text $rc.Stable
     $betaFound = Find-TextGroup $text $rc.Beta
-    if ([string]::IsNullOrWhiteSpace($stableFound) -or [string]::IsNullOrWhiteSpace($betaFound)) {
-        Fail "docs" "README stable/beta statement ($($rc.File))" "cannot parse stable/beta version statement"
+    if ([string]::IsNullOrWhiteSpace($stableFound)) {
+        Fail "docs" "README stable/beta statement ($($rc.File))" "cannot parse stable version statement"
+    } elseif ([string]::IsNullOrWhiteSpace($betaFound) -and $betaVer -ne $stableVer) {
+        Fail "docs" "README stable/beta statement ($($rc.File))" "cannot parse latest-test version statement while beta manifest differs from stable"
     } elseif ($stableVer -and $stableFound -ne $stableVer) {
         Fail "docs" "README stable version ($($rc.File))" "README says v$stableFound, version.json says v$stableVer"
-    } elseif ($betaVer -and $betaFound -ne $betaVer) {
+    } elseif ($betaVer -and -not [string]::IsNullOrWhiteSpace($betaFound) -and $betaFound -ne $betaVer) {
         Fail "docs" "README beta version ($($rc.File))" "README says v$betaFound, version-beta.json says v$betaVer"
     } else {
         Pass "docs" "README stable/beta statement ($($rc.File))" "stable=v$stableFound beta=v$betaFound"
