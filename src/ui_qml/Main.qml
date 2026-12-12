@@ -370,9 +370,12 @@ Window {
         target: backend
         function onSettingsChanged() { root.syncTheme() }
         function onSessionChanged() {
-            if (typeof sessionTraceEnabled !== "undefined" && sessionTraceEnabled)
+            if (typeof sessionTraceEnabled !== "undefined" && sessionTraceEnabled) {
                 console.log("QML_SESSION", backend.sessionPhase, backend.sessionBackend,
                             backend.sessionDeterminate, backend.sessionProgress.toFixed(3))
+                if (backend.sessionPhase === "completed" || backend.sessionPhase === "empty")
+                    console.log("QML_RESULT", backend.sessionPhase, backend.resultCount)
+            }
         }
     }
 

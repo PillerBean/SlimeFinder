@@ -61,6 +61,9 @@ int main(int argc, char** argv)
         bridge.setPatternCell(0, 1, 1);
     }
 
+    if (qEnvironmentVariableIsSet("SLIME_QML_PLATFORM")) {
+        bridge.setPlatform(qEnvironmentVariableIntValue("SLIME_QML_PLATFORM"));
+    }
     if (qEnvironmentVariableIsSet("SLIME_QML_AUTOSTART")) {
         bridge.setSeed(qEnvironmentVariable("SLIME_QML_SEED", QStringLiteral("12345")));
         bridge.setRadius(qEnvironmentVariableIntValue("SLIME_QML_RADIUS") > 0
@@ -79,6 +82,12 @@ int main(int argc, char** argv)
             bridge.setPatternCell(2, 3, 2);
             bridge.setPatternCell(3, 2, 2);
         }
+    }
+    if (qEnvironmentVariableIsSet("SLIME_QML_TARGET")) {
+        bridge.setTargetCount(qEnvironmentVariableIntValue("SLIME_QML_TARGET"));
+    }
+    if (qEnvironmentVariableIsSet("SLIME_QML_GPU_ENABLED")) {
+        bridge.setGpuEnabled(qEnvironmentVariableIntValue("SLIME_QML_GPU_ENABLED") != 0);
     }
 
     QQmlApplicationEngine engine;
