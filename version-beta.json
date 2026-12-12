@@ -1,17 +1,17 @@
 {
-  "version": "3.17.2.0",
-  "tag": "v3.17.2.0",
-  "notes": "# SlimeFinder v3.17.2.0（测试版）\n\n> 本版基于 v3.17.1.0，集中修复缓存构建的卡死/内存问题，并把缓存构建接入 GPU；同时完成多人农场与图案搜索的 CPU/GPU 提速。\n> 质量保持不变：不使用预筛结果缓存或种子缓存冒充搜索。\n\n## 本版重点\n\n### 启动与界面\n\n- GPU 可用性检测改为后台异步执行：窗口先显示并可交互，GPU 初始化期间不再冻结启动；\n- 本机实测窗口约 **1.04 s** 出现且保持响应，GPU 检测约 **3.7 s** 后完成；\n- 按用户要求移除「工具(T)」菜单中的「挂机点（环形覆盖）」与「独立地图窗口」入口，核心算法和命令终端入口保留；\n- 缓存页 v2 的下载优先 UI 原型已加入设计资料，但**本版尚未替换实际 Qt 页面**。\n\n### 缓存构建\n\n- 构建模式启用 GPU 位图扫描，GPU 扫描后由 host 生成 `newCacheChunks`；CPU/GPU 缓存条目对拍一致；\n- 改为「扫一段、存一段」：每完成一个构建段立即写入独立 1024 对齐 pack，不再周期性/最终全量重写缓存；\n- 增量保存支持进度显示；pack 写入改为按行整体拷贝，全宽 band 增量保存测试约 **1.5–1.6 s**；\n- 构建期间内存只保留当前 band，完成即释放，解决全图构建时缓存位图累计到数 GB、接近结束时卡死的问题；\n- 大范围构建按 1024 行对齐，避免最后一段为补齐范围做超大 Bedrock 填充计算；\n- 大范围构建取消时不再等待全量缓存保存，当前段结束后尽快返回；已完成的段保留在磁盘；\n- 缓存构建/多段续传的崩溃与内存压力修复。\n\n### 性能\n\n多人农场 CPU 精确搜索（Ryzen 5 5600，half=128 / scatter=64 / K=4 / 0.5h）：\n\n- 进程墙钟约 **5.06 s → 2.05 s**；\n- `search_ms` 约 **3.48 s → 0.51 s**；\n- 最优方案逐字段一致。\n\n图案搜索：\n\n- 对称图案旋转变体先去重，再派发 GPU；\n- 密集 1×1 图案增加 count-only + 局部 top-N recovery；\n- 1×1 全绿、range=±65536：GPU 路径约 **0.39 s**；CPU 约 5.26 s；\n- `slime_ocl_probe` 的 Java/Bedrock 8192² CPU/GPU 对拍结果一致。\n\n## 验证\n\n```text\n完整构建：通过\nslime_tests --unit：全部通过\nslime_ocl_probe：PASS\nGUI offscreen 自检：[UI315] ALL PASS\ncache_store_tests：OK（含增量 band 保存/重载校验）\n```\n\n## 兼容性\n\n- Windows 10 1809+ / 11 x64；\n- GPU 路径需要 OpenCL 1.2；无驱动自动回退 CPU；\n- 本测试版为 `3.17.2.0`，GitHub Pre-release，不占用 Latest；\n- 自 v3.12.3 起只提示新版本，需要手动下载安装。\n\n## 已知限制\n\n- 安装包无代码签名，Windows SmartScreen 可能提示；\n- 程序内日志/诊断仍固定为简体中文；\n- GPU 性能依驱动和显卡而异，不保证所有环境都比 CPU 快；\n- 全图缓存构建的磁盘缓存仍接近 8 GB，请预留足够磁盘空间；\n- 本版未替换缓存页实际 UI，下载优先版页面仍处于设计原型阶段；\n- 大范围构建取消时会保留已完成段，但当前未完成段不会写入磁盘。\n\n## 安装包\n\n- 文件：`SlimeFinder-3.17.2.0-Setup.exe`\n- 大小：19,120,587 字节\n- SHA256：`4A345C36FBF69A9AC93DDA3C59B732306B91413CCA9305E9456E0B0D1FE9B2CB`\n- 校验文件：`SHA256SUMS-3.17.2.0.txt`",
+  "version": "3.18.0.0",
+  "tag": "v3.18.0.0",
+  "notes": "# SlimeFinder v3.18.0.0（QML 测试版）\n\n> 本版为 **测试版 / Pre-release**，不占用 Latest。\n> QML UI 首个可发布测试构建；版本号按四段规则为 `3.18.0.0`，对外版本简称 `3.18.0`。\n\n## 本测试版重点\n\n### GPU 状态与检测\n\n- 修复 GPU 状态弹层「检测一次」按钮在检测期间变成空白的问题：\n  - busy 状态保持主按钮背景，不再把白字/白图标放到浅色背景上；\n  - 检测中显示旋转图标和「检测中…」；\n  - 探测极快完成时也保留短暂可见的检测动画。\n- GPU 未启用时启动不再初始化 OpenCL：\n  - 避免异常驱动在原生层直接崩溃；\n  - 需要检测时由用户点击「检测一次」显式触发；\n  - 状态明确显示「未启用」，不会误显示「未检测」。\n\n### 进度与硬件面板\n\n- 进度填充和高光统一由 Canvas 绘制；\n- 先裁到按钮圆角，再裁到当前进度条的圆角形状；\n- 早期进度只有极窄填充时不会顶出按钮圆角；\n- 晚期进度同样不会从右侧圆角溢出；\n- 高光只出现在进度条内部；\n- 百分比使用引擎精确进度，保留两位小数。\n\n### 搜索语义\n\n- 精确模式不再使用抽样预筛；范围超过精确逐区块上限时给出明确提示；\n- 切换搜索模式清空结果表时不再误显示「没有找到结果」；\n- 硬件面板图标重新对齐，CPU 引脚与 GPU 金手指位置修正。\n\n## 自检\n\n```text\n全量构建                         PASS\nslime_tests --unit               PASS\nSIMD 内核测试                    PASS\n参考对拍                        PASS\n全部集成测试                    PASS\n全部探针                        PASS\nGUI offscreen 自检（GPU off）   PASS\nGUI offscreen 自检（GPU on）    PASS\nQML 运行时冒烟                  PASS\n便携包生成                      PASS\n```\n\n完整回归日志：\n\n```text\nbuild\\regress-release3\\regress-20261212-155635.log\n```\n\n## 下载\n\n- 便携包：`SlimeFinder-3.18.0.0-QML-test-win64.zip`\n- 校验：`SHA256SUMS-3.18.0.0-QML-test.txt`\n- SHA256：`EFB04366BA3F172F555865A31B53C4F2DB6EC68853BF910772AA1843A4FBC3BC`\n\n## 已知限制\n\n- 测试版，不保证与旧 Widgets UI 完全一致；\n- GPU 检测/搜索依赖驱动，异常驱动仍可能失败并回退 CPU；\n- 安装包无代码签名，Windows SmartScreen 可能提示；\n- 本测试版只上传便携包，不替换稳定版渠道。\n",
   "assets": [
     {
-      "name": "SlimeFinder-3.17.2.0-Setup.exe",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.2.0/SlimeFinder-3.17.2.0-Setup.exe",
-      "size": 19120587
+      "name": "SlimeFinder-3.18.0.0-QML-test-win64.zip",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.18.0.0/SlimeFinder-3.18.0.0-QML-test-win64.zip",
+      "size": 43399326
     },
     {
-      "name": "SHA256SUMS-3.17.2.0.txt",
-      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.17.2.0/SHA256SUMS-3.17.2.0.txt",
-      "size": 206
+      "name": "SHA256SUMS-3.18.0.0-QML-test.txt",
+      "url": "https://github.com/PillerBean/SlimeFinder/releases/download/v3.18.0.0/SHA256SUMS-3.18.0.0-QML-test.txt",
+      "size": 107
     }
   ]
 }
