@@ -1717,7 +1717,7 @@ int MainWindow::runSelfTest315()
             m_w->advancedToggle->setChecked(false);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
             check(m_w->advancedPanel && m_w->advancedPanel->isHidden(), "高级设置：默认收起");
-            check(m_w->allowHomogeneous && m_w->allowHomogeneous->isHidden(), "高级设置：同质量开关默认隐藏");
+            check(m_w->allowHomogeneous && !m_w->allowHomogeneous->isHidden(), "结果限制：相似密度开关在搜索区可见");
             check(m_w->startPointRow && !m_w->startPointRow->isHidden(), "起始点：常态显示");
             m_w->advancedToggle->setChecked(true);
             QCoreApplication::processEvents(QEventLoop::AllEvents, 50);

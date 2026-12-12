@@ -258,6 +258,14 @@ Item {
                                 onToggled: backend.setSetting("defaultStopAtTarget", checked)
                             }
                         }
+                        SettingsRow {
+                            title: "允许相似密度"
+                            hint: "允许密度相同、位置不同的结果"
+                            AppSwitch {
+                                checked: backend.settings.allowHomogeneousResults
+                                onToggled: backend.setSetting("allowHomogeneousResults", checked)
+                            }
+                        }
                         }
 
                     AppCard {
@@ -452,14 +460,7 @@ Item {
                                 onEditingFinished: backend.setSetting("memLimitMB", parseInt(text) || 0)
                             }
                         }
-                        SettingsRow {
-                            title: "允许相似位置"
-                            hint: "允许同密度、不同距离的结果"
-                            AppSwitch {
-                                checked: backend.settings.allowHomogeneousResults
-                                onToggled: backend.setSetting("allowHomogeneousResults", checked)
-                            }
-                        }
+                        
                         SettingsRow {
                             title: "调试模式"
                             hint: "输出更多诊断信息"

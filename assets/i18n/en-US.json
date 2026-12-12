@@ -1082,7 +1082,7 @@
   "ui.high_hit_confirm_title": "High-hit search",
   "ui.ram_build_guard": "This build needs about %1MB of bitmaps, but only %2MB is reserved for build working memory. Increase the RAM budget or reduce the build range.",
   "ui.ring_async_start_failed": "Ring search could not start (the background worker was not created)",
-  "ui.allow_homogeneous_label": "Allow duplicate-quality results",
+  "ui.allow_homogeneous_label": "Allow similar density results",
   "ui.allow_homogeneous_tip": "Density mode only. On: multiple hits with the same valid-cell count at different distances are kept, strictly nearest N. Off: only the nearest hit per valid-cell count; “nearest N” means nearest N distinct valid-cell counts, so fewer than N may be returned and the candidate pool is not expanded.",
   "ui.bedrock_river_bug": "Bedrock notice: confirmed bug MCPE-161245 means slime chunks inside river biomes do not spawn slimes at any underground Y level. This tool still lists mathematical slime chunks and does not exclude river biomes automatically.",
   "ui.homogeneous_fewer": "Quality de-duplication is on: only %1 distinct valid-cell counts were found, fewer than the target %2 results; the candidate pool is not expanded.",

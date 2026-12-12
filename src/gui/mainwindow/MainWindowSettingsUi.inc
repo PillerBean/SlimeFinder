@@ -837,7 +837,7 @@ void MainWindow::updateAdvancedVisibility()
                                                           : "ui.advanced_mode_collapsed"));
     if (m_w->advancedPanel) m_w->advancedPanel->setVisible(advanced);
     if (m_w->advancedHint) m_w->advancedHint->setVisible(true);
-    if (m_w->allowHomogeneous) m_w->allowHomogeneous->setVisible(advanced);
+    if (m_w->allowHomogeneous) m_w->allowHomogeneous->setVisible(true);
     if (m_w->coverageThresholdRow) m_w->coverageThresholdRow->setVisible(advanced && single);
     if (m_w->startPointRow) m_w->startPointRow->setVisible(true);
     if (m_w->lockDir) m_w->lockDir->setVisible(advanced && pattern);

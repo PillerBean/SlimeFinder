@@ -1082,7 +1082,7 @@
   "ui.high_hit_confirm_title": "高命中搜尋",
   "ui.ram_build_guard": "建置需要約 %1MB 位圖，但 RAM 預算中的建置工作集只有 %2MB。請提高記憶體預算或縮小建置範圍。",
   "ui.ring_async_start_failed": "環形搜尋啟動失敗（背景執行緒未能建立）",
-  "ui.allow_homogeneous_label": "結果允許同品質重複",
+  "ui.allow_homogeneous_label": "允許相似密度",
   "ui.allow_homogeneous_tip": "僅密度模式。開啟：同一有效格數量允許出現多個不同距離的結果，嚴格按最近 N 傳回。關閉：每個有效格數量只保留最近一個；「最近 N」指不同有效格數量的最近 N 個結果，數量可能少於 N，且不會自動擴大候選池。",
   "ui.bedrock_river_bug": "基岩版提示：目前基岩版存在已確認 Bug MCPE-161245——河流生態域中的史萊姆區塊不會生成史萊姆，地下任意高度都受影響。本工具仍按數學史萊姆區塊顯示，未自動排除河流生態域。",
   "ui.homogeneous_fewer": "同質化關閉：本次只找到 %1 種不同的有效格數量，少於目標 %2 個結果；不會擴大候選池。",

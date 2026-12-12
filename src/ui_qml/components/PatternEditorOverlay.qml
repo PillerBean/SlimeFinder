@@ -90,21 +90,23 @@ Item {
                 spacing: 8
                 Field {
                     id: rowsField
-                    label: "行"; Layout.preferredWidth: 72
+                    label: "行"; Layout.preferredWidth: 56; Layout.fillWidth: false
                     text: String(backend.patternRows)
                 }
                 Field {
                     id: colsField
-                    label: "列"; Layout.preferredWidth: 72
+                    label: "列"; Layout.preferredWidth: 56; Layout.fillWidth: false
                     text: String(backend.patternCols)
                 }
                 AppButton {
                     text: "应用规格"
-                    small: true
+                    small: false
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 16
                     onClicked: {
                         backend.setPatternSize(
-                            Math.max(1, Math.min(64, parseInt(rowsField.text) || 5)),
-                            Math.max(1, Math.min(64, parseInt(colsField.text) || 5)))
+                            Math.max(1, Math.min(32, parseInt(rowsField.text) || 5)),
+                            Math.max(1, Math.min(32, parseInt(colsField.text) || 5)))
                         root.sync()
                     }
                 }

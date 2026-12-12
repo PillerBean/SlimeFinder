@@ -1170,8 +1170,9 @@ void MainWindow::runRingSearch()
                 if (cands.empty()) ringEmptyAfterFilter = true;
             }
         }
-        if (!state->allowHomogeneousResults && o.minCoverage > 0.0) {
-            // 未设置最低密度时不再按“同质量类型”截断，优先补足目标数量。
+        if (!state->allowHomogeneousResults) {
+            // 关闭“允许相似密度”时，无论是否设置最低密度，都只保留每个有效格数量最近的一个。
+            // 旧实现仅在 minCoverage>0 时去重，导致关闭开关但未设阈值时仍返回同密度重复结果。
             std::unordered_set<int64_t> seenQuality;
             std::vector<slime::AfkCandidate> kept;
             kept.reserve(cands.size());

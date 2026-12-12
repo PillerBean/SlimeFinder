@@ -1055,7 +1055,6 @@ void MainWindow::buildUi()
     groupsLay->removeWidget(gExecution);
     advancedLay->addWidget(gExecution);
     advancedLay->addWidget(m_w->coverageThresholdRow);
-    advancedLay->addWidget(m_w->allowHomogeneous);
     if (m_w->lockDir) advancedLay->addWidget(m_w->lockDir);
     m_w->recordPrescanCache = new QCheckBox(slime::ui::t("ui.record_prescan_cache"), m_w->advancedPanel);
     m_w->recordPrescanCache->setChecked(true);

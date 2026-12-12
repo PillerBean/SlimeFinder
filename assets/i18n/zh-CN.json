@@ -1082,7 +1082,7 @@
   "ui.high_hit_confirm_title": "高命中搜索",
   "ui.ram_build_guard": "构建需要约 %1MB 位图，但 RAM 预算中的构建工作集只有 %2MB。请提高内存预算或缩小构建范围。",
   "ui.ring_async_start_failed": "环形搜索启动失败（后台线程未能创建）",
-  "ui.allow_homogeneous_label": "结果允许同质量重复",
+  "ui.allow_homogeneous_label": "允许相似密度",
   "ui.allow_homogeneous_tip": "仅密度模式。开启：同一有效格数量允许出现多个不同距离的结果，严格按最近 N 返回。关闭：每个有效格数量只保留最近一个；“最近 N”指不同有效格数量的最近 N 个结果，数量可能少于 N，且不会自动扩大候选池。",
   "ui.bedrock_river_bug": "基岩版提示：当前基岩版存在已确认 Bug MCPE-161245——河流群系中的史莱姆区块不会生成史莱姆，地下任意高度都受影响。本工具仍按数学史莱姆区块显示，未自动排除河流群系。",
   "ui.homogeneous_fewer": "同质化关闭：本次只找到 %1 种不同的有效格数量，少于目标 %2 个结果；不会扩大候选池。",

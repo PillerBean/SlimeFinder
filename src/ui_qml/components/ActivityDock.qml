@@ -8,6 +8,7 @@ Rectangle {
 
     property bool expanded: false
     property int tab: 0
+    property bool progressFollow: true
     property string terminalBuffer: "SlimeFinder 命令终端\n输入 help 查看命令；↑↓ 历史，Tab 补全。\n"
 
     height: expanded ? 300 : 0
@@ -89,12 +90,30 @@ Rectangle {
             clip: true
 
             ScrollView {
+                id: progressScroll
                 anchors.fill: parent
                 anchors.margins: 10
                 visible: root.tab === 0
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                function scrollToBottom() {
+                    if (!contentItem) return
+                    contentItem.contentY = Math.max(0, contentItem.contentHeight - contentItem.height)
+                }
+                onVisibleChanged: {
+                    if (visible && root.progressFollow) Qt.callLater(scrollToBottom)
+                }
+                Connections {
+                    target: progressScroll.contentItem
+                    function onContentYChanged() {
+                        const ci = progressScroll.contentItem
+                        if (!ci) return
+                        root.progressFollow = ci.contentY >= ci.contentHeight - ci.height - 2
+                    }
+                }
+
                 TextArea {
                     width: parent.width
                     readOnly: true
@@ -105,6 +124,13 @@ Rectangle {
                     font.family: "Consolas"
                     font.pixelSize: 10
                     background: null
+                    onTextChanged: if (root.progressFollow) Qt.callLater(progressScroll.scrollToBottom)
+                }
+                Connections {
+                    target: backend
+                    function onProgressLogChanged() {
+                        if (root.progressFollow) Qt.callLater(progressScroll.scrollToBottom)
+                    }
                 }
             }
 

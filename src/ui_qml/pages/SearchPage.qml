@@ -488,13 +488,19 @@ Item {
                                 Layout.fillWidth: true
                                 height: 24
                                 radius: 12
-                                color: Theme.surface2
+                                property bool hovered: presetHover.hovered
+                                color: hovered ? Theme.surfaceHover : Theme.surface2
                                 border.width: 1
-                                border.color: Theme.line
+                                border.color: hovered ? Theme.brand500 : Theme.line
+                                scale: hovered ? 1.04 : 1.0
+                                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                                Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
+                                Behavior on scale { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
+                                HoverHandler { id: presetHover; cursorShape: Qt.PointingHandCursor }
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData
-                                    color: Theme.muted
+                                    color: hovered ? Theme.brand700 : Theme.muted
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 10
                                 }
