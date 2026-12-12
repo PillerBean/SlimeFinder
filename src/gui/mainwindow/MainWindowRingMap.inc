@@ -618,6 +618,7 @@ void MainWindow::runRingSearch()
     if (state->options.gpuScan) state->gpu = m_gpuScan;
 
     m_ringCancel->store(false, std::memory_order_relaxed);
+    m_activeSearchUsesGpu = m_lastRingGpuInjected;
     m_ringSearching = true;
     m_ringFinishDiscard = false;
     // v3.14.1：环形搜索期间同样锁死全部搜索条件（取消后恢复）。

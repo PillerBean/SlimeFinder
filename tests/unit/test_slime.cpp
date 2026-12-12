@@ -836,6 +836,26 @@ static void testGpuEngineParity()
     }
     // D) 分块路径 + GPU（强制分块、小块容量 → 多分块并发）
     {
+        // C2) Bedrock + full cache coverage + injected GPU: cache short-circuit must not be a GPU failure.
+        {
+            CacheManager fullCache;
+            fullCache.mergeRegion(Rect{ -1024, 1023, -1024, 1023 }, {});
+            SearchOptions o;
+            o.version = Version::Bedrock;
+            o.minX = -1024; o.maxX = 1023; o.minZ = -1024; o.maxZ = 1023;
+            o.pattern = solidPattern(2, 2);
+            o.directionLocked = true;
+            o.targetCount = INT64_MAX;
+            o.threads = 0;
+            o.useCache = true;
+            o.cache = &fullCache;
+            o.gpuScan = gpu.get();
+            o.gpuRequired = true;
+            const SearchOutcome cached = runOnce(o);
+            CHECK(cached.ok, "Bedrock full-cache + GPU injection: completes, no false GPU failure");
+            CHECK(!cached.gpuScanUsed, "Bedrock full-cache: no actual GPU scan required");
+        }
+
         const std::string oldForce = std::getenv("SLIME_FORCE_CHUNKED") ? std::getenv("SLIME_FORCE_CHUNKED") : "";
         const std::string oldWords = std::getenv("SLIME_CHUNK_WORDS") ? std::getenv("SLIME_CHUNK_WORDS") : "";
 #ifdef _WIN32

@@ -840,8 +840,9 @@ static int runGpuScanStage(const SearchOptions& opt,
     // v3.12.1：缓存已经完整覆盖时不需要 GPU 重新判定；直接让经典 CPU 路径
     //   走「缓存位图填充」快路径（实测 4.19M 区块约 0.2 ms 扫描，而不是 GPU 重算）。
     if (useCache && !collectNew) {
+        // 2 = 本次不需要 GPU 重算（缓存完整覆盖），不是 GPU 失败。
         errOut.clear();
-        return 0;
+        return 2;
     }
 
     // v3.2.1：空指针/不可用显式保护——未注入或探测失败一律立即回退 CPU 路径
@@ -1806,6 +1807,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     };
 
     int gpuStage = 0;
+    bool gpuScanAttempted = false;
     std::string gpuStageErr;
     // v3.8.0：缓存构建模式一律走 CPU —— 构建要逐区块位图去重后写缓存，GPU 扫描阶段
     //   不产出 newCacheChunks（实测多段构建会「扫了 1.4 亿区块却一条缓存都没写」）。
@@ -1813,6 +1815,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     // 是否真正执行仍由 GPU 可用性、缓存复用和构建模式保护决定。
     std::vector<uint8_t> gpuCompletedRows;
     if (!bitmapReused && opt.gpuScan && opt.gpuScan->available()) {
+        gpuScanAttempted = true;
         gpuStage = runGpuScanStage(opt, cancel, scanEm, grid, threadNew[0], gpuCompletedRows, gpuStageErr);
         if (gpuStage == 0 && std::getenv("SLIME_DEBUG")) {
             std::fprintf(stderr, "[engine] GPU 扫描不可用，回退 CPU：%s\n", gpuStageErr.c_str());
@@ -1827,7 +1830,7 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     if (gpuStage == 0 && !gpuStageErr.empty() && out.gpuFallbackReason.empty()) {
         out.gpuFallbackReason = "扫描：" + gpuStageErr;
     }
-    if (opt.gpuRequired && gpuStage == 0) {
+    if (opt.gpuRequired && gpuScanAttempted && gpuStage == 0) {
         if (cancel.load(std::memory_order_relaxed)) {
             out.cancelled = true;
             return;

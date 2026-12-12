@@ -77,6 +77,7 @@ Item {
                 Item { Layout.fillWidth: true }
                 AppButton {
                     text: backend.gpuProbing ? "检测中…" : "检测一次"
+                    enabled: !backend.running
                     small: true; primary: true
                     busy: backend.gpuProbing
                     onClicked: backend.probeGpu()

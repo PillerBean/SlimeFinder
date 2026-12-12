@@ -146,7 +146,9 @@ Window {
 
                 HardwareActivityPanel {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 230
+                    // 最小窗口下给底部菜单留空间；正常高度保持设计值 230。
+                    Layout.preferredHeight: Math.min(230, Math.max(150, sidebar.height - 470))
+                    Layout.minimumHeight: 150
                     Layout.leftMargin: 2
                     Layout.rightMargin: 2
                 }

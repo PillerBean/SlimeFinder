@@ -1234,7 +1234,7 @@ int MainWindow::runSelfTest315()
                   "重启语义：已启用但尚未探测时状态为明确的待检测提示");
         }
 
-        // (c) settings.defaultGpu=true + gpu.enabled=false ⇒ 复选框仍恢复为勾选（默认启用语义）。
+        // (c) settings.defaultGpu=true + gpu.enabled=false ⇒ 不得自动启用；旧字段应被清除。
         m_settings.defaultGpu = true;
         writeConfigFile(false, keepHistory);
         {
@@ -1242,7 +1242,8 @@ int MainWindow::runSelfTest315()
             m_w->gpuCheck->setChecked(false);
         }
         restoreGpuOptionAtStartup();
-        check(m_w->gpuCheck->isChecked(), "重启语义：settings.defaultGpu=true 时 GPU 选项为勾选");
+        check(!m_w->gpuCheck->isChecked(), "重启语义：旧 settings.defaultGpu=true 不再自动启用 GPU");
+        check(!m_settings.defaultGpu, "重启语义：旧 settings.defaultGpu 字段被清除");
 
         // (d) 已启用时的启动自动检测 —— 仅显式开启 GPU 自检（SLIME_UI315_GPU=1）时触碰 OpenCL。
         if (selftestGpuWanted) {

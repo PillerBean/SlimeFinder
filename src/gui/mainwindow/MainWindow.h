@@ -310,7 +310,7 @@ private:
     void startGpuProbeAsync();
     void pollGpuProbeAsync();
     void finishGpuProbeAsync();
-    void waitForGpuProbe();
+    bool waitForGpuProbe(int timeoutMs = -1);
     void onGpuCheckChanged(Qt::CheckState state);
     // v3.15.4（GPU 开关审计）：主开关的**运行时**实时判定 —— 所有注入点必须走这里，
     //   不能因为「曾经检测成功」(m_gpuScan/m_gpuAvailable) 就在取消勾选后继续使用 GPU。
@@ -525,6 +525,7 @@ private:
     bool m_ringSearching = false;             // v3.10.12.11：环形搜索（含预筛）进行中
     // v3.15.4（GPU 开关审计）：最近一次搜索是否真的把 GPU 注入执行路径（自检/探针诊断用）。
     //   只反映「本次运行实际注入」，不是「检测过 GPU」；取消勾选后必须为 false。
+    bool m_activeSearchUsesGpu = false; // 当前运行中的搜索/构建实际选择的后端（面板用）
     bool m_lastSearchGpuInjected = false;     // 图案/窗口搜索（startSearch）
     bool m_lastRingGpuInjected = false;       // 环形/单人农场搜索（runRingSearch）
     // v3.15.0：多人农场后台搜索状态

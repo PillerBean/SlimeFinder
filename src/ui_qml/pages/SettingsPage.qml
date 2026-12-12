@@ -410,9 +410,19 @@ Item {
                                 AppButton {
                                     text: backend.gpuProbing ? "检测中…" : "检测"
                                     small: true
+                                    enabled: !backend.running
                                     busy: backend.gpuProbing
                                     onClicked: backend.probeGpu()
                                 }
+                            }
+                        }
+                        SettingsRow {
+                            title: "GPU 图案流式匹配"
+                            hint: "关闭可降低显存占用；仅 GPU 图案搜索生效"
+                            AppSwitch {
+                                checked: backend.settings.gpuPatternStream
+                                enabled: backend.gpuEnabled
+                                onToggled: backend.setSetting("gpuPatternStream", checked)
                             }
                         }
                         SettingsRow {

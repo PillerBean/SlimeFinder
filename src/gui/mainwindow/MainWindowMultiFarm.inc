@@ -508,6 +508,7 @@ void MainWindow::runMultiFarmSearch()
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
+    m_activeSearchUsesGpu = gpuAccelerationEnabled() && m_gpuScan && m_gpuAvailable;
     m_exactProgress = 0.0;
     m_exactProgressValid = false;
     m_multiStreamLastMs = 0;
@@ -808,6 +809,7 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     const bool fastTier = finishedMode == slime::MultiFarmSearchMode::FastFullMap;
     // v3.15.3：把本次 GPU 使用诊断镜像到成员（GUI 自检/无界面探针/日志统一读取）。
     m_lastMultiGpuRequested = result.gpuRequested;
+    m_activeSearchUsesGpu = result.gpuUsed || result.gpuScoreUsed;
     m_lastMultiGpuUsed = result.gpuUsed;
     m_lastMultiGpuScoreUsed = result.gpuScoreUsed;
     m_lastMultiGpuTierFast = fastTier;

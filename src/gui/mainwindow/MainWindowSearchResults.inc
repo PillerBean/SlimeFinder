@@ -473,6 +473,7 @@ void MainWindow::startSearch()
         m_buildRunInfo.options = opt;
     }
 
+    m_activeSearchUsesGpu = m_lastSearchGpuInjected;
     m_running = true;
     setRunningUi(true);
     setInputsEnabled(false);

@@ -348,10 +348,8 @@ bool QmlUiBridge::searchRunning() const
 bool QmlUiBridge::searchUsesGpu() const
 {
     if (!searchRunning() || !m_window) return false;
-    if (searchMode() == 0) return m_window->m_lastSearchGpuInjected;
-    if (searchMode() == 1) return m_window->m_lastRingGpuInjected;
-    if (searchMode() == 2) return m_window->m_lastMultiGpuUsed;
-    return false;
+    // 读取当前运行会话实际选择的后端；不能按“上次结果”或实时搜索模式推断。
+    return m_window->m_activeSearchUsesGpu;
 }
 
 bool QmlUiBridge::running() const
@@ -739,7 +737,10 @@ void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
 void QmlUiBridge::resetSettings()
 {
     if (!m_window) return;
-    m_window->applyAppSettings(SettingsDialog::factoryDefaults());
+    // 复用 Widgets 侧完整复位：应用出厂默认值、关闭 GPU、写盘、换肤、刷新图标。
+    m_window->resetAllSettings();
+    m_window->updateGpuSecondaryEnabled();
+    m_window->updateGpuStatusUi();
     emit settingsChanged();
 }
 
@@ -1452,6 +1453,10 @@ bool QmlUiBridge::gpuProbing() const
 void QmlUiBridge::probeGpu()
 {
     if (!m_window) return;
+    if (running()) {
+        setError(QStringLiteral("搜索或缓存构建进行中，暂不能检测 GPU"));
+        return;
+    }
     m_gpuProbeVisualStart.restart();
     // 只检测，不改变 GPU 开关；检测通过也不会自动启用。开关只在硬件面板里切换。
     m_window->startGpuProbeAsync();

@@ -84,6 +84,7 @@ Item {
                 }
                 AppButton {
                     text: backend.gpuProbing ? "检测中…" : "检测 GPU"
+                    enabled: !backend.running
                     small: true
                     busy: backend.gpuProbing
                     onClicked: backend.probeGpu()

@@ -1257,6 +1257,8 @@ void MainWindow::updateGpuBenchmarkUi()
 #include "MainWindowMultiFarm.inc"
 void MainWindow::closeEvent(QCloseEvent* ev)
 {
+    // GPU 探测可能仍在后台持有 OpenCL 对象；关窗前先等它收束，避免析构竞态。
+    waitForGpuProbe();
     // v3.15.0：多人农场关闭时先取消并等待核心安全返回。
     if (m_multiFarmSearching) stopMultiFarmForShutdown();
     // v3.14.5（flow-ring-async）：环形规划在后台 SearchJob 中运行。
@@ -1293,6 +1295,7 @@ void MainWindow::closeEvent(QCloseEvent* ev)
 bool MainWindow::shutdownForExit(int timeoutMs)
 {
     // QML 窗口没有走隐藏 Widgets 窗口的 closeEvent；这里复用同一套有界停止逻辑。
+    if (!waitForGpuProbe(timeoutMs)) return false;
     if (m_multiFarmSearching) stopMultiFarmForShutdown();
     if (m_ringSearching || m_ringJob.active()) {
         if (!stopRingSearchForShutdown(timeoutMs)) return false;

@@ -263,7 +263,12 @@ void MainWindow::restoreGpuOptionAtStartup()
 {
     if (!m_w || !m_w->gpuCheck) return;
     const bool fromConfig = gpuEnabledFromConfig();
-    const bool enabled = fromConfig || m_settings.defaultGpu;
+    // 旧版 settings.defaultGpu 不再具有启动自动启用语义；GPU 只能由硬件面板开关显式开启。
+    if (m_settings.defaultGpu) {
+        m_settings.defaultGpu = false;
+        Logger::info("忽略旧 settings.defaultGpu=true：GPU 只能由硬件面板开关显式启用");
+    }
+    const bool enabled = fromConfig;
     {
         QSignalBlocker block(m_w->gpuCheck);
         m_w->gpuCheck->setChecked(enabled);
@@ -314,8 +319,15 @@ void MainWindow::maybeAutoCheckGpuAtStartup()
     slime::IncidentLog::note("启动未检测 GPU：未启用，避免驱动初始化风险");
 }
 
+static std::filesystem::path gpuSessionMarkerPath();
+
 void MainWindow::startGpuProbeAsync()
 {
+    // 运行中的搜索/构建持有 GpuScan 裸指针；此时探测替换适配器会造成悬空指针。
+    if (m_running || m_ringSearching || m_multiFarmSearching || m_buildActive) {
+        Logger::info("GPU 检测请求被忽略：搜索或缓存构建进行中");
+        return;
+    }
     if (m_gpuProbeFuture.valid()) return;
     if (!m_w || !m_w->gpuCheck) return;
     m_gpuProbeDone = false;
@@ -325,11 +337,30 @@ void MainWindow::startGpuProbeAsync()
     updateGpuStatusUi();
     QApplication::processEvents(QEventLoop::AllEvents, 20);
     Logger::info("GPU 后台检测中（界面不阻塞；无驱动将自动回退 CPU）…");
-    m_gpuProbeFuture = std::async(std::launch::async, []() {
-        std::string err;
-        std::unique_ptr<slime::GpuScan> scan = slimegpu::createGpuScanAdapter(&err);
-        return std::make_pair(std::shared_ptr<slime::GpuScan>(std::move(scan)), err);
-    });
+    // 崩溃标记：探测期间进程异常退出时，下次启动不再自动触碰 GPU。
+    { std::ofstream marker(gpuSessionMarkerPath(), std::ios::trunc); marker << "probe\n"; }
+    try {
+        m_gpuProbeFuture = std::async(std::launch::async, []() {
+            std::string err;
+            try {
+                std::unique_ptr<slime::GpuScan> scan = slimegpu::createGpuScanAdapter(&err);
+                return std::make_pair(std::shared_ptr<slime::GpuScan>(std::move(scan)), err);
+            } catch (const std::exception& e) {
+                err = std::string("OpenCL 探测异常：") + e.what();
+            } catch (...) {
+                err = "OpenCL 探测未知异常";
+            }
+            return std::make_pair(std::shared_ptr<slime::GpuScan>(), err);
+        });
+    } catch (const std::exception& e) {
+        std::error_code ec;
+        std::filesystem::remove(gpuSessionMarkerPath(), ec);
+        m_gpuProbeDone = true;
+        m_gpuAvailable = false;
+        m_gpuProbeReason = std::string("后台探测线程创建失败：") + e.what();
+        updateGpuStatusUi();
+        return;
+    }
     if (!m_gpuProbePoll) {
         m_gpuProbePoll = new QTimer(this);
         m_gpuProbePoll->setInterval(50);
@@ -351,7 +382,15 @@ void MainWindow::pollGpuProbeAsync()
 void MainWindow::finishGpuProbeAsync()
 {
     if (!m_gpuProbeFuture.valid()) return;
-    auto result = m_gpuProbeFuture.get();
+    std::pair<std::shared_ptr<slime::GpuScan>, std::string> result;
+    try {
+        result = m_gpuProbeFuture.get();
+    } catch (const std::exception& e) {
+        result = { std::shared_ptr<slime::GpuScan>(), std::string("探测 future 异常：") + e.what() };
+    } catch (...) {
+        result = { std::shared_ptr<slime::GpuScan>(), "探测 future 未知异常" };
+    }
+    { std::error_code ec; std::filesystem::remove(gpuSessionMarkerPath(), ec); }
     if (m_gpuProbePoll) m_gpuProbePoll->stop();
     m_gpuProbeDone = true;
     m_gpuScan = std::move(result.first);
@@ -374,9 +413,15 @@ void MainWindow::finishGpuProbeAsync()
     }
 }
 
-void MainWindow::waitForGpuProbe()
+bool MainWindow::waitForGpuProbe(int timeoutMs)
 {
-    if (m_gpuProbeFuture.valid()) finishGpuProbeAsync();
+    if (!m_gpuProbeFuture.valid()) return true;
+    if (timeoutMs >= 0 &&
+        m_gpuProbeFuture.wait_for(std::chrono::milliseconds(timeoutMs)) != std::future_status::ready) {
+        return false;
+    }
+    finishGpuProbeAsync();
+    return true;
 }
 
 // v3.6.2：GPU 驱动冲突兜底 —— 用标记文件检测「上次是不是死在 GPU 路径上」。
@@ -458,6 +503,7 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
     QApplication::processEvents(QEventLoop::AllEvents, 20); // 让“检测中”先上屏
     Logger::info("GPU 初始化中（用户勾选启用；无驱动将自动回退 CPU）…");
     std::string err;
+    { std::ofstream marker(gpuSessionMarkerPath(), std::ios::trunc); marker << "probe\n"; }
     try {
         m_gpuScan = slimegpu::createGpuScanAdapter(&err);
     } catch (const std::exception& e) {
@@ -476,6 +522,7 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
         Logger::info("GPU 可用性检测结果：不可用，将使用纯 CPU 路径" +
                      (err.empty() ? std::string() : "：" + err));
     }
+    { std::error_code ec; std::filesystem::remove(gpuSessionMarkerPath(), ec); }
     applyGpuRuntimeTuningEnv();   // v3.15.4：探测结果变化后同步次级选项环境变量
     updateGpuStatusUi();
     updateGpuSecondaryEnabled();
@@ -592,8 +639,6 @@ QString MainWindow::gpuStatusText() const
 
 void MainWindow::updateGpuStatusUi()
 {
-    { std::error_code ec; std::filesystem::remove(gpuSessionMarkerPath(), ec); }  // v3.6.2：探测走完 ⇒ 清标记（崩在驱动里才留得下）
-
     if (!m_w || !m_w->gpuStatus) return;
     const bool checked = m_w->gpuCheck && m_w->gpuCheck->isChecked();
     QString text;
