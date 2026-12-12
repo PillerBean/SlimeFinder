@@ -403,6 +403,8 @@ void MainWindow::startSearch()
     applyGpuRuntimeTuningEnv();
     // v3.15.4（GPU 开关审计诊断）：本次窗口搜索是否真的把 GpuScan 注入引擎（探针/自检断言用）。
     m_lastSearchGpuInjected = (opt.gpuScan != nullptr);
+    // GPU 已注入 => 本次搜索必须真的走 GPU；引擎遇到 GPU 失败会终止而不再回退 CPU。
+    opt.gpuRequired = (opt.gpuScan != nullptr);
 
     // v3.4.12（用户实测：构建时仍被要求设置搜索模式）：**必须在引擎校验之前**把构建语义归一。
     //   构建只做史莱姆判定 + 写缓存，不做图案匹配；若界面还停在「严格图案匹配」且未画图案，

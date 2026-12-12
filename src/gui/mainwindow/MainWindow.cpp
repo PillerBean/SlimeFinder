@@ -1286,6 +1286,22 @@ void MainWindow::closeEvent(QCloseEvent* ev)
     QCoreApplication::quit();
 }
 
+bool MainWindow::shutdownForExit(int timeoutMs)
+{
+    // QML 窗口没有走隐藏 Widgets 窗口的 closeEvent；这里复用同一套有界停止逻辑。
+    if (m_multiFarmSearching) stopMultiFarmForShutdown();
+    if (m_ringSearching || m_ringJob.active()) {
+        if (!stopRingSearchForShutdown(timeoutMs)) return false;
+    }
+    if (m_task.running()) {
+        m_task.cancel();
+        if (!m_task.waitFor(timeoutMs)) return false;
+    }
+    m_buildActive = false;
+    m_running = false;
+    return true;
+}
+
 
 
 // ---------------- 无界面自检（v3.1.0） ----------------

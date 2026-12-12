@@ -17,6 +17,11 @@ Window {
 
     property string fsMode: backend.settings.fullscreenMode
 
+    onClosing: function(close) {
+        // 关闭窗口 = 取消并等待后台搜索/构建，避免留下后台进程。
+        backend.shutdown()
+    }
+
     function toggleFullscreen() {
         if (backend.settings.fullscreenMode === "fullscreen") {
             backend.setSetting("fullscreenMode", "windowed")

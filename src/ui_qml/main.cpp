@@ -10,6 +10,7 @@
 #include <QString>
 #include <QFile>
 #include <QDebug>
+#include <cstdlib>
 
 #include "gui/mainwindow/MainWindow.h"
 #include "ui_qml/QmlUiBridge.h"
@@ -51,6 +52,9 @@ int main(int argc, char** argv)
         bridge.setSearchMode(qEnvironmentVariableIntValue("SLIME_QML_MODE"));
     }
 
+    if (qEnvironmentVariableIsSet("SLIME_QML_RING_MODE")) {
+        bridge.setRingScanMode(qEnvironmentVariableIntValue("SLIME_QML_RING_MODE"));
+    }
     if (qEnvironmentVariableIsSet("SLIME_QML_PATTERN_GREEN")) {
         bridge.setPatternSize(5, 5);
         bridge.setPatternCell(0, 0, 2);
@@ -120,6 +124,10 @@ int main(int argc, char** argv)
             bridge.start();
         });
     }
+    // QML 窗口关闭时取消并等待后台任务；若 5s 内仍停不下来，强制退出，避免残留进程。
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &bridge, [&bridge]() {
+        if (!bridge.shutdown()) std::_Exit(0);
+    });
     auto* fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), qApp);
     fullscreenShortcut->setContext(Qt::ApplicationShortcut);
     QObject::connect(fullscreenShortcut, &QShortcut::activated, &bridge, [&bridge]() {

@@ -555,7 +555,7 @@ Item {
             Rectangle {
                 id: actionBar
                 Layout.fillWidth: true
-                Layout.preferredHeight: backend.searchRunning ? 88 : 50
+                Layout.preferredHeight: 50
                 radius: 10
                 clip: true
                 color: {
@@ -574,6 +574,9 @@ Item {
                 property bool hadSearch: false
                 property int elapsedTicks: 0
                 property bool hovered: actionMouse.containsMouse
+                property bool progressStalled: false
+                property real lastProgress: -1
+                property int progressStallTicks: 0
 
                 function clockText(sec) {
                     const s = Math.max(0, Math.floor(sec))
@@ -607,11 +610,15 @@ Item {
                             actionBar.cancelRequested = false
                             actionBar.cancelledLastSearch = false
                             actionBar.elapsedTicks = 0
+                            actionBar.progressStalled = false
+                            actionBar.lastProgress = backend.progress
+                            actionBar.progressStallTicks = 0
                         } else if (!actionBar.cancelledLastSearch) {
                             actionBar.cancelRequested = false
                             emptyCheckTimer.restart()
                         } else {
                             actionBar.cancelRequested = false
+                            actionBar.progressStalled = false
                         }
                     }
                     function onResultCountChanged() {
@@ -640,6 +647,28 @@ Item {
                     repeat: true
                     running: backend.searchRunning
                     onTriggered: actionBar.elapsedTicks++
+                }
+                Timer {
+                    interval: 500
+                    repeat: true
+                    running: backend.searchRunning
+                    onTriggered: {
+                        if (!backend.progressDeterminate) {
+                            actionBar.progressStallTicks = 0
+                            actionBar.lastProgress = backend.progress
+                            actionBar.progressStalled = false
+                            return
+                        }
+                        if (Math.abs(backend.progress - actionBar.lastProgress) > 0.00005) {
+                            actionBar.lastProgress = backend.progress
+                            actionBar.progressStallTicks = 0
+                            actionBar.progressStalled = false
+                        } else {
+                            actionBar.progressStallTicks++
+                            // 3.0s 没有变化：说明当前阶段读不到可靠百分比，切回忙碌态
+                            if (actionBar.progressStallTicks >= 6) actionBar.progressStalled = true
+                        }
+                    }
                 }
                 Timer {
                     id: emptyCheckTimer
@@ -671,7 +700,7 @@ Item {
                 Item {
                     id: determinateLayer
                     anchors.fill: parent
-                    visible: backend.searchRunning && backend.progressDeterminate
+                    visible: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
                     z: 1
 
                     Rectangle {
@@ -719,7 +748,7 @@ Item {
                                 GradientStop { position: 1.00; color: "transparent" }
                             }
                             SequentialAnimation on x {
-                                running: backend.searchRunning && backend.progressDeterminate
+                                running: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
                                 loops: Animation.Infinite
                                 NumberAnimation {
                                     from: -highlightLine.width
@@ -735,14 +764,12 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     z: 6
-                    visible: backend.searchRunning && backend.progressDeterminate
+                    visible: backend.searchRunning && backend.progressDeterminate && !actionBar.progressStalled
                     text: (backend.progress * 100).toFixed(2) + "%"
                     color: "#FFFFFF"
                     font.family: Theme.fontFamily
-                    font.pixelSize: 27
-                    font.weight: Font.DemiBold
-                    style: Text.Outline
-                    styleColor: "#B0001409"
+                    font.pixelSize: 25
+                    font.weight: Font.Light
                 }
 
                 /* ---- busy: no background highlight, only spinning icon + elapsed ---- */
@@ -750,7 +777,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 16
                     spacing: 10
-                    visible: backend.searchRunning && !backend.progressDeterminate
+                    visible: backend.searchRunning && (!backend.progressDeterminate || actionBar.progressStalled)
                     z: 4
 
                     AppIcon {
@@ -763,7 +790,7 @@ Item {
                             to: 360
                             duration: 1100
                             loops: Animation.Infinite
-                            running: backend.searchRunning && !backend.progressDeterminate
+                            running: backend.searchRunning && (!backend.progressDeterminate || actionBar.progressStalled)
                         }
                     }
                     Text {

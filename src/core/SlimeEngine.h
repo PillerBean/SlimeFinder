@@ -270,6 +270,9 @@ struct SearchOptions {
     // 引擎用 GPU 完成判定扫描（位图结果与 CPU 完全一致）；失败自动回退 CPU。
     // 生命周期由调用者保证（搜索期间保持有效）。GUI 默认按配置自动启用/回退。
     const GpuScan* gpuScan = nullptr;
+    // v3.18.x: GPU 模式必须真正使用 GPU；非空表示 GPU 已启用，任何 GPU 路径失败都终止本次搜索，
+    // 不再静默回退 CPU。CPU 模式保持 gpuRequired=false，可自由使用大范围。
+    bool gpuRequired = false;
 
     // 严格图案匹配参数
     Pattern pattern;             // 0 度朝向（UI 编辑结果）

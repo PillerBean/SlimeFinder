@@ -737,27 +737,6 @@ void QmlUiBridge::start()
         setError(QStringLiteral("图案至少要有一个绿色或白色格子"));
         return;
     }
-    // Balanced/K3 without GPU prescan falls back to a CPU per-chunk scan,
-    // which the planner rejects above 4M cells.  Do not turn that into a
-    // misleading "no results" empty state; ask the user to narrow the range
-    // or enable GPU instead.
-    if (searchMode() == 1 && ringScanMode() == 1 && !gpuEnabled()) {
-        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
-        if (span * span > 4000000LL) {
-            setError(QStringLiteral("无 GPU 时平衡模式范围过大，请缩小范围或开启 GPU"));
-            return;
-        }
-    }
-    // The exact ring mode builds a full occupancy grid and has a hard 4M-cell
-    // planner limit.  Refuse the run up-front instead of silently sampling or
-    // flashing an unrelated result list.
-    if (ringScanMode() == 2) {
-        const qint64 span = static_cast<qint64>(radius()) * 2 + 1;
-        if (span * span > 4000000LL) {
-            setError(QStringLiteral("精确模式最多扫描 400 万区块，请缩小范围或改用平衡/快速"));
-            return;
-        }
-    }
     m_lastError.clear();
     emit lastErrorChanged();
     // Make sure the hidden controller's X/Z range matches the QML radius before
@@ -773,6 +752,19 @@ void QmlUiBridge::start()
     emit canStartChanged();
 }
 
+bool QmlUiBridge::shutdown()
+{
+    if (m_shutdownRequested) return m_shutdownOk;
+    m_shutdownRequested = true;
+    if (m_window) {
+        m_window->cancelSearch();
+        m_shutdownOk = m_window->shutdownForExit(5000);
+    }
+    m_running = false;
+    emit runningChanged();
+    return m_shutdownOk;
+}
+
 void QmlUiBridge::cancel()
 {
     if (searchRunning() && !m_searchWasCancelled) {
@@ -780,6 +772,13 @@ void QmlUiBridge::cancel()
         emit searchWasCancelledChanged();
     }
     if (m_window) m_window->cancelSearch();
+    // 取消请求可能落在引擎阶段切换的瞬间；短间隔重发两次，避免“点了没反应”。
+    QTimer::singleShot(250, this, [this]() {
+        if (m_window && searchRunning()) m_window->cancelSearch();
+    });
+    QTimer::singleShot(900, this, [this]() {
+        if (m_window && searchRunning()) m_window->cancelSearch();
+    });
     emit runningChanged();
 }
 

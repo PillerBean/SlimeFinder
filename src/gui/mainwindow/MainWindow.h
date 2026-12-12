@@ -133,6 +133,8 @@ private slots:
     void clearCache();
     void startSearch();
     void cancelSearch();
+    // QML 窗口关闭：取消并等待后台搜索/构建结束；返回 false 表示 5s 内仍有任务未停。
+    bool shutdownForExit(int timeoutMs = 5000);
     void copyResults();
     void updateCacheStatusUi();
     void updateMemoryBudgetUi();   // v3.15.x：搜索页 C 组 RAM 预算摘要（只读）

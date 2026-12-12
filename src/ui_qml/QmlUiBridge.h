@@ -233,6 +233,8 @@ public:
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void cancel();
+    // 关闭窗口：取消并等待后台任务，避免隐藏 Widgets 控制器留下后台进程。
+    Q_INVOKABLE bool shutdown();
     Q_INVOKABLE void setPatternCell(int row, int col, int state);
     Q_INVOKABLE void setPatternSize(int rows, int cols);
     Q_INVOKABLE void clearPattern();
@@ -359,6 +361,8 @@ private:
     QHash<QString, QVariant> m_last;
     bool m_running = false;
     bool m_searchWasCancelled = false;
+    bool m_shutdownRequested = false;
+    bool m_shutdownOk = true;
     bool m_gpuProbing = false;
     int m_cacheBuildRadius = -1;
     bool m_updateChecking = false;

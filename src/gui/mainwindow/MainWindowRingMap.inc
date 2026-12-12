@@ -361,11 +361,11 @@ void MainWindow::runRingSearch()
         std::fprintf(stderr, "[环形] 撒点抽取：随机撒点 %d 个（种子 %llu，范围 %lld 区块）\n",
                      o.scatterSamples, static_cast<unsigned long long>(seed), cells);
     }
-    // v3.5.29：精确模式（逐区块）有内存/耗时上限，超了直接提示而不是跑崩
+    // CPU 大范围不再直接拒绝：逐区块占用图超过规划器 400 万格上限时，
+    // 自动切到有界抽样扫描（仍由 CPU 执行），保证无 GPU 用户也能搜索。
     if (o.scanStride == 1 && static_cast<long long>(spanX) * spanZ > 4000000LL) {
-        setStatus(slime::ui::tr(slime::ui::t("ui.c11e33ee027d"))
-                      .arg(spanX).arg(spanZ).arg(static_cast<qlonglong>(static_cast<long long>(spanX) * spanZ / 10000LL)));
-        return;
+        o.scanStride = 0;
+        std::fprintf(stderr, "[环形] 精确范围 %dx%d 超过 400 万格，CPU 改用有界抽样扫描\n", spanX, spanZ);
     }
     const slime::Version v = bedrock ? slime::Version::Bedrock : slime::Version::Java;
     o.version = v;
@@ -845,10 +845,13 @@ void MainWindow::runRingSearch()
                 } else {
                     prescanFallback = true;
                     o.seedCandidates.clear();
-                    // K3/平衡档没有 GPU 预筛时不能退回“快速抽样”，否则用户
-                    // 只是关闭 GPU 就会得到明显更差的结果。改为逐区块扫描
-                    // （CPU 会慢一些，但质量不降）；极大的范围在下方提示缩小。
-                    o.scanStride = k3Mode ? 1 : 0;
+                    // CPU 回退：小范围保留逐区块 K3；大范围改用有界抽样，避免被规划器上限拒绝。
+                    {
+                        const long long fallbackCells =
+                            (static_cast<long long>(maxX) - minX + 1) *
+                            (static_cast<long long>(maxZ) - minZ + 1);
+                        o.scanStride = (k3Mode && fallbackCells <= 4000000LL) ? 1 : 0;
+                    }
                     if (!state->gpu) {
                         std::fprintf(stderr, "[环形] GPU 不可用%s，正方形预筛回退快速抽样%s%s\n",
                                      ringCache ? "且缓存预筛不可用" : "", perr.empty() ? "" : "：",
