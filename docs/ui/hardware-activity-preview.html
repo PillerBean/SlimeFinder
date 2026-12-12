@@ -45,9 +45,12 @@
   @keyframes fanSpin { to { transform:rotate(360deg); } }
 
   /* CPU：极简芯片 + 热浪 */
-  .cpu-body { fill:none; stroke:#e4a055; stroke-width:1.5; }
-  .cpu-core { fill:#e4a055; opacity:.85; }
-  .cpu-pin { stroke:#b97b3d; stroke-width:1.1; stroke-linecap:round; opacity:.4; }
+  .cpu-body { fill:none; stroke:#49c984; stroke-width:1.5; transition:stroke .55s ease; }
+  .cpu-core { fill:#49c984; opacity:.85; transition:fill .55s ease, opacity .55s ease; }
+  .cpu-pin { stroke:#3f9c66; stroke-width:1.1; stroke-linecap:round; opacity:.4; transition:stroke .55s ease; }
+  .hw.heat .cpu-body { stroke:#e4a055; }
+  .hw.heat .cpu-core { fill:#e4a055; }
+  .hw.heat .cpu-pin { stroke:#b97b3d; }
   .heat path { fill:none; stroke:#f08a48; stroke-width:1.3; stroke-linecap:round; opacity:0; transform-box:fill-box; transform-origin:center; }
   .hw.heat .heat path { animation:heatRise 1.25s ease-out infinite; }
   .hw.heat .heat path:nth-child(2) { animation-delay:-.32s; }
@@ -59,21 +62,25 @@
   .hw-state { text-align:center; min-height:34px; margin-top:2px; transition:opacity .16s ease, transform .22s ease; }
   .hw-state b { display:block; font-size:12px; color:#d9f8e5; transition:color .32s ease; }
   .hw-state span { display:block; color:var(--muted); font-size:10px; margin-top:3px; }
-  .hw.mode-cpu .hw-state b { color:#ffe4c9; }
+  .hw.mode-cpu .hw-state b { color:#9fe7bd; transition:color .55s ease; }
+  .hw.heat .hw-state b { color:#ffe4c9; }
   .hw.switching .hw-state { opacity:0; transform:translateY(3px); }
 
   /* 开关放在动画内 */
   .mode-row { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:10px; color:#7f9a87; }
   .mode-row .side { transition:color .25s ease; }
-  .hw.mode-cpu .cpu-side { color:#f0b56a; }
+  .hw.mode-cpu .cpu-side { color:#73e0a4; transition:color .55s ease; }
+  .hw.heat .cpu-side { color:#f0b56a; }
   .hw.mode-gpu .gpu-side { color:#73e0a4; }
   .mode-toggle { width:44px; height:22px; border-radius:999px; border:1px solid #2c513a; background:var(--track); position:relative; cursor:pointer; padding:0; transition:background .3s ease, border-color .3s ease; }
   .mode-toggle:disabled { cursor:default; opacity:.55; }
   .mode-toggle .knob { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#c9f2d8; transition:transform .3s cubic-bezier(.2,.8,.2,1), background .3s ease; }
   .hw.mode-gpu .mode-toggle { background:var(--track-on); border-color:#4ba974; }
   .hw.mode-gpu .mode-toggle .knob { transform:translateX(22px); background:#eafff0; }
-  .hw.mode-cpu .mode-toggle { background:#3a2a16; border-color:#8a6128; }
-  .hw.mode-cpu .mode-toggle .knob { transform:translateX(0); background:#f0b56a; }
+  .hw.mode-cpu .mode-toggle { background:#1e3a28; border-color:#3f9c66; transition:background .55s ease, border-color .55s ease; }
+  .hw.mode-cpu .mode-toggle .knob { transform:translateX(0); background:#8ce9b4; transition:transform .3s cubic-bezier(.2,.8,.2,1), background .55s ease; }
+  .hw.heat .mode-toggle { background:#3a2a16; border-color:#8a6128; }
+  .hw.heat .mode-toggle .knob { background:#f0b56a; }
   .mode-hint { font-size:9px; color:#6e8877; margin-top:6px; }
 
   .main { flex:1; display:flex; flex-direction:column; gap:18px; }
@@ -149,11 +156,11 @@
     <div class="card">
       <b>交互规则</b><br>
       · 空闲 GPU 模式：显卡图标静止（底部金手指不发光），标题“GPU 模式”，开关在 GPU 侧；<br>
-      · 空闲 CPU 模式：芯片静止，标题“CPU 模式”，开关在 CPU 侧；<br>
+      · 空闲 CPU 模式：芯片为绿色，标题“CPU 模式”，开关在 CPU 侧；<br>
       · 点击开关：开关滑块移动，旧图标缩小淡出，新图标放大淡入；<br>
-      · 切换动画期间会短暂播放一次“风扇起转”或“热浪上升”，让用户直观看到自己选了什么；<br>
-      · 搜索中：GPU 风扇持续高速旋转 / CPU 热浪持续上升，开关锁定；<br>
-      · 搜索结束或取消：恢复所选模式，动画停止；<br>
+      · 切到 GPU 时短暂起转一次风扇；切到 CPU 时不做自检动画（CPU 默认可用）；<br>
+      · 搜索中：GPU 风扇持续高速旋转；CPU 芯片从绿色渐变成橙色并升起热浪，开关锁定；<br>
+      · 搜索结束或取消：恢复所选模式，CPU 从橙色渐变回绿色；<br>
       · GPU 不可用时：GPU 侧灰暗，开关仍可切回 CPU。
       <div class="legend">
         <div><i class="g"></i>GPU 实际执行</div>
@@ -196,10 +203,10 @@
     }
     if (change) {
       hw.classList.add('switching');
-      if (!running) {
-        // 空闲切换时短暂演示一次所选模式的动画
-        hw.classList.add(mode === 'gpu' ? 'spin' : 'heat');
-        setTimeout(() => { if (!running) { hw.classList.remove('spin','heat'); } }, 900);
+      if (!running && mode === 'gpu') {
+        // GPU 需要一次自检式起转；CPU 默认可用，切换时不播自检动画。
+        hw.classList.add('spin');
+        setTimeout(() => { if (!running && mode === 'gpu') hw.classList.remove('spin'); }, 900);
       }
       setTimeout(() => hw.classList.remove('switching'), 360);
     }
