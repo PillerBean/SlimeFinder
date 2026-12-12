@@ -39,7 +39,7 @@ int64_t MainWindow::cacheMaxBytes() const
 
 // ---------------- v3.2.1：GPU 开关与可用性探测 ----------------
 
-// config.json gpu.enabled（缺省 false；环境变量 SLIME_GPU=0/1 可强制覆盖，仅供排障）
+// config.json gpu.enabled（缺省 true；环境变量 SLIME_GPU=0/1 可强制覆盖，仅供排障）
 bool MainWindow::gpuEnabledFromConfig() const
 {
     const char* env = std::getenv("SLIME_GPU");
@@ -47,9 +47,9 @@ bool MainWindow::gpuEnabledFromConfig() const
         if (std::string(env) == "0") return false;
         if (std::string(env) == "1") return true;
     }
-    bool enabled = false; // v3.2.1：默认关闭
+    bool enabled = true; // v3.18.x：默认开启 GPU 加速
     // v3.3.0：改为精确取值 —— 旧写法“取 enabled 之后整段文本里是否含 1/true”会被其它配置块的数字误判为启用。
-    enabled = cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", false);
+    enabled = cfgBool(appDirPath() / kConfigFileName, "gpu.enabled", true);
     return enabled;
 }
 

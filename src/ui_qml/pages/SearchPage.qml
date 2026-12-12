@@ -582,12 +582,20 @@ Item {
                 }
                 function markEmpty() {
                     if (backend.searchRunning || !actionBar.hadSearch || actionBar.cancelledLastSearch) return
+                    if (backend.searchWasCancelled) return
                     if (backend.lastError.length > 0) return
                     if (backend.resultCount !== 0) return
                     // 多人农场完成时结果在 resultReport 中，结果列表本身可能为 0；
                     // 已有计划报告就不算“没有找到结果”。
                     if (backend.searchMode === 2 && backend.resultReport.length > 0) return
                     actionBar.empty = true
+                }
+                function clearEmptyOnConfigChange() {
+                    if (backend.searchRunning || !actionBar.empty) return
+                    actionBar.empty = false
+                    actionBar.hadSearch = false
+                    actionBar.cancelledLastSearch = false
+                    actionBar.cancelRequested = false
                 }
 
                 Connections {
@@ -613,6 +621,18 @@ Item {
                     function onResultReportChanged() {
                         if (backend.resultReport.length > 0) actionBar.empty = false
                     }
+                    function onSeedChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onPatternChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onSearchModeChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onRingScanModeChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onRadiusChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onStartXChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onStartZChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onTargetCountChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onPlatformChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onJavaVersionChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onBedrockVersionChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onGpuEnabledChanged() { actionBar.clearEmptyOnConfigChange() }
                 }
 
                 Timer {
@@ -660,6 +680,7 @@ Item {
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         width: parent.width * Math.max(0, Math.min(1, backend.progress))
+                        radius: actionBar.radius
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
                             GradientStop { position: 0.0; color: Theme.brand700 }
@@ -791,6 +812,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     z: 8
+                    radius: actionBar.radius
                     color: Theme.amber
                     opacity: backend.searchRunning && actionBar.hovered && !actionBar.cancelRequested ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 120 } }
@@ -812,6 +834,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     z: 9
+                    radius: actionBar.radius
                     visible: backend.searchRunning && actionBar.cancelRequested
                     color: Theme.amber
                     RowLayout {
@@ -844,6 +867,7 @@ Item {
                     id: emptyFlash
                     anchors.fill: parent
                     z: 7
+                    radius: actionBar.radius
                     color: "#FFF2EF"
                     opacity: 0
                     visible: opacity > 0.001

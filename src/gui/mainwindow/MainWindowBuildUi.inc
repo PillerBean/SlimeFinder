@@ -962,7 +962,7 @@ void MainWindow::buildUi()
     runLay->addLayout(runRow);
     auto* gpuRow = new QHBoxLayout();
     m_w->gpuCheck = new QCheckBox(slime::ui::t("ui.c903f3eb38b6"), gPerf);
-    m_w->gpuCheck->setChecked(false);
+    m_w->gpuCheck->setChecked(true);
     // v3.3.6（任务书 Bug 2）：不再显示阈值提示，只保留「不一定更快」提醒（tooltip 见 updateGpuStatusUi）
     m_w->gpuCheck->setToolTip(gpuReminderText());
     gpuRow->addWidget(m_w->gpuCheck);
@@ -1750,9 +1750,8 @@ void MainWindow::resetAllSettings()
     m_settingsPage->setValues(def);
     m_settings = m_settingsPage->currentValues();
     applyAppSettings(m_settings);
-    // v3.15.4（设置开关审计）：出厂默认 GPU = 关闭。旧实现只把 settings.defaultGpu 复位，
-    //   若用户此前手动勾选过 GPU（与 defaultGpu 无关），「恢复所有设置」后 GPU 仍保持启用。
-    if (m_w->gpuCheck && m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(false);
+    // v3.18.x：出厂默认 GPU = 开启。恢复默认设置时同步勾选 GPU。
+    if (m_w->gpuCheck && !m_w->gpuCheck->isChecked()) m_w->gpuCheck->setChecked(true);
     writeConfigFile(m_w->gpuCheck && m_w->gpuCheck->isChecked(),
                     m_terminal ? m_terminal->history() : QStringList());
     const slime::ThemeMode mode = slime::ThemeManager::modeFromString(m_settings.theme);

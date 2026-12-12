@@ -763,6 +763,10 @@ void QmlUiBridge::start()
     // Make sure the hidden controller's X/Z range matches the QML radius before
     // every run.  A stale range silently produced tiny, near-instant searches.
     m_window->setSearchRadius(radius());
+    if (m_searchWasCancelled) {
+        m_searchWasCancelled = false;
+        emit searchWasCancelledChanged();
+    }
     m_window->startSearch();
     m_running = m_window->m_running;
     emit runningChanged();
@@ -771,6 +775,10 @@ void QmlUiBridge::start()
 
 void QmlUiBridge::cancel()
 {
+    if (searchRunning() && !m_searchWasCancelled) {
+        m_searchWasCancelled = true;
+        emit searchWasCancelledChanged();
+    }
     if (m_window) m_window->cancelSearch();
     emit runningChanged();
 }
