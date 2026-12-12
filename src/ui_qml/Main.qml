@@ -144,6 +144,15 @@ Window {
 
                 Item { Layout.fillHeight: true }
 
+                HardwareActivityPanel {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 230
+                    Layout.leftMargin: 2
+                    Layout.rightMargin: 2
+                }
+
+                Item { Layout.fillHeight: true }
+
                 Text {
                     text: backend.resourceText.length > 0 ? backend.resourceText : "CPU — · GPU — · RAM —"
                     color: "#6E8474"; font.family: Theme.fontFamily; font.pixelSize: 9

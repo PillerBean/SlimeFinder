@@ -258,23 +258,7 @@ Item {
                                 onToggled: backend.setSetting("defaultStopAtTarget", checked)
                             }
                         }
-                        SettingsRow {
-                            title: "默认启用 GPU 加速"
-                            hint: "首次启用会探测设备；不一定更快"
-                            AppSwitch {
-                                checked: backend.settings.defaultGpu
-                                onToggled: backend.setSetting("defaultGpu", checked)
-                            }
                         }
-                        SettingsRow {
-                            title: "图案 GPU 流式匹配"
-                            hint: "适合稀疏图案；密集图案自动回退"
-                            AppSwitch {
-                                checked: backend.settings.gpuPatternStream
-                                onToggled: backend.setSetting("gpuPatternStream", checked)
-                            }
-                        }
-                    }
 
                     AppCard {
                         visible: page.section === 1
@@ -422,10 +406,6 @@ Item {
                                     width: 8; height: 8; radius: 4
                                     color: backend.gpuAvailable ? Theme.brand500
                                            : (backend.gpuEnabled ? Theme.amber : Theme.faint)
-                                }
-                                AppSwitch {
-                                    checked: backend.gpuEnabled
-                                    onToggled: backend.gpuEnabled = checked
                                 }
                                 AppButton {
                                     text: backend.gpuProbing ? "检测中…" : "检测"

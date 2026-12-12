@@ -826,7 +826,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     if (!std::filesystem::exists(cfgPath, ec)) {
         std::ofstream out(cfgPath);
         if (out) {
-            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": true\n  }\n}\n";
+            out << "{\n  \"cache\": {\n    \"maxSizeMB\": 5120\n  },\n  \"gpu\": {\n    \"enabled\": false\n  }\n}\n";
         }
     }
     // v3.15.3：GPU 选项（config gpu.enabled / 设置 defaultGpu）统一在 loadAppSettings()

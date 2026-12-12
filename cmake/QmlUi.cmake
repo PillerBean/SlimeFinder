@@ -35,6 +35,7 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/ChatToast.qml
         src/ui_qml/components/UpdateOverlay.qml
         src/ui_qml/components/AppSwitch.qml
+        src/ui_qml/components/HardwareActivityPanel.qml
         src/ui_qml/components/SettingsRow.qml
         src/ui_qml/components/Field.qml
         src/ui_qml/components/SegmentedControl.qml

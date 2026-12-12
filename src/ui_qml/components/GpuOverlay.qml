@@ -131,18 +131,10 @@ Item {
             }
 
             Text {
-                text: "GPU 不一定比 CPU 快；初始化或运行失败会自动回退 CPU，搜索结果不受影响。"
+                text: "GPU 检测通过不会自动启用；如需 GPU，请在左侧硬件面板切换。"
                 color: Theme.muted; wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "启用 GPU 加速"; color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
-                AppSwitch {
-                    checked: backend.gpuEnabled
-                    onToggled: backend.gpuEnabled = checked
-                }
             }
             Item { Layout.fillHeight: true }
             RowLayout {

@@ -344,6 +344,15 @@ bool QmlUiBridge::searchRunning() const
                         m_window->m_multiFarmSearching);
 }
 
+bool QmlUiBridge::searchUsesGpu() const
+{
+    if (!searchRunning() || !m_window) return false;
+    if (searchMode() == 0) return m_window->m_lastSearchGpuInjected;
+    if (searchMode() == 1) return m_window->m_lastRingGpuInjected;
+    if (searchMode() == 2) return m_window->m_lastMultiGpuUsed;
+    return false;
+}
+
 bool QmlUiBridge::running() const
 {
     return m_window && (m_window->m_running || m_window->m_ringSearching ||
@@ -1418,20 +1427,10 @@ void QmlUiBridge::openReleasePage()
 
 void QmlUiBridge::probeGpu()
 {
-    if (!m_window || m_gpuProbing) return;
-    m_gpuProbing = true;
+    if (!m_window) return;
+    // 只检测，不改变 GPU 开关；检测通过也不会自动启用。开关只在硬件面板里切换。
+    m_window->startGpuProbeAsync();
     emit gpuProbeChanged();
-    // Give QML one frame to show the spinner before the synchronous OpenCL probe.
-    QTimer::singleShot(60, this, [this]() {
-        if (!m_window) return;
-        // Manual detection always goes through the user-initiated path so the same
-        // crash-safe guard applies: enable the hidden GPU checkbox first.
-        if (m_window->m_w && m_window->m_w->gpuCheck && !m_window->m_w->gpuCheck->isChecked())
-            m_window->m_w->gpuCheck->setChecked(true);
-        m_window->ensureGpuScanOnce(true);
-        m_gpuProbing = false;
-        emit gpuProbeChanged();
-    });
 }
 
 QString QmlUiBridge::aboutSummary() const
@@ -1567,6 +1566,10 @@ void QmlUiBridge::poll()
     emitIfChangedBool("lock", lockDirection(), "lockDirectionChanged");
     emitIfChangedBool("canStart", canStart(), "canStartChanged");
 
+    if (m_searchUsesGpu != searchUsesGpu()) {
+        m_searchUsesGpu = searchUsesGpu();
+        emit searchUsesGpuChanged();
+    }
     if (m_running != running()) {
         m_running = running();
         emit runningChanged();
@@ -1620,6 +1623,7 @@ void QmlUiBridge::poll()
     emitIfChanged("feedbackLog", feedbackLog(), "activityChanged");
     emitIfChanged("logText", logText(), "activityChanged");
     emitIfChanged("resourceText", resourceText(), "activityChanged");
+    emitIfChangedBool("gpuProbing", gpuProbing(), "gpuProbeChanged");
     emitIfChangedBool("gpuAvailable", gpuAvailable(), "gpuProbeChanged");
     emitIfChanged("gpuStatusText", gpuStatusText(), "gpuProbeChanged");
     emitIfChanged("gpuDevice", gpuDevice(), "gpuProbeChanged");

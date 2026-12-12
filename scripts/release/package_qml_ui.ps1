@@ -81,7 +81,7 @@ foreach ($sub in @("i18n", "help", "prescan")) {
 $config = @"
 {
   "cache": { "maxSizeMB": 5120 },
-  "gpu": { "enabled": true }
+  "gpu": { "enabled": false }
 }
 "@
 Set-Content -Path (Join-Path $DistDir "config.json") -Value $config -Encoding UTF8

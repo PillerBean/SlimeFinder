@@ -74,17 +74,13 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 Text {
-                    text: "GPU 加速"; color: Theme.ink2
+                    text: "GPU 状态"; color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 11
                 }
                 Rectangle {
                     width: 8; height: 8; radius: 4
                     color: backend.gpuAvailable ? Theme.brand500
                            : (backend.gpuEnabled ? Theme.amber : Theme.faint)
-                }
-                AppSwitch {
-                    checked: backend.gpuEnabled
-                    onToggled: backend.gpuEnabled = checked
                 }
                 AppButton {
                     text: backend.gpuProbing ? "检测中…" : "检测 GPU"
