@@ -307,10 +307,11 @@ void MainWindow::maybeAutoCheckGpuAtStartup()
         startGpuProbeAsync();
         return;
     }
-    // 未启用也探测一次：仅用于“检测”展示，不改变 GPU 开关，不自动启用。
-    startGpuProbeAsync();
-    Logger::info("启动时 GPU 未启用：仅执行可用性检测，不自动开启");
-    slime::IncidentLog::note("启动检测 GPU：未启用，仅检测");
+    // GPU 未启用时不在启动阶段初始化 OpenCL：异常驱动可能直接崩溃原生代码，
+    // 且未启用时没有任何运行时收益。需要检测时由用户点击“检测一次”显式触发。
+    updateGpuStatusUi(); // 明确显示「未启用」，而不是保留上一次的检测文案
+    Logger::info("启动时 GPU 未启用：跳过 OpenCL 初始化，等待用户手动检测");
+    slime::IncidentLog::note("启动未检测 GPU：未启用，避免驱动初始化风险");
 }
 
 void MainWindow::startGpuProbeAsync()

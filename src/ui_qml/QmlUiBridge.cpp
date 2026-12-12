@@ -21,6 +21,7 @@
 #include <QDesktopServices>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -1440,9 +1441,18 @@ void QmlUiBridge::openReleasePage()
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/PillerBean/SlimeFinder/releases")));
 }
 
+bool QmlUiBridge::gpuProbing() const
+{
+    if (!m_window) return false;
+    // 探测线程真正结束前保持 busy；即使 OpenCL 初始化极快，也保证至少显示一小段检测动画。
+    if (m_gpuProbeVisualStart.isValid() && m_gpuProbeVisualStart.elapsed() < 700) return true;
+    return m_window->m_gpuProbeFuture.valid();
+}
+
 void QmlUiBridge::probeGpu()
 {
     if (!m_window) return;
+    m_gpuProbeVisualStart.restart();
     // 只检测，不改变 GPU 开关；检测通过也不会自动启用。开关只在硬件面板里切换。
     m_window->startGpuProbeAsync();
     emit gpuProbeChanged();

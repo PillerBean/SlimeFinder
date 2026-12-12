@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QTimer>
 #include <QString>
@@ -227,7 +228,7 @@ public:
     QString gpuSummary() const;
     QString aboutSummary() const;
     bool gpuAvailable() const;
-    bool gpuProbing() const { return m_gpuProbing; }
+    bool gpuProbing() const;
     bool updateChecking() const { return m_updateChecking; }
     bool updateAvailable() const { return m_updateAvailable; }
     QString updateStatus() const { return m_updateStatus; }
@@ -374,6 +375,7 @@ private:
     bool m_shutdownRequested = false;
     bool m_shutdownOk = true;
     bool m_gpuProbing = false;
+    QElapsedTimer m_gpuProbeVisualStart;
     int m_cacheBuildRadius = -1;
     bool m_updateChecking = false;
     bool m_updateAvailable = false;

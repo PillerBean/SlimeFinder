@@ -19,7 +19,8 @@ Rectangle {
     implicitHeight: small ? 26 : 34
     radius: Theme.radiusSmall
     color: {
-        if (!root.enabled || root.busy) return Theme.surface2
+        if (!root.enabled) return Theme.surface2
+        if (root.busy) return root.primary ? Theme.brand700 : Theme.surface2
         if (root.primary) return root.hovered ? Theme.brand800 : Theme.brand700
         if (root.ghost) return root.hovered ? Theme.surfaceHover : "transparent"
         if (root.danger) return root.hovered ? Theme.amberSoft : Theme.surface
@@ -31,7 +32,7 @@ Rectangle {
         if (root.danger) return Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.35)
         return Theme.line
     }
-    opacity: (root.enabled && !root.busy) ? 1.0 : 0.55
+    opacity: !root.enabled ? 0.55 : (root.busy ? 0.92 : 1.0)
     scale: mouse.pressed && root.enabled && !root.busy ? 0.985 : 1.0
 
     Behavior on color { ColorAnimation { duration: Theme.motionFast } }
