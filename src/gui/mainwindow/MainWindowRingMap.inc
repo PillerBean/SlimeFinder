@@ -804,8 +804,16 @@ void MainWindow::runRingSearch()
                 // 注意：候选数量、count 阈值、坐标范围、确定性排序、app/game/spec 版本
                 // 已在 loadPrescanSeedCacheChecked 内统一校验；这里不再使用旧的
                 // max(8, requestedTopN) 低门槛，避免半成品/旧版缓存拉低结果质量。
-                const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
-                                           state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
+                bool gpuPrescanOk = false;
+                if (!prescanFromSeedCache && state->gpu) {
+                    // QML 硬件面板只按“本次运行是否真的使用 GPU 预筛”显示 CPU/GPU 动画。
+                    // prescanSeeds 是环形新种子路径的主要 GPU 计算；必须在开始前置位，
+                    // 让动画在预筛期间就切到 GPU；失败回退 CPU 时再复位。
+                    state->gpuRuntimeUsed.store(true, std::memory_order_relaxed);
+                    gpuPrescanOk = state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
+                    if (!gpuPrescanOk)
+                        state->gpuRuntimeUsed.store(false, std::memory_order_relaxed);
+                }
                 bool cachePrescanOk = false;
                 if (!prescanFromSeedCache && !gpuPrescanOk && ringCache) {
                     std::string cerr;

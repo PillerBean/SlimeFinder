@@ -321,7 +321,7 @@ if ($payloadChecks) {
             @{ Name = "i18n language packs"; Files = @("assets\i18n\zh-CN.json", "assets\i18n\zh-TW.json", "assets\i18n\en-US.json") },
             @{ Name = "help pages"; Files = @("assets\help\tutorial-zh-CN.html", "assets\help\tutorial-zh-TW.html", "assets\help\tutorial-en-US.html") },
             @{ Name = "QML translations"; Files = @("assets\i18n\qml-en-US.json", "assets\i18n\qml-zh-TW.json") },
-            @{ Name = "bundled CJK font"; Files = @("assets\fonts\NotoSansSC-VF.ttf", "assets\fonts\OFL.txt") },
+            @{ Name = "bundled CJK font"; Files = @("assets\fonts\NotoSansSC-Medium.otf", "assets\fonts\OFL.txt") },
             @{ Name = "Bedrock prescan seed table"; Files = @("assets\prescan\bedrock_fullmap.seeds") },
             @{ Name = "release metadata"; Files = @("build_date.txt") }
         )

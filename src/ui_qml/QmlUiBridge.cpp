@@ -1541,7 +1541,7 @@ void QmlUiBridge::checkUpdate()
             return out;
         };
         const QList<int> a = parts(latest);
-        const QList<int> b = parts(QStringLiteral("3.18.1.1"));
+        const QList<int> b = parts(QStringLiteral("3.18.1.2"));
         bool newer = false;
         for (int i = 0; i < qMax(a.size(), b.size()); ++i) {
             const int x = i < a.size() ? a[i] : 0;
@@ -1607,7 +1607,7 @@ void QmlUiBridge::probeGpu()
 
 QString QmlUiBridge::aboutSummary() const
 {
-    return QStringLiteral("SlimeFinder v3.18.1.1\n\n"
+    return QStringLiteral("SlimeFinder v3.18.1.2\n\n"
                           "史莱姆区块查找器\n"
                           "Java / 基岩版 · C++20 · Qt 6\n\n"
                           "许可：PolyForm Noncommercial 1.0.0\n"

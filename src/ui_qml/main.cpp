@@ -35,7 +35,7 @@ namespace {
 void loadBundledFonts()
 {
     const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets/fonts");
-    const QStringList files = { QStringLiteral("NotoSansSC-VF.ttf") };
+    const QStringList files = { QStringLiteral("NotoSansSC-Medium.otf") };
     for (const QString& name : files) {
         const QString path = dir + QLatin1Char('/') + name;
         if (QFileInfo::exists(path)) {
@@ -53,7 +53,7 @@ int main(int argc, char** argv)
     loadBundledFonts();
     QCoreApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     QCoreApplication::setApplicationName(QStringLiteral("SlimeFinder QML"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.1"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.2"));
     app.setQuitOnLastWindowClosed(true);
 
     slime::ui::initTextCatalog();

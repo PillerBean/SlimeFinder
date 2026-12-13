@@ -112,11 +112,11 @@ Only public **optimization ideas** are referenced; implementations are independe
 | **Stable (Latest)** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
-- Full release notes: [docs/release_notes/v3.18.1.1.md](docs/release_notes/v3.18.1.1.md);
+- Full release notes: [docs/release_notes/v3.18.1.2.md](docs/release_notes/v3.18.1.2.md);
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.15.6.1**; latest test: **v3.18.1.1** (QML test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 never received stable-release approval and are test builds; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
+- Current stable: **v3.15.6.1**; latest test: **v3.18.1.2** (QML test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 / v3.18.1.2 never received stable-release approval and are test builds; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
 - Release policy: stable releases require explicit user approval, including hotfixes; see [AGENTS.md](AGENTS.md).
 
 ## Quick start
@@ -186,7 +186,7 @@ This project is **source-available for non-commercial use**:
   attribute the source: **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - Commercial use (including paid products/services or commercial operation) requires separate written
   permission from the author
-- Bundled font: Noto Sans SC Variable (SIL Open Font License 1.1; see `assets/fonts/OFL.txt`).
+- Bundled font: Noto Sans SC Medium (SIL Open Font License 1.1; see `assets/fonts/OFL.txt`).
 - Third-party components: cubiomes (MIT), OpenCL-Headers (Apache-2.0), Qt 6 (LGPLv3/GPLv3/commercial;
   whichever Qt components are bundled in the release package); see [NOTICE](NOTICE)
 

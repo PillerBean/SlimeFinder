@@ -109,11 +109,11 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **测试版 / 历史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（带 `Pre-release` 标记的是测试版；历史版本为二进制归档） |
 
-- 本版完整更新说明：[docs/release_notes/v3.18.1.1.md](docs/release_notes/v3.18.1.1.md)；
+- 本版完整更新说明：[docs/release_notes/v3.18.1.2.md](docs/release_notes/v3.18.1.2.md)；
 - 平台：Windows 10 1809+ / 11 x64；
 - **仅提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；便携 zip 已停发，旧 zip 见历史 Release；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或安装；请手动下载 Setup 并核对 SHA256；
-- 当前正式版：**v3.15.6.1**；最新测试版：**v3.18.1.1**（QML 测试版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 均未获正式发布许可，已撤回正式资格；v3.12.3 / v3.14.0 也已撤回正式版资格**；全部版本以 Releases 页面为准。
+- 当前正式版：**v3.15.6.1**；最新测试版：**v3.18.1.2**（QML 测试版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 / v3.18.1.2 均未获正式发布许可，已撤回正式资格；v3.12.3 / v3.14.0 也已撤回正式版资格**；全部版本以 Releases 页面为准。
 - 发布规则：正式版必须由用户明确批准，热修也不例外；详见 [AGENTS.md](AGENTS.md)。
 
 ## 快速开始
@@ -176,7 +176,7 @@ build\slime_tests.exe --unit
 - 任何复制、再分发或修改版必须保留版权声明与 Required Notice，并注明来源：
   **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - 商业使用（含付费产品或服务、商业运营）需作者另行书面授权
-- 内置字体：Noto Sans SC Variable（SIL Open Font License 1.1，见 `assets/fonts/OFL.txt`）。
+- 内置字体：Noto Sans SC Medium（SIL Open Font License 1.1，见 `assets/fonts/OFL.txt`）。
 - 第三方组件：cubiomes（MIT）、OpenCL-Headers（Apache-2.0）、Qt 6（LGPLv3/GPLv3/商业许可，
   以发行包内 Qt 组件为准）；详见 [NOTICE](NOTICE)
 

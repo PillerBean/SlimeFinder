@@ -30,7 +30,9 @@ QtObject {
     readonly property color amberSoft: dark ? "#2A2415" : "#FFF7E8"
     readonly property color danger: dark ? "#E08D8D" : "#B74949"
 
-    readonly property string fontFamily: "Noto Sans SC"
+    // v3.18.1.2：原 Noto Sans SC Regular 在 100% DPI/小字号下笔画过细；
+    // 改为随包 Noto Sans SC Medium，提升中文正文可读性。
+    readonly property string fontFamily: "Noto Sans SC Medium"
     readonly property int radius: 12
     readonly property int radiusSmall: 8
     readonly property int controlHeight: 32
