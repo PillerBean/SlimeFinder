@@ -152,13 +152,13 @@ powershell -ExecutionPolicy Bypass -File scripts\release\verify_package_content.
 
 ## 5. 发布命名
 
-正式版命名示例（当前正式版 v3.15.6.1）：
+正式版命名示例（当前正式版 v3.18.1.3）：
 
 ```text
-v3.15.6.1
-SlimeFinder-3.15.6.1-Setup.exe
-SHA256SUMS-3.15.6.1.txt
-docs/release_notes/v3.15.6.1.md
+v3.18.1.3
+SlimeFinder-3.18.1.3-Setup.exe
+SHA256SUMS-3.18.1.3.txt
+docs/release_notes/v3.18.1.3.md
 ```
 
 Git tag 与 `version` 清单字段均为四段；Wiki 排序按数字分段，兼容历史三段版本。
