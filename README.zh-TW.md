@@ -109,12 +109,12 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **測試版 / 歷史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（帶 `Pre-release` 標記的是測試版；歷史版本為二進位封存） |
 
-- 本版完整更新說明：[docs/release_notes/v3.18.1.2.md](docs/release_notes/v3.18.1.2.md)；
+- 本版完整更新說明：[docs/release_notes/v3.18.1.1.md](docs/release_notes/v3.18.1.1.md)；
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.15.6.1**；最新測試版：**v3.18.1.2**（QML 測試版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 / v3.18.1.2 均未取得正式發布許可，已撤回正式資格；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
-- 發布規則：正式版必須由使用者明確批准，熱修也不例外；詳見 [AGENTS.md](AGENTS.md)。
+- 目前正式版：**v3.15.6.1**；最新測試版：**v3.18.1.1**（QML 測試版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 均未取得正式發布許可，已撤回正式資格；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 發布規則：**任何發包 / Release 上傳都必須由使用者明確批准，測試包和熱修也不例外**；本機構建不算發包。詳見 [AGENTS.md](AGENTS.md)。
 
 ## 快速開始
 

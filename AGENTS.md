@@ -2,25 +2,32 @@
 
 This file is a hard constraint for agents and maintainers working in this repository.
 
-## Stable releases require explicit user approval
+## No package / release publication without explicit user approval
 
-- **Never publish a stable / Latest GitHub Release without the user explicitly approving a stable release.**
-  This applies to every release, including hotfixes for an existing stable version.
-- Building, packaging, testing, and uploading a **Pre-release** test build is allowed when the task calls for it.
-- A stable release means all of the following:
-  - GitHub Release is not marked `Pre-release`;
-  - `make_latest` is `true` or the release otherwise becomes Latest;
-  - README / Wiki / `version.json` claim a new current stable version.
+- **Never create, publish, or upload a GitHub Release or any package artifact without the user explicitly approving that publication.**
+  This includes:
+  - stable / Latest releases;
+  - Pre-release / test releases;
+  - draft releases with uploaded assets;
+  - portable zips, installers, or any other download attachment.
+- The user's approval must cover **the act of publishing/uploading**, not just “fix it”, “update it”, or “build it”.
+- Building and packaging locally for testing is allowed. Uploading the result anywhere does not become allowed because it is a test build.
+
+## Stable releases
+
+- A stable / Latest release additionally requires explicit approval that it is a **formal/stable** release.
+- Never mark a release non-prerelease, set `make_latest=true`, or change a Pre-release to stable without that explicit approval.
+- Hotfixes to a stable release are subject to the same rule.
 
 ## Default behavior
 
-- Default to **Pre-release** (`prerelease=true`, `make_latest=false`).
-- Do not change a release from Pre-release to stable, and do not create a new stable release, unless the user explicitly says to publish a formal/stable release.
-- A request to “fix”, “publish”, “update the release”, or “hotfix” does **not** grant stable-release permission.
-- When withdrawing stable status, set `prerelease=true` and `make_latest=false`; restore the stable manifest to the last approved stable version.
+- Default to **local artifact only**. Do not publish a Release unless explicitly instructed.
+- Do not change release flags, upload assets, or rewrite `version.json` / `version-beta.json` to point at a package that has not been approved for distribution.
+- If an unauthorized release or asset was created, remove it and restore the manifests/docs to the last approved state.
+- A request to “fix”, “publish”, “update the release”, “hotfix”, or “以本地更新” does not grant package-publication permission.
 
 ## Manifest rules
 
-- `version.json` is the stable channel and must point to the last **user-approved** stable release.
-- `version-beta.json` is the test channel and may point to the newest test build.
-- Never generate or rewrite the stable manifest to point at an unapproved release.
+- `version.json` is the stable channel and must point to the last **user-approved stable** release.
+- `version-beta.json` may point only to a package that the user has approved making available.
+- Never generate or rewrite either manifest to point at an unapproved release.
