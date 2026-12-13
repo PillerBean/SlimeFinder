@@ -1,5 +1,7 @@
 # GitHub 发布与手动更新准备指南（SlimeFinder）
 
+> ⚠️ **2026-12-13 起：正式版发布必须获得用户明确批准；未经批准不得创建正式版、不得把 Pre-release 改为正式版、不得设置 Latest，热修也不例外。默认只能发 Pre-release。**
+
 > ⚠️ **强制流程：2026-11-10 起以 [`release_process_decision.md`](release_process_decision.md) 为准。**
 > 核心规则：**Git 历史是唯一事实来源；`git push` 不成功就不发布。**
 > 禁止用 GitHub API 直接创建 tree/commit 替代 git push 上传源码。
@@ -296,4 +298,3 @@ git add version.json && git commit -m "release: version.json 3.10.12.10" && git 
 - 下载 zip 到 `%USERPROFILE%\Downloads\SlimeFinder-update-v<版本>\`；
 - 下载后用 Release 的 `SHA256SUMS-<版本>.txt` 校验；校验失败自动删除；
 - 目前是「下载后提示用户手动解压覆盖」，不做静默替换。
-

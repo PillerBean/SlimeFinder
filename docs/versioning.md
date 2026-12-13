@@ -1,7 +1,7 @@
 # 版本号规则（四段式）
 
 > 权威规则。发布流程、脚本和所有版本字面量都以本文件为准。
-> 当前基线：**v3.18.1.1 已发布（正式版，预筛缓存质量门槛修复）**。
+> 当前正式版基线：**v3.15.6.1（最后获用户批准的正式版）**。v3.18.x 均为测试版；未经用户明确批准不得发布正式版，热修也不例外（见 `AGENTS.md`）。
 > 从 **3.15.5.1** 起，所有新版本使用四段式 `a.b.c.d`。
 
 ## 1. 格式
@@ -150,11 +150,13 @@ powershell -ExecutionPolicy Bypass -File scripts\release\verify_package_content.
 
 ## 5. 发布命名
 
+正式版命名示例（当前正式版 v3.15.6.1）：
+
 ```text
-v3.18.1.1
-SlimeFinder-3.18.1.1-Setup.exe
-SHA256SUMS-3.18.1.1.txt
-docs/release_notes/v3.18.1.1.md
+v3.15.6.1
+SlimeFinder-3.15.6.1-Setup.exe
+SHA256SUMS-3.15.6.1.txt
+docs/release_notes/v3.15.6.1.md
 ```
 
 Git tag 与 `version` 清单字段均为四段；Wiki 排序按数字分段，兼容历史三段版本。

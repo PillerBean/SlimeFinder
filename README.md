@@ -113,7 +113,8 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
 - 平台：Windows 10 1809+ / 11 x64；
 - **仅提供安装包** `SlimeFinder-*-Setup.exe`（默认安装到 Program Files，需管理员权限）；便携 zip 已停发，旧 zip 见历史 Release；
 - 更新方式：自 v3.12.3 起仅提示新版本，不再自动下载或安装；请手动下载 Setup 并核对 SHA256；
-- 当前正式版：**v3.18.1.1**；最新测试版：**v3.18.1.0**（QML 测试版）。**v3.12.3 / v3.14.0 已撤回正式版资格**；全部版本以 Releases 页面为准。
+- 当前正式版：**v3.15.6.1**；最新测试版：**v3.18.1.1**（QML 测试版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 均未获正式发布许可，已撤回正式资格；v3.12.3 / v3.14.0 也已撤回正式版资格**；全部版本以 Releases 页面为准。
+- 发布规则：正式版必须由用户明确批准，热修也不例外；详见 [AGENTS.md](AGENTS.md)。
 
 ## 快速开始
 
@@ -161,7 +162,7 @@ build\slime_tests.exe --unit
 
 ## 版本与发布规则
 
-- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 `v3.18.1.1`）；具体规则见 [docs/versioning.md](docs/versioning.md)；
+- 版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 `v3.15.6.1`；QML 版本均为测试版）；具体规则见 [docs/versioning.md](docs/versioning.md)；
   发布前运行 `scripts/release/verify_package_content.ps1` 校验各版本字面量一致；
 - **正式发布**：Release 不勾 `Pre-release` ⇒ 成为 Latest（作为手动下载入口，不再自动更新）；
 - **测试发布**：勾选 `Pre-release` ⇒ 不会成为 Latest；

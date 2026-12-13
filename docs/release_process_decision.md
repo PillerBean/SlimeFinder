@@ -1,5 +1,11 @@
 # GitHub 发布流程决策（强制遵守）
 
+> **2026-12-13 追加硬规则（优先于下文所有“正式发布”步骤）：**
+> **未经用户明确批准，禁止发布正式版 / Latest，包括对正式版的热修。**
+> 默认只能发 GitHub Pre-release（`prerelease=true`、`make_latest=false`）；
+> 不得把已有 Release 从 Pre-release 改为正式版；不得把 `version.json` 指向未获批准的版本。
+> 唯一例外：用户明确说“发布正式版 / 正式发布 / 设为 Latest”。请求“修复 / 发布 / 更新 / 热修”不等于正式版授权。
+
 > 版本号规则见 [`docs/versioning.md`](versioning.md)：四段式 `a.b.c.d`；本文件中的 `X.Y.Z.W` 占位符按此替换。
 
 > 决策日期：2026-11-10

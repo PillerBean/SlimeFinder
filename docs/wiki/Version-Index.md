@@ -6,7 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
-| SlimeFinder v3.18.1.1（预筛缓存质量门槛正式版） | 正式版 | [v3.18.1.1](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.1) |
+| SlimeFinder v3.18.1.1（预筛缓存质量门槛测试版） | 测试版 | [v3.18.1.1](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.1) |
 | SlimeFinder v3.18.1.0（QML 多语言/字体测试版） | 测试版 | [v3.18.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.0) |
 | SlimeFinder v3.18.0.0（QML 测试版） | 测试版 | [v3.18.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.0.0) |
 | SlimeFinder v3.17.2.0 | 测试版 | [v3.17.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.2.0) |
