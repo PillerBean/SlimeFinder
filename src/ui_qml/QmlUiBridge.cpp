@@ -1,4 +1,4 @@
-﻿#include "QmlUiBridge.h"
+#include "QmlUiBridge.h"
 
 #include "i18n/UiText.h"
 #include "gui/mainwindow/MainWindow.h"
@@ -1006,6 +1006,15 @@ void QmlUiBridge::clearPattern()
 void QmlUiBridge::applyPreset(int preset)
 {
     if (!m_window || !m_window->m_w) return;
+    const bool bedrock = m_window->m_w->bedrockRadio && m_window->m_w->bedrockRadio->isChecked();
+    // 基岩版“世界”档：第四档直接落到基岩边界 131072。
+    // 其余三档走隐藏按钮的 applyPreset 适配（附近 1024 / 局部 8192 / 全局 32768）。
+    if (bedrock && preset == 3) {
+        m_window->m_wholeMapConfirmed = false;
+        m_window->applyPreset(131072);
+        emit radiusChanged();
+        return;
+    }
     QPushButton* button = nullptr;
     switch (preset) {
     case 0: button = m_window->m_w->presetNear; break;
@@ -1541,7 +1550,7 @@ void QmlUiBridge::checkUpdate()
             return out;
         };
         const QList<int> a = parts(latest);
-        const QList<int> b = parts(QStringLiteral("3.18.1.2"));
+        const QList<int> b = parts(QStringLiteral("3.18.1.3"));
         bool newer = false;
         for (int i = 0; i < qMax(a.size(), b.size()); ++i) {
             const int x = i < a.size() ? a[i] : 0;
@@ -1607,7 +1616,7 @@ void QmlUiBridge::probeGpu()
 
 QString QmlUiBridge::aboutSummary() const
 {
-    return QStringLiteral("SlimeFinder v3.18.1.2\n\n"
+    return QStringLiteral("SlimeFinder v3.18.1.3\n\n"
                           "史莱姆区块查找器\n"
                           "Java / 基岩版 · C++20 · Qt 6\n\n"
                           "许可：PolyForm Noncommercial 1.0.0\n"
@@ -1869,4 +1878,3 @@ void QmlUiBridge::rebuildResults()
 }
 
 } // namespace slime
-

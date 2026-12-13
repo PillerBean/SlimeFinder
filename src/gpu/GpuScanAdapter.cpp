@@ -439,8 +439,9 @@ public:
     {
         if (!m_session) return {};
         const GpuDeviceInfo& d = m_session->device();
-        if (d.name.empty()) return {};
-        return d.vendor.empty() ? d.name : (d.name + " (" + d.vendor + ")");
+        // 用户界面展示实际板卡型号（如 "AMD Radeon RX 6750 GRE 10GB"）；
+        // 不再拼接 "gfx1031 (Advanced Micro Devices, Inc.)" 这类架构/厂商代号。
+        return d.name;
     }
 
     uint64_t globalMemBytes() const noexcept override

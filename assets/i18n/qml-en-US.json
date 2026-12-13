@@ -37,7 +37,6 @@
   "PolyForm Noncommercial · 非商业使用许可": "PolyForm Noncommercial · Noncommercial use license",
   "SlimeFinder 命令终端\n输入 help 查看命令；↑↓ 历史，Tab 补全。\n": "SlimeFinder terminal\nType help for commands; ↑↓ history, Tab completion.\n",
   "Tab 补全 · Enter 执行": "Tab to complete · Enter to run",
-  "gfx · 风扇全速": "gfx · fans at full speed",
   "一次搜索最多记录几个结果": "Max results recorded per search",
   "万/秒": "10K/s",
   "上界": "Upper bound",
@@ -385,5 +384,6 @@
   "选择后自动重启": "Restarts automatically after selection",
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
-  "史莱姆区块查找器 · v3.18.1.2": "Slime Chunk Finder · v3.18.1.2"
+  "GPU 风扇全速": "GPU · fans at full speed",
+  "史莱姆区块查找器 · v3.18.1.3": "Slime Chunk Finder · v3.18.1.3"
 }

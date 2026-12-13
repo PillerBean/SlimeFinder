@@ -134,10 +134,6 @@ add_custom_command(TARGET SlimeFinderQml POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/assets/prescan
             $<TARGET_FILE_DIR:SlimeFinderQml>/assets/prescan)
-add_custom_command(TARGET SlimeFinderQml POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts
-            $<TARGET_FILE_DIR:SlimeFinderQml>/assets/fonts)
 
 
 

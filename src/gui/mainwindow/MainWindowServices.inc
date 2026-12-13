@@ -485,8 +485,11 @@ void MainWindow::applyPreset(int halfSpan)
 {
     int adapted = halfSpan;
     if (m_w && m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) {
-        if (halfSpan >= 1000000) adapted = kBedrockBoundChunk;
-        else if (halfSpan >= 200000) adapted = kBedrockBoundChunk / 2;
+        // v3.18.1.3（测试反馈）：基岩版四档范围显式区分，避免“全局/世界”同值。
+        // 附近 1024、局部 8192、全局 32768、世界 131072（= 基岩边界）。
+        if (halfSpan == 20000) adapted = 1024;
+        else if (halfSpan == 200000) adapted = 8192;
+        else if (halfSpan >= 1000000) adapted = 32768;
         else adapted = (std::min)(halfSpan, kBedrockBoundChunk);
     }
     setSearchRadius(adapted);
@@ -1164,4 +1167,3 @@ void MainWindow::showContact()
 //   图案模式：每个位置命中概率 = 0.1^绿格数 × 0.9^白格数（史莱姆区块约占 10%）
 //   密度模式：窗口内命中数 ≥ ceil(最小密度×格数) 的概率（二项分布尾概率）
 //   位置数：范围内可放置窗口的位置数（方向锁定时按 1/4 计）
-

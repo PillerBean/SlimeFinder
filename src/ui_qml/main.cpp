@@ -3,7 +3,6 @@
 #include <QShortcut>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QFontDatabase>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
@@ -31,29 +30,12 @@ static void slimeQmlMessageHandler(QtMsgType type, const QMessageLogContext&, co
     }
 }
 
-namespace {
-void loadBundledFonts()
-{
-    const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets/fonts");
-    const QStringList files = { QStringLiteral("NotoSansSC-Medium.otf") };
-    for (const QString& name : files) {
-        const QString path = dir + QLatin1Char('/') + name;
-        if (QFileInfo::exists(path)) {
-            const int id = QFontDatabase::addApplicationFont(path);
-            if (id >= 0)
-                qInfo("loaded bundled font: %s", qPrintable(QFontDatabase::applicationFontFamilies(id).value(0)));
-        }
-    }
-}
-}
-
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
-    loadBundledFonts();
     QCoreApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     QCoreApplication::setApplicationName(QStringLiteral("SlimeFinder QML"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.2"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.3"));
     app.setQuitOnLastWindowClosed(true);
 
     slime::ui::initTextCatalog();

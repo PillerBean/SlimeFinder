@@ -19,7 +19,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 支援 **GPU 加速、超大範圍搜尋、圖案匹配、單人/多人農場規劃、三維群系與版本化基岩版刷怪機制**。  
 判定結果與已驗證的參考實作逐位一致。
 
-自 **v3.18.0.0** 起預設使用全新的 QML 介面；v3.18.1.0 起支援簡體中文 / 繁體中文 / English，並內建 Noto Sans SC 中文字型。經典介面仍可透過 `SlimeFinder.exe --classic` 回溯。
+自 **v3.18.0.0** 起預設使用全新的 QML 介面；v3.18.1.0 起支援簡體中文 / 繁體中文 / English；介面使用系統 UI 字型，不再內建額外中文字型。經典介面仍可透過 `SlimeFinder.exe --classic` 回溯。
 
 [下載](#下載) · **[📦 版本索引](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [功能](#功能) · [常見問題](#常見問題) · [問題回饋](https://github.com/PillerBean/SlimeFinder/issues)
 
@@ -114,6 +114,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
 - 目前正式版：**v3.15.6.1**；最新測試版：**v3.18.1.1**（QML 測試版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 均未取得正式發布許可，已撤回正式資格；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 本機原始碼測試建置：**v3.18.1.3**（僅本機建置，未上傳、未發布、無下載）。
 - 發布規則：**任何發包 / Release 上傳都必須由使用者明確批准，測試包和熱修也不例外**；本機構建不算發包。詳見 [AGENTS.md](AGENTS.md)。
 
 ## 快速開始
@@ -180,7 +181,6 @@ build\slime_tests.exe --unit
 - 任何複製、再散佈或修改版必須保留著作權聲明與 Required Notice，並註明來源：
   **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - 商業使用（含付費產品或服務、商業營運）需作者另行書面授權
-- 內建字型：Noto Sans SC Medium（SIL Open Font License 1.1，見 `assets/fonts/OFL.txt`）。
 - 第三方元件：cubiomes（MIT）、OpenCL-Headers（Apache-2.0）、Qt 6（LGPLv3/GPLv3/商業授權，
   以發行包內 Qt 元件為準）；詳見 [NOTICE](NOTICE)
 

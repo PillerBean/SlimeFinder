@@ -24,6 +24,11 @@
 #include <queue>
 #include <algorithm>
 
+#ifndef CL_DEVICE_BOARD_NAME_AMD
+// AMD board-name extension (not part of the OpenCL 1.2 core headers).
+#define CL_DEVICE_BOARD_NAME_AMD 0x4038
+#endif
+
 namespace slimegpu {
 // 由 init() 按设备 vendor 字符串设置（AMD only）。
 bool g_h1PhaseVendorIsAmd = false;
@@ -107,6 +112,14 @@ bool fillDeviceInfo(const ClApi& api, cl_platform_id plat, cl_device_type type,
     info.platformVendor = queryPlatformString(api, plat, CL_PLATFORM_VENDOR);
     info.platformVersion = queryPlatformString(api, plat, CL_PLATFORM_VERSION);
     info.name = queryDeviceString(api, dev, CL_DEVICE_NAME);
+    // AMD 的 CL_DEVICE_NAME 在部分驱动上只有架构代号（如 gfx1031），
+    // 同一架构可能对应多张显卡；优先用板卡名扩展，拿到用户实际显卡型号。
+    // 非 AMD / 不支持该扩展时返回空，自然保留 CL_DEVICE_NAME。
+    {
+        const std::string board =
+            queryDeviceString(api, dev, static_cast<cl_device_info>(CL_DEVICE_BOARD_NAME_AMD));
+        if (!board.empty()) info.name = board;
+    }
     info.vendor = queryDeviceString(api, dev, CL_DEVICE_VENDOR);
     info.driverVersion = queryDeviceString(api, dev, CL_DRIVER_VERSION);
     info.deviceVersion = queryDeviceString(api, dev, CL_DEVICE_VERSION);
@@ -2827,4 +2840,3 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
 }
 
 } // namespace slimegpu
-

@@ -321,11 +321,10 @@ if ($payloadChecks) {
             @{ Name = "i18n language packs"; Files = @("assets\i18n\zh-CN.json", "assets\i18n\zh-TW.json", "assets\i18n\en-US.json") },
             @{ Name = "help pages"; Files = @("assets\help\tutorial-zh-CN.html", "assets\help\tutorial-zh-TW.html", "assets\help\tutorial-en-US.html") },
             @{ Name = "QML translations"; Files = @("assets\i18n\qml-en-US.json", "assets\i18n\qml-zh-TW.json") },
-            @{ Name = "bundled CJK font"; Files = @("assets\fonts\NotoSansSC-Medium.otf", "assets\fonts\OFL.txt") },
             @{ Name = "Bedrock prescan seed table"; Files = @("assets\prescan\bedrock_fullmap.seeds") },
             @{ Name = "release metadata"; Files = @("build_date.txt") }
         )
-        Pass "payload" "QML package detected" "validating QML package (translations/font, no per-language config files required)"
+        Pass "payload" "QML package detected" "validating QML package (translations, no per-language config files required)"
     } else {
         $requiredGroups = @(
             @{ Name = "core executables"; Files = @("SlimeFinder.exe", "slime_tests.exe", "slime_ocl_probe.exe", "slime_kernel_tests.exe", "slime_bedrock_biome_query.exe") },

@@ -20,7 +20,7 @@ A slime chunk finder and farm planner for Minecraft **Java / Bedrock Edition**, 
 planning, 3D biomes, and versioned Bedrock spawning mechanics.**
 Results match the verified reference implementation bit-for-bit.
 
-Since **v3.18.0.0** the app uses the new QML interface by default; v3.18.1.0 adds Simplified Chinese / Traditional Chinese / English and bundles Noto Sans SC. The classic UI remains available via `SlimeFinder.exe --classic`.
+Since **v3.18.0.0** the app uses the new QML interface by default; v3.18.1.0 adds Simplified Chinese / Traditional Chinese / English; the UI uses the system UI font and does not bundle an extra CJK font. The classic UI remains available via `SlimeFinder.exe --classic`.
 
 [Download](#downloads) · **[📦 Version index](https://github.com/PillerBean/SlimeFinder/wiki/Version-Index)** · [Wiki](https://github.com/PillerBean/SlimeFinder/wiki) · [Features](#features) · [FAQ](#faq) · [Issue tracker](https://github.com/PillerBean/SlimeFinder/issues)
 
@@ -117,6 +117,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
 - Current stable: **v3.15.6.1**; latest test: **v3.18.1.1** (QML test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 never received stable-release approval and are test builds; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
+- Local source test build: **v3.18.1.3** (local only; not uploaded, not published, no download).
 - Release policy: **any package upload / GitHub Release requires explicit user approval, including test builds and hotfixes**; local builds do not count as publishing. See [AGENTS.md](AGENTS.md).
 
 ## Quick start
@@ -186,7 +187,6 @@ This project is **source-available for non-commercial use**:
   attribute the source: **SlimeFinder — <https://github.com/PillerBean/SlimeFinder>**
 - Commercial use (including paid products/services or commercial operation) requires separate written
   permission from the author
-- Bundled font: Noto Sans SC Medium (SIL Open Font License 1.1; see `assets/fonts/OFL.txt`).
 - Third-party components: cubiomes (MIT), OpenCL-Headers (Apache-2.0), Qt 6 (LGPLv3/GPLv3/commercial;
   whichever Qt components are bundled in the release package); see [NOTICE](NOTICE)
 

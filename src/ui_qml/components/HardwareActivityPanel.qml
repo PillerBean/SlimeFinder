@@ -264,7 +264,7 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 2
             text: panel.running
-                  ? (panel.backendGpu ? backend.tr("gfx · 风扇全速") : backend.tr("CPU 核心升温 · 正在计算"))
+                  ? (panel.backendGpu ? backend.tr("GPU 风扇全速") : backend.tr("CPU 核心升温 · 正在计算"))
                   : (panel.selectedGpu
                      ? (panel.unavailable ? backend.tr("检测未通过 · 可切回 CPU") : backend.tr("GPU 加速已开启 · 空闲"))
                      : backend.tr("使用 CPU 搜索 · 空闲"))
