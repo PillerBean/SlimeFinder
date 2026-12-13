@@ -53,7 +53,7 @@ int main(int argc, char** argv)
     loadBundledFonts();
     QCoreApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     QCoreApplication::setApplicationName(QStringLiteral("SlimeFinder QML"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.1.1"));
     app.setQuitOnLastWindowClosed(true);
 
     slime::ui::initTextCatalog();

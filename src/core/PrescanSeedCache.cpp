@@ -4,8 +4,10 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 #include <cstdio>
 
 namespace slime {
@@ -104,6 +106,149 @@ bool loadPrescanSeedCache(const std::string& path, const std::string& key,
     return !out.empty();
 }
 
+bool validatePrescanSeedSet(const std::vector<PrescanSeed>& seeds,
+                            const PrescanParams& p, int requestedTopN,
+                            std::string* reason)
+{
+    if (reason) reason->clear();
+    const int g = p.windowSize;
+    if (g < 1 || g > 15) {
+        if (reason) *reason = "windowSize 不在 1..15";
+        return false;
+    }
+    if (p.maxSeeds < 1 || p.minX > p.maxX || p.minZ > p.maxZ) {
+        if (reason) *reason = "预筛参数非法";
+        return false;
+    }
+    if (seeds.empty()) {
+        if (reason) *reason = "缓存为空";
+        return false;
+    }
+    if (seeds.size() > static_cast<size_t>(p.maxSeeds)) {
+        if (reason) *reason = "候选数超过 maxSeeds";
+        return false;
+    }
+
+    double coverage = p.minCoverage;
+    if (!(coverage >= 0.0)) coverage = 0.0; // NaN 防御
+    coverage = std::clamp(coverage, 0.0, 1.0);
+    const int threshold =
+        (std::max)(1, static_cast<int>(std::ceil(coverage * static_cast<double>(g) * g - 1e-9)));
+    const int maxCount = g * g;
+    const int64_t minCx = static_cast<int64_t>(p.minX) + g / 2;
+    const int64_t maxCx = static_cast<int64_t>(p.maxX) - g + 1 + g / 2;
+    const int64_t minCz = static_cast<int64_t>(p.minZ) + g / 2;
+    const int64_t maxCz = static_cast<int64_t>(p.maxZ) - g + 1 + g / 2;
+
+    const int requested = (std::max)(1, requestedTopN);
+    const int floor = (std::min)(p.maxSeeds, (std::max)(32, requested));
+    if (static_cast<int>(seeds.size()) < floor) {
+        if (reason)
+            *reason = "候选数 " + std::to_string(seeds.size()) + " < 门槛 " +
+                      std::to_string(floor);
+        return false;
+    }
+
+    std::unordered_set<uint64_t> seen;
+    seen.reserve(seeds.size() * 2);
+    for (size_t i = 0; i < seeds.size(); ++i) {
+        const PrescanSeed& s = seeds[i];
+        if (s.count < threshold || s.count > maxCount) {
+            if (reason)
+                *reason = "候选 count=" + std::to_string(s.count) + " 不在阈值 [" +
+                          std::to_string(threshold) + "," + std::to_string(maxCount) + "]";
+            return false;
+        }
+        if (static_cast<int64_t>(s.cx) < minCx || static_cast<int64_t>(s.cx) > maxCx ||
+            static_cast<int64_t>(s.cz) < minCz || static_cast<int64_t>(s.cz) > maxCz) {
+            if (reason) *reason = "候选坐标越界";
+            return false;
+        }
+        const uint64_t packed =
+            (static_cast<uint64_t>(static_cast<uint32_t>(s.cx)) << 32) |
+            static_cast<uint32_t>(s.cz);
+        if (!seen.insert(packed).second) {
+            if (reason) *reason = "候选中心重复";
+            return false;
+        }
+        if (i > 0) {
+            const PrescanSeed& prev = seeds[i - 1];
+            const bool countOrdered = s.count <= prev.count;
+            const bool tieOrdered =
+                (s.count != prev.count) ||
+                (s.cx > prev.cx) ||
+                (s.cx == prev.cx && s.cz > prev.cz);
+            if (!countOrdered || !tieOrdered) {
+                if (reason) *reason = "候选未按 count/cx/cz 确定性排序";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool loadPrescanSeedCacheChecked(const std::string& path, const std::string& key,
+                                 const PrescanParams& p, int requestedTopN,
+                                 const std::string& appVersion,
+                                 const std::string& gameVersion,
+                                 bool allowMissingMeta,
+                                 std::vector<PrescanSeed>& out,
+                                 std::string* reason)
+{
+    out.clear();
+    if (reason) reason->clear();
+    if (!loadPrescanSeedCache(path, key, out)) {
+        if (reason) *reason = "缓存文件不存在/格式或 key 不匹配";
+        return false;
+    }
+
+    PrescanCacheMeta meta;
+    const bool hasMeta = readPrescanCacheMeta(path, &meta);
+    if (!hasMeta && !allowMissingMeta) {
+        out.clear();
+        if (reason) *reason = "缓存缺少 .meta 规范信息（旧版本/来源不明）";
+        return false;
+    }
+    if (hasMeta) {
+        if (meta.specVersion != kPrescanCacheSpecVersion) {
+            out.clear();
+            if (reason)
+                *reason = "缓存 specVersion=" + std::to_string(meta.specVersion) +
+                          " != " + std::to_string(kPrescanCacheSpecVersion);
+            return false;
+        }
+        if (meta.key != key) {
+            out.clear();
+            if (reason) *reason = "缓存 .meta key 不匹配";
+            return false;
+        }
+        if (meta.appVersion != appVersion) {
+            out.clear();
+            if (reason) *reason = "缓存由旧程序版本生成（appVersion 不匹配）";
+            return false;
+        }
+        if (meta.gameVersion != gameVersion) {
+            out.clear();
+            if (reason) *reason = "缓存与当前游戏/群系版本不匹配";
+            return false;
+        }
+        if (meta.source != "gpu" && meta.source != "bitmap") {
+            out.clear();
+            if (reason)
+                *reason = "缓存来源不是完整预筛（source='" + meta.source + "'）";
+            return false;
+        }
+    }
+
+    std::string contentReason;
+    if (!validatePrescanSeedSet(out, p, requestedTopN, &contentReason)) {
+        out.clear();
+        if (reason) *reason = "缓存内容不符合预筛规范：" + contentReason;
+        return false;
+    }
+    return true;
+}
+
 bool savePrescanSeedCache(const std::string& path, const std::string& key,
                           const std::vector<PrescanSeed>& seeds)
 {
@@ -146,15 +291,18 @@ std::string prescanCacheMetaPath(const std::string& cachePath)
 }
 
 bool writePrescanCacheMeta(const std::string& cachePath, const std::string& key,
-                           const std::string& appVersion, const std::string& gameVersion)
+                           const std::string& appVersion, const std::string& gameVersion,
+                           const std::string& source,
+                           int specVersion)
 {
     const std::filesystem::path mp = utf8Path(prescanCacheMetaPath(cachePath));
     std::error_code ec;
     if (mp.has_parent_path()) std::filesystem::create_directories(mp.parent_path(), ec);
     std::ofstream f(mp, std::ios::binary | std::ios::trunc);
     if (!f) return false;
-    f << "format=1\nappVersion=" << appVersion << "\ngameVersion=" << gameVersion
-      << "\nkey=" << key << "\n";
+    f << "format=3\nspecVersion=" << specVersion << "\nappVersion=" << appVersion
+      << "\ngameVersion=" << gameVersion << "\nsource=" << source << "\nkey=" << key
+      << "\n";
     return f.good();
 }
 
@@ -185,6 +333,30 @@ std::string metaValue(const std::filesystem::path& fp, const std::string& name)
     return {};
 }
 } // namespace
+
+bool readPrescanCacheMeta(const std::string& cachePath, PrescanCacheMeta* out)
+{
+    if (!out) return false;
+    *out = PrescanCacheMeta{};
+    const std::filesystem::path mp = utf8Path(prescanCacheMetaPath(cachePath));
+    std::error_code ec;
+    if (!std::filesystem::exists(mp, ec)) return false;
+
+    out->key = metaValue(mp, "key");
+    out->appVersion = metaValue(mp, "appVersion");
+    out->gameVersion = metaValue(mp, "gameVersion");
+    out->source = metaValue(mp, "source");
+    const std::string spec = metaValue(mp, "specVersion");
+    if (!spec.empty()) {
+        try {
+            out->specVersion = std::stoi(spec);
+        } catch (...) {
+            out->specVersion = 0;
+        }
+    }
+    out->present = true;
+    return true;
+}
 
 int prunePrescanCache(const std::string& cacheRoot, uint64_t maxBytes)
 {

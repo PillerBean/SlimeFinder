@@ -258,13 +258,25 @@ void MainWindow::runRingSearch()
             const std::string cacheDir = m_settings.cacheDir.isEmpty()
                                              ? appDirUtf8()
                                              : m_settings.cacheDir.toStdString();
+            const int predictedTopN =
+                (std::max)(1, static_cast<int>(m_w->targetCount ? m_w->targetCount->value() : 1));
+            const std::string predictedGameVersion =
+                bedrock ? (m_w->bedrockVersionCombo
+                               ? m_w->bedrockVersionCombo->currentData().toString().toStdString()
+                               : std::string("26.60"))
+                        : std::to_string(m_mapJavaVersionId);
+            const std::string bundledPrescan =
+                appDirUtf8() + "/assets/prescan/bedrock_fullmap.seeds";
             std::vector<slime::PrescanSeed> cachedSeeds;
             if (bedrock) {
                 const std::string key = slime::prescanSeedCacheKey(pp);
                 std::vector<std::string> paths{ slime::prescanCachePath(cacheDir, true, 0, key),
-                                                appDirUtf8() + "/assets/prescan/bedrock_fullmap.seeds" };
+                                                bundledPrescan };
                 for (const auto& path : paths) {
-                    if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) {
+                    std::string reason;
+                    if (slime::loadPrescanSeedCacheChecked(
+                            path, key, pp, predictedTopN, kAppVersion, predictedGameVersion,
+                            path == bundledPrescan, cachedSeeds, &reason)) {
                         cacheLikely = true;
                         break;
                     }
@@ -272,7 +284,12 @@ void MainWindow::runRingSearch()
             } else {
                 const std::string key = slime::javaPrescanSeedCacheKey(pp);
                 const std::string path = slime::prescanCachePath(cacheDir, false, seed, key);
-                if (slime::loadPrescanSeedCache(path, key, cachedSeeds)) cacheLikely = true;
+                std::string reason;
+                if (slime::loadPrescanSeedCacheChecked(
+                        path, key, pp, predictedTopN, kAppVersion, predictedGameVersion, false,
+                        cachedSeeds, &reason)) {
+                    cacheLikely = true;
+                }
             }
         }
         slime::TimingContext tc;
@@ -721,26 +738,40 @@ void MainWindow::runRingSearch()
                 pp.minSeparation = 16;
                 std::vector<slime::PrescanSeed> seeds;
                 std::string perr;
+                const std::string prescanGameVersion =
+                    bedrock ? state->bedrockVersionLabel
+                            : std::to_string(biomeVersionForStats);
+                const std::string bundledPrescan =
+                    state->appDir + "/assets/prescan/bedrock_fullmap.seeds";
                 // v3.15.x（基岩精确提速）：基岩版的预筛种子与世界种子无关，可按扫描参数/范围缓存。
                 //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
                 bool prescanFromSeedCache = false;
+                // 只有 GPU 全图预筛 / CPU 位图完整预筛（cachePrescanSeeds）的结果才允许写缓存；
+                // CPU 采样回退（cpuSquarePrescanSeeds）不是完整预筛，写入会拉低后续结果质量。
+                std::string cacheablePrescanSource;
                 if (bedrock && !cancelRequested()) {
                     // 基岩：种子无关，可查用户缓存 / 随包全图种子表。
                     const std::string cacheKey = slime::prescanSeedCacheKey(pp);
-                    const std::string cacheFile = slime::prescanCacheFileName(cacheKey);
                     std::vector<std::string> cachePaths;
                     if (!state->prescanCacheDir.empty())
                         cachePaths.push_back(slime::prescanCachePath(state->prescanCacheDir, true, 0, cacheKey));
                     if (!state->appDir.empty())
-                        cachePaths.push_back(state->appDir + "/assets/prescan/bedrock_fullmap.seeds");
+                        cachePaths.push_back(bundledPrescan);
                     for (const auto& cachePath : cachePaths) {
-                        if (slime::loadPrescanSeedCache(cachePath, cacheKey, seeds)) {
+                        std::string cacheReason;
+                        if (slime::loadPrescanSeedCacheChecked(
+                                cachePath, cacheKey, pp, state->requestedTopN, kAppVersion,
+                                prescanGameVersion, cachePath == bundledPrescan, seeds,
+                                &cacheReason)) {
                             prescanFromSeedCache = true;
                             state->prescanCacheHit = true;
                             std::fprintf(stderr,
                                          "[环形] 基岩版预筛种子缓存命中：%zu 个种子（免整图扫描，质量一致）\n",
                                          seeds.size());
                             break;
+                        } else if (!cacheReason.empty()) {
+                            std::fprintf(stderr, "[环形] 基岩版预筛缓存被规范门槛拒绝：%s\n",
+                                         cacheReason.c_str());
                         }
                     }
                 } else if (!bedrock && !cancelRequested() && !state->prescanCacheDir.empty()) {
@@ -748,12 +779,18 @@ void MainWindow::runRingSearch()
                     const std::string cacheKey = slime::javaPrescanSeedCacheKey(pp);
                     const std::string cachePath =
                         slime::prescanCachePath(state->prescanCacheDir, false, seed, cacheKey);
-                    if (slime::loadPrescanSeedCache(cachePath, cacheKey, seeds)) {
+                    std::string cacheReason;
+                    if (slime::loadPrescanSeedCacheChecked(
+                            cachePath, cacheKey, pp, state->requestedTopN, kAppVersion,
+                            prescanGameVersion, false, seeds, &cacheReason)) {
                         prescanFromSeedCache = true;
                         state->prescanCacheHit = true;
                         std::fprintf(stderr,
                                      "[环形] Java 预筛种子缓存命中：%zu 个种子（免整图扫描，质量一致）\n",
                                      seeds.size());
+                    } else if (!cacheReason.empty()) {
+                        std::fprintf(stderr, "[环形] Java 预筛缓存被规范门槛拒绝：%s\n",
+                                     cacheReason.c_str());
                     }
                 }
                 // v3.15.x（渐进式结果）：缓存未命中时才先跑快速抽样；缓存命中时最终结果很快，不需要中间结果。
@@ -764,14 +801,9 @@ void MainWindow::runRingSearch()
                 //      （确定性种子、免 GPU 依赖；无 GPU 用户首次获得完整质量的预筛精修/k3 档）；
                 //   3) 两路都不可用 ⇒ 回退快速抽样（原行为，语义不变）。
                 // 数据与取舍见 docs/planning/k3_cache_prescan.md §6/§7。
-                if (prescanFromSeedCache &&
-                    static_cast<int>(seeds.size()) < (std::max)(8, state->requestedTopN)) {
-                    std::fprintf(stderr, "[环形] 预筛种子缓存过少（%zu < %d），忽略并重新预筛\n",
-                                 seeds.size(), (std::max)(8, state->requestedTopN));
-                    seeds.clear();
-                    prescanFromSeedCache = false;
-                    state->prescanCacheHit = false;
-                }
+                // 注意：候选数量、count 阈值、坐标范围、确定性排序、app/game/spec 版本
+                // 已在 loadPrescanSeedCacheChecked 内统一校验；这里不再使用旧的
+                // max(8, requestedTopN) 低门槛，避免半成品/旧版缓存拉低结果质量。
                 const bool gpuPrescanOk = !prescanFromSeedCache && state->gpu &&
                                            state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
                 bool cachePrescanOk = false;
@@ -785,6 +817,7 @@ void MainWindow::runRingSearch()
                                      cerr.empty() ? "原因未知" : cerr.c_str());
                     }
                 }
+                if (!prescanFromSeedCache && gpuPrescanOk) cacheablePrescanSource = "gpu";
                 // 无 GPU / GPU 预筛失败 / 无缓存时，用 CPU 正方形窗口预筛保住 K3 质量，
                 // 不再直接退化为随机快速抽样。
                 bool cpuPrescanOk = false;
@@ -800,18 +833,20 @@ void MainWindow::runRingSearch()
                                      seeds.size(), pp.minCoverage);
                     }
                 }
+                if (!prescanFromSeedCache && !gpuPrescanOk && cachePrescanOk)
+                    cacheablePrescanSource = "bitmap";
                 if ((prescanFromSeedCache || gpuPrescanOk || cachePrescanOk || cpuPrescanOk) &&
                     !seeds.empty() && !cancelRequested()) {
-                    if (!prescanFromSeedCache && !state->prescanCacheDir.empty() && state->recordPrescanCache) {
+                    if (!prescanFromSeedCache && !cacheablePrescanSource.empty() &&
+                        !state->prescanCacheDir.empty() && state->recordPrescanCache) {
                         const std::string cacheKey =
                             bedrock ? slime::prescanSeedCacheKey(pp) : slime::javaPrescanSeedCacheKey(pp);
                         const std::string cachePath =
                             slime::prescanCachePath(state->prescanCacheDir, bedrock, seed, cacheKey);
                         if (slime::savePrescanSeedCache(cachePath, cacheKey, seeds)) {
-                            const std::string gameVersion = bedrock
-                                ? state->bedrockVersionLabel
-                                : std::to_string(biomeVersionForStats);
-                            slime::writePrescanCacheMeta(cachePath, cacheKey, kAppVersion, gameVersion);
+                            slime::writePrescanCacheMeta(cachePath, cacheKey, kAppVersion,
+                                                         prescanGameVersion,
+                                                         cacheablePrescanSource);
                             std::fprintf(stderr, "[环形] %s预筛种子已缓存：%s\n",
                                          bedrock ? "基岩版" : "Java", cachePath.c_str());
                         }
@@ -823,6 +858,9 @@ void MainWindow::runRingSearch()
                         state->cachePrescanUsed = true;
                         state->cachePrescanHit.store(true, std::memory_order_relaxed);
                         std::fprintf(stderr, "[环形] 缓存预筛：%zu 个分散种子（阈值 %.2f）\n",
+                                     seeds.size(), pp.minCoverage);
+                    } else if (prescanFromSeedCache) {
+                        std::fprintf(stderr, "[环形] 预筛种子缓存：%zu 个分散种子（阈值 %.2f）\n",
                                      seeds.size(), pp.minCoverage);
                     } else {
                         std::fprintf(stderr, "[环形] 正方形预筛：%zu 个分散种子（阈值 %.2f）\n",

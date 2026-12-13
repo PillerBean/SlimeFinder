@@ -3541,6 +3541,115 @@ static void testPrescanSeedCache()
     std::filesystem::remove(path, ec);
 }
 
+// v3.18.1.1：预筛缓存规范门槛 —— 旧版本/旧游戏版本/低质量/乱序/越界缓存必须被拒绝，
+// 只有元数据、候选数、count 阈值、坐标和确定性排序都符合当前规范的缓存才能跳过预筛。
+static void testPrescanSeedCacheSpecGate()
+{
+    slime::PrescanParams p;
+    p.version = slime::Version::Java;
+    p.worldSeed = 12345;
+    p.minX = -100;
+    p.maxX = 100;
+    p.minZ = -100;
+    p.maxZ = 100;
+    p.windowSize = 15;
+    p.minCoverage = 0.20;
+    p.bandRows = 4096;
+    p.topPerBand = 512;
+    p.maxSeeds = 4000;
+    p.minSeparation = 16;
+    const std::string key = slime::javaPrescanSeedCacheKey(p);
+    const auto bin = std::filesystem::temp_directory_path() / "slimefinder_prescan_gate.bin";
+    const auto meta = std::filesystem::temp_directory_path() / "slimefinder_prescan_gate.meta";
+    std::error_code ec;
+
+    std::vector<slime::PrescanSeed> good;
+    for (int i = 0; i < 32; ++i) {
+        // count 分成 8/8/8/8，组内 cx 升序，满足确定性排序；坐标位于当前预筛范围。
+        good.push_back({ -80 + i * 5, 0, 60 - (i / 8) * 3 });
+    }
+    std::vector<slime::PrescanSeed> out;
+    std::string why;
+
+    auto writeGood = [&]() {
+        std::filesystem::remove(bin, ec);
+        std::filesystem::remove(meta, ec);
+        CHECK(slime::savePrescanSeedCache(bin.string(), key, good), "规范门槛：写入有效缓存");
+        CHECK(slime::writePrescanCacheMeta(bin.string(), key, "v-test", "26.3", "gpu"),
+              "规范门槛：写入当前规范 meta");
+    };
+    auto checked = [&](const std::vector<slime::PrescanSeed>& seeds, bool allowNoMeta,
+                       const std::string& app, const std::string& game) {
+        std::filesystem::remove(bin, ec);
+        std::filesystem::remove(meta, ec);
+        CHECK(slime::savePrescanSeedCache(bin.string(), key, seeds), "规范门槛：写入被拒样本");
+        if (!allowNoMeta)
+            CHECK(slime::writePrescanCacheMeta(bin.string(), key, app, game, "gpu"),
+                  "规范门槛：写入被拒 meta");
+        return slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3",
+                                                  allowNoMeta, out, &why);
+    };
+
+    writeGood();
+    slime::PrescanCacheMeta parsed;
+    CHECK(slime::readPrescanCacheMeta(bin.string(), &parsed), "规范门槛：可读取 meta");
+    CHECK(parsed.present && parsed.specVersion == slime::kPrescanCacheSpecVersion &&
+              parsed.appVersion == "v-test" && parsed.gameVersion == "26.3" &&
+              parsed.source == "gpu" && parsed.key == key,
+          "规范门槛：meta 字段完整");
+    CHECK(slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3", false,
+                                             out, &why),
+          "规范门槛：有效缓存通过");
+    CHECK(out.size() == good.size(), "规范门槛：有效缓存内容一致");
+
+    {
+        std::filesystem::remove(bin, ec);
+        std::filesystem::remove(meta, ec);
+        CHECK(slime::savePrescanSeedCache(bin.string(), key, good),
+              "规范门槛：写入无 meta 缓存");
+        CHECK(!slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3",
+                                                  false, out, &why),
+              "规范门槛：用户缓存缺少 meta 必须拒绝");
+        CHECK(slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3",
+                                                 true, out, &why),
+              "规范门槛：随包资产允许无 meta 但内容仍需合格");
+    }
+    CHECK(!checked(good, false, "v-old", "26.3"), "规范门槛：旧 appVersion 必须拒绝");
+    CHECK(!checked(good, false, "v-test", "26.2"), "规范门槛：旧 gameVersion 必须拒绝");
+
+    std::filesystem::remove(meta, ec);
+    CHECK(slime::savePrescanSeedCache(bin.string(), key, good), "规范门槛：重建缓存");
+    CHECK(slime::writePrescanCacheMeta(bin.string(), key, "v-test", "26.3", "gpu", 1),
+          "规范门槛：写入旧 spec meta");
+    CHECK(!slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3", false,
+                                              out, &why),
+          "规范门槛：旧 specVersion 必须拒绝");
+
+    CHECK(slime::writePrescanCacheMeta(bin.string(), key, "v-test", "26.3", "sampled-cpu"),
+          "规范门槛：写入 CPU 采样来源 meta");
+    CHECK(!slime::loadPrescanSeedCacheChecked(bin.string(), key, p, 1, "v-test", "26.3", false,
+                                              out, &why),
+          "规范门槛：CPU 采样回退缓存必须拒绝");
+
+    std::vector<slime::PrescanSeed> lowCount = good;
+    lowCount[0].count = 44;
+    CHECK(!checked(lowCount, false, "v-test", "26.3"), "规范门槛：低于 count 阈值必须拒绝");
+
+    std::vector<slime::PrescanSeed> unsorted = good;
+    std::swap(unsorted[0], unsorted[8]); // count 60 与 57 逆序
+    CHECK(!checked(unsorted, false, "v-test", "26.3"), "规范门槛：乱序必须拒绝");
+
+    std::vector<slime::PrescanSeed> outOfRange = good;
+    outOfRange[0].cx = 500;
+    CHECK(!checked(outOfRange, false, "v-test", "26.3"), "规范门槛：坐标越界必须拒绝");
+
+    std::vector<slime::PrescanSeed> tooFew{ { 0, 0, 60 } };
+    CHECK(!checked(tooFew, false, "v-test", "26.3"), "规范门槛：候选数不足必须拒绝");
+
+    std::filesystem::remove(bin, ec);
+    std::filesystem::remove(meta, ec);
+}
+
 // v3.15.x：耗时函数模型 —— 自动模型选择、单调性、区间、设备隔离、文件往返。
 static void testTimingModel()
 {
@@ -3913,7 +4022,10 @@ static int runUnitTests()
     if (wantGroup(38)) testHeightRefiner();
     if (wantGroup(46)) testBedrockFarmModel();
     if (wantGroup(39)) testCachePrescanSeeds();
-    if (wantGroup(40)) testPrescanSeedCache();
+    if (wantGroup(40)) {
+        testPrescanSeedCache();
+        testPrescanSeedCacheSpecGate();
+    }
     if (wantGroup(41)) testTimingModel();
     if (wantGroup(42)) testTimingModelSelection();
     if (wantGroup(43)) testTimingBuiltinCombos();
@@ -4338,4 +4450,3 @@ int main(int argc, char** argv)
     std::cerr << usage();
     return 2;
 }
-
