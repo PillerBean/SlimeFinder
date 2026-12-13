@@ -31,3 +31,12 @@ This file is a hard constraint for agents and maintainers working in this reposi
 - `version.json` is the stable channel and must point to the last **user-approved stable** release.
 - `version-beta.json` may point only to a package that the user has approved making available.
 - Never generate or rewrite either manifest to point at an unapproved release.
+
+## Local test build maintenance
+
+- The user's canonical local test executable is:
+  `dist\SlimeFinderQML\SlimeFinderQml.exe`
+- After any accepted code/UI change, rebuild and refresh this local portable directory from the current source.
+- Preserve the existing `dist\SlimeFinderQML\config.json` when refreshing.
+- This is a local artifact only. Refreshing it does not authorize uploading it or creating a GitHub Release.
+
