@@ -12,6 +12,7 @@ Item {
     property string body: ""
     property bool richText: true
     property string iconName: "info"
+    property bool showTelemetrySwitch: false
 
     visible: opened || opacity > 0.001
     enabled: opened
@@ -86,6 +87,39 @@ Item {
                     font.pixelSize: 11
                     background: null
                     onLinkActivated: link => Qt.openUrlExternally(link)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.bottomMargin: 8
+                spacing: 10
+                visible: root.showTelemetrySwitch
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        text: backend.tr("匿名统计")
+                        color: Theme.ink
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: backend.tr("默认关闭；只在你主动开启后发送")
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 9
+                        wrapMode: Text.Wrap
+                    }
+                }
+                AppSwitch {
+                    checked: backend.telemetryEnabled
+                    onToggled: backend.telemetryEnabled = checked
                 }
             }
 

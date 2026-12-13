@@ -7,6 +7,7 @@ Item {
 
     property bool opened: false
     signal showInfo(string title, string subtitle, string body, bool richText)
+    signal showTelemetry(string title, string subtitle, string body, bool richText)
     visible: opened || opacity > 0.001
     enabled: opened
     opacity: opened ? 1 : 0
@@ -121,8 +122,8 @@ Item {
                                                   backend.contactHtml + backend.creditsHtml, true)
                                 } else {
                                     root.opened = false
-                                    root.showInfo(backend.tr("匿名统计说明"), backend.tr("默认关闭；只在你主动开启后发送"),
-                                                  backend.telemetryHtml, true)
+                                    root.showTelemetry(backend.tr("匿名统计说明"), backend.tr("默认关闭；只在你主动开启后发送"),
+                                                       backend.telemetryHtml, true)
                                 }
                             }
                         }

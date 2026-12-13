@@ -173,10 +173,11 @@ Window {
                     MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: {
                         infoOverlay.title = backend.tr("帮助与使用教程")
                         infoOverlay.subtitle = backend.tr("面向第一次使用的用户")
-                        infoOverlay.body = backend.helpHtml
-                        infoOverlay.richText = true
-                        infoOverlay.iconName = "help"
-                        infoOverlay.opened = true
+        infoOverlay.body = backend.helpHtml
+        infoOverlay.richText = true
+        infoOverlay.iconName = "help"
+        infoOverlay.showTelemetrySwitch = false
+        infoOverlay.opened = true
                     } }
                 }
                 Rectangle {
@@ -333,10 +334,20 @@ Window {
             infoOverlay.title = title
             infoOverlay.subtitle = subtitle
             infoOverlay.body = body
-            infoOverlay.richText = richText
-            infoOverlay.iconName = "info"
-            infoOverlay.opened = true
-        }
+        infoOverlay.richText = richText
+        infoOverlay.iconName = "info"
+        infoOverlay.showTelemetrySwitch = false
+        infoOverlay.opened = true
+    }
+    onShowTelemetry: function(title, subtitle, body, richText) {
+        infoOverlay.title = title
+        infoOverlay.subtitle = subtitle
+        infoOverlay.body = body
+        infoOverlay.richText = richText
+        infoOverlay.iconName = "info"
+        infoOverlay.showTelemetrySwitch = true
+        infoOverlay.opened = true
+    }
     }
 
     GpuOverlay {
@@ -396,10 +407,11 @@ Window {
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = backend.tr("帮助与使用教程")
             infoOverlay.subtitle = backend.tr("面向第一次使用的用户")
-            infoOverlay.body = backend.helpHtml
-            infoOverlay.richText = true
-            infoOverlay.iconName = "help"
-            infoOverlay.opened = true
+        infoOverlay.body = backend.helpHtml
+        infoOverlay.richText = true
+        infoOverlay.iconName = "help"
+        infoOverlay.showTelemetrySwitch = false
+        infoOverlay.opened = true
         }
         if (typeof initialPage !== "undefined" && initialPage > 0)
             switchPage(initialPage)

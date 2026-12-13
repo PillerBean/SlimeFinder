@@ -55,6 +55,8 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString contactHtml READ contactHtml CONSTANT)
     Q_PROPERTY(QString creditsHtml READ creditsHtml CONSTANT)
     Q_PROPERTY(QString telemetryHtml READ telemetryHtml CONSTANT)
+    Q_PROPERTY(bool telemetryEnabled READ telemetryEnabled WRITE setTelemetryEnabled
+               NOTIFY telemetryEnabledChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool searchRunning READ searchRunning NOTIFY runningChanged)
     Q_PROPERTY(bool searchWasCancelled READ searchWasCancelled NOTIFY searchWasCancelledChanged)
@@ -177,6 +179,8 @@ public:
     QString contactHtml() const;
     QString creditsHtml() const;
     QString telemetryHtml() const;
+    bool telemetryEnabled() const;
+    void setTelemetryEnabled(bool enabled);
     void syncSearchSession();
     bool patternGpuActive() const { return m_patternGpuActive; }
     bool searchUsesGpu() const;
@@ -351,6 +355,7 @@ signals:
     void resultsChanged();
     void lastErrorChanged();
     void settingsChanged();
+    void telemetryEnabledChanged();
     void cachePacksChanged();
     void prescanChanged();
 

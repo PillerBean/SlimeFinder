@@ -3,6 +3,7 @@
 #include "i18n/UiText.h"
 #include "gui/mainwindow/MainWindow.h"
 #include "gui/mainwindow/MainWindowWidgets.h"
+#include "gui/services/TelemetryClient.h"
 #include "gui/widgets/PatternEditorPanel.h"
 #include "core/SlimeEngine.h"
 #include "core/TimingModel.h"
@@ -465,6 +466,20 @@ QString QmlUiBridge::telemetryHtml() const
     return QStringLiteral("<p>%1</p><p>%2</p><p>%3</p>")
         .arg(slime::ui::t("ui.ca9adb9a211a"), slime::ui::t("ui.19e2f2997722"),
              slime::ui::t("ui.95f20e8a62c3"));
+}
+
+bool QmlUiBridge::telemetryEnabled() const
+{
+    return m_window && m_window->m_telemetry && m_window->m_telemetry->enabled();
+}
+
+void QmlUiBridge::setTelemetryEnabled(bool enabled)
+{
+    if (!m_window || !m_window->m_telemetry) return;
+    if (m_window->m_telemetry->enabled() == enabled) return;
+    m_window->m_telemetry->setSettings(enabled, m_window->m_telemetry->endpoint());
+    m_window->updateTelemetryNotice();
+    emit telemetryEnabledChanged();
 }
 
 
