@@ -341,7 +341,7 @@ Item {
                     }
                     AppSwitch {
                         checked: backend.multiInfiniteTime
-                        onToggled: backend.setMultiInfiniteTime(checked)
+                        onToggled: backend.setMultiInfiniteTime(nextChecked)
                     }
                 }
                 Text {

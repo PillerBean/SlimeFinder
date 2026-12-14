@@ -133,7 +133,7 @@ Item {
                 }
                 AppSwitch {
                     checked: backend.lockDirection
-                    onToggled: backend.lockDirection = checked
+                    onToggled: backend.lockDirection = nextChecked
                 }
                 AppButton {
                     text: backend.tr("清空")

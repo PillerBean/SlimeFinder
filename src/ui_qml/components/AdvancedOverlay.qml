@@ -106,7 +106,7 @@ Item {
                 }
                 AppSwitch {
                     checked: backend.lockDirection
-                    onToggled: backend.lockDirection = checked
+                    onToggled: backend.lockDirection = nextChecked
                 }
             }
             RowLayout {
@@ -119,7 +119,7 @@ Item {
                 }
                 AppSwitch {
                     checked: backend.settings.allowHomogeneousResults
-                    onToggled: backend.setSetting("allowHomogeneousResults", checked)
+                    onToggled: backend.setSetting("allowHomogeneousResults", nextChecked)
                 }
             }
             RowLayout {
@@ -132,7 +132,7 @@ Item {
                 }
                 AppSwitch {
                     checked: backend.minCoverageEnabled
-                    onToggled: backend.setMinCoverageEnabled(checked)
+                    onToggled: backend.setMinCoverageEnabled(nextChecked)
                 }
                 Field {
                     width: 92

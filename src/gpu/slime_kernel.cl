@@ -1443,7 +1443,7 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
                                         long cutoffD2, __global uint* hist)             \
 {                                                                                       \
     __local uint bits[DENS_H1P_PLANE_WORDS];                                            \
-    __local uchar h1Ring[DENS_H1P_THREADS * DENS_H1P_WU];                               \
+    __local uchar h1Ring[DENS_H1P_THREADS * (DENS_H1P_WU / 2)];                               \
     __local uchar h1PassQ[DENS_H1P_LIST_CAP];                                           \
     __local uchar h1PassBX[DENS_H1P_LIST_CAP];                                          \
     __local uint h1PassCount;                                                           \
@@ -1494,7 +1494,7 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
             const uint hi = dens_h1p_row_bits(bits, r + 1, word, shift) & DENS_H1P_UMASK; \
             const int hc = (int)popcount(((ulong)hi << 18) | (ulong)lo);                \
             u += hc;                                                                    \
-            h1Ring[lid * DENS_H1P_WU + slot] = (uchar)hc;                               \
+            h1Ring[lid * (DENS_H1P_WU / 2) + slot] = (uchar)hc;                               \
             if (++slot == DENS_H1P_WU / 2) slot = 0;                                    \
         }                                                                               \
         for (int kk = 0; kk < DENS_H1P_BPG; ++kk) {                                     \
@@ -1515,8 +1515,8 @@ __kernel void dens_h1_phase_stage##NAME(int tileX, int tileZ, int groupsX,      
                     const uint lo = dens_h1p_row_bits(bits, rn, word, shift) & DENS_H1P_UMASK; \
                     const uint hi = dens_h1p_row_bits(bits, rn + 1, word, shift) & DENS_H1P_UMASK; \
                     const int hc = (int)popcount(((ulong)hi << 18) | (ulong)lo);        \
-                    const int old = (int)h1Ring[lid * DENS_H1P_WU + slot];              \
-                    h1Ring[lid * DENS_H1P_WU + slot] = (uchar)hc;                       \
+                    const int old = (int)h1Ring[lid * (DENS_H1P_WU / 2) + slot];              \
+                    h1Ring[lid * (DENS_H1P_WU / 2) + slot] = (uchar)hc;                       \
                     if (++slot == DENS_H1P_WU / 2) slot = 0;                            \
                     u += hc - old;                                                      \
                 }                                                                       \

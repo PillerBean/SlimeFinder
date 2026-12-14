@@ -119,7 +119,7 @@ Item {
                 }
                 AppSwitch {
                     checked: backend.telemetryEnabled
-                    onToggled: backend.telemetryEnabled = checked
+                    onToggled: backend.telemetryEnabled = nextChecked
                 }
             }
 

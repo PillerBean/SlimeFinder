@@ -1029,13 +1029,8 @@ bool GpuSession::h1PhaseGroups(const H1PhaseParams& p, std::vector<WindowCountHi
     case 1: kFill = m_impl->kH1PhaseFill1; kStage = m_impl->kH1PhaseStage1; break;
     case 15: {
         kFill = m_impl->kH1PhaseFill15;
-        const char* fastEnv = std::getenv("SLIME_H1_FAST_STAGE");
-        // Experimental fast-stage has a known hit-multiset bug. Keep it opt-in only;
-        // production dispatch does not select it, but probes must default to the
-        // exact classic stage.
-        const bool useFast = (fastEnv != nullptr) && (std::atoi(fastEnv) != 0);
-        kStage = (useFast && m_impl->kH1PhaseStage15Fast)
-                     ? m_impl->kH1PhaseStage15Fast : m_impl->kH1PhaseStage15;
+        // fast-stage 原型存在已知命中多重集 bug；无论环境变量如何都只用 classic stage。
+        kStage = m_impl->kH1PhaseStage15;
         break;
     }
     default: break;
@@ -1552,9 +1547,10 @@ bool GpuSession::h1PhaseScanCounts(int64_t worldSeed, int axMin, int axMax, int 
                     }
                     const int64_t fillTasks = static_cast<int64_t>(curBgx) * curBgz *
                                               (kH1PBmh * kH1PWords);
-                    const size_t fillLocal = std::getenv("SLIME_H1_FILL_LOCAL")
-                                                 ? static_cast<size_t>(std::atoi(std::getenv("SLIME_H1_FILL_LOCAL")))
-                                                 : 64;
+                    const int fillLocalEnv = std::getenv("SLIME_H1_FILL_LOCAL")
+                                                 ? std::atoi(std::getenv("SLIME_H1_FILL_LOCAL")) : 64;
+                    const size_t fillLocal = (fillLocalEnv > 0 && fillLocalEnv <= 256)
+                                                 ? static_cast<size_t>(fillLocalEnv) : 64;
                     const size_t fillGlobal = static_cast<size_t>(
                         ((fillTasks + static_cast<int64_t>(fillLocal) - 1) / static_cast<int64_t>(fillLocal)) *
                         static_cast<int64_t>(fillLocal));

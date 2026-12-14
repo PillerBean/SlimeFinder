@@ -5,6 +5,7 @@ Rectangle {
     id: root
 
     property bool checked: false
+    property bool nextChecked: false
     signal toggled()
 
     width: 34
@@ -29,7 +30,7 @@ Rectangle {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-            root.checked = !root.checked
+            root.nextChecked = !root.checked
             root.toggled()
         }
     }

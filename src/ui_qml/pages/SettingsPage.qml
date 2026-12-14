@@ -135,7 +135,7 @@ Item {
                             hint: backend.tr("开启后滚轮会修改输入框数值")
                             AppSwitch {
                                 checked: backend.settings.wheelAdjust
-                                onToggled: backend.setSetting("wheelAdjust", checked)
+                                onToggled: backend.setSetting("wheelAdjust", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -156,7 +156,7 @@ Item {
                             hint: backend.tr("下次启动恢复当前窗口尺寸")
                             AppSwitch {
                                 checked: backend.settings.rememberWindow
-                                onToggled: backend.setSetting("rememberWindow", checked)
+                                onToggled: backend.setSetting("rememberWindow", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -164,7 +164,7 @@ Item {
                             hint: backend.tr("修改日志目录等重启项时自动重启程序")
                             AppSwitch {
                                 checked: backend.settings.autoRestart
-                                onToggled: backend.setSetting("autoRestart", checked)
+                                onToggled: backend.setSetting("autoRestart", nextChecked)
                             }
                         }
                     }
@@ -211,7 +211,7 @@ SettingsRow {
                                 spacing: 7
                                 AppSwitch {
                                     checked: backend.settings.soundOnComplete
-                                    onToggled: backend.setSetting("soundOnComplete", checked)
+                                    onToggled: backend.setSetting("soundOnComplete", nextChecked)
                                 }
                                 Field {
                                     width: 68
@@ -270,7 +270,7 @@ SettingsRow {
                             hint: backend.tr("达到目标数量后尽早停止")
                             AppSwitch {
                                 checked: backend.settings.defaultStopAtTarget
-                                onToggled: backend.setSetting("defaultStopAtTarget", checked)
+                                onToggled: backend.setSetting("defaultStopAtTarget", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -278,7 +278,7 @@ SettingsRow {
                             hint: backend.tr("允许密度相同、位置不同的结果")
                             AppSwitch {
                                 checked: backend.settings.allowHomogeneousResults
-                                onToggled: backend.setSetting("allowHomogeneousResults", checked)
+                                onToggled: backend.setSetting("allowHomogeneousResults", nextChecked)
                             }
                         }
                         }
@@ -294,7 +294,7 @@ SettingsRow {
                             hint: backend.tr("GPU 不一定比 CPU 快")
                             AppSwitch {
                                 checked: backend.settings.showGpuReminder
-                                onToggled: backend.setSetting("showGpuReminder", checked)
+                                onToggled: backend.setSetting("showGpuReminder", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -320,7 +320,7 @@ SettingsRow {
                             hint: backend.tr("只读取索引，不会主动展开全部数据")
                             AppSwitch {
                                 checked: backend.settings.autoLoadCache
-                                onToggled: backend.setSetting("autoLoadCache", checked)
+                                onToggled: backend.setSetting("autoLoadCache", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -364,7 +364,7 @@ SettingsRow {
                             hint: backend.tr("写入 logs 子目录")
                             AppSwitch {
                                 checked: backend.settings.logAtStartup
-                                onToggled: backend.setSetting("logAtStartup", checked)
+                                onToggled: backend.setSetting("logAtStartup", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -391,7 +391,7 @@ SettingsRow {
                             hint: backend.tr("新增日志时跟随到底部")
                             AppSwitch {
                                 checked: backend.settings.logAutoScroll
-                                onToggled: backend.setSetting("logAutoScroll", checked)
+                                onToggled: backend.setSetting("logAutoScroll", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -445,7 +445,7 @@ SettingsRow {
                             AppSwitch {
                                 checked: backend.settings.gpuPatternStream
                                 enabled: backend.gpuEnabled
-                                onToggled: backend.setSetting("gpuPatternStream", checked)
+                                onToggled: backend.setSetting("gpuPatternStream", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -481,7 +481,7 @@ SettingsRow {
                             hint: backend.tr("输出更多诊断信息")
                             AppSwitch {
                                 checked: backend.settings.debugMode
-                                onToggled: backend.setSetting("debugMode", checked)
+                                onToggled: backend.setSetting("debugMode", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -526,7 +526,7 @@ SettingsRow {
                             hint: backend.tr("异常时尝试保存崩溃日志")
                             AppSwitch {
                                 checked: backend.settings.crashDump
-                                onToggled: backend.setSetting("crashDump", checked)
+                                onToggled: backend.setSetting("crashDump", nextChecked)
                             }
                         }
                         SettingsRow {
@@ -534,7 +534,7 @@ SettingsRow {
                             hint: backend.tr("使用本机样本改进步伐估算")
                             AppSwitch {
                                 checked: backend.settings.timingFitEnabled
-                                onToggled: backend.setSetting("timingFitEnabled", checked)
+                                onToggled: backend.setSetting("timingFitEnabled", nextChecked)
                             }
                         }
                         SettingsRow {
