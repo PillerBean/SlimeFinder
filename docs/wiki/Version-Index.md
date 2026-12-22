@@ -6,6 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
+| SlimeFinder v3.18.1.5（语言实时切换/输入体验/GPU 正确性正式版） | 正式版 | [v3.18.1.5](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.5) |
 | SlimeFinder v3.18.1.4（GPU 正确性 / 开关绑定修复测试版） | 测试版 | [v3.18.1.4](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.4) |
 | SlimeFinder v3.18.1.3（匿名统计开关/GPU 型号/基岩范围正式版） | 正式版 | [v3.18.1.3](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.3) |
 | SlimeFinder v3.18.1.1（预筛缓存质量门槛测试版） | 测试版 | [v3.18.1.1](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.1) |
@@ -194,4 +195,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 187 个已发布版本。
+共 188 个已发布版本。

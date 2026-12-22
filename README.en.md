@@ -112,12 +112,12 @@ Only public **optimization ideas** are referenced; implementations are independe
 | **Stable (Latest)** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
-- Full release notes: [docs/release_notes/v3.18.1.3.md](docs/release_notes/v3.18.1.3.md);
+- Full release notes: [docs/release_notes/v3.18.1.5.md](docs/release_notes/v3.18.1.5.md);
 - Latest test release notes: [docs/release_notes/v3.18.1.4.md](docs/release_notes/v3.18.1.4.md) (Pre-release test build, not Latest);
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.18.1.3**; latest test: **v3.18.1.4** (QML test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 had their stable status withdrawn; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
+- Current stable: **v3.18.1.5**; latest test: **v3.18.1.4** (QML test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 had their stable status withdrawn; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
 - Release policy: **any package upload / GitHub Release requires explicit user approval, including test builds and hotfixes**; local builds do not count as publishing. See [AGENTS.md](AGENTS.md).
 
 ## Quick start
@@ -172,7 +172,7 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable `v3.18.1.3`); see [docs/versioning.md](docs/versioning.md);
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable `v3.18.1.5`); see [docs/versioning.md](docs/versioning.md);
   run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;
