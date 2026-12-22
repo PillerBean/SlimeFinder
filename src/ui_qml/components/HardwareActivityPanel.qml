@@ -249,10 +249,10 @@ Item {
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: panel.running
-                  ? (panel.backendGpu ? backend.tr("GPU 计算中") : backend.tr("CPU 计算中"))
+                  ? (panel.backendGpu ? backend.tr("GPU 计算中", backend.languageRevision) : backend.tr("CPU 计算中", backend.languageRevision))
                   : (panel.selectedGpu
-                     ? (panel.unavailable ? backend.tr("GPU 不可用") : (panel.probing ? backend.tr("GPU 检测中…") : backend.tr("GPU 模式")))
-                     : backend.tr("CPU 模式"))
+                     ? (panel.unavailable ? backend.tr("GPU 不可用", backend.languageRevision) : (panel.probing ? backend.tr("GPU 检测中…", backend.languageRevision) : backend.tr("GPU 模式", backend.languageRevision)))
+                     : backend.tr("CPU 模式", backend.languageRevision))
             color: panel.running && !panel.backendGpu ? "#FFE4C9"
                    : (panel.selectedGpu ? (panel.unavailable ? Theme.muted : Theme.brand500) : Theme.brand500)
             font.family: Theme.fontFamily
@@ -264,10 +264,10 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 2
             text: panel.running
-                  ? (panel.backendGpu ? backend.tr("GPU 风扇全速") : backend.tr("CPU 核心升温 · 正在计算"))
+                  ? (panel.backendGpu ? backend.tr("GPU 风扇全速", backend.languageRevision) : backend.tr("CPU 核心升温 · 正在计算", backend.languageRevision))
                   : (panel.selectedGpu
-                     ? (panel.unavailable ? backend.tr("检测未通过 · 可切回 CPU") : backend.tr("GPU 加速已开启 · 空闲"))
-                     : backend.tr("使用 CPU 搜索 · 空闲"))
+                     ? (panel.unavailable ? backend.tr("检测未通过 · 可切回 CPU", backend.languageRevision) : backend.tr("GPU 加速已开启 · 空闲", backend.languageRevision))
+                     : backend.tr("使用 CPU 搜索 · 空闲", backend.languageRevision))
             color: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: panel.compact ? 8 : 9
@@ -323,7 +323,7 @@ Item {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 5
-            text: panel.running ? backend.tr("搜索中 · 模式已锁定") : backend.tr("点击开关切换模式")
+            text: panel.running ? backend.tr("搜索中 · 模式已锁定", backend.languageRevision) : backend.tr("点击开关切换模式", backend.languageRevision)
             color: Theme.faint
             font.family: Theme.fontFamily
             font.pixelSize: 8

@@ -110,7 +110,7 @@
   "ui.1d9c4069d770": "Ring %1~%2 blocks | stats at y=%3: %4 spots, best %5 cells / %6 chunks / %7%% cover (%8 s%9)",
   "ui.1edc26c00ab0": "Reset every option below to factory defaults (click Apply to take effect)",
   "ui.1f501012d9cb": "Cache build mode: %1 (the build page follows; run build off to leave)",
-  "ui.1f9090fec01f": "Language switched (some older texts need a restart)",
+  "ui.1f9090fec01f": "Language switched",
   "ui.1ff3e451eaf3": "Map panel expanded",
   "ui.2024c0e4a2cf": "Run feedback (errors, warnings and info in time order)",
   "ui.20327830ac39": "No result %1 (currently %2%s)",

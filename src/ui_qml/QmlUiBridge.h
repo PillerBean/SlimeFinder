@@ -102,6 +102,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(int resultCount READ resultCount NOTIFY resultsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(int languageRevision READ languageRevision NOTIFY languageChanged)
     Q_PROPERTY(QVariantList cachePacks READ cachePacks NOTIFY cachePacksChanged)
     Q_PROPERTY(QVariantList prescanCaches READ prescanCaches NOTIFY prescanChanged)
     Q_PROPERTY(QString cacheRoot READ cacheRoot NOTIFY cachePacksChanged)
@@ -285,6 +286,8 @@ public:
     Q_INVOKABLE void openTelemetryInfo();
     Q_INVOKABLE void probeGpu();
     Q_INVOKABLE QString tr(const QString& source) const;
+    Q_INVOKABLE QString tr(const QString& source, int revision) const;
+    int languageRevision() const { return m_languageRevision; }
     Q_INVOKABLE QVariantMap timingPreview() const;
     Q_INVOKABLE void checkUpdate();
     Q_INVOKABLE void openReleasePage();
@@ -355,6 +358,7 @@ signals:
     void resultsChanged();
     void lastErrorChanged();
     void settingsChanged();
+    void languageChanged();
     void telemetryEnabledChanged();
     void cachePacksChanged();
     void prescanChanged();
@@ -406,6 +410,7 @@ private:
     bool m_searchPrescanCacheHit = false;
     mutable QString m_qmlTranslationLang;
     mutable QHash<QString, QString> m_qmlTranslations;
+    int m_languageRevision = 0;
     bool m_shutdownRequested = false;
     bool m_shutdownOk = true;
     bool m_gpuProbing = false;

@@ -95,23 +95,23 @@ Window {
                             font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold
                         }
                         Text {
-                            text: backend.tr("史莱姆区块查找器"); color: "#9DB5A3"
+                            text: backend.tr("史莱姆区块查找器", backend.languageRevision); color: "#9DB5A3"
                             font.family: Theme.fontFamily; font.pixelSize: 9
                         }
                     }
                 }
 
                 Text {
-                    text: backend.tr("工作区"); color: "#718A77"
+                    text: backend.tr("工作区", backend.languageRevision); color: "#718A77"
                     font.family: Theme.fontFamily; font.pixelSize: 9
                     leftPadding: 8; bottomPadding: 4
                 }
 
                 Repeater {
                     model: [
-                        { title: backend.tr("搜索工作台"), iconName: "search" },
-                        { title: backend.tr("缓存中心"), iconName: "cache" },
-                        { title: backend.tr("设置"), iconName: "settings" }
+                        { title: backend.tr("搜索工作台", backend.languageRevision), iconName: "search" },
+                        { title: backend.tr("缓存中心", backend.languageRevision), iconName: "cache" },
+                        { title: backend.tr("设置", backend.languageRevision), iconName: "settings" }
                     ]
                     Rectangle {
                         Layout.fillWidth: true
@@ -168,11 +168,11 @@ Window {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
                         AppIcon { name: "help"; iconSize: 14; tone: "muted" }
-                        Text { text: backend.tr("帮助与教程"); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                        Text { text: backend.tr("帮助与教程", backend.languageRevision); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
                     MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: {
-                        infoOverlay.title = backend.tr("帮助与使用教程")
-                        infoOverlay.subtitle = backend.tr("面向第一次使用的用户")
+                        infoOverlay.title = backend.tr("帮助与使用教程", backend.languageRevision)
+                        infoOverlay.subtitle = backend.tr("面向第一次使用的用户", backend.languageRevision)
         infoOverlay.body = backend.helpHtml
         infoOverlay.richText = true
         infoOverlay.iconName = "help"
@@ -186,7 +186,7 @@ Window {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
                         AppIcon { name: "target"; iconSize: 14; tone: "muted" }
-                        Text { text: backend.tr("GPU 状态"); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                        Text { text: backend.tr("GPU 状态", backend.languageRevision); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
                     MouseArea {
                         id: gpuMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -199,7 +199,7 @@ Window {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
                         AppIcon { name: "info"; iconSize: 14; tone: "muted" }
-                        Text { text: backend.tr("关于 SlimeFinder"); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                        Text { text: backend.tr("关于 SlimeFinder", backend.languageRevision); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
                     MouseArea {
                         id: aboutMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -212,7 +212,7 @@ Window {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
                         AppIcon { name: "update"; iconSize: 14; tone: "muted" }
-                        Text { text: backend.tr("检查更新"); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                        Text { text: backend.tr("检查更新", backend.languageRevision); color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11; Layout.fillWidth: true }
                     }
                     MouseArea { id: updateMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: updateOverlay.opened = true }
                 }
@@ -222,7 +222,7 @@ Window {
                     Text {
                         anchors.left: parent.left; anchors.leftMargin: 9
                         anchors.verticalCenter: parent.verticalCenter
-                        text: Theme.dark ? backend.tr("切换浅色主题") : backend.tr("切换深色主题")
+                        text: Theme.dark ? backend.tr("切换浅色主题", backend.languageRevision) : backend.tr("切换深色主题", backend.languageRevision)
                         color: "#A8B9AB"; font.family: Theme.fontFamily; font.pixelSize: 11
                     }
                     MouseArea {
@@ -265,7 +265,7 @@ Window {
                     spacing: 10
 
                     Text {
-                        text: backend.tr("工作台  /  ") + [backend.tr("搜索"), backend.tr("缓存"), backend.tr("设置")][root.currentPage]
+                        text: backend.tr("工作台  /  ", backend.languageRevision) + [backend.tr("搜索", backend.languageRevision), backend.tr("缓存", backend.languageRevision), backend.tr("设置", backend.languageRevision)][root.currentPage]
                         color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 11
                     }
                     Item { Layout.fillWidth: true }
@@ -276,7 +276,7 @@ Window {
                         ghost: true
                         onClicked: activityDock.expanded = !activityDock.expanded
                         ToolTip.visible: hovered
-                        ToolTip.text: backend.tr("活动与日志（Ctrl+`）")
+                        ToolTip.text: backend.tr("活动与日志（Ctrl+`）", backend.languageRevision)
                     }
                     AppButton {
                         iconName: "fit"
@@ -284,7 +284,7 @@ Window {
                         ghost: true
                         onClicked: root.toggleFullscreen()
                         ToolTip.visible: hovered
-                        ToolTip.text: backend.tr("全屏切换（F11）")
+                        ToolTip.text: backend.tr("全屏切换（F11）", backend.languageRevision)
                     }
                 }
             }
@@ -405,8 +405,8 @@ Window {
         if (typeof initialUpdate !== "undefined" && initialUpdate > 0)
             updateOverlay.opened = true
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
-            infoOverlay.title = backend.tr("帮助与使用教程")
-            infoOverlay.subtitle = backend.tr("面向第一次使用的用户")
+            infoOverlay.title = backend.tr("帮助与使用教程", backend.languageRevision)
+            infoOverlay.subtitle = backend.tr("面向第一次使用的用户", backend.languageRevision)
         infoOverlay.body = backend.helpHtml
         infoOverlay.richText = true
         infoOverlay.iconName = "help"

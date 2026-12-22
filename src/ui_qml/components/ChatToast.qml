@@ -38,7 +38,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 3
                 Text {
-                    text: backend.tr("提示"); color: Theme.ink2
+                    text: backend.tr("提示", backend.languageRevision); color: Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold
                 }
                 Text {

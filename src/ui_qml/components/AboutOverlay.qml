@@ -57,7 +57,7 @@ Item {
                         font.family: Theme.fontFamily; font.pixelSize: 17; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: backend.tr("史莱姆区块查找器 · v3.18.1.5"); color: Theme.muted
+                        text: backend.tr("史莱姆区块查找器 · v3.18.1.5", backend.languageRevision); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
@@ -68,12 +68,12 @@ Item {
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
             Text {
-                text: backend.tr("快速找到 Java / 基岩版的史莱姆区块与挂机位置。")
+                text: backend.tr("快速找到 Java / 基岩版的史莱姆区块与挂机位置。", backend.languageRevision)
                 color: Theme.ink2; font.family: Theme.fontFamily; font.pixelSize: 12
                 Layout.fillWidth: true
             }
             Text {
-                text: backend.tr("Minecraft 史莱姆区块查找与农场规划工具")
+                text: backend.tr("Minecraft 史莱姆区块查找与农场规划工具", backend.languageRevision)
                 color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true
             }
@@ -86,10 +86,10 @@ Item {
 
             Repeater {
                 model: [
-                    { label: backend.tr("发布页 / 版本历史"), value: "GitHub Releases", action: "release" },
-                    { label: backend.tr("开源许可"), value: "PolyForm Noncommercial 1.0.0", action: "license" },
-                    { label: backend.tr("联系与鸣谢"), value: backend.tr("查看联系方式和贡献者"), action: "credits" },
-                    { label: backend.tr("匿名统计"), value: backend.tr("默认关闭 · 查看说明"), action: "telemetry" }
+                    { label: backend.tr("发布页 / 版本历史", backend.languageRevision), value: "GitHub Releases", action: "release" },
+                    { label: backend.tr("开源许可", backend.languageRevision), value: "PolyForm Noncommercial 1.0.0", action: "license" },
+                    { label: backend.tr("联系与鸣谢", backend.languageRevision), value: backend.tr("查看联系方式和贡献者", backend.languageRevision), action: "credits" },
+                    { label: backend.tr("匿名统计", backend.languageRevision), value: backend.tr("默认关闭 · 查看说明", backend.languageRevision), action: "telemetry" }
                 ]
                 RowLayout {
                     Layout.fillWidth: true
@@ -105,7 +105,7 @@ Item {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: backend.tr("打开"); color: Theme.brand700
+                        text: backend.tr("打开", backend.languageRevision); color: Theme.brand700
                         font.family: Theme.fontFamily; font.pixelSize: 10; font.underline: true
                         Layout.preferredWidth: 30
                         MouseArea {
@@ -118,11 +118,11 @@ Item {
                                     Qt.openUrlExternally("https://github.com/PillerBean/SlimeFinder/blob/main/LICENSE")
                                 else if (modelData.action === "credits") {
                                     root.opened = false
-                                    root.showInfo(backend.tr("联系与鸣谢"), backend.tr("反馈渠道与贡献者"),
+                                    root.showInfo(backend.tr("联系与鸣谢", backend.languageRevision), backend.tr("反馈渠道与贡献者", backend.languageRevision),
                                                   backend.contactHtml + backend.creditsHtml, true)
                                 } else {
                                     root.opened = false
-                                    root.showTelemetry(backend.tr("匿名统计说明"), backend.tr("默认关闭；只在你主动开启后发送"),
+                                    root.showTelemetry(backend.tr("匿名统计说明", backend.languageRevision), backend.tr("默认关闭；只在你主动开启后发送", backend.languageRevision),
                                                        backend.telemetryHtml, true)
                                 }
                             }
@@ -133,7 +133,7 @@ Item {
 
             Item { Layout.fillHeight: true }
             Text {
-                text: backend.tr("PolyForm Noncommercial · 非商业使用许可")
+                text: backend.tr("PolyForm Noncommercial · 非商业使用许可", backend.languageRevision)
                 color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
                 Layout.fillWidth: true
             }

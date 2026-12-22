@@ -102,7 +102,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 1
                     Text {
-                        text: backend.tr("匿名统计")
+                        text: backend.tr("匿名统计", backend.languageRevision)
                         color: Theme.ink
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -110,7 +110,7 @@ Item {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: backend.tr("默认关闭；只在你主动开启后发送")
+                        text: backend.tr("默认关闭；只在你主动开启后发送", backend.languageRevision)
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 9
@@ -127,11 +127,11 @@ Item {
                 Layout.fillWidth: true
                 Layout.margins: 14
                 Text {
-                    text: backend.tr("Esc / 点击遮罩关闭")
+                    text: backend.tr("Esc / 点击遮罩关闭", backend.languageRevision)
                     color: Theme.faint; font.family: Theme.fontFamily; font.pixelSize: 9
                 }
                 Item { Layout.fillWidth: true }
-                AppButton { text: backend.tr("关闭"); onClicked: root.opened = false }
+                AppButton { text: backend.tr("关闭", backend.languageRevision); onClicked: root.opened = false }
             }
         }
     }

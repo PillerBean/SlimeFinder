@@ -382,6 +382,12 @@ QString QmlUiBridge::tr(const QString& source) const
     return m_qmlTranslations.value(source, source);
 }
 
+QString QmlUiBridge::tr(const QString& source, int revision) const
+{
+    Q_UNUSED(revision);
+    return tr(source);
+}
+
 QVariantMap QmlUiBridge::timingPreview() const
 {
     QVariantMap out;
@@ -845,6 +851,7 @@ QVariantMap QmlUiBridge::settings() const
 void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
 {
     if (!m_window) return;
+    const QString oldLanguage = m_window->m_settings.language;
     AppSettings s = m_window->m_settings;
     const auto b = [&value]() { return value.toBool(); };
     const auto i = [&value]() { return value.toInt(); };
@@ -889,16 +896,25 @@ void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
     else if (key == QLatin1String("rateUnit")) s.rateUnit = i();
     else return;
     m_window->applyAppSettings(s);
+    if (m_window->m_settings.language != oldLanguage) {
+        ++m_languageRevision;
+        emit languageChanged();
+    }
     emit settingsChanged();
 }
 
 void QmlUiBridge::resetSettings()
 {
     if (!m_window) return;
+    const QString oldLanguage = m_window->m_settings.language;
     // 复用 Widgets 侧完整复位：应用出厂默认值、关闭 GPU、写盘、换肤、刷新图标。
     m_window->resetAllSettings();
     m_window->updateGpuSecondaryEnabled();
     m_window->updateGpuStatusUi();
+    if (m_window->m_settings.language != oldLanguage) {
+        ++m_languageRevision;
+        emit languageChanged();
+    }
     emit settingsChanged();
 }
 

@@ -381,9 +381,9 @@
   "已是最新版本": "Already up to date",
   "搜索或缓存构建进行中，暂不能检测 GPU": "Search or cache build in progress; GPU detection is temporarily unavailable",
   "界面语言": "Interface language",
-  "选择后自动重启": "Restarts automatically after selection",
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
   "GPU 风扇全速": "GPU · fans at full speed",
-  "史莱姆区块查找器 · v3.18.1.5": "Slime Chunk Finder · v3.18.1.5"
+  "史莱姆区块查找器 · v3.18.1.5": "Slime Chunk Finder · v3.18.1.5",
+  "选择后立即生效": "Applies immediately"
 }
