@@ -247,7 +247,7 @@ constexpr int kMaxCards = 2000; // 结果卡片上限（复制结果仍包含全
 // v3.6.6（用户反馈「匹配数/列表数/展示数不一致」）：三者统一使用同一个展示上限，
 //   避免「统计行说显示前 2000 条、表格只画 500 行」这类互相矛盾的数字。
 constexpr int kResultDisplayCap = 500;
-constexpr const char* kAppVersion = "v3.18.1.4";
+constexpr const char* kAppVersion = "v3.18.1.5";
 // v3.4.8（用户要求：缓存构建独立成导航条一项）：左导航/页面栈的一一对应表
 //   索引 = 页面索引 = 导航项索引；值 = 图标种类（0 搜索 / 1 缓存构建 / 2 设置）
 constexpr int kNavCount = 3; // v3.10.12.13：移除更新历史，导航 3 项
@@ -863,7 +863,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     // ---------------- v3.3.5（优化 4/5）：程序设置、滚轮过滤器、窗口大小记忆 ----------------
     loadAppSettings();
-    // v3.18.1.4（预筛缓存规范门槛）：旧程序版本的预筛种子缓存即使参数 key 相同，
+    // v3.18.1.5（预筛缓存规范门槛）：旧程序版本的预筛种子缓存即使参数 key 相同，
     // 也可能来自旧的预筛算法/阈值，直接复用会让结果质量回退。启动时清掉旧 appVersion 缓存。
     if (qEnvironmentVariableIsEmpty("SLIME_SELFTEST")) {
         const std::filesystem::path prescanRoot =

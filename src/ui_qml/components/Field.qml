@@ -1,4 +1,4 @@
-﻿import QtQuick
+import QtQuick
 import QtQuick.Layouts
 import SlimeFinder
 
@@ -46,6 +46,15 @@ ColumnLayout {
             font.pixelSize: 12
         }
 
+        // TextInput 的命中区只有文字那一行高度；点击输入框下半部分时
+        // 需要由背景 MouseArea 接管并把焦点交给输入框。
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.IBeamCursor
+            onClicked: input.forceActiveFocus()
+        }
+
         TextInput {
             id: input
             anchors.left: parent.left
@@ -76,4 +85,3 @@ ColumnLayout {
         }
     }
 }
-
