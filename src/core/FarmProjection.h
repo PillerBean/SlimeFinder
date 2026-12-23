@@ -16,15 +16,24 @@ struct FarmProjectionProfile {
     int baseY = 0;             // world Y of the bottom layer
 };
 
-// Supported: Java 1.12.2 .. 26.3 (all app versions in that range).
-// Java 1.11.2 and older have no Litematica mod / would need a non-Litematica
-// format; Bedrock has no Litematica. Those return false and stay disabled.
+// Supported: Java 1.12.2 .. 26.3.
+// Java 1.11.2 and older have no Litematica mod; Bedrock has none either.
 bool farmProjectionProfileForJavaVersion(const std::string& label, FarmProjectionProfile* out);
 bool isFarmProjectionSupportedJavaVersion(const std::string& label);
 
+// Farm architectures (only Overworld farm structure; no Nether collection).
+enum class FarmArchitecture {
+    RegularStackedPortals, // 堆门式
+    CutPortals,            // 切门式
+    SparseCheckerboard,    // 稀疏棋盘式
+};
+
+bool farmArchitectureFromId(const std::string& id, FarmArchitecture* out);
+std::string farmArchitectureId(FarmArchitecture arch);
+
 // World position of the Litematica placement origin (local 0,0,0) required
-// to place this projection. Litematica places positive-size schematics from
-// one corner, so this is the outer square's base corner, not the AFK point.
+// to place this projection. Positive-size schematics are placed from one
+// corner, so this is the outer build-region's minimum X/Y/Z corner.
 struct FarmProjectionPlacement {
     int x = 0;
     int y = -64;
@@ -35,18 +44,24 @@ struct FarmProjectionPreview {
     bool supported = false;
     std::string reasonCode; // unsupported_version | no_slime_chunks | invalid_afk
     FarmProjectionProfile profile;
-    int selectedChunks = 0;
-    int portalCount = 0;
+    FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
+    int slimeChunks = 0;  // slime chunks intersecting the 128 circle
+    int builtChunks = 0;  // chunks contributing at least one clipped platform cell
+    int portalCount = 0;  // portal BLOCKS (not doors)
+    int doorCount = 0;    // stacked: shortened doors; cut: door slots with portals
     int width = 0;
     int depth = 0;
     int height = 6;
+    std::string portalAxis = "z";
     FarmProjectionPlacement placement;
     std::string fileName;
 };
 
 struct FarmProjectionStats {
-    int selectedChunks = 0;
+    int slimeChunks = 0;
+    int builtChunks = 0;
     int portalCount = 0;
+    int doorCount = 0;
     int width = 0;
     int depth = 0;
     int height = 6;
@@ -54,24 +69,29 @@ struct FarmProjectionStats {
     int64_t fileBytes = 0;
     FarmProjectionPlacement placement;
     FarmProjectionProfile profile;
+    FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Generates a native .litematic for the chosen Java version and the current
-// "regular stacked portals" architecture.
-//
-// fillBlock: a namespaced block id, or "air" / "minecraft:air".
-// The file is written to outPath; parent directories are not created here.
+// Annulus build rule (v3.18.1.11):
+//   distance is measured between block centers and the AFK block center:
+//   dx = blockX - afkBlockX, dz = blockZ - afkBlockZ;
+//   build only 24 <= sqrt(dx^2 + dz^2) <= 128.
+// All base fill / platforms are clipped to that annulus. Magma still wraps the
+// clipped platform union (it may occupy the one-block rim just outside the
+// annulus). Only inside selected slime chunks is platform obsidian built.
 bool exportSlimeFarmProjection(int64_t worldSeed,
                                int afkBlockX,
                                int afkBlockZ,
                                const std::string& javaVersion,
+                               const std::string& architectureId,
+                               const std::string& portalAxis,
                                const std::string& fillBlock,
                                const std::string& outPath,
                                FarmProjectionStats* stats,
                                std::string* err);
 
-// Computes the placement origin (outer square base corner, Y = profile.baseY)
-// for the same 128-radius selected chunks used by the exporter.
+// Computes the placement origin (build-region min X/Z, profile.baseY). The
+// annulus/fill/magma bounds do not depend on the selected architecture.
 bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,
                                          int afkBlockX,
                                          int afkBlockZ,
@@ -79,11 +99,13 @@ bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,
                                          FarmProjectionPlacement* out,
                                          std::string* err);
 
-// Lightweight preview used by the export UI (no block grid is built).
+// Lightweight preview used by the export UI (geometry counts only).
 bool previewSlimeFarmProjection(int64_t worldSeed,
                                 int afkBlockX,
                                 int afkBlockZ,
                                 const std::string& javaVersion,
+                                const std::string& architectureId,
+                                const std::string& portalAxis,
                                 FarmProjectionPreview* out,
                                 std::string* err);
 

@@ -1090,7 +1090,7 @@ void QmlUiBridge::copyResultCommand(int index)
     if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
 }
 
-QVariantMap QmlUiBridge::projectionInfo(int index) const
+QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture, const QString& portalAxis) const
 {
     QVariantMap out;
     out.insert(QStringLiteral("supported"), false);
@@ -1128,7 +1128,10 @@ QVariantMap QmlUiBridge::projectionInfo(int index) const
     out.insert(QStringLiteral("afkZ"), afkZ);
     out.insert(QStringLiteral("hasY"), hasY);
     out.insert(QStringLiteral("afkY"), hasY ? rowY : 64);
-    out.insert(QStringLiteral("architecture"), QStringLiteral("regular_stacked"));
+    QString archId = architecture.isEmpty() ? QStringLiteral("regular_stacked") : architecture;
+    const QString axisId = (portalAxis == QLatin1String("x")) ? QStringLiteral("x") : QStringLiteral("z");
+    out.insert(QStringLiteral("architecture"), archId);
+    out.insert(QStringLiteral("portalAxis"), axisId);
     if (!javaRow) {
         out.insert(QStringLiteral("reasonCode"), QStringLiteral("bedrock"));
         return out;
@@ -1137,7 +1140,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index) const
     std::string err;
     const bool ok = slime::previewSlimeFarmProjection(
         m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
-        versionLabel.toStdString(), &pv, &err);
+        versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(), &pv, &err);
     if (!ok) {
         out.insert(QStringLiteral("reasonCode"), QString::fromStdString(
             pv.reasonCode.empty() ? std::string("no_slime_chunks") : pv.reasonCode));
@@ -1145,8 +1148,11 @@ QVariantMap QmlUiBridge::projectionInfo(int index) const
     }
     out.insert(QStringLiteral("supported"), true);
     out.insert(QStringLiteral("reasonCode"), QString());
-    out.insert(QStringLiteral("selectedChunks"), pv.selectedChunks);
+    out.insert(QStringLiteral("selectedChunks"), pv.slimeChunks);
+    out.insert(QStringLiteral("slimeChunks"), pv.slimeChunks);
+    out.insert(QStringLiteral("builtChunks"), pv.builtChunks);
     out.insert(QStringLiteral("portalCount"), pv.portalCount);
+    out.insert(QStringLiteral("doorCount"), pv.doorCount);
     out.insert(QStringLiteral("width"), pv.width);
     out.insert(QStringLiteral("depth"), pv.depth);
     out.insert(QStringLiteral("height"), pv.height);
@@ -1156,6 +1162,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index) const
     out.insert(QStringLiteral("dataVersion"), pv.profile.dataVersion);
     out.insert(QStringLiteral("formatVersion"), pv.profile.formatVersion);
     out.insert(QStringLiteral("formatSubVersion"), pv.profile.formatSubVersion);
+    out.insert(QStringLiteral("portalAxisResult"), QString::fromStdString(pv.portalAxis));
     out.insert(QStringLiteral("fileName"), QString::fromStdString(pv.fileName));
     return out;
 }
@@ -1196,16 +1203,15 @@ QString QmlUiBridge::projectionDefaultPath(int index) const
 }
 
 bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
-                                       const QString& fillBlock, const QString& outPathIn)
+                                       const QString& portalAxis, const QString& fillBlock,
+                                       const QString& outPathIn)
 {
     if (!m_window || !m_window->m_hasLastOutcome || !m_window->m_w) {
         setError(QStringLiteral("当前没有可导出的搜索结果"));
         return false;
     }
-    if (!architecture.isEmpty() && architecture != QLatin1String("regular_stacked")) {
-        setError(QStringLiteral("该农场架构尚未实现"));
-        return false;
-    }
+    const QString archId = architecture.isEmpty() ? QStringLiteral("regular_stacked") : architecture;
+    const QString axisId = (portalAxis == QLatin1String("x")) ? QStringLiteral("x") : QStringLiteral("z");
     const auto& results = m_window->m_lastOutcome.results;
     if (index < 0 || index >= static_cast<int>(results.size())) {
         setError(QStringLiteral("结果序号无效"));
@@ -1268,7 +1274,8 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
     std::string err;
     const bool ok = slime::exportSlimeFarmProjection(
         m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
-        versionLabel.toStdString(), fill.toStdString(), outPath.toStdString(), &st, &err);
+        versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(),
+        fill.toStdString(), outPath.toStdString(), &st, &err);
     if (!ok) {
         setError(QString::fromStdString(err.empty() ? "投影导出失败" : err));
         return false;

@@ -3996,25 +3996,39 @@ static void testJavaRareSolver()
 
 static void testFarmProjection()
 {
-    std::printf("[48] Litematica farm projection geometry\n");
+    std::printf("[48] Litematica farm projection: annulus 24-128 + 3 architectures\n");
     CHECK(slimeFarmProjectionFileName("26.3", 123123, 0, 60, 0) ==
           "SlimeFinder-26.3-123123-0-60-0.litematic",
           "projection filename follows the requested template");
-    FarmProjectionPlacement pl;
-    std::string plErr;
-    CHECK(computeSlimeFarmProjectionPlacement(52, 0, 0, "26.3", &pl, &plErr),
-          "projection placement can be computed before export");
-    CHECK(pl.y == -64, "26.3 placement base Y is -64");
-    CHECK(slimeFarmProjectionFileName("26.3", 52, pl.x, pl.y, pl.z) ==
-          "SlimeFinder-26.3-52--129--64--129.litematic",
-          "seed52 placement filename matches computed base corner");
+
+    FarmArchitecture arch;
+    CHECK(farmArchitectureFromId("regular_stacked", &arch) && arch == FarmArchitecture::RegularStackedPortals,
+          "stacked architecture id parses");
+    CHECK(farmArchitectureFromId("cut", &arch) && arch == FarmArchitecture::CutPortals,
+          "cut architecture id parses");
+    CHECK(farmArchitectureFromId("checker", &arch) && arch == FarmArchitecture::SparseCheckerboard,
+          "checker architecture id parses");
+    CHECK(!farmArchitectureFromId("nope", &arch), "unknown architecture is rejected");
+
     const auto dir = std::filesystem::temp_directory_path();
     const auto path = dir / "slime_farm_projection_selftest.litematic";
     const auto pathAir = dir / "slime_farm_projection_selftest_air.litematic";
     std::string err;
+
+    // --- seed 52, AFK (0,0): 24..128 annulus, stacked architecture
+    FarmProjectionPlacement pl;
+    std::string plErr;
+    CHECK(computeSlimeFarmProjectionPlacement(52, 0, 0, "26.3", &pl, &plErr),
+          "projection placement can be computed before export");
+    CHECK(pl.x == -128 && pl.y == -64 && pl.z == -128, "seed52 annulus placement is -128,-64,-128");
+    CHECK(slimeFarmProjectionFileName("26.3", 52, pl.x, pl.y, pl.z) ==
+          "SlimeFinder-26.3-52--128--64--128.litematic",
+          "seed52 annulus filename matches computed origin");
+
     FarmProjectionStats st;
-    bool ok = exportSlimeFarmProjection(52, 0, 0, "26.3", "minecraft:white_stained_glass", path.string(), &st, &err);
-    CHECK(ok, "projection export succeeds");
+    bool ok = exportSlimeFarmProjection(52, 0, 0, "26.3", "regular_stacked", "z",
+                                        "minecraft:white_stained_glass", path.string(), &st, &err);
+    CHECK(ok, "stacked annulus export succeeds");
     if (ok) {
         std::ifstream f(path, std::ios::binary);
         unsigned char hdr[2] = {0, 0};
@@ -4024,33 +4038,106 @@ static void testFarmProjection()
         CHECK(st.height == 6, "projection height is 6 layers");
         CHECK(st.placement.x == pl.x && st.placement.y == pl.y && st.placement.z == pl.z,
               "exported placement matches the precomputed origin");
-        CHECK(st.width == st.depth && st.width >= 18, "projection outer shape is square");
-        double px = 0.5, pz = 0.5;
-        int expChunks = 0;
-        std::vector<std::pair<int,int>> sel;
-        for (int cz = -12; cz <= 12; ++cz) for (int cx = -12; cx <= 12; ++cx) {
-            double minX = cx * 16.0, maxX = minX + 16.0, minZ = cz * 16.0, maxZ = minZ + 16.0;
-            double dx = px < minX ? minX - px : (px > maxX ? px - maxX : 0.0);
-            double dz = pz < minZ ? minZ - pz : (pz > maxZ ? pz - maxZ : 0.0);
-            if (dx * dx + dz * dz > 128.0 * 128.0 + 1e-9) continue;
-            if (!SlimeEngine::isSlimeChunkJava(52, cx, cz)) continue;
-            sel.push_back({cx, cz}); ++expChunks;
-        }
-        CHECK(st.selectedChunks == expChunks, "selected chunk count matches 128-radius AABB intersection");
-        const int expPortals = expChunks * 6;
-        CHECK(st.portalCount == expPortals, "strict six doors per selected chunk");
-        CHECK(st.portalCount > 0, "at least one portal exported");
-        CHECK(st.totalBlocks > st.selectedChunks * 256, "platform plus rim and portals counted");
+        CHECK(st.slimeChunks == 18, "18 slime chunks intersect the 128 circle");
+        CHECK(st.builtChunks == 18, "18 chunks contribute clipped platform cells");
+        CHECK(st.width == 257 && st.depth == 257, "annulus outer bounds are 257 x 257");
+        CHECK(st.doorCount == 99 && st.portalCount == 3726,
+              "stacked boundary doors shorten: 99 doors / 3726 portal blocks");
+        CHECK(st.totalBlocks == 57022, "stacked total non-air blocks match geometry");
     }
+
+    // Air fill keeps bounds/portals but removes the glass annulus.
     FarmProjectionStats stAir;
-    bool okAir = exportSlimeFarmProjection(52, 0, 0, "26.3", "air", pathAir.string(), &stAir, &err);
+    bool okAir = exportSlimeFarmProjection(52, 0, 0, "26.3", "regular_stacked", "z",
+                                           "air", pathAir.string(), &stAir, &err);
     CHECK(okAir, "projection export with air fill succeeds");
     if (ok && okAir) {
-        CHECK(stAir.selectedChunks == st.selectedChunks && stAir.portalCount == st.portalCount, "air fill preserves platform/portal geometry");
-        CHECK(stAir.totalBlocks < st.totalBlocks, "air fill removes non-air base blocks");
-        CHECK(stAir.width == st.width && stAir.depth == st.depth, "air fill keeps the same outer square");
+        CHECK(stAir.builtChunks == st.builtChunks && stAir.portalCount == st.portalCount,
+              "air fill preserves platform/portal geometry");
+        CHECK(stAir.totalBlocks == 12208 && stAir.totalBlocks < st.totalBlocks,
+              "air fill removes only the annulus glass");
+        CHECK(stAir.width == st.width && stAir.depth == st.depth &&
+              stAir.placement.x == st.placement.x && stAir.placement.z == st.placement.z,
+              "air fill keeps the same placement/bounds (region includes air)");
     }
-    // Version isolation: format header/base Y per Java version.
+
+    // --- cut & checker architectures: same base/fill/rim, different portals
+    {
+        const auto cutPath = dir / "slime_farm_projection_cut.litematic";
+        FarmProjectionStats stCut;
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "26.3", "cut", "z", "minecraft:white_stained_glass",
+                                        cutPath.string(), &stCut, &err),
+              "cut export succeeds");
+        CHECK(stCut.portalCount == 1275 && stCut.doorCount == 102, "cut keeps clipped 1-row portal strips");
+        CHECK(stCut.totalBlocks == 51097 && stCut.width == 257 && stCut.builtChunks == 18,
+              "cut uses clipped platform / annulus fill / magma rim");
+        std::filesystem::remove(cutPath);
+
+        const auto chkPath = dir / "slime_farm_projection_checker.litematic";
+        FarmProjectionStats stChk;
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "26.3", "checker", "z", "minecraft:white_stained_glass",
+                                        chkPath.string(), &stChk, &err),
+              "checker export succeeds");
+        CHECK(stChk.portalCount == 969 && stChk.doorCount == 0,
+              "checker uses sparse single-block portals, no door count");
+        CHECK(stChk.totalBlocks == 50791 && stChk.width == 257 && stChk.builtChunks == 18,
+              "checker keeps the same clipped base/rim");
+        std::filesystem::remove(chkPath);
+    }
+
+    // --- negative AFK coordinates, boundary chunk with zero built cells
+    {
+        FarmProjectionPreview pv;
+        CHECK(previewSlimeFarmProjection(12345, -136, -24, "26.3", "regular_stacked", "z", &pv, &err),
+              "negative-coordinate annulus preview works");
+        CHECK(pv.slimeChunks == 28 && pv.builtChunks == 27,
+              "one selected chunk can contribute zero built platform cells");
+        CHECK(pv.doorCount == 141 && pv.portalCount == 5772,
+              "negative-coordinate stacked boundary counts match");
+        CHECK(pv.width == 257 && pv.depth == 257 &&
+              pv.placement.x == -264 && pv.placement.y == -64 && pv.placement.z == -152,
+              "negative-coordinate placement follows annulus bounds");
+        CHECK(pv.fileName == "SlimeFinder-26.3-12345--264--64--152.litematic",
+              "negative-coordinate filename uses annulus origin");
+        FarmProjectionPreview pvCut, pvChk;
+        CHECK(previewSlimeFarmProjection(12345, -136, -24, "26.3", "cut", "z", &pvCut, &err) &&
+              pvCut.portalCount == 1933 && pvCut.doorCount == 142,
+              "negative-coordinate cut counts match");
+        CHECK(previewSlimeFarmProjection(12345, -136, -24, "26.3", "checker", "z", &pvChk, &err) &&
+              pvChk.portalCount == 1469,
+              "negative-coordinate checker counts match");
+    }
+
+    // --- portal orientation X: same clipped base/rim, rotated portal layout
+    {
+        FarmProjectionPreview pvX;
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.3", "regular_stacked", "x", &pvX, &err),
+              "X-orientation stacked preview works");
+        CHECK(pvX.portalAxis == "x" && pvX.doorCount == 98 && pvX.portalCount == 3717,
+              "X-orientation stacked rotates and shortens doors");
+        CHECK(pvX.width == 257 && pvX.depth == 257 && pvX.builtChunks == 18,
+              "X-orientation keeps the same clipped platform/annulus bounds");
+        FarmProjectionPreview pvCutX, pvChkX;
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.3", "cut", "x", &pvCutX, &err) &&
+              pvCutX.doorCount == 101 && pvCutX.portalCount == 1264,
+              "X-orientation cut counts match");
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.3", "checker", "x", &pvChkX, &err) &&
+              pvChkX.portalCount == 967,
+              "X-orientation checker transposes the pattern");
+        const auto xPath = dir / "slime_farm_projection_axis_x.litematic";
+        FarmProjectionStats stX;
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "26.3", "regular_stacked", "x",
+                                        "minecraft:white_stained_glass", xPath.string(), &stX, &err),
+              "X-orientation export works");
+        CHECK(stX.portalCount == 3717 && stX.doorCount == 98 && stX.totalBlocks == 56997,
+              "X-orientation stacked export counts match");
+        std::filesystem::remove(xPath);
+        FarmProjectionPreview badAxis;
+        CHECK(!previewSlimeFarmProjection(52, 0, 0, "26.3", "cut", "q", &badAxis, &err),
+              "unknown portal orientation is rejected");
+    }
+
+    // --- version isolation: format header/base Y per Java version.
     {
         struct Expect { const char* label; int dv; int fv; int sub; int baseY; };
         const Expect exp[] = {
@@ -4072,21 +4159,27 @@ static void testFarmProjection()
         CHECK(farmProjectionProfileForJavaVersion("1.12.2", &bad) && bad.formatVersion == 4,
               "1.12.2 legacy v4 profile exists");
         CHECK(!farmProjectionProfileForJavaVersion("1.11.2", &bad), "pre-1.12 has no Litematica");
+
         FarmProjectionPreview pv;
-        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.17.1", &pv, &err), "1.17.1 preview works");
-        CHECK(pv.supported && pv.placement.y == 0 && pv.selectedChunks == 18 && pv.portalCount == 108,
-              "1.17.1 uses base Y 0 and strict 6 doors");
-        CHECK(pv.fileName == "SlimeFinder-1.17.1-52--129-0--129.litematic",
-              "1.17.1 filename uses version and base corner");
-        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.2", &pv, &err), "26.2 preview works");
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.17.1", "regular_stacked", "z", &pv, &err),
+              "1.17.1 preview works");
+        CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 18 && pv.portalCount == 3726,
+              "1.17.1 uses base Y 0 and the same annulus geometry");
+        CHECK(pv.fileName == "SlimeFinder-1.17.1-52--128-0--128.litematic",
+              "1.17.1 filename uses version and annulus origin");
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.2", "regular_stacked", "z", &pv, &err),
+              "26.2 preview works");
         CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 4903, "26.2 uses Y -64 and DV 4903");
-        // Real old-format export (v5, base Y 0).
+        CHECK(pv.fileName == "SlimeFinder-26.2-52--128--64--128.litematic",
+              "26.2 filename uses annulus origin");
+
         const auto v517Path = dir / "slime_farm_projection_1_17_1.litematic";
         FarmProjectionStats st517;
-        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.17.1", "minecraft:white_stained_glass",
-                                        v517Path.string(), &st517, &err),
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.17.1", "regular_stacked", "z",
+                                        "minecraft:white_stained_glass", v517Path.string(), &st517, &err),
               "1.17.1 v5 export works");
-        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0, "1.17.1 export stats are v5/Y0");
+        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 57022,
+              "1.17.1 export stats are v5/Y0");
         std::error_code ec517;
         std::filesystem::remove(v517Path, ec517);
     }
@@ -4094,18 +4187,20 @@ static void testFarmProjection()
         // 1.12.2 legacy v4: unflattened palette names, Long metadata totals, no
         // SubVersion / PendingFluidTicks, base Y=0.
         FarmProjectionPreview pv12;
-        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.12.2", &pv12, &err),
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.12.2", "regular_stacked", "z", &pv12, &err),
               "1.12.2 preview works");
-        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 108,
-              "1.12.2 uses Y0 and strict 6 doors");
-        CHECK(pv12.fileName == "SlimeFinder-1.12.2-52--129-0--129.litematic",
+        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 3726 &&
+              pv12.builtChunks == 18,
+              "1.12.2 uses Y0 and the same annulus geometry");
+        CHECK(pv12.fileName == "SlimeFinder-1.12.2-52--128-0--128.litematic",
               "1.12.2 filename uses legacy version label");
         const auto v1122Path = dir / "slime_farm_projection_1_12_2.litematic";
         FarmProjectionStats st1122;
-        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.12.2", "minecraft:white_stained_glass",
-                                        v1122Path.string(), &st1122, &err),
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.12.2", "regular_stacked", "z",
+                                        "minecraft:white_stained_glass", v1122Path.string(), &st1122, &err),
               "1.12.2 v4 export works");
-        CHECK(st1122.profile.formatVersion == 4 && st1122.placement.y == 0,
+        CHECK(st1122.profile.formatVersion == 4 && st1122.placement.y == 0 &&
+              st1122.totalBlocks == 57022,
               "1.12.2 export stats are v4/Y0");
         CHECK(std::filesystem::exists(v1122Path), "1.12.2 v4 projection file exists");
         std::error_code ec1122;
@@ -4115,12 +4210,12 @@ static void testFarmProjection()
     const auto cjkDir = dir / L"投影测试目录";
     std::error_code cec;
     std::filesystem::create_directories(cjkDir, cec);
-    const auto cjkPath = cjkDir / L"SlimeFinder-26.3-12345--136-0--24.litematic";
+    const auto cjkPath = cjkDir / L"SlimeFinder-26.3-52--128--64--128.litematic";
     const std::u8string cjkU8 = cjkPath.u8string();
     const std::string cjkPathStr(cjkU8.begin(), cjkU8.end());
     FarmProjectionStats stCjk;
     const bool okCjk = exportSlimeFarmProjection(
-        52, 0, 0, "26.3", "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
+        52, 0, 0, "26.3", "regular_stacked", "z", "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
     CHECK(okCjk, "projection export supports a Chinese output directory");
     CHECK(std::filesystem::exists(cjkPath), "Chinese-path projection file exists");
     std::filesystem::remove(cjkPath, cec);
@@ -4583,17 +4678,17 @@ int main(int argc, char** argv)
     }
     // 参考兼容模式：剥离 --threads N 后交给严格图案/扫描分支。
     if (first == "--projection") {
-        if (argc < 8) { std::cerr << "usage: slime_tests --projection <version> <seed> <afkX> <afkZ> <fillBlock> <out.litematic>\n"; return 2; }
+        if (argc < 10) { std::cerr << "usage: slime_tests --projection <version> <arch> <axis> <seed> <afkX> <afkZ> <fillBlock> <out.litematic>\n"; return 2; }
         FarmProjectionStats st; std::string err;
         const bool ok = exportSlimeFarmProjection(
-            std::strtoll(argv[3], nullptr, 10), std::atoi(argv[4]), std::atoi(argv[5]),
-            argv[2], argv[6], argv[7], &st, &err);
-        std::printf("projection ok=%d version=%s dv=%d fmt=%d.%d baseY=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d placement=%d,%d,%d bytes=%lld err=%s\n",
-                    ok ? 1 : 0, st.profile.label.c_str(), st.profile.dataVersion,
-                    st.profile.formatVersion, st.profile.formatSubVersion, st.profile.baseY,
-                    st.selectedChunks, st.portalCount, st.width, st.depth, st.height,
-                    st.totalBlocks, st.placement.x, st.placement.y, st.placement.z,
-                    (long long)st.fileBytes, err.c_str());
+            std::strtoll(argv[5], nullptr, 10), std::atoi(argv[6]), std::atoi(argv[7]),
+            argv[2], argv[3], argv[4], argv[8], argv[9], &st, &err);
+        std::printf("projection ok=%d version=%s arch=%s axis=%s dv=%d fmt=%d.%d baseY=%d slime=%d built=%d doors=%d portals=%d size=%dx%dx%d blocks=%d placement=%d,%d,%d bytes=%lld err=%s\n",
+                    ok ? 1 : 0, st.profile.label.c_str(), slime::farmArchitectureId(st.architecture).c_str(), argv[4],
+                    st.profile.dataVersion, st.profile.formatVersion, st.profile.formatSubVersion, st.profile.baseY,
+                    st.slimeChunks, st.builtChunks, st.doorCount, st.portalCount,
+                    st.width, st.depth, st.height, st.totalBlocks,
+                    st.placement.x, st.placement.y, st.placement.z, (long long)st.fileBytes, err.c_str());
         return ok ? 0 : 1;
     }
     if (first == "--near") return cmdNear(argsRest(argc, argv, "--near"), findThreads(argc, argv));

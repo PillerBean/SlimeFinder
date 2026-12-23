@@ -10,11 +10,12 @@ Item {
     property int resultIndex: -1
     property var info: ({})
     property string architectureId: "regular_stacked"
+    property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块固定 6 门，门宽沿 Z；当前可用", available: true },
-        { id: "alternating", name: "切门式", desc: "结构尚未说明，暂未开放", available: false },
-        { id: "sparse_checkerboard", name: "稀疏棋盘式", desc: "结构尚未说明，暂未开放", available: false }
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；边界按 24–128 环带自动缩短门长并重建完整门框", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；只保留底部一排传送门方块，边界按环带自动截短", available: true },
+        { id: "checker", name: "稀疏棋盘式", desc: "无门框；按 100010001 / 001000100 周期铺单格传送门，边界自动裁剪", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -29,14 +30,16 @@ Item {
     function openFor(index) {
         resultIndex = index
         architectureId = "regular_stacked"
+        portalAxis = "z"
+        axisCombo.currentIndex = 0
         materialCombo.currentIndex = 0
         customField.text = ""
-        info = backend.projectionInfo(index)
+        info = backend.projectionInfo(index, architectureId, portalAxis)
         opened = true
     }
 
     function refresh() {
-        info = backend.projectionInfo(resultIndex)
+        info = backend.projectionInfo(resultIndex, architectureId, portalAxis)
     }
 
     function resolvedFill() {
@@ -58,7 +61,7 @@ Item {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(760, parent.width - 40)
-        height: Math.min(610, parent.height - 24)
+        height: Math.min(660, parent.height - 24)
         radius: 16
         color: Theme.paper
         border.width: 1
@@ -192,7 +195,11 @@ Item {
                         MouseArea {
                             anchors.fill: parent
                             enabled: modelData.available
-                            onClicked: root.architectureId = modelData.id
+                            onClicked: {
+                                if (root.architectureId === modelData.id) return
+                                root.architectureId = modelData.id
+                                root.refresh()
+                            }
                         }
                     }
                 }
@@ -241,6 +248,46 @@ Item {
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
             }
+            Text {
+                Layout.fillWidth: true
+                text: backend.tr("仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台外缘，可超出环带 1 格。", backend.languageRevision)
+                color: Theme.faint
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    text: backend.tr("地狱门朝向", backend.languageRevision)
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+                AppComboBox {
+                    id: axisCombo
+                    Layout.preferredWidth: 170
+                    model: [backend.tr("沿 Z 排列（默认）", backend.languageRevision),
+                            backend.tr("沿 X 排列", backend.languageRevision)]
+                    currentIndex: 0
+                    onCurrentIndexChanged: {
+                        const a = currentIndex === 0 ? "z" : "x"
+                        if (root.portalAxis !== a) {
+                            root.portalAxis = a
+                            root.refresh()
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: backend.tr("旋转堆门/切门/棋盘的传送门排列方向；平台、环带与材料不变。", backend.languageRevision)
+                    color: Theme.faint
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+            }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
@@ -253,13 +300,14 @@ Item {
                     Layout.fillWidth: true
                     spacing: 18
                     Text {
-                        text: backend.tr("选中区块", backend.languageRevision) + " " + root.info.selectedChunks
+                        text: backend.tr("选中区块", backend.languageRevision) + " " + root.info.slimeChunks +
+                              "  ·  " + backend.tr("建造区块", backend.languageRevision) + " " + root.info.builtChunks
                         color: Theme.ink2
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                     }
                     Text {
-                        text: backend.tr("传送门", backend.languageRevision) + " " + root.info.portalCount
+                        text: backend.tr("传送门方块", backend.languageRevision) + " " + root.info.portalCount
                         color: Theme.ink2
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
@@ -361,7 +409,7 @@ Item {
                 }
                 AppButton {
                     primary: true
-                    enabled: root.info.supported === true && root.architectureId === "regular_stacked"
+                    enabled: root.info.supported === true
                     text: backend.tr("导出 .litematic", backend.languageRevision)
                     onClicked: {
                         const p = backend.projectionDefaultPath(root.resultIndex)
@@ -381,7 +429,7 @@ Item {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "litematic"
         onAccepted: {
-            if (backend.exportFarmProjection(root.resultIndex, root.architectureId,
+            if (backend.exportFarmProjection(root.resultIndex, root.architectureId, root.portalAxis,
                                              root.resolvedFill(), selectedFile.toString())) {
                 root.opened = false
             }

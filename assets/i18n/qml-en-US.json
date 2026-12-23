@@ -384,7 +384,7 @@
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
   "GPU 风扇全速": "GPU · fans at full speed",
-  "史莱姆区块查找器 · v3.18.1.10": "Slime Chunk Finder · v3.18.1.10",
+  "史莱姆区块查找器 · v3.18.1.11": "Slime Chunk Finder · v3.18.1.11",
   "选择后立即生效": "Applies immediately",
   "投影填充": "Projection fill",
   "白色染色玻璃": "White stained glass",
@@ -417,5 +417,15 @@
   "该 Java 版本暂不支持投影导出。当前支持 Java 1.13.2–26.3；1.12.2 及更早版本需要旧版 Litematica v4 格式，暂未适配。": "Projection export is not supported for this Java version yet. Supported: Java 1.13.2–26.3. Java 1.12.2 and earlier require the legacy Litematica v4/unflattened format, which is not adapted yet.",
   "保存后可在 Litematica 中把放置原点设为上面的基准点。": "After saving, set the Litematica placement origin to the base point above.",
   "导出 .litematic": "Export .litematic",
-  "该 Java 版本暂不支持投影导出。当前支持 Java 1.12.2–26.3；Java 1.11.2 及更早没有 Litematica 模组，暂不支持。": "Projection export is not supported for this Java version yet. Supported: Java 1.12.2–26.3. Java 1.11.2 and earlier have no Litematica mod and are not supported."
+  "该 Java 版本暂不支持投影导出。当前支持 Java 1.12.2–26.3；Java 1.11.2 及更早没有 Litematica 模组，暂不支持。": "Projection export is not supported for this Java version yet. Supported: Java 1.12.2–26.3. Java 1.11.2 and earlier have no Litematica mod and are not supported.",
+  "每区块 6 门；边界按 24–128 环带自动缩短门长并重建完整门框": "6 doors per chunk; near the 24–128 annulus boundaries door length is shortened and the frame rebuilt",
+  "无门框；只保留底部一排传送门方块，边界按环带自动截短": "No frame; only the bottom portal row remains, clipped to the annulus at boundaries",
+  "无门框；按 100010001 / 001000100 周期铺单格传送门，边界自动裁剪": "No frame; single-block portals in the 100010001 / 001000100 checker period, clipped to the annulus",
+  "建造区块": "Built chunks",
+  "传送门方块": "Portal blocks",
+  "仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台外缘，可超出环带 1 格。": "Only the 24–128 block annulus around the AFK point is built; the magma rim wraps the clipped platform edge and may extend 1 block outside the annulus.",
+  "地狱门朝向": "Portal orientation",
+  "沿 Z 排列（默认）": "Along Z (default)",
+  "沿 X 排列": "Along X",
+  "旋转堆门/切门/棋盘的传送门排列方向；平台、环带与材料不变。": "Rotates the portal arrangement for stacked/cut/checker; platform, annulus and materials stay unchanged."
 }

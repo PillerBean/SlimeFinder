@@ -234,10 +234,12 @@ bool writeProjectionFile(const std::string& outPath,
                          std::vector<uint8_t>& states,
                          int width, int depth,
                          int totalBlocks,
-                         int selectedChunks, int portalCount,
+                         int slimeChunks, int builtChunks, int portalCount, int doorCount,
                          int64_t seed, int afkX, int afkZ,
                          int placementX, int placementY, int placementZ,
                          const FarmProjectionProfile& profile,
+                         const std::string& architecture,
+                         const std::string& portalAxis,
                          const std::string& fillBlock,
                          int64_t fileBytesOut,
                          std::string* err)
@@ -273,9 +275,13 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkZ);
     desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
-    desc += "; chunks=" + std::to_string(selectedChunks);
-    desc += "; doors=" + std::to_string(portalCount);
-    desc += "; arch=regular_stacked_portals";
+    desc += "; annulus=24-128";
+    desc += "; slimeChunks=" + std::to_string(slimeChunks);
+    desc += "; builtChunks=" + std::to_string(builtChunks);
+    desc += "; portalBlocks=" + std::to_string(portalCount);
+    desc += "; doors=" + std::to_string(doorCount);
+    desc += "; arch=" + architecture;
+    desc += "; portalAxis=" + portalAxis;
     desc += legacy112 ? "; legacy=pre-flattening" : "";
     desc += "; localY0=" + std::to_string(profile.baseY);
     desc += "; dataVersion=" + std::to_string(profile.dataVersion);
@@ -371,7 +377,7 @@ struct ProjectionProfileRow {
 };
 
 // Data versions from Mojang/mcmeta for the app's release list. Formats follow
-// Litematica's data-version breakpoints: v5 = 1.13.2..1.17.1 (min Y 0);
+// Litematica's data-version breakpoints: v4 = 1.12.2; v5 = 1.13.2..1.17.1;
 // v6 = 1.18..1.20.4; v7 = 1.20.5+. SubVersion is omitted before 1.19.2.
 const ProjectionProfileRow kProjectionProfiles[] = {
     {"26.3",    5023, 7, 1, -64},
@@ -397,48 +403,290 @@ const ProjectionProfileRow kProjectionProfiles[] = {
     {"1.12.2",  1343, 4, -1, 0},
 };
 
-struct ProjectionLayout {
-    std::vector<int> selectedCx;
-    std::vector<int> selectedCz;
-    int pMinX = 0, pMaxX = 0, pMinZ = 0, pMaxZ = 0;
-    int sqMinX = 0, sqMinZ = 0;
-    int side = 0;
+constexpr int kOuterRadius = 128;
+constexpr int kInnerRadius = 24;
+constexpr int kGridExtent = 129; // annulus 128 + one-block magma rim
+constexpr int kGridSize = kGridExtent * 2 + 1;
+constexpr int kDoorLocalX[6] = {0, 3, 6, 9, 12, 15};
+
+// Block-center distance from the AFK block center. For block center (gx+0.5)
+// and AFK center (afkX+0.5), the difference is exactly gx-afkX.
+bool inAnnulus(int gx, int gz, int afkX, int afkZ)
+{
+    const long long dx = static_cast<long long>(gx) - afkX;
+    const long long dz = static_cast<long long>(gz) - afkZ;
+    const long long d2 = dx * dx + dz * dz;
+    return d2 >= static_cast<long long>(kInnerRadius) * kInnerRadius &&
+           d2 <= static_cast<long long>(kOuterRadius) * kOuterRadius;
+}
+
+struct ProjectionBuild {
+    std::vector<PaletteEntry> palette;
+    std::vector<uint8_t> states;
+    int width = 0;
+    int depth = 0;
+    int height = kLayers;
+    int placeX = 0;
+    int placeY = 0;
+    int placeZ = 0;
+    int slimeChunks = 0;
+    int builtChunks = 0;
+    int portalCount = 0;
+    int doorCount = 0;
+    int totalBlocks = 0;
 };
 
-bool computeProjectionLayout(int64_t worldSeed, int afkBlockX, int afkBlockZ,
-                             ProjectionLayout& out, std::string* err)
+bool buildProjection(int64_t seed, int afkX, int afkZ,
+                     const FarmProjectionProfile& profile,
+                     FarmArchitecture arch,
+                     const std::string& portalAxis,
+                     const std::string& fillBlockIn,
+                     ProjectionBuild& out, std::string* err)
 {
-    out = ProjectionLayout{};
-    const double px = static_cast<double>(afkBlockX) + 0.5;
-    const double pz = static_cast<double>(afkBlockZ) + 0.5;
-    const int cxMin = floorDiv(afkBlockX - kAfkRadius, 16) - 1;
-    const int cxMax = floorDiv(afkBlockX + kAfkRadius, 16) + 1;
-    const int czMin = floorDiv(afkBlockZ - kAfkRadius, 16) - 1;
-    const int czMax = floorDiv(afkBlockZ + kAfkRadius, 16) + 1;
-    out.pMinX = 0x7fffffff; out.pMaxX = -0x7fffffff;
-    out.pMinZ = 0x7fffffff; out.pMaxZ = -0x7fffffff;
+    out = ProjectionBuild{};
+    std::string fillBlock = fillBlockIn.empty() ? "minecraft:white_stained_glass" : fillBlockIn;
+    const bool fillIsAir = (fillBlock == "air" || fillBlock == "minecraft:air");
+    if (fillIsAir) fillBlock = "air";
+
+    std::vector<int> selectedCx, selectedCz;
+    const int cxMin = floorDiv(afkX - kOuterRadius, 16) - 1;
+    const int cxMax = floorDiv(afkX + kOuterRadius, 16) + 1;
+    const int czMin = floorDiv(afkZ - kOuterRadius, 16) - 1;
+    const int czMax = floorDiv(afkZ + kOuterRadius, 16) + 1;
+    const double afkPx = static_cast<double>(afkX) + 0.5;
+    const double afkPz = static_cast<double>(afkZ) + 0.5;
     for (int cz = czMin; cz <= czMax; ++cz) {
         for (int cx = cxMin; cx <= cxMax; ++cx) {
-            if (!chunkTouchesCircle(cx, cz, px, pz, kAfkRadius)) continue;
-            if (!SlimeEngine::isSlimeChunkJava(worldSeed, cx, cz)) continue;
-            out.selectedCx.push_back(cx);
-            out.selectedCz.push_back(cz);
-            out.pMinX = std::min(out.pMinX, cx * 16);
-            out.pMaxX = std::max(out.pMaxX, cx * 16 + 15);
-            out.pMinZ = std::min(out.pMinZ, cz * 16);
-            out.pMaxZ = std::max(out.pMaxZ, cz * 16 + 15);
+            if (!chunkTouchesCircle(cx, cz, afkPx, afkPz, kOuterRadius)) continue;
+            if (!SlimeEngine::isSlimeChunkJava(seed, cx, cz)) continue;
+            selectedCx.push_back(cx);
+            selectedCz.push_back(cz);
         }
     }
-    if (out.selectedCx.empty()) {
+    out.slimeChunks = static_cast<int>(selectedCx.size());
+    if (selectedCx.empty()) {
         if (err) *err = "128 格范围内没有史莱姆区块";
         return false;
     }
-    const int bMinX = out.pMinX - 1, bMinZ = out.pMinZ - 1;
-    const int bw = out.pMaxX - out.pMinX + 3;
-    const int bd = out.pMaxZ - out.pMinZ + 3;
-    out.side = std::max(bw, bd);
-    out.sqMinX = bMinX - (out.side - bw) / 2;
-    out.sqMinZ = bMinZ - (out.side - bd) / 2;
+
+    const int baseGX = afkX - kGridExtent;
+    const int baseGZ = afkZ - kGridExtent;
+    auto gi = [&](int gx, int gz) {
+        return (gz - baseGZ) * kGridSize + (gx - baseGX);
+    };
+
+    std::vector<uint8_t> platform(static_cast<size_t>(kGridSize) * kGridSize, 0);
+    std::vector<uint8_t> annulus(platform.size(), 0);
+    std::vector<uint8_t> ring(platform.size(), 0);
+    std::vector<uint8_t> region(platform.size(), 0);
+    std::vector<uint8_t> builtChunks(selectedCx.size(), 0);
+
+    // Selected chunks contribute their platform only where the cell center is
+    // inside the 24..128 annulus.
+    for (size_t i = 0; i < selectedCx.size(); ++i) {
+        for (int gz = selectedCz[i] * 16; gz < selectedCz[i] * 16 + 16; ++gz) {
+            for (int gx = selectedCx[i] * 16; gx < selectedCx[i] * 16 + 16; ++gx) {
+                if (!inAnnulus(gx, gz, afkX, afkZ)) continue;
+                platform[static_cast<size_t>(gi(gx, gz))] = 1;
+                builtChunks[i] = 1;
+            }
+        }
+    }
+    for (uint8_t b : builtChunks) out.builtChunks += b;
+    if (out.builtChunks == 0) {
+        if (err) *err = "24–128 格环带内没有史莱姆区块";
+        return false;
+    }
+
+    // Base fill region: the whole annulus (independent of the fill material;
+    // air fill still keeps the region bounds for placement/stability).
+    for (int dz = -kOuterRadius; dz <= kOuterRadius; ++dz) {
+        for (int dx = -kOuterRadius; dx <= kOuterRadius; ++dx) {
+            int gx = afkX + dx, gz = afkZ + dz;
+            if (inAnnulus(gx, gz, afkX, afkZ))
+                annulus[static_cast<size_t>(gi(gx, gz))] = 1;
+        }
+    }
+
+    // One-block magma rim around the clipped platform union (8-neighbour).
+    // It is allowed to sit just outside the annulus so the clipped platform
+    // is still completely wrapped.
+    for (int dz = -kGridExtent; dz <= kGridExtent; ++dz) {
+        for (int dx = -kGridExtent; dx <= kGridExtent; ++dx) {
+            int gx = afkX + dx, gz = afkZ + dz;
+            size_t idx = static_cast<size_t>(gi(gx, gz));
+            if (platform[idx]) continue;
+            bool touch = false;
+            for (int nz = -1; nz <= 1 && !touch; ++nz) {
+                for (int nx = -1; nx <= 1; ++nx) {
+                    if (nx == 0 && nz == 0) continue;
+                    int ngx = gx + nx, ngz = gz + nz;
+                    if (ngx < baseGX || ngz < baseGZ ||
+                        ngx >= baseGX + kGridSize || ngz >= baseGZ + kGridSize) continue;
+                    if (platform[static_cast<size_t>(gi(ngx, ngz))]) { touch = true; break; }
+                }
+            }
+            if (touch) ring[idx] = 1;
+        }
+    }
+
+    int minGx = kGridSize, maxGx = -1, minGz = kGridSize, maxGz = -1;
+    for (int z = 0; z < kGridSize; ++z) {
+        for (int x = 0; x < kGridSize; ++x) {
+            size_t idx = static_cast<size_t>(z) * kGridSize + x;
+            if (platform[idx] || annulus[idx] || ring[idx]) {
+                region[idx] = 1;
+                minGx = std::min(minGx, x); maxGx = std::max(maxGx, x);
+                minGz = std::min(minGz, z); maxGz = std::max(maxGz, z);
+            }
+        }
+    }
+    if (maxGx < minGx || maxGz < minGz) {
+        if (err) *err = "投影建造区域为空";
+        return false;
+    }
+    out.width = maxGx - minGx + 1;
+    out.depth = maxGz - minGz + 1;
+    out.placeX = baseGX + minGx;
+    out.placeY = profile.baseY;
+    out.placeZ = baseGZ + minGz;
+    out.height = kLayers;
+
+    out.palette.push_back({"minecraft:air", {}});
+    int idxFill = -1;
+    if (!fillIsAir) {
+        idxFill = static_cast<int>(out.palette.size());
+        out.palette.push_back(legacy112Entry(fillBlock));
+    }
+    const bool legacy112 = (profile.formatVersion <= 4);
+    const int idxObsidian = static_cast<int>(out.palette.size());
+    out.palette.push_back(legacy112 ? PaletteEntry{"minecraft:obsidian", {}}
+                                    : PaletteEntry{"minecraft:obsidian", {}});
+    const int idxMagma = static_cast<int>(out.palette.size());
+    out.palette.push_back(legacy112 ? PaletteEntry{"minecraft:magma", {}}
+                                    : PaletteEntry{"minecraft:magma_block", {}});
+    const bool axisZ = (portalAxis != "x");
+    const int idxPortal = static_cast<int>(out.palette.size());
+    out.palette.push_back(legacy112 ? PaletteEntry{"minecraft:portal", {}}
+                                    : PaletteEntry{"minecraft:nether_portal", {{"axis", axisZ ? "z" : "x"}}});
+    const int idxCarpet = static_cast<int>(out.palette.size());
+    out.palette.push_back(legacy112 ? PaletteEntry{"minecraft:carpet", {{"color", "white"}}}
+                                    : PaletteEntry{"minecraft:white_carpet", {}});
+
+    const size_t layerSize = static_cast<size_t>(out.width) * out.depth;
+    out.states.assign(layerSize * kLayers, 0);
+    auto at = [&](int gx, int gz, int y) -> uint8_t& {
+        const int lx = gx - out.placeX;
+        const int lz = gz - out.placeZ;
+        return out.states[static_cast<size_t>(y) * layerSize +
+                          static_cast<size_t>(lz) * out.width + lx];
+    };
+
+    // Bottom layer: clipped obsidian platform + magma rim + annulus fill.
+    for (int gz = out.placeZ; gz < out.placeZ + out.depth; ++gz) {
+        for (int gx = out.placeX; gx < out.placeX + out.width; ++gx) {
+            size_t idx = static_cast<size_t>(gi(gx, gz));
+            if (platform[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxObsidian);
+            else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
+            else if (annulus[idx]) at(gx, gz, 0) = fillIsAir ? 0 : static_cast<uint8_t>(idxFill);
+        }
+    }
+
+    if (arch == FarmArchitecture::RegularStackedPortals) {
+        // Option B: shorten each 16-wide door strip to its longest continuous
+        // annulus intersection; rebuild complete side/top/carpet/bottom around
+        // the surviving 2..14-wide portal interior (skip interior width < 2).
+        for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
+            const int cx = selectedCx[ci], cz = selectedCz[ci];
+            const int chunkMinX = cx * 16, chunkMinZ = cz * 16;
+            for (int di = 0; di < 6; ++di) {
+                const int line = kDoorLocalX[di];
+                int bestStart = 0, bestLen = 0;
+                for (int i = 0; i < 16; ) {
+                    const int gx = axisZ ? chunkMinX + line : chunkMinX + i;
+                    const int gz = axisZ ? chunkMinZ + i : chunkMinZ + line;
+                    if (!inAnnulus(gx, gz, afkX, afkZ)) { ++i; continue; }
+                    int j = i;
+                    while (j + 1 < 16) {
+                        const int ngx = axisZ ? chunkMinX + line : chunkMinX + j + 1;
+                        const int ngz = axisZ ? chunkMinZ + j + 1 : chunkMinZ + line;
+                        if (!inAnnulus(ngx, ngz, afkX, afkZ)) break;
+                        ++j;
+                    }
+                    const int len = j - i + 1;
+                    if (len > bestLen) { bestLen = len; bestStart = i; }
+                    i = j + 1;
+                }
+                if (bestLen < 4) continue; // need side frame + 2 portal columns + side frame
+                const int u = bestStart;
+                const int v = bestStart + bestLen - 1;
+                const int interior = bestLen - 2;
+                // Bottom frame row, top frame and carpet over the shortened length.
+                for (int t = u; t <= v; ++t) {
+                    const int gx = axisZ ? chunkMinX + line : chunkMinX + t;
+                    const int gz = axisZ ? chunkMinZ + t : chunkMinZ + line;
+                    at(gx, gz, 0) = static_cast<uint8_t>(idxObsidian);
+                    at(gx, gz, 4) = static_cast<uint8_t>(idxObsidian);
+                    at(gx, gz, 5) = static_cast<uint8_t>(idxCarpet);
+                }
+                // Side frames + portal interior for Y=F+1..F+3.
+                for (int y = 1; y <= 3; ++y) {
+                    for (int t : {u, v}) {
+                        const int gx = axisZ ? chunkMinX + line : chunkMinX + t;
+                        const int gz = axisZ ? chunkMinZ + t : chunkMinZ + line;
+                        at(gx, gz, y) = static_cast<uint8_t>(idxObsidian);
+                    }
+                    for (int t = u + 1; t < v; ++t) {
+                        const int gx = axisZ ? chunkMinX + line : chunkMinX + t;
+                        const int gz = axisZ ? chunkMinZ + t : chunkMinZ + line;
+                        at(gx, gz, y) = static_cast<uint8_t>(idxPortal);
+                    }
+                }
+                out.portalCount += interior * 3;
+                ++out.doorCount;
+            }
+        }
+    } else if (arch == FarmArchitecture::CutPortals) {
+        // Cut portal: no frames/carpet; keep only the bottom interior row,
+        // clipped cell-by-cell to the annulus.
+        for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
+            const int cx = selectedCx[ci], cz = selectedCz[ci];
+            const int chunkMinX = cx * 16, chunkMinZ = cz * 16;
+            for (int di = 0; di < 6; ++di) {
+                const int line = kDoorLocalX[di];
+                bool any = false;
+                for (int t = 1; t <= 14; ++t) {
+                    const int gx = axisZ ? chunkMinX + line : chunkMinX + t;
+                    const int gz = axisZ ? chunkMinZ + t : chunkMinZ + line;
+                    if (!inAnnulus(gx, gz, afkX, afkZ)) continue;
+                    at(gx, gz, 1) = static_cast<uint8_t>(idxPortal);
+                    ++out.portalCount;
+                    any = true;
+                }
+                if (any) ++out.doorCount;
+            }
+        }
+    } else {
+        // Sparse checkerboard on the clipped platform. Z orientation:
+        // (localX - 2*localZ) mod 4 == 0; X orientation: transposed.
+        for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
+            const int cx = selectedCx[ci], cz = selectedCz[ci];
+            for (int lz = 0; lz < 16; ++lz) {
+                for (int lx = 0; lx < 16; ++lx) {
+                    const int gx = cx * 16 + lx, gz = cz * 16 + lz;
+                    if (!inAnnulus(gx, gz, afkX, afkZ)) continue;
+                    if (!platform[static_cast<size_t>(gi(gx, gz))]) continue;
+                    const int phase = axisZ ? (lx - 2 * lz) : (lz - 2 * lx);
+                    if ((phase % 4 + 4) % 4 != 0) continue;
+                    at(gx, gz, 1) = static_cast<uint8_t>(idxPortal);
+                    ++out.portalCount;
+                }
+            }
+        }
+    }
+
+    out.totalBlocks = 0;
+    for (uint8_t state : out.states) if (state != 0) ++out.totalBlocks;
     return true;
 }
 
@@ -464,6 +712,27 @@ bool farmProjectionProfileForJavaVersion(const std::string& label, FarmProjectio
 bool isFarmProjectionSupportedJavaVersion(const std::string& label)
 {
     return farmProjectionProfileForJavaVersion(label, nullptr);
+}
+
+bool farmArchitectureFromId(const std::string& id, FarmArchitecture* out)
+{
+    FarmArchitecture arch;
+    if (id == "regular_stacked" || id == "stacked") arch = FarmArchitecture::RegularStackedPortals;
+    else if (id == "cut" || id == "cut_portal") arch = FarmArchitecture::CutPortals;
+    else if (id == "checker" || id == "sparse_checkerboard") arch = FarmArchitecture::SparseCheckerboard;
+    else return false;
+    if (out) *out = arch;
+    return true;
+}
+
+std::string farmArchitectureId(FarmArchitecture arch)
+{
+    switch (arch) {
+    case FarmArchitecture::CutPortals: return "cut";
+    case FarmArchitecture::SparseCheckerboard: return "checker";
+    case FarmArchitecture::RegularStackedPortals:
+    default: return "regular_stacked";
+    }
 }
 
 std::string slimeFarmProjectionFileName(const std::string& javaVersion,
@@ -494,11 +763,14 @@ bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,
         if (err) *err = "该 Java 版本暂不支持 Litematica 投影导出";
         return false;
     }
-    ProjectionLayout layout;
-    if (!computeProjectionLayout(worldSeed, afkBlockX, afkBlockZ, layout, err)) return false;
-    out->x = layout.sqMinX;
-    out->y = profile.baseY;
-    out->z = layout.sqMinZ;
+    ProjectionBuild build;
+    if (!buildProjection(worldSeed, afkBlockX, afkBlockZ, profile,
+                         FarmArchitecture::RegularStackedPortals, "z",
+                         "minecraft:white_stained_glass", build, err))
+        return false;
+    out->x = build.placeX;
+    out->y = build.placeY;
+    out->z = build.placeZ;
     return true;
 }
 
@@ -506,6 +778,8 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
                                 int afkBlockX,
                                 int afkBlockZ,
                                 const std::string& javaVersion,
+                                const std::string& architectureId,
+                                const std::string& portalAxis,
                                 FarmProjectionPreview* out,
                                 std::string* err)
 {
@@ -522,20 +796,36 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
         return false;
     }
     out->profile = profile;
-    ProjectionLayout layout;
-    if (!computeProjectionLayout(worldSeed, afkBlockX, afkBlockZ, layout, err)) {
+    FarmArchitecture arch;
+    if (!farmArchitectureFromId(architectureId, &arch)) {
+        out->reasonCode = "invalid_architecture";
+        if (err) *err = "未知的农场架构";
+        return false;
+    }
+    out->architecture = arch;
+    if (portalAxis != "x" && portalAxis != "z") {
+        out->reasonCode = "invalid_portal_axis";
+        if (err) *err = "未知的地狱门朝向";
+        return false;
+    }
+    out->portalAxis = portalAxis;
+    ProjectionBuild build;
+    if (!buildProjection(worldSeed, afkBlockX, afkBlockZ, profile, arch, portalAxis,
+                         "minecraft:white_stained_glass", build, err)) {
         out->reasonCode = "no_slime_chunks";
         return false;
     }
     out->supported = true;
-    out->selectedChunks = static_cast<int>(layout.selectedCx.size());
-    out->portalCount = out->selectedChunks * 6;
-    out->width = layout.side;
-    out->depth = layout.side;
-    out->height = kLayers;
-    out->placement = {layout.sqMinX, profile.baseY, layout.sqMinZ};
+    out->slimeChunks = build.slimeChunks;
+    out->builtChunks = build.builtChunks;
+    out->portalCount = build.portalCount;
+    out->doorCount = build.doorCount;
+    out->width = build.width;
+    out->depth = build.depth;
+    out->height = build.height;
+    out->placement = {build.placeX, build.placeY, build.placeZ};
     out->fileName = slimeFarmProjectionFileName(profile.label, worldSeed,
-                                                out->placement.x, out->placement.y, out->placement.z);
+                                                build.placeX, build.placeY, build.placeZ);
     return true;
 }
 
@@ -543,10 +833,12 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
                                int afkBlockX,
                                int afkBlockZ,
                                const std::string& javaVersion,
+                               const std::string& architectureId,
+                               const std::string& portalAxis,
                                const std::string& fillBlockIn,
-                                   const std::string& outPath,
-                                   FarmProjectionStats* stats,
-                                   std::string* err)
+                               const std::string& outPath,
+                               FarmProjectionStats* stats,
+                               std::string* err)
 {
     if (err) err->clear();
     FarmProjectionProfile profile;
@@ -554,174 +846,40 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
         if (err) *err = "该 Java 版本暂不支持 Litematica 投影导出";
         return false;
     }
-    std::string fillBlock = fillBlockIn.empty() ? "minecraft:white_stained_glass" : fillBlockIn;
-    const bool fillIsAir = (fillBlock == "air" || fillBlock == "minecraft:air");
-    if (fillIsAir) fillBlock = "air";
-
-    // The AFK point is the center of the selected block. Result rows store the
-    // integer block coordinate (cx*16+8 in chunk coordinates).
-    const double px = static_cast<double>(afkBlockX) + 0.5;
-    const double pz = static_cast<double>(afkBlockZ) + 0.5;
-
-    std::vector<int> selectedCx;
-    std::vector<int> selectedCz;
-    const int cxMin = floorDiv(afkBlockX - kAfkRadius, 16) - 1;
-    const int cxMax = floorDiv(afkBlockX + kAfkRadius, 16) + 1;
-    const int czMin = floorDiv(afkBlockZ - kAfkRadius, 16) - 1;
-    const int czMax = floorDiv(afkBlockZ + kAfkRadius, 16) + 1;
-    for (int cz = czMin; cz <= czMax; ++cz) {
-        for (int cx = cxMin; cx <= cxMax; ++cx) {
-            if (!chunkTouchesCircle(cx, cz, px, pz, kAfkRadius)) continue;
-            if (!SlimeEngine::isSlimeChunkJava(worldSeed, cx, cz)) continue;
-            selectedCx.push_back(cx);
-            selectedCz.push_back(cz);
-        }
-    }
-    if (selectedCx.empty()) {
-        if (err) *err = "128 格范围内没有史莱姆区块";
+    FarmArchitecture arch;
+    if (!farmArchitectureFromId(architectureId, &arch)) {
+        if (err) *err = "未知的农场架构";
         return false;
     }
-
-    int pMinX = 0x7fffffff, pMaxX = -0x7fffffff;
-    int pMinZ = 0x7fffffff, pMaxZ = -0x7fffffff;
-    for (size_t i = 0; i < selectedCx.size(); ++i) {
-        pMinX = std::min(pMinX, selectedCx[i] * 16);
-        pMaxX = std::max(pMaxX, selectedCx[i] * 16 + 15);
-        pMinZ = std::min(pMinZ, selectedCz[i] * 16);
-        pMaxZ = std::max(pMaxZ, selectedCz[i] * 16 + 15);
+    if (portalAxis != "x" && portalAxis != "z") {
+        if (err) *err = "未知的地狱门朝向";
+        return false;
     }
+    const std::string fillBlock = fillBlockIn.empty() ? "minecraft:white_stained_glass" : fillBlockIn;
+    ProjectionBuild build;
+    if (!buildProjection(worldSeed, afkBlockX, afkBlockZ, profile, arch, portalAxis, fillBlock, build, err))
+        return false;
 
-    // Platform + one-block magma rim outside the selected platform union.
-    const int bMinX = pMinX - 1, bMaxX = pMaxX + 1;
-    const int bMinZ = pMinZ - 1, bMaxZ = pMaxZ + 1;
-    const int bw = bMaxX - bMinX + 1;
-    const int bd = bMaxZ - bMinZ + 1;
-    std::vector<uint8_t> kind(static_cast<size_t>(bw) * bd, 0); // 0 fill,1 obsidian,2 magma
-    for (size_t i = 0; i < selectedCx.size(); ++i) {
-        for (int z = selectedCz[i] * 16; z < selectedCz[i] * 16 + 16; ++z) {
-            for (int x = selectedCx[i] * 16; x < selectedCx[i] * 16 + 16; ++x) {
-                kind[static_cast<size_t>(z - bMinZ) * bw + (x - bMinX)] = 1;
-            }
-        }
-    }
-    std::vector<uint8_t> kindCopy = kind;
-    for (int z = 0; z < bd; ++z) {
-        for (int x = 0; x < bw; ++x) {
-            if (kindCopy[static_cast<size_t>(z) * bw + x] != 0) continue;
-            bool touch = false;
-            for (int dz = -1; dz <= 1 && !touch; ++dz) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if (dx == 0 && dz == 0) continue;
-                    int xx = x + dx, zz = z + dz;
-                    if (xx < 0 || zz < 0 || xx >= bw || zz >= bd) continue;
-                    if (kindCopy[static_cast<size_t>(zz) * bw + xx] == 1) { touch = true; break; }
-                }
-            }
-            if (touch) kind[static_cast<size_t>(z) * bw + x] = 2;
-        }
-    }
-
-    // Outer square: take the smallest axis-aligned square enclosing platform+rim.
-    const int side = std::max(bw, bd);
-    const int extraX = side - bw;
-    const int extraZ = side - bd;
-    const int sqMinX = bMinX - extraX / 2;
-    const int sqMinZ = bMinZ - extraZ / 2;
-    const int width = side, depth = side;
-    const int placementX = sqMinX;
-    const int placementY = profile.baseY;
-    const int placementZ = sqMinZ;
-
-    std::vector<PaletteEntry> palette;
-    const bool legacy112 = (profile.formatVersion <= 4);
-    palette.push_back({"minecraft:air", {}});
-    int idxFill = -1;
-    if (!fillIsAir) {
-        idxFill = static_cast<int>(palette.size());
-        palette.push_back(legacy112 ? legacy112Entry(fillBlock) : PaletteEntry{fillBlock, {}});
-    }
-    const int idxObsidian = static_cast<int>(palette.size());
-    palette.push_back(legacy112 ? PaletteEntry{"minecraft:obsidian", {}}
-                                : PaletteEntry{"minecraft:obsidian", {}});
-    const int idxMagma = static_cast<int>(palette.size());
-    palette.push_back(legacy112 ? PaletteEntry{"minecraft:magma", {}}
-                                : PaletteEntry{"minecraft:magma_block", {}});
-    const int idxPortal = static_cast<int>(palette.size());
-    palette.push_back(legacy112 ? PaletteEntry{"minecraft:portal", {}}
-                                : PaletteEntry{"minecraft:nether_portal", {{"axis", "z"}}});
-    const int idxCarpet = static_cast<int>(palette.size());
-    palette.push_back(legacy112 ? PaletteEntry{"minecraft:carpet", {{"color", "white"}}}
-                                : PaletteEntry{"minecraft:white_carpet", {}});
-
-    const int volume = width * depth * kLayers;
-    std::vector<uint8_t> states(static_cast<size_t>(volume), 0);
-    auto at = [&](int x, int z, int y) -> uint8_t& {
-        return states[static_cast<size_t>(y) * width * depth + static_cast<size_t>(z) * width + x];
-    };
-
-    // Bottom layer: fill outside, obsidian platform, magma rim.
-    for (int z = 0; z < bd; ++z) {
-        for (int x = 0; x < bw; ++x) {
-            const uint8_t k = kind[static_cast<size_t>(z) * bw + x];
-            int gx = bMinX + x, gz = bMinZ + z;
-            int lx = gx - sqMinX, lz = gz - sqMinZ;
-            if (lx < 0 || lz < 0 || lx >= width || lz >= depth) continue;
-            if (k == 1) at(lx, lz, 0) = static_cast<uint8_t>(idxObsidian);
-            else if (k == 2) at(lx, lz, 0) = static_cast<uint8_t>(idxMagma);
-            else at(lx, lz, 0) = fillIsAir ? 0 : static_cast<uint8_t>(idxFill);
-        }
-    }
-
-    // Strict six-door layout: every selected chunk gets doors at local
-    // X = 0,3,6,9,12,15 regardless of adjacency (cross-chunk gaps may be 0).
-    int portalCount = 0;
-    for (size_t i = 0; i < selectedCx.size(); ++i) {
-        const int cx = selectedCx[i], cz = selectedCz[i];
-        const int chunkMinX = cx * 16;
-        const int chunkMinZ = cz * 16;
-        for (int wx = chunkMinX; wx <= chunkMinX + 15; ++wx) {
-            if (((wx - chunkMinX) % 3) != 0) continue;
-            const int lx = wx - sqMinX;
-            if (lx < 0 || lx >= width) continue;
-            // Portal interior 14 wide (Z) x 3 high, with 1-block side/top frames inside the chunk.
-            for (int yy = 1; yy <= kPortalHeight; ++yy) {
-                for (int wz = chunkMinZ + 1; wz <= chunkMinZ + 14; ++wz) {
-                    int lz = wz - sqMinZ;
-                    if (lz >= 0 && lz < depth) at(lx, lz, yy) = static_cast<uint8_t>(idxPortal);
-                }
-                int lz0 = chunkMinZ - sqMinZ;
-                int lz1 = chunkMinZ + 15 - sqMinZ;
-                if (lz0 >= 0 && lz0 < depth) at(lx, lz0, yy) = static_cast<uint8_t>(idxObsidian);
-                if (lz1 >= 0 && lz1 < depth) at(lx, lz1, yy) = static_cast<uint8_t>(idxObsidian);
-            }
-            for (int wz = chunkMinZ; wz <= chunkMinZ + 15; ++wz) {
-                int lz = wz - sqMinZ;
-                if (lz < 0 || lz >= depth) continue;
-                at(lx, lz, 4) = static_cast<uint8_t>(idxObsidian); // top frame
-                at(lx, lz, 5) = static_cast<uint8_t>(idxCarpet);   // white carpet
-            }
-            ++portalCount;
-        }
-    }
-
-    int totalBlocks = 0;
-    for (uint8_t s : states) if (s != kPaletteAir) ++totalBlocks;
-
-    if (!writeProjectionFile(outPath, palette, states, width, depth, totalBlocks,
-                             static_cast<int>(selectedCx.size()), portalCount,
-                             worldSeed, afkBlockX, afkBlockZ, placementX, placementY, placementZ,
-                             profile, fillBlock, 0, err))
+    if (!writeProjectionFile(outPath, build.palette, build.states, build.width, build.depth,
+                             build.totalBlocks, build.slimeChunks, build.builtChunks,
+                             build.portalCount, build.doorCount,
+                             worldSeed, afkBlockX, afkBlockZ,
+                             build.placeX, build.placeY, build.placeZ,
+                             profile, farmArchitectureId(arch), portalAxis, fillBlock, 0, err))
         return false;
 
     if (stats) {
-        stats->selectedChunks = static_cast<int>(selectedCx.size());
-        stats->portalCount = portalCount;
-        stats->width = width;
-        stats->depth = depth;
-        stats->height = kLayers;
-        stats->totalBlocks = totalBlocks;
-        stats->placement = {placementX, placementY, placementZ};
+        stats->slimeChunks = build.slimeChunks;
+        stats->builtChunks = build.builtChunks;
+        stats->portalCount = build.portalCount;
+        stats->doorCount = build.doorCount;
+        stats->width = build.width;
+        stats->depth = build.depth;
+        stats->height = build.height;
+        stats->totalBlocks = build.totalBlocks;
+        stats->placement = {build.placeX, build.placeY, build.placeZ};
         stats->profile = profile;
+        stats->architecture = arch;
         std::ifstream f(std::filesystem::u8path(outPath), std::ios::binary | std::ios::ate);
         stats->fileBytes = f ? static_cast<int64_t>(f.tellg()) : 0;
     }
