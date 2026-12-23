@@ -384,6 +384,12 @@
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
   "GPU 风扇全速": "GPU · fans at full speed",
-  "史莱姆区块查找器 · v3.18.1.5": "Slime Chunk Finder · v3.18.1.5",
-  "选择后立即生效": "Applies immediately"
+  "史莱姆区块查找器 · v3.18.1.6": "Slime Chunk Finder · v3.18.1.6",
+  "选择后立即生效": "Applies immediately",
+  "投影填充": "Projection fill",
+  "白色染色玻璃": "White stained glass",
+  "普通玻璃": "Glass",
+  "空气": "Air",
+  "导出投影": "Export projection",
+  "导出 Litematica 投影": "Export Litematica projection"
 }

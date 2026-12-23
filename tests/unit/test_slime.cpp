@@ -24,6 +24,7 @@
 #include "core/AfkPlanner.h"
 #include "core/HeightRefiner.h"
 #include "core/BedrockFarm.h"
+#include "core/FarmProjection.h"
 #include "core/BiomeMap.h"
 #include "core/SpawnWeights.h"
 #include "core/SlimeEngine.h"
@@ -3993,6 +3994,58 @@ static void testJavaRareSolver()
     CHECK(allSlime, "JavaRare: every solved hit is a CPU slime chunk");
 }
 
+static void testFarmProjection()
+{
+    std::printf("[48] Litematica farm projection geometry\n");
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto path = dir / "slime_farm_projection_selftest.litematic";
+    const auto pathAir = dir / "slime_farm_projection_selftest_air.litematic";
+    std::string err;
+    FarmProjectionStats st;
+    bool ok = exportSlimeFarmProjection26_3(52, 0, 0, "minecraft:white_stained_glass", path.string(), &st, &err);
+    CHECK(ok, "projection export succeeds");
+    if (ok) {
+        std::ifstream f(path, std::ios::binary);
+        unsigned char hdr[2] = {0, 0};
+        f.read(reinterpret_cast<char*>(hdr), 2);
+        CHECK(hdr[0] == 0x1f && hdr[1] == 0x8b, "projection is gzip-compressed");
+        CHECK(st.fileBytes > 1000, "projection file is non-trivial");
+        CHECK(st.height == 6, "projection height is 6 layers");
+        CHECK(st.width == st.depth && st.width >= 18, "projection outer shape is square");
+        double px = 0.5, pz = 0.5;
+        int expChunks = 0, minSelX = 0x7fffffff;
+        std::vector<std::pair<int,int>> sel;
+        for (int cz = -12; cz <= 12; ++cz) for (int cx = -12; cx <= 12; ++cx) {
+            double minX = cx * 16.0, maxX = minX + 16.0, minZ = cz * 16.0, maxZ = minZ + 16.0;
+            double dx = px < minX ? minX - px : (px > maxX ? px - maxX : 0.0);
+            double dz = pz < minZ ? minZ - pz : (pz > maxZ ? pz - maxZ : 0.0);
+            if (dx * dx + dz * dz > 128.0 * 128.0 + 1e-9) continue;
+            if (!SlimeEngine::isSlimeChunkJava(52, cx, cz)) continue;
+            sel.push_back({cx, cz}); ++expChunks; minSelX = std::min(minSelX, cx * 16);
+        }
+        CHECK(st.selectedChunks == expChunks, "selected chunk count matches 128-radius AABB intersection");
+        int expPortals = 0;
+        for (auto [cx, cz] : sel) {
+            for (int x = cx * 16; x <= cx * 16 + 15; ++x)
+                if ((x - minSelX) % 3 == 0) ++expPortals;
+        }
+        CHECK(st.portalCount == expPortals, "portal count matches global X phase");
+        CHECK(st.portalCount > 0, "at least one portal exported");
+        CHECK(st.totalBlocks > st.selectedChunks * 256, "platform plus rim and portals counted");
+    }
+    FarmProjectionStats stAir;
+    bool okAir = exportSlimeFarmProjection26_3(52, 0, 0, "air", pathAir.string(), &stAir, &err);
+    CHECK(okAir, "projection export with air fill succeeds");
+    if (ok && okAir) {
+        CHECK(stAir.selectedChunks == st.selectedChunks && stAir.portalCount == st.portalCount, "air fill preserves platform/portal geometry");
+        CHECK(stAir.totalBlocks < st.totalBlocks, "air fill removes non-air base blocks");
+        CHECK(stAir.width == st.width && stAir.depth == st.depth, "air fill keeps the same outer square");
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(pathAir, ec);
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4032,6 +4085,7 @@ static int runUnitTests()
     if (wantGroup(44)) testAfkPlannerChunkCoarseStride();
     if (wantGroup(45)) testSlimeRowWordParity();
     if (wantGroup(47)) testJavaRareSolver();
+    if (wantGroup(48)) testFarmProjection();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;
@@ -4444,6 +4498,17 @@ int main(int argc, char** argv)
         return 0;
     }
     // 参考兼容模式：剥离 --threads N 后交给严格图案/扫描分支。
+    if (first == "--projection") {
+        if (argc < 7) { std::cerr << "usage: slime_tests --projection <seed> <afkX> <afkZ> <fillBlock> <out.litematic>\n"; return 2; }
+        FarmProjectionStats st; std::string err;
+        const bool ok = exportSlimeFarmProjection26_3(
+            std::strtoll(argv[2], nullptr, 10), std::atoi(argv[3]), std::atoi(argv[4]),
+            argv[5], argv[6], &st, &err);
+        std::printf("projection ok=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d bytes=%lld err=%s\n",
+                    ok ? 1 : 0, st.selectedChunks, st.portalCount, st.width, st.depth, st.height,
+                    st.totalBlocks, (long long)st.fileBytes, err.c_str());
+        return ok ? 0 : 1;
+    }
     if (first == "--near") return cmdNear(argsRest(argc, argv, "--near"), findThreads(argc, argv));
     const auto rest = argsRest(argc, argv, "");
     if (!rest.empty()) return cmdReference(rest, findThreads(argc, argv));

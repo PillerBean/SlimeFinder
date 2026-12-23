@@ -1,4 +1,5 @@
 #include "QmlUiBridge.h"
+#include "core/FarmProjection.h"
 
 #include "i18n/UiText.h"
 #include "gui/mainwindow/MainWindow.h"
@@ -34,6 +35,7 @@
 #include <QUrl>
 #include <QDateTime>
 #include <QDir>
+#include <QStandardPaths>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
@@ -1077,6 +1079,80 @@ void QmlUiBridge::copyResultCommand(int index)
     if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
 }
 
+QString QmlUiBridge::projectionDefaultPath(int index) const
+{
+    if (!m_window || !m_window->m_hasLastOutcome) return {};
+    const auto& results = m_window->m_lastOutcome.results;
+    if (index < 0 || index >= static_cast<int>(results.size())) return {};
+    int afkX = 0, afkZ = 0;
+    if (!m_window->m_lastAfk.empty() && index < static_cast<int>(m_window->m_lastAfk.size())) {
+        afkX = m_window->m_lastAfk[static_cast<size_t>(index)].x;
+        afkZ = m_window->m_lastAfk[static_cast<size_t>(index)].z;
+    } else {
+        const MatchResult& r = results[static_cast<size_t>(index)];
+        afkX = (r.minX + r.maxX + 1) * 8;
+        afkZ = (r.minZ + r.maxZ + 1) * 8;
+    }
+    const int64_t seed = m_window->m_lastInfo.options.worldSeed;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
+                        QStringLiteral("/SlimeFinderProjections");
+    return dir + QLatin1Char('/') +
+           QString::fromStdString(slime::slimeFarmProjectionFileName26_3(seed, afkX, afkZ));
+}
+
+bool QmlUiBridge::exportFarmProjection(int index, const QString& fillBlock, const QString& outPathIn)
+{
+    if (!m_window || !m_window->m_hasLastOutcome || !m_window->m_w) {
+        setError(QStringLiteral("当前没有可导出的搜索结果"));
+        return false;
+    }
+    bool supported = (platform() == 0 && javaVersion() == QLatin1String("26.3"));
+    if (index < m_results.size()) {
+        const QVariantMap row = m_results.at(index).toMap();
+        supported = row.value(QStringLiteral("platform")).toInt() == 0 &&
+                    row.value(QStringLiteral("javaVersion")).toString() == QLatin1String("26.3");
+    }
+    if (!supported || m_window->m_lastInfo.version != slime::Version::Java) {
+        setError(QStringLiteral("投影导出只支持 Java 26.3"));
+        return false;
+    }
+    const auto& results = m_window->m_lastOutcome.results;
+    if (index < 0 || index >= static_cast<int>(results.size())) {
+        setError(QStringLiteral("结果序号无效"));
+        return false;
+    }
+    int afkX = 0, afkZ = 0;
+    if (!m_window->m_lastAfk.empty() && index < static_cast<int>(m_window->m_lastAfk.size())) {
+        afkX = m_window->m_lastAfk[static_cast<size_t>(index)].x;
+        afkZ = m_window->m_lastAfk[static_cast<size_t>(index)].z;
+    } else {
+        const MatchResult& r = results[static_cast<size_t>(index)];
+        afkX = (r.minX + r.maxX + 1) * 8;
+        afkZ = (r.minZ + r.maxZ + 1) * 8;
+    }
+    QString outPath = outPathIn.trimmed();
+    if (outPath.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+        const QUrl u(outPath);
+        outPath = u.toLocalFile();
+    }
+    if (outPath.isEmpty()) outPath = projectionDefaultPath(index);
+    if (!outPath.endsWith(QLatin1String(".litematic"), Qt::CaseInsensitive))
+        outPath += QLatin1String(".litematic");
+    QDir().mkpath(QFileInfo(outPath).absolutePath());
+    std::string fill = fillBlock.trimmed().toStdString();
+    if (fill.empty()) fill = "minecraft:white_stained_glass";
+    slime::FarmProjectionStats st;
+    std::string err;
+    const bool ok = slime::exportSlimeFarmProjection26_3(
+        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, fill, outPath.toStdString(), &st, &err);
+    if (!ok) {
+        setError(QString::fromStdString(err.empty() ? "投影导出失败" : err));
+        return false;
+    }
+    setError(QStringLiteral("投影已导出：") + QDir::toNativeSeparators(outPath));
+    return true;
+}
+
 void QmlUiBridge::copyAllCommands()
 {
     if (!m_window || !m_window->m_hasLastOutcome) return;
@@ -1903,6 +1979,8 @@ void QmlUiBridge::rebuildResults()
         row.insert(QStringLiteral("area"), area);
         row.insert(QStringLiteral("command"), m_window->cacheCommandFor(r));
         row.insert(QStringLiteral("ring"), ring);
+        row.insert(QStringLiteral("platform"), platform());
+        row.insert(QStringLiteral("javaVersion"), javaVersion());
         m_results << row;
     }
     emit resultsChanged();

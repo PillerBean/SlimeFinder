@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import SlimeFinder
 import SlimeFinder.Native
 
 Item {
     id: page
+
+    property var projectionFillCodes: ["minecraft:white_stained_glass", "minecraft:glass", "air"]
 
     MouseArea {
         anchors.fill: parent
@@ -1285,6 +1288,21 @@ Item {
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
                             }
+                            Text {
+                                visible: backend.platform === 0 && backend.javaVersion === "26.3" && backend.resultCount > 0
+                                text: backend.tr("投影填充", backend.languageRevision)
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                            }
+                            AppComboBox {
+                                id: projectionFillCombo
+                                visible: backend.platform === 0 && backend.javaVersion === "26.3" && backend.resultCount > 0
+                                width: 118
+                                model: [backend.tr("白色染色玻璃", backend.languageRevision),
+                                        backend.tr("普通玻璃", backend.languageRevision),
+                                        backend.tr("空气", backend.languageRevision)]
+                            }
                             Item { Layout.fillWidth: true }
                             Text {
                                 text: backend.resultCount > 0 ? backend.tr("点击行复制 /tp 命令", backend.languageRevision) : backend.tr("还没有结果", backend.languageRevision)
@@ -1375,6 +1393,20 @@ Item {
                                         Layout.preferredWidth: 92
                                     }
                                     Item { Layout.fillWidth: true }
+                                    AppButton {
+                                        visible: modelData.platform === 0 && modelData.javaVersion === "26.3"
+                                        text: backend.tr("导出投影", backend.languageRevision)
+                                        small: true
+                                        ghost: true
+                                        z: 2
+                                        onClicked: {
+                                            projectionDialog.pendingIndex = index
+                                            projectionDialog.pendingFill = page.projectionFillCodes[Math.max(0, projectionFillCombo.currentIndex)]
+                                            const p = backend.projectionDefaultPath(index)
+                                            projectionDialog.currentFile = "file:///" + p.replace(/\\/g, "/")
+                                            projectionDialog.open()
+                                        }
+                                    }
                                     AppButton {
                                         text: backend.tr("复制 /tp", backend.languageRevision)
                                         small: true
@@ -1568,4 +1600,20 @@ Item {
         for (let i = 0; i < cells.length; ++i) if (cells[i] !== 0) ++n
         return n
     }
+
+    FileDialog {
+        id: projectionDialog
+        title: backend.tr("导出 Litematica 投影", backend.languageRevision)
+        nameFilters: ["Litematica (*.litematic)"]
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "litematic"
+        property int pendingIndex: -1
+        property string pendingFill: "minecraft:white_stained_glass"
+        onAccepted: {
+            if (pendingIndex < 0) return
+            backend.exportFarmProjection(pendingIndex, pendingFill, selectedFile.toString())
+            pendingIndex = -1
+        }
+    }
+
 }
