@@ -2,15 +2,16 @@
 
 > GitHub Releases 页面默认按**发布时间**排序（补传历史版本会打乱顺序），
 > 本页按版本号从新到旧排列，便于查找和下载。
-> 本页由 `scripts/release/gen_version_index.py` 自动生成（正式版发布后重新运行）。
+> 本页由 `scripts/gen_version_index.py` 自动生成。
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
-| SlimeFinder v3.18.1.5（语言实时切换/输入体验/GPU 正确性正式版） | 正式版 | [v3.18.1.5](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.5) |
-| SlimeFinder v3.18.1.4（GPU 正确性 / 开关绑定修复测试版） | 测试版 | [v3.18.1.4](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.4) |
-| SlimeFinder v3.18.1.3（匿名统计开关/GPU 型号/基岩范围正式版） | 正式版 | [v3.18.1.3](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.3) |
-| SlimeFinder v3.18.1.1（预筛缓存质量门槛测试版） | 测试版 | [v3.18.1.1](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.1) |
-| SlimeFinder v3.18.1.0（QML 多语言/字体测试版） | 测试版 | [v3.18.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.0) |
+| SlimeFinder v3.18.2.0（测试版：Litematica 农场投影导出） | 测试版 | [v3.18.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.2.0) |
+| SlimeFinder v3.18.1.5（正式版：语言实时切换 / 输入体验 / GPU 正确性） | 正式版 | [v3.18.1.5](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.5) |
+| SlimeFinder v3.18.1.4（测试版：GPU 正确性 / 开关绑定修复） | 测试版 | [v3.18.1.4](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.4) |
+| SlimeFinder v3.18.1.3（正式版：匿名统计开关 / GPU 型号 / 基岩范围） | 正式版 | [v3.18.1.3](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.3) |
+| SlimeFinder v3.18.1.1（QML 测试版，正式资格已撤回） | 测试版 | [v3.18.1.1](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.1) |
+| SlimeFinder v3.18.1.0（QML 测试版，历史） | 测试版 | [v3.18.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.0) |
 | SlimeFinder v3.18.0.0（QML 测试版） | 测试版 | [v3.18.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.0.0) |
 | SlimeFinder v3.17.2.0 | 测试版 | [v3.17.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.2.0) |
 | SlimeFinder v3.17.1.0（测试版） | 测试版 | [v3.17.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.17.1.0) |
@@ -195,4 +196,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 188 个已发布版本。
+共 189 个已发布版本。
