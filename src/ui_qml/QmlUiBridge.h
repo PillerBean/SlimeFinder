@@ -273,8 +273,10 @@ public:
     Q_INVOKABLE void applyPreset(int preset);
     Q_INVOKABLE void copyResultCommand(int index);
     Q_INVOKABLE void focusResult(int index);
-    Q_INVOKABLE QVariantMap projectionInfo(int index, const QString& architecture, const QString& portalAxis) const;
-    Q_INVOKABLE QString projectionDefaultPath(int index) const;
+    Q_INVOKABLE QVariantMap projectionInfo(int index, const QString& architecture,
+                                               const QString& portalAxis, const QString& fillBlock) const;
+    Q_INVOKABLE QString projectionDefaultPath(int index, const QString& architecture,
+                                                  const QString& portalAxis, const QString& fillBlock) const;
     Q_INVOKABLE bool exportFarmProjection(int index, const QString& architecture,
                                           const QString& portalAxis, const QString& fillBlock, const QString& outPath);
     Q_INVOKABLE void copyAllCommands();

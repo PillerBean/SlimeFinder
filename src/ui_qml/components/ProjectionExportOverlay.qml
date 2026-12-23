@@ -34,12 +34,12 @@ Item {
         axisCombo.currentIndex = 0
         materialCombo.currentIndex = 0
         customField.text = ""
-        info = backend.projectionInfo(index, architectureId, portalAxis)
+        info = backend.projectionInfo(index, architectureId, portalAxis, resolvedFill())
         opened = true
     }
 
     function refresh() {
-        info = backend.projectionInfo(resultIndex, architectureId, portalAxis)
+        info = backend.projectionInfo(resultIndex, architectureId, portalAxis, resolvedFill())
     }
 
     function resolvedFill() {
@@ -229,6 +229,7 @@ Item {
                             backend.tr("空气（不铺底层）", backend.languageRevision),
                             backend.tr("自定义方块 ID", backend.languageRevision)]
                     currentIndex: 0
+                    onActivated: root.refresh()
                 }
                 Field {
                     id: customField
@@ -237,7 +238,7 @@ Item {
                     Layout.preferredWidth: 210
                     placeholder: "minecraft:white_concrete"
                     inputHeight: 30
-                    onEditingFinished: {}
+                    onEditingFinished: root.refresh()
                 }
                 Item { Layout.fillWidth: true }
             }
@@ -250,7 +251,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台外缘，可超出环带 1 格。", backend.languageRevision)
+                text: backend.tr("仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台，全部方块都位于环带内。", backend.languageRevision)
                 color: Theme.faint
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
@@ -412,7 +413,8 @@ Item {
                     enabled: root.info.supported === true
                     text: backend.tr("导出 .litematic", backend.languageRevision)
                     onClicked: {
-                        const p = backend.projectionDefaultPath(root.resultIndex)
+                        const p = backend.projectionDefaultPath(root.resultIndex, root.architectureId,
+                                                    root.portalAxis, root.resolvedFill())
                         if (p.length > 0)
                             fileDialog.selectedFile = "file:///" + p.replace(/\\/g, "/")
                         fileDialog.open()

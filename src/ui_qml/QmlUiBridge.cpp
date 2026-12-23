@@ -1090,7 +1090,8 @@ void QmlUiBridge::copyResultCommand(int index)
     if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
 }
 
-QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture, const QString& portalAxis) const
+QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
+                                         const QString& portalAxis, const QString& fillBlock) const
 {
     QVariantMap out;
     out.insert(QStringLiteral("supported"), false);
@@ -1163,11 +1164,18 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture, 
     out.insert(QStringLiteral("formatVersion"), pv.profile.formatVersion);
     out.insert(QStringLiteral("formatSubVersion"), pv.profile.formatSubVersion);
     out.insert(QStringLiteral("portalAxisResult"), QString::fromStdString(pv.portalAxis));
-    out.insert(QStringLiteral("fileName"), QString::fromStdString(pv.fileName));
+    QString fillName = fillBlock.trimmed();
+    if (fillName.isEmpty()) fillName = QStringLiteral("minecraft:white_stained_glass");
+    out.insert(QStringLiteral("fileName"), QString::fromStdString(slime::slimeFarmProjectionFileName(
+        versionLabel.toStdString(), m_window->m_lastInfo.options.worldSeed,
+        archId.toStdString(), axisId.toStdString(),
+        pv.placement.x, pv.placement.y, pv.placement.z,
+        fillName.toStdString(), slime::currentProjectionTimestamp())));
     return out;
 }
 
-QString QmlUiBridge::projectionDefaultPath(int index) const
+QString QmlUiBridge::projectionDefaultPath(int index, const QString& architecture,
+                                          const QString& portalAxis, const QString& fillBlock) const
 {
     if (!m_window || !m_window->m_hasLastOutcome) return {};
     const auto& results = m_window->m_lastOutcome.results;
@@ -1196,10 +1204,16 @@ QString QmlUiBridge::projectionDefaultPath(int index) const
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
                         QStringLiteral("/SlimeFinderProjections");
     QDir().mkpath(dir);
+    QString fillName = fillBlock.trimmed();
+    if (fillName.isEmpty()) fillName = QStringLiteral("minecraft:white_stained_glass");
+    const QString archId = architecture.isEmpty() ? QStringLiteral("regular_stacked") : architecture;
+    const QString axisId = (portalAxis == QLatin1String("x")) ? QStringLiteral("x") : QStringLiteral("z");
     return dir + QLatin1Char('/') +
            QString::fromStdString(slime::slimeFarmProjectionFileName(
                versionLabel.toStdString(), m_window->m_lastInfo.options.worldSeed,
-               placement.x, placement.y, placement.z));
+               archId.toStdString(), axisId.toStdString(),
+               placement.x, placement.y, placement.z,
+               fillName.toStdString(), slime::currentProjectionTimestamp()));
 }
 
 bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
@@ -1247,7 +1261,7 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
         const QUrl u(outPath);
         outPath = u.toLocalFile();
     }
-    if (outPath.isEmpty()) outPath = projectionDefaultPath(index);
+    if (outPath.isEmpty()) outPath = projectionDefaultPath(index, archId, axisId, fillBlock);
     if (outPath.isEmpty()) {
         setError(QStringLiteral("无法生成投影文件名"));
         return false;

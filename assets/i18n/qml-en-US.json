@@ -384,7 +384,7 @@
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
   "GPU 风扇全速": "GPU · fans at full speed",
-  "史莱姆区块查找器 · v3.18.1.11": "Slime Chunk Finder · v3.18.1.11",
+  "史莱姆区块查找器 · v3.18.1.12": "Slime Chunk Finder · v3.18.1.12",
   "选择后立即生效": "Applies immediately",
   "投影填充": "Projection fill",
   "白色染色玻璃": "White stained glass",
@@ -427,5 +427,6 @@
   "地狱门朝向": "Portal orientation",
   "沿 Z 排列（默认）": "Along Z (default)",
   "沿 X 排列": "Along X",
-  "旋转堆门/切门/棋盘的传送门排列方向；平台、环带与材料不变。": "Rotates the portal arrangement for stacked/cut/checker; platform, annulus and materials stay unchanged."
+  "旋转堆门/切门/棋盘的传送门排列方向；平台、环带与材料不变。": "Rotates the portal arrangement for stacked/cut/checker; platform, annulus and materials stay unchanged.",
+  "仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台，全部方块都位于环带内。": "Only the 24–128 annulus around the AFK point is built; the magma rim wraps the clipped platform and every block stays inside the annulus."
 }

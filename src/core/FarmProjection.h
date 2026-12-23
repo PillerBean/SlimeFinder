@@ -30,6 +30,9 @@ enum class FarmArchitecture {
 
 bool farmArchitectureFromId(const std::string& id, FarmArchitecture* out);
 std::string farmArchitectureId(FarmArchitecture arch);
+std::string farmArchitectureDisplayName(FarmArchitecture arch);
+std::string farmArchitectureDisplayNameFromId(const std::string& id);
+std::string farmFillDisplayName(const std::string& fillBlock);
 
 // World position of the Litematica placement origin (local 0,0,0) required
 // to place this projection. Positive-size schematics are placed from one
@@ -109,12 +112,19 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
                                 FarmProjectionPreview* out,
                                 std::string* err);
 
-// Suggested ASCII file name without directory:
-// SlimeFinder-<version>-<seed>-<placement.x>-<placement.y>-<placement.z>.litematic
+// Local generation timestamp yyyyMMdd-HHmmss for filenames.
+std::string currentProjectionTimestamp();
+
+// New naming format (Windows-safe fullwidth bar):
+// 堆门式｜放置-264,-64,-152｜种子12345｜版本26.3｜替换为白色染色玻璃｜朝向Z｜20261223-224500.litematic
 std::string slimeFarmProjectionFileName(const std::string& javaVersion,
                                         int64_t worldSeed,
+                                        const std::string& architectureId,
+                                        const std::string& portalAxis,
                                         int placementX,
                                         int placementY,
-                                        int placementZ);
+                                        int placementZ,
+                                        const std::string& fillBlock,
+                                        const std::string& timestamp);
 
 } // namespace slime
