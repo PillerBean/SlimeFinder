@@ -1403,7 +1403,7 @@ Item {
                                             projectionDialog.pendingIndex = index
                                             projectionDialog.pendingFill = page.projectionFillCodes[Math.max(0, projectionFillCombo.currentIndex)]
                                             const p = backend.projectionDefaultPath(index)
-                                            projectionDialog.currentFile = "file:///" + p.replace(/\\/g, "/")
+                                            projectionDialog.selectedFile = "file:///" + p.replace(/\\/g, "/")
                                             projectionDialog.open()
                                         }
                                     }

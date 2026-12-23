@@ -23,14 +23,19 @@ struct FarmProjectionStats {
 bool exportSlimeFarmProjection26_3(int64_t worldSeed,
                                    int afkBlockX,
                                    int afkBlockZ,
+                                   int suggestedX,
+                                   int suggestedY,
+                                   int suggestedZ,
                                    const std::string& fillBlock,
                                    const std::string& outPath,
                                    FarmProjectionStats* stats,
                                    std::string* err);
 
-// Suggested ASCII file name without directory.
+// Suggested ASCII file name without directory:
+// SlimeFinder-26.3-<seed>-<x>-<y>-<z>.litematic
 std::string slimeFarmProjectionFileName26_3(int64_t worldSeed,
-                                            int afkBlockX,
-                                            int afkBlockZ);
+                                            int suggestedX,
+                                            int suggestedY,
+                                            int suggestedZ);
 
 } // namespace slime

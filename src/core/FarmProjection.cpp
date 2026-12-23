@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -195,6 +196,7 @@ bool writeProjectionFile(const std::string& outPath,
                          int totalBlocks,
                          int selectedChunks, int portalCount,
                          int64_t seed, int afkX, int afkZ,
+                         int suggestedX, int suggestedY, int suggestedZ,
                          const std::string& fillBlock,
                          int64_t fileBytesOut,
                          std::string* err)
@@ -222,10 +224,11 @@ bool writeProjectionFile(const std::string& outPath,
     const int64_t nowMs = static_cast<int64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
-    const std::string name = slimeFarmProjectionFileName26_3(seed, afkX, afkZ);
+    const std::string name = slimeFarmProjectionFileName26_3(seed, suggestedX, suggestedY, suggestedZ);
     std::string desc = "SlimeFinder Java 26.3 farm projection";
     desc += "; seed=" + std::to_string(seed);
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkZ);
+    desc += "; place=" + std::to_string(suggestedX) + "," + std::to_string(suggestedY) + "," + std::to_string(suggestedZ);
     desc += "; fill=" + fillBlock;
     desc += "; chunks=" + std::to_string(selectedChunks);
     desc += "; doors=" + std::to_string(portalCount);
@@ -284,7 +287,10 @@ bool writeProjectionFile(const std::string& outPath,
 
     std::vector<uint8_t> gz;
     appendGzipStored(gz, raw);
-    std::ofstream f(outPath, std::ios::binary | std::ios::trunc);
+    // Windows std::ofstream(std::string) uses the ANSI code page; use a
+    // filesystem path so UTF-8 paths containing Chinese directories work.
+    const std::filesystem::path fsPath = std::filesystem::u8path(outPath);
+    std::ofstream f(fsPath, std::ios::binary | std::ios::trunc);
     if (!f) {
         if (err) *err = "无法创建投影文件";
         return false;
@@ -300,15 +306,19 @@ bool writeProjectionFile(const std::string& outPath,
 
 } // namespace
 
-std::string slimeFarmProjectionFileName26_3(int64_t worldSeed, int afkBlockX, int afkBlockZ)
+std::string slimeFarmProjectionFileName26_3(int64_t worldSeed, int suggestedX, int suggestedY, int suggestedZ)
 {
-    return "SlimeFinder_26.3_" + std::to_string(worldSeed) + "_" +
-           std::to_string(afkBlockX) + "_" + std::to_string(afkBlockZ) + ".litematic";
+    return "SlimeFinder-26.3-" + std::to_string(worldSeed) + "-" +
+           std::to_string(suggestedX) + "-" + std::to_string(suggestedY) + "-" +
+           std::to_string(suggestedZ) + ".litematic";
 }
 
 bool exportSlimeFarmProjection26_3(int64_t worldSeed,
                                    int afkBlockX,
                                    int afkBlockZ,
+                                   int suggestedX,
+                                   int suggestedY,
+                                   int suggestedZ,
                                    const std::string& fillBlockIn,
                                    const std::string& outPath,
                                    FarmProjectionStats* stats,
@@ -425,15 +435,15 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
         }
     }
 
-    // Global continuous phase anchor: leftmost X of the selected platform.
-    const int anchorX = pMinX;
+    // Strict six-door layout: every selected chunk gets doors at local
+    // X = 0,3,6,9,12,15 regardless of adjacency (cross-chunk gaps may be 0).
     int portalCount = 0;
     for (size_t i = 0; i < selectedCx.size(); ++i) {
         const int cx = selectedCx[i], cz = selectedCz[i];
         const int chunkMinX = cx * 16;
         const int chunkMinZ = cz * 16;
         for (int wx = chunkMinX; wx <= chunkMinX + 15; ++wx) {
-            if (wx < anchorX || ((wx - anchorX) % 3) != 0) continue;
+            if (((wx - chunkMinX) % 3) != 0) continue;
             const int lx = wx - sqMinX;
             if (lx < 0 || lx >= width) continue;
             // Portal interior 14 wide (Z) x 3 high, with 1-block side/top frames inside the chunk.
@@ -462,7 +472,8 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
 
     if (!writeProjectionFile(outPath, palette, states, width, depth, totalBlocks,
                              static_cast<int>(selectedCx.size()), portalCount,
-                             worldSeed, afkBlockX, afkBlockZ, fillBlock, 0, err))
+                             worldSeed, afkBlockX, afkBlockZ, suggestedX, suggestedY, suggestedZ,
+                             fillBlock, 0, err))
         return false;
 
     if (stats) {
@@ -472,7 +483,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
         stats->depth = depth;
         stats->height = kLayers;
         stats->totalBlocks = totalBlocks;
-        std::ifstream f(outPath, std::ios::binary | std::ios::ate);
+        std::ifstream f(std::filesystem::u8path(outPath), std::ios::binary | std::ios::ate);
         stats->fileBytes = f ? static_cast<int64_t>(f.tellg()) : 0;
     }
     return true;
