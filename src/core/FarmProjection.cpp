@@ -16,6 +16,7 @@ namespace {
 constexpr int kAfkRadius = 128;
 constexpr int kPortalHeight = 3;
 constexpr int kLayers = 6; // F .. F+5
+constexpr int kBaseY = -64; // Java 26.3 world bottom layer
 
 constexpr int kPaletteAir = 0;
 
@@ -196,7 +197,7 @@ bool writeProjectionFile(const std::string& outPath,
                          int totalBlocks,
                          int selectedChunks, int portalCount,
                          int64_t seed, int afkX, int afkZ,
-                         int suggestedX, int suggestedY, int suggestedZ,
+                         int placementX, int placementY, int placementZ,
                          const std::string& fillBlock,
                          int64_t fileBytesOut,
                          std::string* err)
@@ -224,11 +225,11 @@ bool writeProjectionFile(const std::string& outPath,
     const int64_t nowMs = static_cast<int64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
-    const std::string name = slimeFarmProjectionFileName26_3(seed, suggestedX, suggestedY, suggestedZ);
+    const std::string name = slimeFarmProjectionFileName26_3(seed, placementX, placementY, placementZ);
     std::string desc = "SlimeFinder Java 26.3 farm projection";
     desc += "; seed=" + std::to_string(seed);
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkZ);
-    desc += "; place=" + std::to_string(suggestedX) + "," + std::to_string(suggestedY) + "," + std::to_string(suggestedZ);
+    desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
     desc += "; chunks=" + std::to_string(selectedChunks);
     desc += "; doors=" + std::to_string(portalCount);
@@ -306,19 +307,63 @@ bool writeProjectionFile(const std::string& outPath,
 
 } // namespace
 
-std::string slimeFarmProjectionFileName26_3(int64_t worldSeed, int suggestedX, int suggestedY, int suggestedZ)
+std::string slimeFarmProjectionFileName26_3(int64_t worldSeed, int placementX, int placementY, int placementZ)
 {
     return "SlimeFinder-26.3-" + std::to_string(worldSeed) + "-" +
-           std::to_string(suggestedX) + "-" + std::to_string(suggestedY) + "-" +
-           std::to_string(suggestedZ) + ".litematic";
+           std::to_string(placementX) + "-" + std::to_string(placementY) + "-" +
+           std::to_string(placementZ) + ".litematic";
+}
+
+bool computeSlimeFarmProjectionPlacement26_3(int64_t worldSeed,
+                                             int afkBlockX,
+                                             int afkBlockZ,
+                                             FarmProjectionPlacement* out,
+                                             std::string* err)
+{
+    if (err) err->clear();
+    if (!out) {
+        if (err) *err = "无效的输出参数";
+        return false;
+    }
+    double px = static_cast<double>(afkBlockX) + 0.5;
+    double pz = static_cast<double>(afkBlockZ) + 0.5;
+    int pMinX = 0x7fffffff, pMaxX = -0x7fffffff;
+    int pMinZ = 0x7fffffff, pMaxZ = -0x7fffffff;
+    const int cxMin = floorDiv(afkBlockX - kAfkRadius, 16) - 1;
+    const int cxMax = floorDiv(afkBlockX + kAfkRadius, 16) + 1;
+    const int czMin = floorDiv(afkBlockZ - kAfkRadius, 16) - 1;
+    const int czMax = floorDiv(afkBlockZ + kAfkRadius, 16) + 1;
+    bool any = false;
+    for (int cz = czMin; cz <= czMax; ++cz) {
+        for (int cx = cxMin; cx <= cxMax; ++cx) {
+            if (!chunkTouchesCircle(cx, cz, px, pz, kAfkRadius)) continue;
+            if (!SlimeEngine::isSlimeChunkJava(worldSeed, cx, cz)) continue;
+            any = true;
+            pMinX = std::min(pMinX, cx * 16);
+            pMaxX = std::max(pMaxX, cx * 16 + 15);
+            pMinZ = std::min(pMinZ, cz * 16);
+            pMaxZ = std::max(pMaxZ, cz * 16 + 15);
+        }
+    }
+    if (!any) {
+        if (err) *err = "128 格范围内没有史莱姆区块";
+        return false;
+    }
+    const int bMinX = pMinX - 1, bMinZ = pMinZ - 1;
+    const int bw = pMaxX - pMinX + 3; // platform bbox + 1-block rim each side
+    const int bd = pMaxZ - pMinZ + 3;
+    const int side = std::max(bw, bd);
+    const int extraX = side - bw;
+    const int extraZ = side - bd;
+    out->x = bMinX - extraX / 2;
+    out->y = kBaseY;
+    out->z = bMinZ - extraZ / 2;
+    return true;
 }
 
 bool exportSlimeFarmProjection26_3(int64_t worldSeed,
                                    int afkBlockX,
                                    int afkBlockZ,
-                                   int suggestedX,
-                                   int suggestedY,
-                                   int suggestedZ,
                                    const std::string& fillBlockIn,
                                    const std::string& outPath,
                                    FarmProjectionStats* stats,
@@ -399,6 +444,9 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
     const int sqMinX = bMinX - extraX / 2;
     const int sqMinZ = bMinZ - extraZ / 2;
     const int width = side, depth = side;
+    const int placementX = sqMinX;
+    const int placementY = kBaseY;
+    const int placementZ = sqMinZ;
 
     std::vector<PaletteEntry> palette;
     palette.push_back({"minecraft:air", false});
@@ -472,7 +520,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
 
     if (!writeProjectionFile(outPath, palette, states, width, depth, totalBlocks,
                              static_cast<int>(selectedCx.size()), portalCount,
-                             worldSeed, afkBlockX, afkBlockZ, suggestedX, suggestedY, suggestedZ,
+                             worldSeed, afkBlockX, afkBlockZ, placementX, placementY, placementZ,
                              fillBlock, 0, err))
         return false;
 
@@ -483,6 +531,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
         stats->depth = depth;
         stats->height = kLayers;
         stats->totalBlocks = totalBlocks;
+        stats->placement = {placementX, placementY, placementZ};
         std::ifstream f(std::filesystem::u8path(outPath), std::ios::binary | std::ios::ate);
         stats->fileBytes = f ? static_cast<int64_t>(f.tellg()) : 0;
     }

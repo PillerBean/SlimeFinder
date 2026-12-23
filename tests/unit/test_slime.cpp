@@ -4000,12 +4000,20 @@ static void testFarmProjection()
     CHECK(slimeFarmProjectionFileName26_3(123123, 0, 60, 0) ==
           "SlimeFinder-26.3-123123-0-60-0.litematic",
           "projection filename follows the requested template");
+    FarmProjectionPlacement pl;
+    std::string plErr;
+    CHECK(computeSlimeFarmProjectionPlacement26_3(52, 0, 0, &pl, &plErr),
+          "projection placement can be computed before export");
+    CHECK(pl.y == -64, "26.3 placement base Y is -64");
+    CHECK(slimeFarmProjectionFileName26_3(52, pl.x, pl.y, pl.z) ==
+          "SlimeFinder-26.3-52--129--64--129.litematic",
+          "seed52 placement filename matches computed base corner");
     const auto dir = std::filesystem::temp_directory_path();
     const auto path = dir / "slime_farm_projection_selftest.litematic";
     const auto pathAir = dir / "slime_farm_projection_selftest_air.litematic";
     std::string err;
     FarmProjectionStats st;
-    bool ok = exportSlimeFarmProjection26_3(52, 0, 0, 0, 0, 0, "minecraft:white_stained_glass", path.string(), &st, &err);
+    bool ok = exportSlimeFarmProjection26_3(52, 0, 0, "minecraft:white_stained_glass", path.string(), &st, &err);
     CHECK(ok, "projection export succeeds");
     if (ok) {
         std::ifstream f(path, std::ios::binary);
@@ -4014,6 +4022,8 @@ static void testFarmProjection()
         CHECK(hdr[0] == 0x1f && hdr[1] == 0x8b, "projection is gzip-compressed");
         CHECK(st.fileBytes > 1000, "projection file is non-trivial");
         CHECK(st.height == 6, "projection height is 6 layers");
+        CHECK(st.placement.x == pl.x && st.placement.y == pl.y && st.placement.z == pl.z,
+              "exported placement matches the precomputed origin");
         CHECK(st.width == st.depth && st.width >= 18, "projection outer shape is square");
         double px = 0.5, pz = 0.5;
         int expChunks = 0;
@@ -4033,7 +4043,7 @@ static void testFarmProjection()
         CHECK(st.totalBlocks > st.selectedChunks * 256, "platform plus rim and portals counted");
     }
     FarmProjectionStats stAir;
-    bool okAir = exportSlimeFarmProjection26_3(52, 0, 0, 0, 0, 0, "air", pathAir.string(), &stAir, &err);
+    bool okAir = exportSlimeFarmProjection26_3(52, 0, 0, "air", pathAir.string(), &stAir, &err);
     CHECK(okAir, "projection export with air fill succeeds");
     if (ok && okAir) {
         CHECK(stAir.selectedChunks == st.selectedChunks && stAir.portalCount == st.portalCount, "air fill preserves platform/portal geometry");
@@ -4049,7 +4059,7 @@ static void testFarmProjection()
     const std::string cjkPathStr(cjkU8.begin(), cjkU8.end());
     FarmProjectionStats stCjk;
     const bool okCjk = exportSlimeFarmProjection26_3(
-        52, 0, 0, 0, 0, 0, "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
+        52, 0, 0, "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
     CHECK(okCjk, "projection export supports a Chinese output directory");
     CHECK(std::filesystem::exists(cjkPath), "Chinese-path projection file exists");
     std::filesystem::remove(cjkPath, cec);
@@ -4516,10 +4526,11 @@ int main(int argc, char** argv)
         FarmProjectionStats st; std::string err;
         const bool ok = exportSlimeFarmProjection26_3(
             std::strtoll(argv[2], nullptr, 10), std::atoi(argv[3]), std::atoi(argv[4]),
-            0, 0, 0, argv[5], argv[6], &st, &err);
-        std::printf("projection ok=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d bytes=%lld err=%s\n",
+            argv[5], argv[6], &st, &err);
+        std::printf("projection ok=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d placement=%d,%d,%d bytes=%lld err=%s\n",
                     ok ? 1 : 0, st.selectedChunks, st.portalCount, st.width, st.depth, st.height,
-                    st.totalBlocks, (long long)st.fileBytes, err.c_str());
+                    st.totalBlocks, st.placement.x, st.placement.y, st.placement.z,
+                    (long long)st.fileBytes, err.c_str());
         return ok ? 0 : 1;
     }
     if (first == "--near") return cmdNear(argsRest(argc, argv, "--near"), findThreads(argc, argv));

@@ -1094,18 +1094,16 @@ QString QmlUiBridge::projectionDefaultPath(int index) const
         afkZ = (r.minZ + r.maxZ + 1) * 8;
     }
     const int64_t seed = m_window->m_lastInfo.options.worldSeed;
-    int sx = afkX, sy = 0, sz = afkZ;
-    if (index < m_results.size()) {
-        const QVariantMap row = m_results.at(index).toMap();
-        sx = row.value(QStringLiteral("x")).toInt();
-        sy = row.value(QStringLiteral("y")).toInt();
-        sz = row.value(QStringLiteral("z")).toInt();
-    }
+    slime::FarmProjectionPlacement placement;
+    std::string placementErr;
+    if (!slime::computeSlimeFarmProjectionPlacement26_3(seed, afkX, afkZ, &placement, &placementErr))
+        return {};
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
                         QStringLiteral("/SlimeFinderProjections");
     QDir().mkpath(dir);
     return dir + QLatin1Char('/') +
-           QString::fromStdString(slime::slimeFarmProjectionFileName26_3(seed, sx, sy, sz));
+           QString::fromStdString(slime::slimeFarmProjectionFileName26_3(
+               seed, placement.x, placement.y, placement.z));
 }
 
 bool QmlUiBridge::exportFarmProjection(int index, const QString& fillBlock, const QString& outPathIn)
@@ -1149,17 +1147,10 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& fillBlock, cons
     QDir().mkpath(QFileInfo(outPath).absolutePath());
     std::string fill = fillBlock.trimmed().toStdString();
     if (fill.empty()) fill = "minecraft:white_stained_glass";
-    int sx = afkX, sy = 0, sz = afkZ;
-    if (index < m_results.size()) {
-        const QVariantMap row = m_results.at(index).toMap();
-        sx = row.value(QStringLiteral("x")).toInt();
-        sy = row.value(QStringLiteral("y")).toInt();
-        sz = row.value(QStringLiteral("z")).toInt();
-    }
     slime::FarmProjectionStats st;
     std::string err;
     const bool ok = slime::exportSlimeFarmProjection26_3(
-        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, sx, sy, sz,
+        m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
         fill, outPath.toStdString(), &st, &err);
     if (!ok) {
         setError(QString::fromStdString(err.empty() ? "投影导出失败" : err));

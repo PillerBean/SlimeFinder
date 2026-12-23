@@ -57,7 +57,7 @@ Item {
                         font.family: Theme.fontFamily; font.pixelSize: 17; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: backend.tr("史莱姆区块查找器 · v3.18.1.7", backend.languageRevision); color: Theme.muted
+                        text: backend.tr("史莱姆区块查找器 · v3.18.1.8", backend.languageRevision); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }

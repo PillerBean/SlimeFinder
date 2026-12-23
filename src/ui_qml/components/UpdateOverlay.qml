@@ -7,7 +7,7 @@ Item {
 
     property bool opened: false
     property string currentVersion: Qt.application.version.length > 0
-                                   ? Qt.application.version : "3.18.1.7"
+                                   ? Qt.application.version : "3.18.1.8"
 
     anchors.fill: parent
     visible: opened || opacity > 0.001
