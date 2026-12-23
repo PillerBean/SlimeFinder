@@ -194,6 +194,10 @@ build\slime_tests.exe --unit
 - [GitHub 發佈指南](docs/GITHUB_PUBLISH_GUIDE.md)
 - [社群效能對照](docs/history/community_benchmark_reference.md)
 
+## 鳴謝
+
+- **B 站：离殇之枫** —— 補充 / 指導基岩版機制以及優化農場架構。
+
 ## 作者與回饋
 
 - 作者：PillerBean

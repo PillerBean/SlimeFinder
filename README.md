@@ -191,6 +191,10 @@ build\slime_tests.exe --unit
 - [GitHub 发布指南](docs/GITHUB_PUBLISH_GUIDE.md)
 - [社区性能对照](docs/history/community_benchmark_reference.md)
 
+## 鸣谢
+
+- **B 站：离殇之枫** —— 补充 / 指导基岩版机制以及优化农场架构。
+
 ## 作者与反馈
 
 - 作者：PillerBean

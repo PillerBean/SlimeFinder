@@ -200,6 +200,10 @@ This project is **source-available for non-commercial use**:
 - [GitHub publishing guide](docs/GITHUB_PUBLISH_GUIDE.md)
 - [Community performance reference](docs/history/community_benchmark_reference.md)
 
+## Acknowledgements
+
+- **Bilibili: 离殇之枫** — contributed and guided Bedrock Edition mechanics and optimized the farm architecture.
+
 ## Author & feedback
 
 - Author: PillerBean
