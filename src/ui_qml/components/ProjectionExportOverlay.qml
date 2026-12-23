@@ -335,7 +335,7 @@ Item {
                             return backend.tr("128 格范围内没有史莱姆区块，无法生成投影。", backend.languageRevision)
                         if (root.info.reasonCode === "bedrock")
                             return backend.tr("Litematica 投影只支持 Java 版。", backend.languageRevision)
-                        return backend.tr("该 Java 版本暂不支持投影导出。当前支持 Java 1.13.2–26.3；1.12.2 及更早版本需要旧版 Litematica v4 格式，暂未适配。", backend.languageRevision)
+                        return backend.tr("该 Java 版本暂不支持投影导出。当前支持 Java 1.12.2–26.3；Java 1.11.2 及更早没有 Litematica 模组，暂不支持。", backend.languageRevision)
                     }
                 }
             }

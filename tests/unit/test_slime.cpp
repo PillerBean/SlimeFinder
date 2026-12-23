@@ -4059,6 +4059,7 @@ static void testFarmProjection()
             {"1.20.6", 3839, 7, 1, -64}, {"1.19.4", 3337, 6, 1, -64},
             {"1.19.2", 3120, 6, 1, -64}, {"1.18.2", 2975, 6, -1, -64},
             {"1.17.1", 2730, 5, -1, 0}, {"1.13.2", 1631, 5, -1, 0},
+            {"1.12.2", 1343, 4, -1, 0},
         };
         for (const auto& e : exp) {
             FarmProjectionProfile pr;
@@ -4068,8 +4069,9 @@ static void testFarmProjection()
                   "profile matches Litematica format breakpoints");
         }
         FarmProjectionProfile bad;
-        CHECK(!farmProjectionProfileForJavaVersion("1.12.2", &bad), "1.12 legacy format stays unsupported");
-        CHECK(!farmProjectionProfileForJavaVersion("1.11.2", &bad), "pre-1.13 stays unsupported");
+        CHECK(farmProjectionProfileForJavaVersion("1.12.2", &bad) && bad.formatVersion == 4,
+              "1.12.2 legacy v4 profile exists");
+        CHECK(!farmProjectionProfileForJavaVersion("1.11.2", &bad), "pre-1.12 has no Litematica");
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(52, 0, 0, "1.17.1", &pv, &err), "1.17.1 preview works");
         CHECK(pv.supported && pv.placement.y == 0 && pv.selectedChunks == 18 && pv.portalCount == 108,
@@ -4087,6 +4089,27 @@ static void testFarmProjection()
         CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0, "1.17.1 export stats are v5/Y0");
         std::error_code ec517;
         std::filesystem::remove(v517Path, ec517);
+    }
+    {
+        // 1.12.2 legacy v4: unflattened palette names, Long metadata totals, no
+        // SubVersion / PendingFluidTicks, base Y=0.
+        FarmProjectionPreview pv12;
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.12.2", &pv12, &err),
+              "1.12.2 preview works");
+        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 108,
+              "1.12.2 uses Y0 and strict 6 doors");
+        CHECK(pv12.fileName == "SlimeFinder-1.12.2-52--129-0--129.litematic",
+              "1.12.2 filename uses legacy version label");
+        const auto v1122Path = dir / "slime_farm_projection_1_12_2.litematic";
+        FarmProjectionStats st1122;
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.12.2", "minecraft:white_stained_glass",
+                                        v1122Path.string(), &st1122, &err),
+              "1.12.2 v4 export works");
+        CHECK(st1122.profile.formatVersion == 4 && st1122.placement.y == 0,
+              "1.12.2 export stats are v4/Y0");
+        CHECK(std::filesystem::exists(v1122Path), "1.12.2 v4 projection file exists");
+        std::error_code ec1122;
+        std::filesystem::remove(v1122Path, ec1122);
     }
     // Unicode (Chinese) output directory on Windows must work too.
     const auto cjkDir = dir / L"投影测试目录";

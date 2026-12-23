@@ -384,7 +384,7 @@
   "简体中文": "Simplified Chinese",
   "繁體中文": "Traditional Chinese",
   "GPU 风扇全速": "GPU · fans at full speed",
-  "史莱姆区块查找器 · v3.18.1.9": "Slime Chunk Finder · v3.18.1.9",
+  "史莱姆区块查找器 · v3.18.1.10": "Slime Chunk Finder · v3.18.1.10",
   "选择后立即生效": "Applies immediately",
   "投影填充": "Projection fill",
   "白色染色玻璃": "White stained glass",
@@ -416,5 +416,6 @@
   "Litematica 投影只支持 Java 版。": "Litematica projections are only available for Java Edition.",
   "该 Java 版本暂不支持投影导出。当前支持 Java 1.13.2–26.3；1.12.2 及更早版本需要旧版 Litematica v4 格式，暂未适配。": "Projection export is not supported for this Java version yet. Supported: Java 1.13.2–26.3. Java 1.12.2 and earlier require the legacy Litematica v4/unflattened format, which is not adapted yet.",
   "保存后可在 Litematica 中把放置原点设为上面的基准点。": "After saving, set the Litematica placement origin to the base point above.",
-  "导出 .litematic": "Export .litematic"
+  "导出 .litematic": "Export .litematic",
+  "该 Java 版本暂不支持投影导出。当前支持 Java 1.12.2–26.3；Java 1.11.2 及更早没有 Litematica 模组，暂不支持。": "Projection export is not supported for this Java version yet. Supported: Java 1.12.2–26.3. Java 1.11.2 and earlier have no Litematica mod and are not supported."
 }

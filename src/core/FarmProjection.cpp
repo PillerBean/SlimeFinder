@@ -168,7 +168,7 @@ std::vector<uint8_t> emptyList()
 
 struct PaletteEntry {
     std::string name;
-    bool portalAxisZ = false;
+    std::vector<std::pair<std::string, std::string>> props;
 };
 
 std::vector<uint8_t> paletteEntryPayload(const PaletteEntry& e)
@@ -177,16 +177,56 @@ std::vector<uint8_t> paletteEntryPayload(const PaletteEntry& e)
     std::vector<uint8_t> np;
     nbtStr(np, e.name);
     nbtTag(body, 8, "Name", np);
-    if (e.portalAxisZ) {
+    if (!e.props.empty()) {
         std::vector<uint8_t> pbody;
-        std::vector<uint8_t> zv;
-        nbtStr(zv, "z");
-        nbtTag(pbody, 8, "axis", zv);
+        for (const auto& kv : e.props) {
+            std::vector<uint8_t> vv;
+            nbtStr(vv, kv.second);
+            nbtTag(pbody, 8, kv.first.c_str(), vv);
+        }
         pbody.push_back(0);
         nbtTag(body, 10, "Properties", pbody);
     }
     body.push_back(0);
     return body;
+}
+
+// Legacy 1.12.2 block-state translation (pre-flattening IDs/properties).
+PaletteEntry legacy112Entry(const std::string& block)
+{
+    static const char* kColors[] = {
+        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink",
+        "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"
+    };
+    std::string name = block;
+    if (name.rfind("minecraft:", 0) == 0) name = name.substr(10);
+    for (const char* color : kColors) {
+        const std::string prefix = std::string(color) + "_";
+        if (name.rfind(prefix, 0) != 0) continue;
+        const std::string suffix = name.substr(prefix.size());
+        std::string legacy;
+        if (suffix == "stained_glass") legacy = "minecraft:stained_glass";
+        else if (suffix == "wool") legacy = "minecraft:wool";
+        else if (suffix == "concrete") legacy = "minecraft:concrete";
+        else if (suffix == "carpet") legacy = "minecraft:carpet";
+        else if (suffix == "terracotta") legacy = "minecraft:stained_hardened_clay";
+        else if (suffix == "hardened_clay") legacy = "minecraft:stained_hardened_clay";
+        if (!legacy.empty()) return {legacy, {{"color", color}}};
+    }
+    if (name == "terracotta") return {"minecraft:hardened_clay", {}};
+    if (name == "grass_block") return {"minecraft:grass", {}};
+    if (name == "magma_block") return {"minecraft:magma", {}};
+    if (name == "nether_portal") return {"minecraft:portal", {}};
+    if (name == "white_carpet") return {"minecraft:carpet", {{"color", "white"}}};
+    if (name == "white_stained_glass") return {"minecraft:stained_glass", {{"color", "white"}}};
+    return {"minecraft:" + name, {}};
+}
+
+std::vector<uint8_t> i64Payload(int64_t v)
+{
+    std::vector<uint8_t> p;
+    appendBe64(p, static_cast<uint64_t>(v));
+    return p;
 }
 
 bool writeProjectionFile(const std::string& outPath,
@@ -202,6 +242,7 @@ bool writeProjectionFile(const std::string& outPath,
                          int64_t fileBytesOut,
                          std::string* err)
 {
+    const bool legacy112 = (profile.formatVersion <= 4);
     const int volume = width * depth * kLayers;
     int bits = 1;
     while ((1 << bits) < static_cast<int>(palette.size())) ++bits;
@@ -235,6 +276,7 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; chunks=" + std::to_string(selectedChunks);
     desc += "; doors=" + std::to_string(portalCount);
     desc += "; arch=regular_stacked_portals";
+    desc += legacy112 ? "; legacy=pre-flattening" : "";
     desc += "; localY0=" + std::to_string(profile.baseY);
     desc += "; dataVersion=" + std::to_string(profile.dataVersion);
     desc += "; format=" + std::to_string(profile.formatVersion) +
@@ -246,8 +288,13 @@ bool writeProjectionFile(const std::string& outPath,
         std::vector<uint8_t> ap; nbtStr(ap, "SlimeFinder"); nbtTag(meta, 8, "Author", ap);
         std::vector<uint8_t> dp; nbtStr(dp, desc); nbtTag(meta, 8, "Description", dp);
         nbtTag(meta, 3, "RegionCount", i32Payload(1));
-        nbtTag(meta, 3, "TotalVolume", i32Payload(volume));
-        nbtTag(meta, 3, "TotalBlocks", i32Payload(totalBlocks));
+        if (profile.formatVersion <= 4) {
+            nbtTag(meta, 4, "TotalVolume", i64Payload(volume));
+            nbtTag(meta, 4, "TotalBlocks", i64Payload(totalBlocks));
+        } else {
+            nbtTag(meta, 3, "TotalVolume", i32Payload(volume));
+            nbtTag(meta, 3, "TotalBlocks", i32Payload(totalBlocks));
+        }
         nbtTag(meta, 10, "EnclosingSize", i32Triple(width, kLayers, depth));
         std::vector<uint8_t> tc; appendBe64(tc, static_cast<uint64_t>(nowMs));
         nbtTag(meta, 4, "TimeCreated", tc);
@@ -275,7 +322,8 @@ bool writeProjectionFile(const std::string& outPath,
         nbtTag(region, 9, "TileEntities", emptyList());
         nbtTag(region, 9, "Entities", emptyList());
         nbtTag(region, 9, "PendingBlockTicks", emptyList());
-        nbtTag(region, 9, "PendingFluidTicks", emptyList());
+        if (profile.formatVersion >= 5)
+            nbtTag(region, 9, "PendingFluidTicks", emptyList());
         nbtTag(region, 10, "Position", i32Triple(0, 0, 0));
         nbtTag(region, 10, "Size", i32Triple(width, kLayers, depth));
         region.push_back(0);
@@ -346,6 +394,7 @@ const ProjectionProfileRow kProjectionProfiles[] = {
     {"1.15.2",  2230, 5, -1, 0},
     {"1.14.4",  1976, 5, -1, 0},
     {"1.13.2",  1631, 5, -1, 0},
+    {"1.12.2",  1343, 4, -1, 0},
 };
 
 struct ProjectionLayout {
@@ -584,20 +633,25 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
     const int placementZ = sqMinZ;
 
     std::vector<PaletteEntry> palette;
-    palette.push_back({"minecraft:air", false});
+    const bool legacy112 = (profile.formatVersion <= 4);
+    palette.push_back({"minecraft:air", {}});
     int idxFill = -1;
     if (!fillIsAir) {
         idxFill = static_cast<int>(palette.size());
-        palette.push_back({fillBlock, false});
+        palette.push_back(legacy112 ? legacy112Entry(fillBlock) : PaletteEntry{fillBlock, {}});
     }
     const int idxObsidian = static_cast<int>(palette.size());
-    palette.push_back({"minecraft:obsidian", false});
+    palette.push_back(legacy112 ? PaletteEntry{"minecraft:obsidian", {}}
+                                : PaletteEntry{"minecraft:obsidian", {}});
     const int idxMagma = static_cast<int>(palette.size());
-    palette.push_back({"minecraft:magma_block", false});
+    palette.push_back(legacy112 ? PaletteEntry{"minecraft:magma", {}}
+                                : PaletteEntry{"minecraft:magma_block", {}});
     const int idxPortal = static_cast<int>(palette.size());
-    palette.push_back({"minecraft:nether_portal", true});
+    palette.push_back(legacy112 ? PaletteEntry{"minecraft:portal", {}}
+                                : PaletteEntry{"minecraft:nether_portal", {{"axis", "z"}}});
     const int idxCarpet = static_cast<int>(palette.size());
-    palette.push_back({"minecraft:white_carpet", false});
+    palette.push_back(legacy112 ? PaletteEntry{"minecraft:carpet", {{"color", "white"}}}
+                                : PaletteEntry{"minecraft:white_carpet", {}});
 
     const int volume = width * depth * kLayers;
     std::vector<uint8_t> states(static_cast<size_t>(volume), 0);

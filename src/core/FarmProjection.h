@@ -5,10 +5,9 @@
 
 namespace slime {
 
-// Version-isolated .litematic / Minecraft profile. All supported versions are
-// flattened (1.13.2+) and share the same palette format; only the header
-// version, SubVersion presence, Metadata number types (Int for v5+) and the
-// world's minimum Y differ.
+// Version-isolated .litematic / Minecraft profile. 1.13.2+ share the flat
+// palette format; 1.12.2 uses the legacy v4/pre-flattening block names and
+// Long metadata totals. Header version, SubVersion, and world minimum Y differ.
 struct FarmProjectionProfile {
     std::string label;
     int dataVersion = 0;
@@ -17,9 +16,9 @@ struct FarmProjectionProfile {
     int baseY = 0;             // world Y of the bottom layer
 };
 
-// Supported: Java 1.13.2 .. 26.3 (all app versions in that range).
-// 1.12.2 and older need the legacy Litematica v4/unflattened format; Bedrock
-// has no Litematica. Those return false and stay disabled in the UI.
+// Supported: Java 1.12.2 .. 26.3 (all app versions in that range).
+// Java 1.11.2 and older have no Litematica mod / would need a non-Litematica
+// format; Bedrock has no Litematica. Those return false and stay disabled.
 bool farmProjectionProfileForJavaVersion(const std::string& label, FarmProjectionProfile* out);
 bool isFarmProjectionSupportedJavaVersion(const std::string& label);
 
