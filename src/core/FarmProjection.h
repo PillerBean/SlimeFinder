@@ -56,6 +56,7 @@ struct FarmProjectionPreview {
     int depth = 0;
     int height = 6;
     std::string portalAxis = "z";
+    int afkY = 0; // AFK point Y used for the 3D spherical shell
     FarmProjectionPlacement placement;
     std::string fileName;
 };
@@ -85,6 +86,7 @@ struct FarmProjectionStats {
 bool exportSlimeFarmProjection(int64_t worldSeed,
                                int afkBlockX,
                                int afkBlockZ,
+                               int afkBlockY,
                                const std::string& javaVersion,
                                const std::string& architectureId,
                                const std::string& portalAxis,
@@ -106,6 +108,7 @@ bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,
 bool previewSlimeFarmProjection(int64_t worldSeed,
                                 int afkBlockX,
                                 int afkBlockZ,
+                                int afkBlockY,
                                 const std::string& javaVersion,
                                 const std::string& architectureId,
                                 const std::string& portalAxis,

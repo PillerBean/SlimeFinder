@@ -13,9 +13,9 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；边界按 24–128 环带自动缩短门长并重建完整门框", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；只保留底部一排传送门方块，边界按环带自动截短", available: true },
-        { id: "checker", name: "稀疏棋盘式", desc: "无门框；按 100010001 / 001000100 周期铺单格传送门，边界自动裁剪", available: true }
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；按三维球壳裁剪的完整平台规划门位，边界缩短/补齐并重建完整门框", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；沿门位铺底部一排传送门，按平台范围截短或补 1 格", available: true },
+        { id: "checker", name: "稀疏棋盘式", desc: "无门框；按 100010001 / 001000100 周期铺单格传送门，并补齐边界平台覆盖", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -130,8 +130,7 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: backend.tr("挂机点", backend.languageRevision) + " " + root.info.afkX +
-                              (root.info.hasY === true ? " / " + root.info.afkY : "") + " / " + root.info.afkZ
+                        text: backend.tr("挂机点", backend.languageRevision) + " " + root.info.afkX + " / " + root.info.afkY + " / " + root.info.afkZ
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
@@ -251,7 +250,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("仅建造挂机点 24–128 格环带；岩浆环围绕裁剪后的平台，全部方块都位于环带内。", backend.languageRevision)
+                text: backend.tr("仅建造挂机点 24–128 格三维球壳；先裁剪完整平台，再规划传送门（边界门框/传送门与岩浆环可略超出球壳；无高度结果默认挂机Y=底层+6）。", backend.languageRevision)
                 color: Theme.faint
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
@@ -282,7 +281,7 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: backend.tr("旋转堆门/切门/棋盘的传送门排列方向；平台、环带与材料不变。", backend.languageRevision)
+                    text: backend.tr("旋转堆门/切门/棋盘的传送门排列方向；平台、球壳与材料不变。", backend.languageRevision)
                     color: Theme.faint
                     font.family: Theme.fontFamily
                     font.pixelSize: 10

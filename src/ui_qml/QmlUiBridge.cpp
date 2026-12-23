@@ -1128,7 +1128,15 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     out.insert(QStringLiteral("afkX"), afkX);
     out.insert(QStringLiteral("afkZ"), afkZ);
     out.insert(QStringLiteral("hasY"), hasY);
-    out.insert(QStringLiteral("afkY"), hasY ? rowY : 64);
+    int afkY = 64;
+    if (hasY) {
+        afkY = static_cast<int>(rowY);
+    } else {
+        slime::FarmProjectionProfile afkProfile;
+        if (slime::farmProjectionProfileForJavaVersion(versionLabel.toStdString(), &afkProfile))
+            afkY = afkProfile.baseY + 6;
+    }
+    out.insert(QStringLiteral("afkY"), afkY);
     QString archId = architecture.isEmpty() ? QStringLiteral("regular_stacked") : architecture;
     const QString axisId = (portalAxis == QLatin1String("x")) ? QStringLiteral("x") : QStringLiteral("z");
     out.insert(QStringLiteral("architecture"), archId);
@@ -1140,7 +1148,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     slime::FarmProjectionPreview pv;
     std::string err;
     const bool ok = slime::previewSlimeFarmProjection(
-        m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
+        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, afkY,
         versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(), &pv, &err);
     if (!ok) {
         out.insert(QStringLiteral("reasonCode"), QString::fromStdString(
@@ -1247,7 +1255,14 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
         setError(QStringLiteral("该 Java 版本暂不支持 Litematica 投影导出（当前支持 Java 1.12.2–26.3）"));
         return false;
     }
-    int afkX = 0, afkZ = 0;
+    int afkX = 0, afkZ = 0, afkY = 0;
+    bool hasY = false;
+    qlonglong rowY = 0;
+    if (index < m_results.size()) {
+        const QVariantMap row = m_results.at(index).toMap();
+        hasY = row.value(QStringLiteral("hasY")).toBool();
+        rowY = row.value(QStringLiteral("y")).toLongLong();
+    }
     if (!m_window->m_lastAfk.empty() && index < static_cast<int>(m_window->m_lastAfk.size())) {
         afkX = m_window->m_lastAfk[static_cast<size_t>(index)].x;
         afkZ = m_window->m_lastAfk[static_cast<size_t>(index)].z;
@@ -1255,6 +1270,13 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
         const MatchResult& r = results[static_cast<size_t>(index)];
         afkX = (r.minX + r.maxX + 1) * 8;
         afkZ = (r.minZ + r.maxZ + 1) * 8;
+    }
+    if (hasY) {
+        afkY = static_cast<int>(rowY);
+    } else {
+        slime::FarmProjectionProfile afkProfile;
+        if (slime::farmProjectionProfileForJavaVersion(versionLabel.toStdString(), &afkProfile))
+            afkY = afkProfile.baseY + 6;
     }
     QString outPath = outPathIn.trimmed();
     if (outPath.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
@@ -1287,7 +1309,7 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
     slime::FarmProjectionStats st;
     std::string err;
     const bool ok = slime::exportSlimeFarmProjection(
-        m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
+        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, afkY,
         versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(),
         fill.toStdString(), outPath.toStdString(), &st, &err);
     if (!ok) {
