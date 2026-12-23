@@ -8,8 +8,6 @@ import SlimeFinder.Native
 Item {
     id: page
 
-    property var projectionFillCodes: ["minecraft:white_stained_glass", "minecraft:glass", "air"]
-
     MouseArea {
         anchors.fill: parent
         z: -1
@@ -1288,20 +1286,12 @@ Item {
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
                             }
-                            Text {
-                                visible: backend.platform === 0 && backend.javaVersion === "26.3" && backend.resultCount > 0
-                                text: backend.tr("投影填充", backend.languageRevision)
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                            }
-                            AppComboBox {
-                                id: projectionFillCombo
-                                visible: backend.platform === 0 && backend.javaVersion === "26.3" && backend.resultCount > 0
-                                width: 118
-                                model: [backend.tr("白色染色玻璃", backend.languageRevision),
-                                        backend.tr("普通玻璃", backend.languageRevision),
-                                        backend.tr("空气", backend.languageRevision)]
+                            AppButton {
+                                visible: backend.resultCount > 0
+                                text: backend.tr("导出投影…", backend.languageRevision)
+                                small: true
+                                ghost: true
+                                onClicked: projectionOverlay.openFor(0)
                             }
                             Item { Layout.fillWidth: true }
                             Text {
@@ -1394,19 +1384,12 @@ Item {
                                     }
                                     Item { Layout.fillWidth: true }
                                     AppButton {
-                                        visible: modelData.platform === 0 && modelData.javaVersion === "26.3"
+                                        visible: modelData.platform === 0
                                         text: backend.tr("导出投影", backend.languageRevision)
                                         small: true
                                         ghost: true
                                         z: 2
-                                        onClicked: {
-                                            projectionDialog.pendingIndex = index
-                                            projectionDialog.pendingFill = page.projectionFillCodes[Math.max(0, projectionFillCombo.currentIndex)]
-                                            const p = backend.projectionDefaultPath(index)
-                                            if (p.length > 0)
-                                                projectionDialog.selectedFile = "file:///" + p.replace(/\\/g, "/")
-                                            projectionDialog.open()
-                                        }
+                                        onClicked: projectionOverlay.openFor(index)
                                     }
                                     AppButton {
                                         text: backend.tr("复制 /tp", backend.languageRevision)
@@ -1422,6 +1405,7 @@ Item {
                                     onClicked: {
                                         page.activeResultIndex = index
                                         backend.focusResult(index)
+                                        backend.copyResultCommand(index)
                                     }
                                 }
                             }
@@ -1602,19 +1586,9 @@ Item {
         return n
     }
 
-    FileDialog {
-        id: projectionDialog
-        title: backend.tr("导出 Litematica 投影", backend.languageRevision)
-        nameFilters: ["Litematica (*.litematic)"]
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "litematic"
-        property int pendingIndex: -1
-        property string pendingFill: "minecraft:white_stained_glass"
-        onAccepted: {
-            if (pendingIndex < 0) return
-            backend.exportFarmProjection(pendingIndex, pendingFill, selectedFile.toString())
-            pendingIndex = -1
-        }
+    ProjectionExportOverlay {
+        id: projectionOverlay
+        anchors.fill: parent
     }
 
 }

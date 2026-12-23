@@ -32,6 +32,7 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/AdvancedOverlay.qml
         src/ui_qml/components/GpuOverlay.qml
         src/ui_qml/components/PatternEditorOverlay.qml
+    src/ui_qml/components/ProjectionExportOverlay.qml
         src/ui_qml/components/ChatToast.qml
         src/ui_qml/components/UpdateOverlay.qml
         src/ui_qml/components/AppSwitch.qml

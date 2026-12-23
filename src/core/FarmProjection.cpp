@@ -16,7 +16,6 @@ namespace {
 constexpr int kAfkRadius = 128;
 constexpr int kPortalHeight = 3;
 constexpr int kLayers = 6; // F .. F+5
-constexpr int kBaseY = -64; // Java 26.3 world bottom layer
 
 constexpr int kPaletteAir = 0;
 
@@ -198,6 +197,7 @@ bool writeProjectionFile(const std::string& outPath,
                          int selectedChunks, int portalCount,
                          int64_t seed, int afkX, int afkZ,
                          int placementX, int placementY, int placementZ,
+                         const FarmProjectionProfile& profile,
                          const std::string& fillBlock,
                          int64_t fileBytesOut,
                          std::string* err)
@@ -218,22 +218,27 @@ bool writeProjectionFile(const std::string& outPath,
     }
 
     std::vector<uint8_t> root;
-    nbtTag(root, 3, "MinecraftDataVersion", i32Payload(5023));
-    nbtTag(root, 3, "Version", i32Payload(7));
-    nbtTag(root, 3, "SubVersion", i32Payload(1));
+    nbtTag(root, 3, "MinecraftDataVersion", i32Payload(profile.dataVersion));
+    nbtTag(root, 3, "Version", i32Payload(profile.formatVersion));
+    if (profile.formatSubVersion >= 0)
+        nbtTag(root, 3, "SubVersion", i32Payload(profile.formatSubVersion));
 
     const int64_t nowMs = static_cast<int64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
-    const std::string name = slimeFarmProjectionFileName26_3(seed, placementX, placementY, placementZ);
-    std::string desc = "SlimeFinder Java 26.3 farm projection";
+    const std::string name = slimeFarmProjectionFileName(profile.label, seed, placementX, placementY, placementZ);
+    std::string desc = "SlimeFinder Java " + profile.label + " farm projection";
     desc += "; seed=" + std::to_string(seed);
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkZ);
     desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
     desc += "; chunks=" + std::to_string(selectedChunks);
     desc += "; doors=" + std::to_string(portalCount);
-    desc += "; arch=regular_stacked_portals; localY0=-64";
+    desc += "; arch=regular_stacked_portals";
+    desc += "; localY0=" + std::to_string(profile.baseY);
+    desc += "; dataVersion=" + std::to_string(profile.dataVersion);
+    desc += "; format=" + std::to_string(profile.formatVersion) +
+            (profile.formatSubVersion >= 0 ? "." + std::to_string(profile.formatSubVersion) : std::string());
 
     std::vector<uint8_t> meta;
     {
@@ -307,69 +312,199 @@ bool writeProjectionFile(const std::string& outPath,
 
 } // namespace
 
-std::string slimeFarmProjectionFileName26_3(int64_t worldSeed, int placementX, int placementY, int placementZ)
+namespace {
+
+struct ProjectionProfileRow {
+    const char* label;
+    int dataVersion;
+    int formatVersion;
+    int formatSubVersion;
+    int baseY;
+};
+
+// Data versions from Mojang/mcmeta for the app's release list. Formats follow
+// Litematica's data-version breakpoints: v5 = 1.13.2..1.17.1 (min Y 0);
+// v6 = 1.18..1.20.4; v7 = 1.20.5+. SubVersion is omitted before 1.19.2.
+const ProjectionProfileRow kProjectionProfiles[] = {
+    {"26.3",    5023, 7, 1, -64},
+    {"26.2",    4903, 7, 1, -64},
+    {"26.1",    4786, 7, 1, -64},
+    {"1.21.11", 4671, 7, 1, -64},
+    {"1.21.9",  4554, 7, 1, -64},
+    {"1.21.6",  4435, 7, 1, -64},
+    {"1.21.5",  4325, 7, 1, -64},
+    {"1.21.4",  4189, 7, 1, -64},
+    {"1.21.3",  4082, 7, 1, -64},
+    {"1.21.1",  3955, 7, 1, -64},
+    {"1.20.6",  3839, 7, 1, -64},
+    {"1.19.4",  3337, 6, 1, -64},
+    {"1.19.2",  3120, 6, 1, -64},
+    {"1.18.2",  2975, 6, -1, -64},
+    {"1.17.1",  2730, 5, -1, 0},
+    {"1.16.5",  2586, 5, -1, 0},
+    {"1.16.1",  2567, 5, -1, 0},
+    {"1.15.2",  2230, 5, -1, 0},
+    {"1.14.4",  1976, 5, -1, 0},
+    {"1.13.2",  1631, 5, -1, 0},
+};
+
+struct ProjectionLayout {
+    std::vector<int> selectedCx;
+    std::vector<int> selectedCz;
+    int pMinX = 0, pMaxX = 0, pMinZ = 0, pMaxZ = 0;
+    int sqMinX = 0, sqMinZ = 0;
+    int side = 0;
+};
+
+bool computeProjectionLayout(int64_t worldSeed, int afkBlockX, int afkBlockZ,
+                             ProjectionLayout& out, std::string* err)
 {
-    return "SlimeFinder-26.3-" + std::to_string(worldSeed) + "-" +
+    out = ProjectionLayout{};
+    const double px = static_cast<double>(afkBlockX) + 0.5;
+    const double pz = static_cast<double>(afkBlockZ) + 0.5;
+    const int cxMin = floorDiv(afkBlockX - kAfkRadius, 16) - 1;
+    const int cxMax = floorDiv(afkBlockX + kAfkRadius, 16) + 1;
+    const int czMin = floorDiv(afkBlockZ - kAfkRadius, 16) - 1;
+    const int czMax = floorDiv(afkBlockZ + kAfkRadius, 16) + 1;
+    out.pMinX = 0x7fffffff; out.pMaxX = -0x7fffffff;
+    out.pMinZ = 0x7fffffff; out.pMaxZ = -0x7fffffff;
+    for (int cz = czMin; cz <= czMax; ++cz) {
+        for (int cx = cxMin; cx <= cxMax; ++cx) {
+            if (!chunkTouchesCircle(cx, cz, px, pz, kAfkRadius)) continue;
+            if (!SlimeEngine::isSlimeChunkJava(worldSeed, cx, cz)) continue;
+            out.selectedCx.push_back(cx);
+            out.selectedCz.push_back(cz);
+            out.pMinX = std::min(out.pMinX, cx * 16);
+            out.pMaxX = std::max(out.pMaxX, cx * 16 + 15);
+            out.pMinZ = std::min(out.pMinZ, cz * 16);
+            out.pMaxZ = std::max(out.pMaxZ, cz * 16 + 15);
+        }
+    }
+    if (out.selectedCx.empty()) {
+        if (err) *err = "128 格范围内没有史莱姆区块";
+        return false;
+    }
+    const int bMinX = out.pMinX - 1, bMinZ = out.pMinZ - 1;
+    const int bw = out.pMaxX - out.pMinX + 3;
+    const int bd = out.pMaxZ - out.pMinZ + 3;
+    out.side = std::max(bw, bd);
+    out.sqMinX = bMinX - (out.side - bw) / 2;
+    out.sqMinZ = bMinZ - (out.side - bd) / 2;
+    return true;
+}
+
+} // namespace
+
+bool farmProjectionProfileForJavaVersion(const std::string& label, FarmProjectionProfile* out)
+{
+    for (const auto& row : kProjectionProfiles) {
+        if (label == row.label) {
+            if (out) {
+                out->label = row.label;
+                out->dataVersion = row.dataVersion;
+                out->formatVersion = row.formatVersion;
+                out->formatSubVersion = row.formatSubVersion;
+                out->baseY = row.baseY;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isFarmProjectionSupportedJavaVersion(const std::string& label)
+{
+    return farmProjectionProfileForJavaVersion(label, nullptr);
+}
+
+std::string slimeFarmProjectionFileName(const std::string& javaVersion,
+                                        int64_t worldSeed,
+                                        int placementX,
+                                        int placementY,
+                                        int placementZ)
+{
+    return "SlimeFinder-" + javaVersion + "-" + std::to_string(worldSeed) + "-" +
            std::to_string(placementX) + "-" + std::to_string(placementY) + "-" +
            std::to_string(placementZ) + ".litematic";
 }
 
-bool computeSlimeFarmProjectionPlacement26_3(int64_t worldSeed,
-                                             int afkBlockX,
-                                             int afkBlockZ,
-                                             FarmProjectionPlacement* out,
-                                             std::string* err)
+bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,
+                                         int afkBlockX,
+                                         int afkBlockZ,
+                                         const std::string& javaVersion,
+                                         FarmProjectionPlacement* out,
+                                         std::string* err)
 {
     if (err) err->clear();
     if (!out) {
         if (err) *err = "无效的输出参数";
         return false;
     }
-    double px = static_cast<double>(afkBlockX) + 0.5;
-    double pz = static_cast<double>(afkBlockZ) + 0.5;
-    int pMinX = 0x7fffffff, pMaxX = -0x7fffffff;
-    int pMinZ = 0x7fffffff, pMaxZ = -0x7fffffff;
-    const int cxMin = floorDiv(afkBlockX - kAfkRadius, 16) - 1;
-    const int cxMax = floorDiv(afkBlockX + kAfkRadius, 16) + 1;
-    const int czMin = floorDiv(afkBlockZ - kAfkRadius, 16) - 1;
-    const int czMax = floorDiv(afkBlockZ + kAfkRadius, 16) + 1;
-    bool any = false;
-    for (int cz = czMin; cz <= czMax; ++cz) {
-        for (int cx = cxMin; cx <= cxMax; ++cx) {
-            if (!chunkTouchesCircle(cx, cz, px, pz, kAfkRadius)) continue;
-            if (!SlimeEngine::isSlimeChunkJava(worldSeed, cx, cz)) continue;
-            any = true;
-            pMinX = std::min(pMinX, cx * 16);
-            pMaxX = std::max(pMaxX, cx * 16 + 15);
-            pMinZ = std::min(pMinZ, cz * 16);
-            pMaxZ = std::max(pMaxZ, cz * 16 + 15);
-        }
-    }
-    if (!any) {
-        if (err) *err = "128 格范围内没有史莱姆区块";
+    FarmProjectionProfile profile;
+    if (!farmProjectionProfileForJavaVersion(javaVersion, &profile)) {
+        if (err) *err = "该 Java 版本暂不支持 Litematica 投影导出";
         return false;
     }
-    const int bMinX = pMinX - 1, bMinZ = pMinZ - 1;
-    const int bw = pMaxX - pMinX + 3; // platform bbox + 1-block rim each side
-    const int bd = pMaxZ - pMinZ + 3;
-    const int side = std::max(bw, bd);
-    const int extraX = side - bw;
-    const int extraZ = side - bd;
-    out->x = bMinX - extraX / 2;
-    out->y = kBaseY;
-    out->z = bMinZ - extraZ / 2;
+    ProjectionLayout layout;
+    if (!computeProjectionLayout(worldSeed, afkBlockX, afkBlockZ, layout, err)) return false;
+    out->x = layout.sqMinX;
+    out->y = profile.baseY;
+    out->z = layout.sqMinZ;
     return true;
 }
 
-bool exportSlimeFarmProjection26_3(int64_t worldSeed,
-                                   int afkBlockX,
-                                   int afkBlockZ,
-                                   const std::string& fillBlockIn,
+bool previewSlimeFarmProjection(int64_t worldSeed,
+                                int afkBlockX,
+                                int afkBlockZ,
+                                const std::string& javaVersion,
+                                FarmProjectionPreview* out,
+                                std::string* err)
+{
+    if (err) err->clear();
+    if (!out) {
+        if (err) *err = "无效的输出参数";
+        return false;
+    }
+    *out = FarmProjectionPreview{};
+    FarmProjectionProfile profile;
+    if (!farmProjectionProfileForJavaVersion(javaVersion, &profile)) {
+        out->reasonCode = "unsupported_version";
+        if (err) *err = "该 Java 版本暂不支持 Litematica 投影导出";
+        return false;
+    }
+    out->profile = profile;
+    ProjectionLayout layout;
+    if (!computeProjectionLayout(worldSeed, afkBlockX, afkBlockZ, layout, err)) {
+        out->reasonCode = "no_slime_chunks";
+        return false;
+    }
+    out->supported = true;
+    out->selectedChunks = static_cast<int>(layout.selectedCx.size());
+    out->portalCount = out->selectedChunks * 6;
+    out->width = layout.side;
+    out->depth = layout.side;
+    out->height = kLayers;
+    out->placement = {layout.sqMinX, profile.baseY, layout.sqMinZ};
+    out->fileName = slimeFarmProjectionFileName(profile.label, worldSeed,
+                                                out->placement.x, out->placement.y, out->placement.z);
+    return true;
+}
+
+bool exportSlimeFarmProjection(int64_t worldSeed,
+                               int afkBlockX,
+                               int afkBlockZ,
+                               const std::string& javaVersion,
+                               const std::string& fillBlockIn,
                                    const std::string& outPath,
                                    FarmProjectionStats* stats,
                                    std::string* err)
 {
     if (err) err->clear();
+    FarmProjectionProfile profile;
+    if (!farmProjectionProfileForJavaVersion(javaVersion, &profile)) {
+        if (err) *err = "该 Java 版本暂不支持 Litematica 投影导出";
+        return false;
+    }
     std::string fillBlock = fillBlockIn.empty() ? "minecraft:white_stained_glass" : fillBlockIn;
     const bool fillIsAir = (fillBlock == "air" || fillBlock == "minecraft:air");
     if (fillIsAir) fillBlock = "air";
@@ -445,7 +580,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
     const int sqMinZ = bMinZ - extraZ / 2;
     const int width = side, depth = side;
     const int placementX = sqMinX;
-    const int placementY = kBaseY;
+    const int placementY = profile.baseY;
     const int placementZ = sqMinZ;
 
     std::vector<PaletteEntry> palette;
@@ -521,7 +656,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
     if (!writeProjectionFile(outPath, palette, states, width, depth, totalBlocks,
                              static_cast<int>(selectedCx.size()), portalCount,
                              worldSeed, afkBlockX, afkBlockZ, placementX, placementY, placementZ,
-                             fillBlock, 0, err))
+                             profile, fillBlock, 0, err))
         return false;
 
     if (stats) {
@@ -532,6 +667,7 @@ bool exportSlimeFarmProjection26_3(int64_t worldSeed,
         stats->height = kLayers;
         stats->totalBlocks = totalBlocks;
         stats->placement = {placementX, placementY, placementZ};
+        stats->profile = profile;
         std::ifstream f(std::filesystem::u8path(outPath), std::ios::binary | std::ios::ate);
         stats->fileBytes = f ? static_cast<int64_t>(f.tellg()) : 0;
     }

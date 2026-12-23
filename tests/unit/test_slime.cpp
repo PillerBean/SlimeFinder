@@ -3997,15 +3997,15 @@ static void testJavaRareSolver()
 static void testFarmProjection()
 {
     std::printf("[48] Litematica farm projection geometry\n");
-    CHECK(slimeFarmProjectionFileName26_3(123123, 0, 60, 0) ==
+    CHECK(slimeFarmProjectionFileName("26.3", 123123, 0, 60, 0) ==
           "SlimeFinder-26.3-123123-0-60-0.litematic",
           "projection filename follows the requested template");
     FarmProjectionPlacement pl;
     std::string plErr;
-    CHECK(computeSlimeFarmProjectionPlacement26_3(52, 0, 0, &pl, &plErr),
+    CHECK(computeSlimeFarmProjectionPlacement(52, 0, 0, "26.3", &pl, &plErr),
           "projection placement can be computed before export");
     CHECK(pl.y == -64, "26.3 placement base Y is -64");
-    CHECK(slimeFarmProjectionFileName26_3(52, pl.x, pl.y, pl.z) ==
+    CHECK(slimeFarmProjectionFileName("26.3", 52, pl.x, pl.y, pl.z) ==
           "SlimeFinder-26.3-52--129--64--129.litematic",
           "seed52 placement filename matches computed base corner");
     const auto dir = std::filesystem::temp_directory_path();
@@ -4013,7 +4013,7 @@ static void testFarmProjection()
     const auto pathAir = dir / "slime_farm_projection_selftest_air.litematic";
     std::string err;
     FarmProjectionStats st;
-    bool ok = exportSlimeFarmProjection26_3(52, 0, 0, "minecraft:white_stained_glass", path.string(), &st, &err);
+    bool ok = exportSlimeFarmProjection(52, 0, 0, "26.3", "minecraft:white_stained_glass", path.string(), &st, &err);
     CHECK(ok, "projection export succeeds");
     if (ok) {
         std::ifstream f(path, std::ios::binary);
@@ -4043,12 +4043,50 @@ static void testFarmProjection()
         CHECK(st.totalBlocks > st.selectedChunks * 256, "platform plus rim and portals counted");
     }
     FarmProjectionStats stAir;
-    bool okAir = exportSlimeFarmProjection26_3(52, 0, 0, "air", pathAir.string(), &stAir, &err);
+    bool okAir = exportSlimeFarmProjection(52, 0, 0, "26.3", "air", pathAir.string(), &stAir, &err);
     CHECK(okAir, "projection export with air fill succeeds");
     if (ok && okAir) {
         CHECK(stAir.selectedChunks == st.selectedChunks && stAir.portalCount == st.portalCount, "air fill preserves platform/portal geometry");
         CHECK(stAir.totalBlocks < st.totalBlocks, "air fill removes non-air base blocks");
         CHECK(stAir.width == st.width && stAir.depth == st.depth, "air fill keeps the same outer square");
+    }
+    // Version isolation: format header/base Y per Java version.
+    {
+        struct Expect { const char* label; int dv; int fv; int sub; int baseY; };
+        const Expect exp[] = {
+            {"26.3", 5023, 7, 1, -64}, {"26.2", 4903, 7, 1, -64},
+            {"26.1", 4786, 7, 1, -64}, {"1.21.11", 4671, 7, 1, -64},
+            {"1.20.6", 3839, 7, 1, -64}, {"1.19.4", 3337, 6, 1, -64},
+            {"1.19.2", 3120, 6, 1, -64}, {"1.18.2", 2975, 6, -1, -64},
+            {"1.17.1", 2730, 5, -1, 0}, {"1.13.2", 1631, 5, -1, 0},
+        };
+        for (const auto& e : exp) {
+            FarmProjectionProfile pr;
+            CHECK(farmProjectionProfileForJavaVersion(e.label, &pr), "profile exists for Java version");
+            CHECK(pr.dataVersion == e.dv && pr.formatVersion == e.fv &&
+                  pr.formatSubVersion == e.sub && pr.baseY == e.baseY,
+                  "profile matches Litematica format breakpoints");
+        }
+        FarmProjectionProfile bad;
+        CHECK(!farmProjectionProfileForJavaVersion("1.12.2", &bad), "1.12 legacy format stays unsupported");
+        CHECK(!farmProjectionProfileForJavaVersion("1.11.2", &bad), "pre-1.13 stays unsupported");
+        FarmProjectionPreview pv;
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "1.17.1", &pv, &err), "1.17.1 preview works");
+        CHECK(pv.supported && pv.placement.y == 0 && pv.selectedChunks == 18 && pv.portalCount == 108,
+              "1.17.1 uses base Y 0 and strict 6 doors");
+        CHECK(pv.fileName == "SlimeFinder-1.17.1-52--129-0--129.litematic",
+              "1.17.1 filename uses version and base corner");
+        CHECK(previewSlimeFarmProjection(52, 0, 0, "26.2", &pv, &err), "26.2 preview works");
+        CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 4903, "26.2 uses Y -64 and DV 4903");
+        // Real old-format export (v5, base Y 0).
+        const auto v517Path = dir / "slime_farm_projection_1_17_1.litematic";
+        FarmProjectionStats st517;
+        CHECK(exportSlimeFarmProjection(52, 0, 0, "1.17.1", "minecraft:white_stained_glass",
+                                        v517Path.string(), &st517, &err),
+              "1.17.1 v5 export works");
+        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0, "1.17.1 export stats are v5/Y0");
+        std::error_code ec517;
+        std::filesystem::remove(v517Path, ec517);
     }
     // Unicode (Chinese) output directory on Windows must work too.
     const auto cjkDir = dir / L"投影测试目录";
@@ -4058,8 +4096,8 @@ static void testFarmProjection()
     const std::u8string cjkU8 = cjkPath.u8string();
     const std::string cjkPathStr(cjkU8.begin(), cjkU8.end());
     FarmProjectionStats stCjk;
-    const bool okCjk = exportSlimeFarmProjection26_3(
-        52, 0, 0, "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
+    const bool okCjk = exportSlimeFarmProjection(
+        52, 0, 0, "26.3", "minecraft:white_stained_glass", cjkPathStr, &stCjk, &err);
     CHECK(okCjk, "projection export supports a Chinese output directory");
     CHECK(std::filesystem::exists(cjkPath), "Chinese-path projection file exists");
     std::filesystem::remove(cjkPath, cec);
@@ -4522,13 +4560,15 @@ int main(int argc, char** argv)
     }
     // 参考兼容模式：剥离 --threads N 后交给严格图案/扫描分支。
     if (first == "--projection") {
-        if (argc < 7) { std::cerr << "usage: slime_tests --projection <seed> <afkX> <afkZ> <fillBlock> <out.litematic>\n"; return 2; }
+        if (argc < 8) { std::cerr << "usage: slime_tests --projection <version> <seed> <afkX> <afkZ> <fillBlock> <out.litematic>\n"; return 2; }
         FarmProjectionStats st; std::string err;
-        const bool ok = exportSlimeFarmProjection26_3(
-            std::strtoll(argv[2], nullptr, 10), std::atoi(argv[3]), std::atoi(argv[4]),
-            argv[5], argv[6], &st, &err);
-        std::printf("projection ok=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d placement=%d,%d,%d bytes=%lld err=%s\n",
-                    ok ? 1 : 0, st.selectedChunks, st.portalCount, st.width, st.depth, st.height,
+        const bool ok = exportSlimeFarmProjection(
+            std::strtoll(argv[3], nullptr, 10), std::atoi(argv[4]), std::atoi(argv[5]),
+            argv[2], argv[6], argv[7], &st, &err);
+        std::printf("projection ok=%d version=%s dv=%d fmt=%d.%d baseY=%d chunks=%d portals=%d size=%dx%dx%d blocks=%d placement=%d,%d,%d bytes=%lld err=%s\n",
+                    ok ? 1 : 0, st.profile.label.c_str(), st.profile.dataVersion,
+                    st.profile.formatVersion, st.profile.formatSubVersion, st.profile.baseY,
+                    st.selectedChunks, st.portalCount, st.width, st.depth, st.height,
                     st.totalBlocks, st.placement.x, st.placement.y, st.placement.z,
                     (long long)st.fileBytes, err.c_str());
         return ok ? 0 : 1;
