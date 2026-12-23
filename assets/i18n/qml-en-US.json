@@ -433,5 +433,6 @@
   "无门框；沿门位铺底部一排传送门，按平台范围截短或补 1 格": "No frame; bottom-row portals follow each door line and are clipped/extended by up to 1 block to cover the platform",
   "无门框；按 100010001 / 001000100 周期铺单格传送门，并补齐边界平台覆盖": "No frame; single-block portals in the 100010001 / 001000100 period, with boundary coverage for the full platform",
   "仅建造挂机点 24–128 格三维球壳；先裁剪完整平台，再规划传送门（边界门框/传送门与岩浆环可略超出球壳；无高度结果默认挂机Y=底层+6）。": "Only the 24–128 block 3D spherical shell around the AFK point is built; the full platform is clipped first, then portals are planned (boundary frames/portals and the magma rim may extend slightly past the shell; without a height result AFK Y defaults to base Y + 6).",
-  "旋转堆门/切门/棋盘的传送门排列方向；平台、球壳与材料不变。": "Rotates the portal arrangement for stacked/cut/checker; platform, spherical shell and materials stay unchanged."
+  "旋转堆门/切门/棋盘的传送门排列方向；平台、球壳与材料不变。": "Rotates the portal arrangement for stacked/cut/checker; platform, spherical shell and materials stay unchanged.",
+  "基岩版 1.18+ 采用「棋盘多层式」：16 层平台（Y -64,-60,…,-4），每层平台上方 1 格按世界坐标 (x+z) 偶棋盘铺单格地狱门；最高门 Y=-3≤Y0；1.18 前保留旧版多层模型。挂机点按最终多层平均效率综合计算。": "Bedrock 1.18+ uses the “Checker Layered” architecture: 16 floors (Y -64,-60,…,-4), single-block nether portals on the platform layer +1 at world (x+z) even; highest portal Y=-3≤Y0; pre-1.18 keeps the legacy layered model. AFK is recomputed from the final layered average efficiency."
 }

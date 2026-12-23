@@ -276,6 +276,13 @@ Item {
                     font.family: Theme.fontFamily; font.pixelSize: 11
                     Layout.fillWidth: true
                 }
+                Text {
+                    visible: backend.platform === 1
+                    text: backend.tr("基岩版 1.18+ 采用「棋盘多层式」：16 层平台（Y -64,-60,…,-4），每层平台上方 1 格按世界坐标 (x+z) 偶棋盘铺单格地狱门；最高门 Y=-3≤Y0；1.18 前保留旧版多层模型。挂机点按最终多层平均效率综合计算。", backend.languageRevision)
+                    color: Theme.faint; wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily; font.pixelSize: 9
+                    Layout.fillWidth: true
+                }
             }
 
             ColumnLayout {

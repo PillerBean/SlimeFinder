@@ -70,7 +70,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 
 ## Bedrock mechanics update (v3.16)
 
-- **Versioned layered farms**: 1.18+ 26 layers, pre-1.18 10 layers, 3 air blocks per layer;
+- **Versioned layered farms**: 1.18+ “Checker Layered” 16 floors (-64..-4; single-block portals at floor+1 on world (x+z) even, highest portal -3≤Y0); pre-1.18 keeps the legacy 10-layer model;
 - **Best AFK point**: enumerate AFK points for a fixed farm footprint, intersect the 24-block no-spawn
   sphere, 128-block spawn shell, and simulated-chunk mask;
 - **Per-layer 3D biomes**: exclude non-spawn layers (mushroom fields, deep dark, river, …), keep
@@ -92,7 +92,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 
 - **Single farm**: ring coverage planning with recommended AFK point, effective area and teleport coordinates;
 - **Multi farm**: joint portal optimization with full coverage, minimum bots and time budget;
-- **Bedrock farm**: layer-average efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
+- **Bedrock farm**: Checker Layered architecture, layer-average efficiency, AFK point recomputed from final efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
 - **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
 - **Three ring-scan tiers**: random sampling / annulus upper-bound check / exhaustive (phase acceleration removed).
 - **Auto density (default)**: returns the best N by target count with full-prescan quality first; results are density-sorted and the threshold field appears only in Advanced settings.

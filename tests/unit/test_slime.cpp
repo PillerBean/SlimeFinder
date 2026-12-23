@@ -3953,6 +3953,20 @@ static void testBedrockFarmModel()
     CHECK(slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 3, 2, 6), "BedrockFarm: sim6 Manhattan 5 allowed");
     CHECK(!slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 3, 3, 6), "BedrockFarm: sim6 Manhattan 6 rejected");
     CHECK(slime::BedrockFarmAnalyzer::chunkSimulated(0, 0, 20, 20, 0), "BedrockFarm: no simulation mask when unknown");
+    CHECK(slime::BedrockFarmAnalyzer::checkerPortalAt(0, 0) &&
+          !slime::BedrockFarmAnalyzer::checkerPortalAt(0, 1) &&
+          !slime::BedrockFarmAnalyzer::checkerPortalAt(1, 0) &&
+          slime::BedrockFarmAnalyzer::checkerPortalAt(1, 1),
+          "BedrockFarm: checkerboard (x+z) even = portal");
+    CHECK(slime::BedrockFarmAnalyzer::checkerPortalAt(-1, 1) &&
+          !slime::BedrockFarmAnalyzer::checkerPortalAt(-1, 0),
+          "BedrockFarm: checkerboard parity works for negative coordinates");
+    const auto floorsMod = slime::BedrockFarmAnalyzer::layerFloorYs(v60);
+    CHECK(floorsMod.size() == 16 && floorsMod.front() == -64 && floorsMod.back() == -4,
+          "BedrockFarm: 1.18+ checker layers are -64..-4 (16 floors, pitch 4)");
+    const auto floorsOld = slime::BedrockFarmAnalyzer::layerFloorYs(v117);
+    CHECK(floorsOld.size() == 10 && floorsOld.front() == 0 && floorsOld.back() == 36,
+          "BedrockFarm: 1.17 keeps legacy 10-layer floors 0..36");
 
     slime::BiomeMap biome;
     CHECK(biome.init(slime::defaultJavaVersionId(), 0), "BedrockFarm: biome init");
@@ -3968,16 +3982,30 @@ static void testBedrockFarmModel()
     opt.versionLabel = "26.60";
     const auto r = slime::BedrockFarmAnalyzer::analyze(opt, biome, allSlime);
     CHECK(r.valid, "BedrockFarm: layered analysis valid");
-    CHECK(r.layers == 26, "BedrockFarm: 1.18+ full stack has 26 layers");
+    CHECK(r.layers == 16, "BedrockFarm: 1.18+ checker architecture has 16 layers");
+    CHECK(r.architectureId == "checker_layered" && r.architectureName == "棋盘多层式",
+          "BedrockFarm: 1.18+ architecture is 棋盘多层式");
+    CHECK(r.layerPitch == 4 && r.lowestFloorY == -64 && r.highestFloorY == -4 &&
+          r.lowestPortalY == -63 && r.highestPortalY == -3,
+          "BedrockFarm: floors -64..-4 / portals -63..-3, capped at Y0 boundary");
+    CHECK(r.highestPortalY <= 0, "BedrockFarm: no checker portal above Y0");
     CHECK(r.validLayers > 0 && r.activeLayers > 0, "BedrockFarm: valid/active layers");
     CHECK(r.averageEfficiency > 0.0 && r.totalEfficiency >= r.averageEfficiency,
           "BedrockFarm: average efficiency");
-    CHECK(r.afkY >= -64 && r.afkY <= 39, "BedrockFarm: AFK Y inside slime band");
+    CHECK(r.afkY >= -64 && r.afkY <= 0, "BedrockFarm: AFK Y inside the 1.18+ capped band");
+    std::printf("  1.18+  %s: %d layers (-64..-4), portals -63..-3, AFK=(%d,%d,%d), activeLayers=%d, avg=%.1f, total=%.1f\n",
+                r.architectureName.c_str(), r.layers, r.afkX, r.afkY, r.afkZ,
+                r.activeLayers, r.averageEfficiency, r.totalEfficiency);
 
     opt.versionLabel = "1.17";
     const auto rOld = slime::BedrockFarmAnalyzer::analyze(opt, biome, allSlime);
     CHECK(rOld.valid && rOld.layers == 10, "BedrockFarm: 1.17 has 10 layers");
+    CHECK(rOld.architectureId == "classic_layered" && rOld.highestPortalY == 37,
+          "BedrockFarm: 1.17 retains the legacy model");
     CHECK(rOld.afkY >= 0 && rOld.afkY <= 39, "BedrockFarm: old-version AFK Y inside band");
+    std::printf("  1.17   %s: %d layers (0..36), AFK=(%d,%d,%d), activeLayers=%d, avg=%.1f, total=%.1f\n",
+                rOld.architectureName.c_str(), rOld.layers, rOld.afkX, rOld.afkY, rOld.afkZ,
+                rOld.activeLayers, rOld.averageEfficiency, rOld.totalEfficiency);
 }
 
 static void testJavaRareSolver()

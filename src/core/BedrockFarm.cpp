@@ -73,6 +73,29 @@ int BedrockFarmAnalyzer::spawnRadiusForSimDistance(int simDistance)
     return simDistance <= 4 ? 44 : 128;
 }
 
+bool BedrockFarmAnalyzer::checkerPortalAt(int worldX, int worldZ)
+{
+    // Bitwise parity is well-defined for negative coordinates too.
+    return ((worldX + worldZ) & 1) == 0;
+}
+
+std::vector<int> BedrockFarmAnalyzer::layerFloorYs(const BedrockFarmVersion& ver)
+{
+    std::vector<int> out;
+    if (!ver.valid) return out;
+    if (ver.hasNegativeY) {
+        // "棋盘多层式": floors -64,-60,...,-4 (16 layers). Portals at floorY+1
+        // therefore top out at Y=-3, staying at or below the Bedrock Y=0
+        // zombified-piglin portal-spawn boundary.
+        for (int floorY = -64; floorY + 1 <= 0; floorY += 4) out.push_back(floorY);
+    } else {
+        // Pre-1.18 cannot host the new architecture (world bottom is Y=0);
+        // keep the legacy 10-layer stack unchanged.
+        for (int floorY = 0; floorY <= 36; floorY += 4) out.push_back(floorY);
+    }
+    return out;
+}
+
 BedrockFarmResult BedrockFarmAnalyzer::analyze(const BedrockFarmOptions& opt, const BiomeMap& biome,
                                                const std::function<bool(int, int)>& isSlime)
 {
@@ -116,10 +139,12 @@ BedrockFarmResult BedrockFarmAnalyzer::analyze(const BedrockFarmOptions& opt, co
     }
     if (chunks.empty()) return out;
 
-    // ---- layers: full Y<40 stack, 4-block pitch, 3 air blocks ----
-    const int worldMin = ver.hasNegativeY ? -64 : 0;
+    // ---- layers: 4-block pitch (3 air blocks) ----
+    // 1.18+: 棋盘多层式, floors -64..-4 (16 layers), portals at floorY+1.
+    // <1.18: legacy 10-layer stack, floors 0..36.
     std::vector<LayerInfo> layers;
-    for (int floorY = worldMin; floorY <= 36; floorY += 4) {
+    const std::vector<int> floorYs = layerFloorYs(ver);
+    for (int floorY : floorYs) {
         LayerInfo li;
         li.floorY = floorY;
         li.spawnY = floorY + 1;
@@ -127,6 +152,13 @@ BedrockFarmResult BedrockFarmAnalyzer::analyze(const BedrockFarmOptions& opt, co
     }
     out.layers = static_cast<int>(layers.size());
     if (out.layers <= 0) return out;
+    out.architectureId = ver.hasNegativeY ? "checker_layered" : "classic_layered";
+    out.architectureName = ver.hasNegativeY ? "棋盘多层式" : "旧版多层式";
+    out.layerPitch = 4;
+    out.lowestFloorY = layers.front().floorY;
+    out.highestFloorY = layers.back().floorY;
+    out.lowestPortalY = layers.front().spawnY;
+    out.highestPortalY = layers.back().spawnY;
 
     for (auto& layer : layers) {
         for (size_t ci = 0; ci < chunks.size(); ++ci) {

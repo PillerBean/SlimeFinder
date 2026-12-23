@@ -1395,5 +1395,6 @@
   "ui.build_range_required": "請先選擇有效的建置範圍",
   "ui.start_point": "起始點",
   "ui.start_point_block_hint": "填寫方塊座標，程式自動換算為區塊座標。",
-  "ui.block_unit": "方塊"
+  "ui.block_unit": "方塊",
+  "ui.bedrock_checker_arch_note": "基岩版 1.18+：棋盤多層式（16 層，平台 -64..-4，門 -63..-3；最高門≤Y0；掛機點按最終效率重算）。"
 }

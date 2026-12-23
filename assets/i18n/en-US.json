@@ -1395,5 +1395,6 @@
   "ui.build_range_required": "Select a valid build range first",
   "ui.start_point": "Start point",
   "ui.start_point_block_hint": "Enter block coordinates; chunk coordinates are derived automatically.",
-  "ui.block_unit": "blocks"
+  "ui.block_unit": "blocks",
+  "ui.bedrock_checker_arch_note": "Bedrock 1.18+: Checker Layered (16 floors -64..-4, portals -63..-3; no portal above Y0; AFK point recomputed from final efficiency)."
 }

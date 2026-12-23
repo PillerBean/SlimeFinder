@@ -1147,7 +1147,7 @@ void MainWindow::runRingSearch()
         // v3.5.16（用户反馈）：plan() 里用的是近似覆盖率，严格重算后的覆盖率可能低于阈值。
         //   这里按严格值再筛一遍，并按「目标数量」截断 —— 保证结果覆盖率一定 >= 设定的最小覆盖率。
         // v3.16.x（Bedrock 多层农场）：固定农场 footprint，逐层 24~128 ∩ 模拟区块，
-        //   三维群系允许性 + 硫黄洞穴 0.4 权重竞争，按 26/10 层平均效率重排。
+        //   三维群系允许性 + 硫黄洞穴 0.4 权重竞争，按 16/10 层平均效率重排。
         if (bedrock && !cands.empty()) {
             const int simChunks = std::clamp(state->simDistance > 0 ? state->simDistance : 8, 4, 12);
             slime::BiomeMap farmBiome;

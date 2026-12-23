@@ -287,6 +287,9 @@ void AfkDialog::recompute()
                                                    : QStringLiteral("-"))
                                    .arg(cellTextFor(m_results.front()))
                                    .arg(mode));
+            if (m_results.front().farmLayers == 16)
+                m_summary->setText(m_summary->text() + QStringLiteral("  |  ") +
+                                   slime::ui::t("ui.bedrock_checker_arch_note"));
         }
     }
     std::fprintf(stderr, "[挂机点] R=%d 候选=%d 区域=[%d..%d]x[%d..%d] 结果=%zu\n", radius, topN,
