@@ -96,9 +96,9 @@ struct FarmProjectionStats {
 //   solid fill (NOT counted as usable spawn area). They only give the random
 //   spawn-walk start point a chance to select y=F+1 from WORLD_SURFACE.
 //   All platform/solid edges get an 8-neighbour magma surround. The outermost
-//   fill ring uses fill material except cells overlapping selected slime
-//   chunks (those stay magma). Portal structures may exceed the hard shell by
-//   at most 4 cells. Air fill is removed.
+//   fill ring is ALL fill material (no magma without a spawn platform).
+//   Portal structures may exceed the hard shell by at most 4 cells. Air fill
+//   is removed.
 //   Stacked uses complete framed doors only (NO single-block portal fallback);
 //   boundary platform that cannot fit a framed door is trimmed.
 //   Cut/checker main pattern is platform-only; fallback portals cover only

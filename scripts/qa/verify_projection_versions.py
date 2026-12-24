@@ -225,8 +225,8 @@ def check_file(path: Path, label: str, dv: int, fv: int, sub: int, base_y: int,
            "walkApronOuter=8(fullRing);" in desc and
            "walkApronInner=24(fullDisk);" in desc and
            "magmaSurround=platformRing;" in desc and
-           "outerRim=fill(exceptSelectedSlimeChunk=magma);" in desc,
-           "description must record hard shell + full walk apron + magma surround + fill outer rim")
+           "outerRim=fill(all);" in desc,
+           "description must record hard shell + full walk apron + platform magma surround + all-fill outer rim")
     expect("portalAxis=" + axis + ";" in desc, f"description portalAxis mismatch (want {axis})")
     expect("arch=" + arch + ";" in desc, "description arch mismatch")
 
