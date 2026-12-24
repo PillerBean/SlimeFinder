@@ -13,9 +13,9 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；按三维球壳裁剪的完整平台规划门位，边界缩短/补齐并重建完整门框", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；沿门位铺底部一排传送门，按平台范围截短或补 1 格", available: true },
-        { id: "checker", name: "稀疏棋盘式", desc: "无门框；按 100010001 / 001000100 周期铺单格传送门，并补齐边界平台覆盖", available: true }
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；壳内缩短/补齐并重建完整门框；仅边界漏覆盖处用兜底传送门", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
+        { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；仅壳边界漏覆盖处兜底", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -250,8 +250,9 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("仅建造挂机点 24–128 格三维球壳；先裁剪完整平台，再规划传送门（边界门框/传送门与岩浆环可略超出球壳；无高度结果默认挂机Y=底层+6）。", backend.languageRevision)
+                text: backend.tr("按 MiniHUD 球壳裁剪（方块顶面中心/玩家脚部；24 内不建，外圈含 1.5 格显示余量）；壳内主图案，只有边界漏覆盖处兜底；界外只允许岩浆与少量传送门；无高度结果默认挂机Y=底层+6。", backend.languageRevision)
                 color: Theme.faint
+                wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
             }

@@ -212,7 +212,8 @@ def check_file(path: Path, label: str, dv: int, fv: int, sub: int, base_y: int,
     expect("dataVersion=" + str(dv) + ";" in desc, "description dataVersion mismatch")
     expect(desc.endswith("format=" + fmt), f"description format mismatch (want {fmt})")
     expect("localY0=" + str(base_y) + ";" in desc, f"description localY0 mismatch (want {base_y})")
-    expect("shell=24-128(3d);" in desc, "description must record the 3D shell")
+    expect("shell=minihud-24-128-m1.5(3d);" in desc,
+           "description must record the MiniHUD 3D sphere boundary")
     expect("portalAxis=" + axis + ";" in desc, f"description portalAxis mismatch (want {axis})")
     expect("arch=" + arch + ";" in desc, "description arch mismatch")
 
