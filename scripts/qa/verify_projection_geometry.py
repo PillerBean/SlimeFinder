@@ -85,7 +85,21 @@ def in_walk_apron(gx, gz, floor_y, afk_x, afk_y, afk_z):
     dy = (floor_y + 1.0) - afk_y
     dz = gz - afk_z
     d2 = dx * dx + dy * dy + dz * dz
-    return d2 < 24.0 * 24.0 or (128.0 * 128.0 < d2 <= 136.0 * 136.0)
+    return 128.0 * 128.0 < d2 <= 136.0 * 136.0
+
+
+def in_hard_disk(gx, gz, floor_y, afk_x, afk_y, afk_z):
+    dx = gx - afk_x
+    dy = (floor_y + 1.0) - afk_y
+    dz = gz - afk_z
+    return dx * dx + dy * dy + dz * dz <= 128.0 * 128.0
+
+
+def in_inner24(gx, gz, floor_y, afk_x, afk_y, afk_z):
+    dx = gx - afk_x
+    dy = (floor_y + 1.0) - afk_y
+    dz = gz - afk_z
+    return dx * dx + dy * dy + dz * dz <= 24.0 * 24.0
 
 
 def near(p, s, rad=1):
@@ -144,13 +158,22 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
 
         bm = set()
         apron = set()
+        inner = set()
+        hard_disk = set()
         for z in range(D):
             for x in range(W):
                 if in_true_shell(x + px, z + pz, floor_y, ax, ay, az):
                     bm.add((x, z))
-                elif in_walk_apron(x + px, z + pz, floor_y, ax, ay, az):
+                if in_walk_apron(x + px, z + pz, floor_y, ax, ay, az):
                     apron.add((x, z))
+                if in_inner24(x + px, z + pz, floor_y, ax, ay, az):
+                    inner.add((x, z))
+                if in_hard_disk(x + px, z + pz, floor_y, ax, ay, az):
+                    hard_disk.add((x, z))
+        # Outer fill ring for the old apron calculation: bm + outer apron.
         env = bm | apron
+        outer_disk = {(x, z) for z in range(D) for x in range(W)
+                      if in_hard_disk(x + px, z + pz, floor_y, ax, ay, az) or (x, z) in apron}
         platform = {(x, z) for z in range(D) for x in range(W) if st(x, z, 0) == obs}
         portals = {(x, z) for z in range(D) for x in range(W)
                    if any(st(x, z, y) == portal for y in range(H))}
@@ -162,8 +185,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         out_far = []
         magma_pos = set()
         edge = set()
-        for (x, z) in env:
-            if any((x + dx, z + dz) not in env
+        for (x, z) in outer_disk:
+            if any((x + dx, z + dz) not in outer_disk
                    for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz):
                 edge.add((x, z))
         for (x, z) in edge:
@@ -191,6 +214,38 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                           f"{platform_surround_missing[:4]} ({len(platform_surround_missing)})")
         if edge_magma != 0 or edge_fill != len(edge):
             errors.append(f"{arch}: outer rim must be all fill ({edge_magma} magma / {edge_fill} fill / {len(edge)} total)")
+        # Platform must cover every cell of selected slime chunks within r<=128,
+        # including the inner 24 sphere. check_platform is the canonical platform
+        # set (decoded from checker); cut/checker keep it unchanged, stacked adds
+        # only y0 door-bottom frames.
+        selected_chunks = {((x + px) // 16, (z + pz) // 16) for (x, z) in check_platform}
+        expected_platform = {(x, z) for (x, z) in hard_disk
+                             if ((x + px) // 16, (z + pz) // 16) in selected_chunks}
+        if check_platform != expected_platform:
+            errors.append(f"{arch}: platform does not exactly fill selected slime chunks r<=128 "
+                          f"(missing={len(expected_platform - check_platform)}, "
+                          f"extra={len(check_platform - expected_platform)})")
+        if arch in ("cut", "checker") and platform != expected_platform:
+            errors.append(f"{arch}: y0 obsidian platform differs from selected-chunk r<=128 set")
+        if arch == "regular_stacked":
+            if not expected_platform.issubset(platform):
+                errors.append("stacked: platform missing expected selected-chunk cells")
+            if any(not near(p, bm, OVERRUN) for p in (platform - expected_platform)):
+                errors.append("stacked: unexpected obsidian outside platform/door envelope")
+        # Inner 24 sphere: only platform (obsidian/portal/frames) or magma, no glass,
+        # no air. The old strict-24 boundary left 4 unfilled cardinal cells at H=0.
+        missing_inner = []
+        for (x, z) in inner:
+            sv = st(x, z, 0)
+            nm = pal[sv] if sv else "air"
+            if nm not in ("minecraft:obsidian", "minecraft:magma_block"):
+                missing_inner.append((x + px, z + pz, nm))
+        if missing_inner:
+            errors.append(f"{arch}: inner24 must be platform or magma at y0: "
+                          f"{missing_inner[:5]} ({len(missing_inner)})")
+        holes = [(x + px, z + pz) for (x, z) in outer_disk if st(x, z, 0) == 0]
+        if holes:
+            errors.append(f"{arch}: unfilled holes inside r<=136 at {holes[:5]} ({len(holes)})")
         fill_m = re.search(r"fill=([^;]+);", desc)
         fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
         for y in range(H):
@@ -199,6 +254,7 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     sv = st(x, z, y)
                     if sv == 0: continue
                     if (x, z) in bm: continue
+                    if (x, z) in inner: continue
                     nm = pal[sv]; outside[nm] += 1
                     if nm == "minecraft:nether_portal":
                         portal_out.append((x, z))
@@ -241,9 +297,10 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         # Size / placement / apron metadata.
         if (W, D) != (273, 273) or px != ax - 136 or pz != az - 136:
             errors.append(f"{arch}: region/placement mismatch W={W} D={D} place=({px},{pz}) afk=({ax},{az})")
-        for key in ("walkApronOuter=8(fullRing);", "walkApronInner=24(fullDisk);",
+        for key in ("walkApronOuter=8(fullRing);", "inner=24(usableOpen);",
                     "magmaSurround=platformRing;",
-                    "outerRim=fill(all);"):
+                    "outerRim=fill(all);", "inner24=platformOrMagma(noGlass);",
+                    "platformMask=slimeChunks&r<=128(includesInner24);"):
             if key not in desc:
                 errors.append(f"{arch}: missing description key {key}")
         if not portal_out and arch != "regular_stacked":

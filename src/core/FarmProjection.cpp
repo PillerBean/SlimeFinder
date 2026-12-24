@@ -285,10 +285,11 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; fill=" + fillBlock;
     desc += "; sphere=minihud-topcentre-feet";
     desc += "; afkCenter=blockXZ+feetY";
-    desc += "; inner=24(open)";
+    desc += "; inner=24(usableOpen)";
     desc += "; outer=128(inclusive)";
     desc += "; walkApronOuter=8(fullRing)";
-    desc += "; walkApronInner=24(fullDisk)";
+    desc += "; inner24=platformOrMagma(noGlass)";
+    desc += "; platformMask=slimeChunks&r<=128(includesInner24)";
     desc += "; magmaSurround=platformRing";
     desc += "; outerRim=fill(all)";
     desc += "; slimeChunks=" + std::to_string(slimeChunks);
@@ -487,11 +488,9 @@ bool inShell(int gx, int gy, int gz, int afkX, int afkY, int afkZ)
 //   => dx = gx - afkX, dy = floorY+1 - afkY, dz = gz - afkZ.
 //   Inner "Can Spawn Sphere": radius 24, margin 0; d2 <= 24^2 is NOT allowed.
 //   Outer hard game boundary: d2 <= 128^2 (128 included).
-//   MiniHUD "Despawn Sphere" display boundary: radius 128 + margin 1.5, with
-//   horizontal deltas clamped to +/-1.5 before the distance test.  Platform and
-//   fill stay strictly inside the hard game shell; the outer margin band is
-//   MAGMA ONLY (to reach the MiniHUD display edge), and portal blocks may
-//   exceed the hard shell by at most one cell (boundary fallback only).
+//   Platform covers selected slime chunks through r<=128 (including inner 24);
+//   inside24 the non-platform floor is magma. Fill/glass occupies 24..136;
+//   portal structures may overrun the 128 shell by at most 4 cells.
 bool inTrueSpawnShell(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
 {
     const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
@@ -502,8 +501,8 @@ bool inTrueSpawnShell(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
            d2 <= static_cast<double>(kOuterRadius) * kOuterRadius;
 }
 
-// Stacked doors may protrude slightly past the hard shell (complete framed door
-// only, <=2 cells). Used ONLY for door planning; platform/fill stay hard-shell.
+// Door/fallback planning envelope: up to 4 cells past the 128 shell. There is
+// no inner 24 cut any more (platform continues through the centre).
 bool inStackedDoorEnvelope(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
 {
     const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
@@ -511,13 +510,33 @@ bool inStackedDoorEnvelope(int gx, int gz, int floorY, int afkX, int afkY, int a
     const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
     const double d2 = dx * dx + dy * dy + dz * dz;
     constexpr int kOverrun = 4;
-    const double inner = static_cast<double>(kInnerRadius - kOverrun);
     const double outer = static_cast<double>(kOuterRadius + kOverrun);
-    return d2 > inner * inner && d2 <= outer * outer;
+    return d2 <= outer * outer;
 }
 
-// Full walk apron (v3.18.2.x): solid floor at F in the whole 24 inner hole and
-// in the 128..128+8 outer ring. Those cells NEVER count as spawnable endpoints;
+// Platform selection / 128 hard disk: selected slime chunks fill all cells
+// within r <= 128, including the inner 24 sphere. 24 still only limits which
+// cells are COUNTED as usable spawn endpoints.
+bool inHardDisk128(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+{
+    const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
+    const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
+    const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    return d2 <= static_cast<double>(kOuterRadius) * kOuterRadius;
+}
+
+bool inInner24(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+{
+    const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
+    const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
+    const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    return d2 <= static_cast<double>(kInnerRadius) * kInnerRadius;
+}
+
+// Outer walk apron (v3.18.2.x): solid floor at F in the 128..128+8 outer ring.
+// Those cells NEVER count as spawnable endpoints;
 // they only give the random spawn-walk start position a chance to select the
 // platform-level air block y=F+1 (the start y is chosen from the start column's
 // WORLD_SURFACE before the horizontal -5..+5 walk). The search / usable area
@@ -531,8 +550,7 @@ bool inWalkApron(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
     const double hard = static_cast<double>(kOuterRadius) * kOuterRadius;
     const double outer = static_cast<double>(kOuterRadius + kWalkApronOuter) *
                          static_cast<double>(kOuterRadius + kWalkApronOuter);
-    return d2 < static_cast<double>(kInnerRadius) * kInnerRadius ||
-           (d2 > hard && d2 <= outer);
+    return d2 > hard && d2 <= outer;
 }
 
 struct ProjectionBuild {
@@ -586,12 +604,16 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
 
     const size_t cellCount = static_cast<size_t>(kGridSize) * kGridSize;
     std::vector<uint8_t> boundaryMask(cellCount, 0);
+    std::vector<uint8_t> hardDiskMask(cellCount, 0);
+    std::vector<uint8_t> innerMask(cellCount, 0);
     std::vector<uint8_t> doorMask(cellCount, 0);
     std::vector<uint8_t> apronMask(cellCount, 0);
 
-    // ---- 1. Clip the platform first to the HARD game spawn sphere. ----
+    // ---- 1. Clip the platform to the 128 hard disk (INCLUDING inner 24). ----
     // Top-centre point (x+0.5, F+1, z+0.5) vs the AFK block centre in X/Z and
-    // player feet Y.  Platform/fill never exceed 24..128. Stacked complete
+    // player feet Y. Selected chunks fill r<=128, including the inner 24 hole;
+    // 24 only limits usable spawn endpoints. 128..136 is outer walk apron fill.
+    // Stacked complete
     // framed doors may protrude by <=2 cells (doorMask); cut/checker fallback
     // portals are added as 2x2 patches near the boundary.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
@@ -599,7 +621,11 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (inTrueSpawnShell(gx, gz, baseY, afkX, afkY, afkZ))
                 boundaryMask[idx] = 1;
-            else if (inWalkApron(gx, gz, baseY, afkX, afkY, afkZ))
+            if (inHardDisk128(gx, gz, baseY, afkX, afkY, afkZ))
+                hardDiskMask[idx] = 1;
+            if (inInner24(gx, gz, baseY, afkX, afkY, afkZ))
+                innerMask[idx] = 1;
+            if (inWalkApron(gx, gz, baseY, afkX, afkY, afkZ))
                 apronMask[idx] = 1;
             if (inStackedDoorEnvelope(gx, gz, baseY, afkX, afkY, afkZ))
                 doorMask[idx] = 1;
@@ -620,7 +646,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     const int gx = cx * 16 + lx;
                     const int gz = cz * 16 + lz;
                     if (!inGrid(gx, gz)) continue;
-                    if (boundaryMask[static_cast<size_t>(gi(gx, gz))]) { any = true; break; }
+                    if (hardDiskMask[static_cast<size_t>(gi(gx, gz))]) { any = true; break; }
                 }
             }
             if (any) { selectedCx.push_back(cx); selectedCz.push_back(cz); }
@@ -639,7 +665,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             for (int gx = selectedCx[i] * 16; gx < selectedCx[i] * 16 + 16; ++gx) {
                 if (!inGrid(gx, gz)) continue;
                 const size_t idx = static_cast<size_t>(gi(gx, gz));
-                if (!boundaryMask[idx]) continue;
+                if (!hardDiskMask[idx]) continue;
                 platform[idx] = 1;
                 chunkBuilt[i] = 1;
             }
@@ -781,7 +807,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             for (int nz = -1; nz <= 1; ++nz) {
                 for (int nx = -1; nx <= 1; ++nx) {
                     const int nxx = gx + nx, nzz = gz + nz;
-                    if (!inGrid(nxx, nzz) || !boundaryMask[static_cast<size_t>(gi(nxx, nzz))]) {
+                    if (!inGrid(nxx, nzz) || !hardDiskMask[static_cast<size_t>(gi(nxx, nzz))]) {
                         boundaryPlatform[idx] = 1;
                         break;
                     }
@@ -1007,15 +1033,17 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                           static_cast<size_t>(lz) * out.width + lx];
     };
 
-    // Bottom layer: platform + stacked door bottoms + solid fill. Fill covers
-    // the whole disk through radius 136 (24 hole + hard shell + 128..136 apron).
-    // Magma = 8-neighbour surround of platform/solid only; the outermost ring
-    // is all fill material.
+    // Bottom layer:
+    //   * selected slime-chunk platform covers r <= 128 INCLUDING the 24 hole;
+    //   * whole inner 24 disk is platform or magma (never glass/air; d2<=24^2);
+    //   * 24..128 outside platform/ring is fill;
+    //   * 128..136 is outer walk apron fill; outermost ring is all fill.
+    // Magma = 8-neighbour surround of platform/solid + all non-platform inner24.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (solid[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxObsidian);
-            else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
+            else if (innerMask[idx] || ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
             else if (boundaryMask[idx] || apronMask[idx])
                 at(gx, gz, 0) = static_cast<uint8_t>(idxFill);
         }

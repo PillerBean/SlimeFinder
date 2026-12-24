@@ -4131,10 +4131,10 @@ static void testFarmProjection()
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "regular_stacked", "z", &pv, &err),
               "negative-coordinate annulus preview works");
-        CHECK(pv.slimeChunks == 27 && pv.builtChunks == 27,
-              "all negative-coordinate chunks stay built; no platform trimming");
-        CHECK(pv.doorCount == 147 && pv.portalCount == 5883 && pv.fallbackCount == 0 &&
-              pv.portalGroups == 143 && pv.usableSpawnBlocks == 4404,
+        CHECK(pv.slimeChunks == 28 && pv.builtChunks == 28,
+              "all negative-coordinate chunks (incl. one wholly inside 24) stay built");
+        CHECK(pv.doorCount == 160 && pv.portalCount == 6573 && pv.fallbackCount == 0 &&
+              pv.portalGroups == 155 && pv.usableSpawnBlocks == 4404,
               "negative-coordinate stacked boundary counts match");
         CHECK(pv.width == 273 && pv.depth == 273 &&
               pv.placement.x == -272 && pv.placement.y == -64 && pv.placement.z == -160,
@@ -4143,13 +4143,13 @@ static void testFarmProjection()
               "preview filename is only placement");
         FarmProjectionPreview pvCut, pvChk;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "cut", "z", &pvCut, &err) &&
-              pvCut.portalCount == 1960 && pvCut.doorCount == 143 && pvCut.portalGroups == 143 &&
-              pvCut.fallbackCount == 7 && pvCut.fallbackBlocks == 25 &&
-              pvCut.builtChunks == 27 && pvCut.usableSpawnBlocks == 5899,
-              "negative-coordinate cut counts / 10 contiguous merges match");
+              pvCut.portalCount == 2199 && pvCut.doorCount == 156 && pvCut.portalGroups == 156 &&
+              pvCut.fallbackCount == 5 && pvCut.fallbackBlocks == 17 &&
+              pvCut.builtChunks == 28 && pvCut.usableSpawnBlocks == 5899,
+              "negative-coordinate cut counts / 9 contiguous merges match");
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "checker", "z", &pvChk, &err) &&
-              pvChk.portalCount == 1486 && pvChk.fallbackCount == 4 && pvChk.fallbackBlocks == 16 &&
-              pvChk.builtChunks == 27 && pvChk.usableSpawnBlocks == 5899,
+              pvChk.portalCount == 1664 && pvChk.fallbackCount == 1 && pvChk.fallbackBlocks == 4 &&
+              pvChk.builtChunks == 28 && pvChk.usableSpawnBlocks == 5899,
               "negative-coordinate checker counts match");
     }
 
