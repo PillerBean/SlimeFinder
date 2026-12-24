@@ -232,15 +232,12 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         if arch in ("cut", "checker") and platform != expected_platform:
             errors.append(f"{arch}: y0 obsidian platform differs from selected-chunk annulus set")
         if arch == "regular_stacked":
-            if not plat_actual.issubset(expected_platform):
-                errors.append("stacked: platform has cells outside expected annulus")
-            # Stacked may trim only boundary cells that are NOT portal-covered
-            # after complete doors have been cropped to 24..128.
-            trimmed = expected_platform - plat_actual
-            if any(near(p, portals, 1) for p in trimmed):
-                errors.append("stacked: trimmed platform cells that were still portal-covered")
-            if any((x, z) not in bm for (x, z) in platform):
-                errors.append("stacked: obsidian present outside 24..128")
+            if plat_actual != expected_platform:
+                errors.append("stacked: spawn platform is missing expected annulus cells (must not trim)")
+            # Extra y0 obsidian = door bottom frames; their frames are allowed
+            # to overrun the cropped platform by <=4 cells.
+            if any(not near(p, bm, OVERRUN) for p in (platform - expected_platform)):
+                errors.append("stacked: door-frame obsidian farther than 4 outside annulus")
         elif plat_actual != expected_platform:
             errors.append(f"{arch}: actual platform missing expected cells")
         # Portal coverage after support filtering.
@@ -256,13 +253,17 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                           f"{bad_support[:5]} ({len(bad_support)})")
         fill_m = re.search(r"fill=([^;]+);", desc)
         fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
-        # Inner 24 sphere: only fill (platform material) or magma; no obsidian,
-        # no glass-beyond-fill, no air. Equality d2=24^2 must be filled too.
+        # Inner 24 sphere: fill or magma; stacked door frames/bottoms may enter
+        # the inner hole (frames are not the spawn platform and are not cropped).
+        # No obsidian for cut/checker; no air anywhere. Equality d2=24^2 filled.
         missing_inner = []
         for (x, z) in inner:
             sv = st(x, z, 0)
             nm = pal[sv] if sv else "air"
-            if nm not in (fill_name, "minecraft:magma_block"):
+            allowed_inner = {fill_name, "minecraft:magma_block"}
+            if arch == "regular_stacked":
+                allowed_inner.add("minecraft:obsidian")
+            if nm not in allowed_inner:
                 missing_inner.append((x + px, z + pz, nm))
         if missing_inner:
             errors.append(f"{arch}: inner24 must be fill or magma at y0: "
@@ -288,9 +289,12 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                                             near((x, z), platform, 1))
                         if y != 0 or (x, z) not in env or not on_platform_ring:
                             out_far.append((x, z, y, nm))
+                    elif nm in ("minecraft:obsidian", "minecraft:white_carpet") and arch == "regular_stacked":
+                        # Door frames are not the spawn platform: they may
+                        # overrun the cropped 24..128 platform by <=4 cells.
+                        if not near((x, z), bm, OVERRUN):
+                            out_far.append((x, z, y, nm))
                     elif nm in ("minecraft:obsidian", "minecraft:white_carpet"):
-                        # Round 7: no obsidian/door-frame/carpet overrun outside
-                        # the 24..128 annulus; stacked doors are cropped/shrunk.
                         bad_out.append((x, z, y, nm))
                     elif nm == fill_name:
                         if y != 0 or (x, z) not in apron:
@@ -306,7 +310,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         for (x, z) in apron:
             sv = st(x, z, 0)
             nm = pal[sv] if sv else "air"
-            if nm not in (fill_name, "minecraft:magma_block"):
+            if nm not in (fill_name, "minecraft:magma_block") and not (
+                    arch == "regular_stacked" and nm == "minecraft:obsidian"):
                 missing_apron.append((x, z, nm))
         if missing_apron:
             errors.append(f"{arch}: walk apron missing fill at {missing_apron[:4]} ({len(missing_apron)})")
@@ -321,6 +326,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     "platformMask=slimeChunks&24<r<=128(excludesInner24);"):
             if key not in desc:
                 errors.append(f"{arch}: missing description key {key}")
+        if arch in ("regular_stacked", "cut") and "portalLength=15;" not in desc:
+            errors.append(f"{arch}: missing portalLength=15 description")
         if not portal_out and arch != "regular_stacked":
             # main portal pattern reaches boundary; fallback may be zero in easy seeds
             pass
@@ -355,9 +362,9 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     lx = gx - (gx // 16) * 16
                     lz = gz - (gz // 16) * 16
                     if axis == "z":
-                        if lx in (0, 3, 6, 9, 12, 15) and 1 <= lz <= 14: main.add((x, z))
+                        if lx in (0, 3, 6, 9, 12, 15) and 1 <= lz <= 15: main.add((x, z))
                     else:
-                        if lz in (0, 3, 6, 9, 12, 15) and 1 <= lx <= 14: main.add((x, z))
+                        if lz in (0, 3, 6, 9, 12, 15) and 1 <= lx <= 15: main.add((x, z))
             fallback = portals - main
             if len(fallback) != desc_fbb:
                 errors.append(f"{arch}: fallback blocks {len(fallback)} != desc {desc_fbb}")

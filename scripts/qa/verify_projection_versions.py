@@ -231,6 +231,8 @@ def check_file(path: Path, label: str, dv: int, fv: int, sub: int, base_y: int,
            "description must record 24..128 platform + inner fill/magma + cross-section+8 apron + support + fill rim")
     expect("portalAxis=" + axis + ";" in desc, f"description portalAxis mismatch (want {axis})")
     expect("arch=" + arch + ";" in desc, "description arch mismatch")
+    if arch in ("regular_stacked", "cut"):
+        expect("portalLength=15;" in desc, "description must record portalLength=15")
 
     regions = root.get("Regions", {})
     expect(list(regions.keys()) == ["slime_farm"], "expected exactly region slime_farm")

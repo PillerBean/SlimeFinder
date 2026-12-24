@@ -309,6 +309,8 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; spawnCheck=attempt>24+2.08^3(1.20.5+)";
     desc += "; arch=" + architecture;
     desc += "; portalAxis=" + portalAxis;
+    if (architecture == "regular_stacked" || architecture == "cut")
+        desc += "; portalLength=15";
     desc += legacy112 ? "; legacy=pre-flattening" : "";
     desc += "; localY0=" + std::to_string(profile.baseY);
     desc += "; dataVersion=" + std::to_string(profile.dataVersion);
@@ -698,9 +700,10 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     const int gz = axisZ ? along : line;
                     if (gxOut) *gxOut = gx;
                     if (gzOut) *gzOut = gz;
-                    // Stacked complete doors are cropped strictly to 24..128
-                    // (no obsidian frame/bottom overrun outside the annulus).
-                    return inGrid(gx, gz) && boundaryMask[static_cast<size_t>(gi(gx, gz))];
+                    // Door frames/bottoms are NOT the spawn platform: they may
+                    // overrun the cropped platform (24..128) by <=4 cells and
+                    // share a frame at the chunk boundary for length-15 portals.
+                    return inGrid(gx, gz) && doorMask[static_cast<size_t>(gi(gx, gz))];
                 };
                 int start = alongLo;
                 while (start <= alongHi) {
@@ -724,12 +727,15 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     }
                     if (a <= b) {
                         int u = a, v = b;
-                        while (v - u + 1 < 4) {
-                            if (u > start) --u;
-                            else if (v < end) ++v;
+                        // Length-15 portal: grow to 15 interior portal columns.
+                        // The far frame may sit one cell past the chunk end and
+                        // is shared with the next selected chunk's near frame.
+                        while (v - u - 1 < 15) {
+                            if (v < alongHi + 1 && lineCell(v + 1, nullptr, nullptr)) ++v;
+                            else if (u > start && lineCell(u - 1, nullptr, nullptr)) --u;
                             else break;
                         }
-                        if (v - u + 1 >= 4) {
+                        if (v - u - 1 >= 2) {
                             doorRuns.push_back({line, u, v});
                             out.portalCount += (v - u - 1) * 3;
                             ++out.doorCount;
@@ -758,7 +764,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             const int cx = selectedCx[ci], cz = selectedCz[ci];
             const int chunkMinX = cx * 16, chunkMinZ = cz * 16;
             for (int di = 0; di < 6; ++di) {
-                for (int t = 1; t <= 14; ++t) {
+                for (int t = 1; t <= 15; ++t) {
                     const int gx = axisZ ? chunkMinX + kDoorLocalX[di] : chunkMinX + t;
                     const int gz = axisZ ? chunkMinZ + t : chunkMinZ + kDoorLocalX[di];
                     if (!inGrid(gx, gz)) continue;
@@ -834,12 +840,8 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     if (arch == FarmArchitecture::RegularStackedPortals) {
         // Expanded doorMask (hard shell +2) should cover all boundary platform
         // cells with COMPLETE framed doors; no single-block portal fallback.
-        // Any pathological leftover would be trimmed rather than faked.
-        if (remaining > 0) {
-            for (size_t idx = 0; idx < cellCount; ++idx) {
-                if (uncovered[idx]) platform[idx] = 0;
-            }
-        }
+        // Platform is cropped ONLY by the 24..128 annulus — do not trim it
+        // because of door coverage, and do not crop door frames.
     } else {
         // Boundary fallback = MORE / LARGER portal structures, not lone cells
         // and not magma. Greedily place 2x2 portal patches in the boundary

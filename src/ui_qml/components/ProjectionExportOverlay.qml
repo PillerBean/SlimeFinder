@@ -13,8 +13,8 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；只用完整门框（含边框/地毯，可向壳外最多4格覆盖边界平台）；不用单格门兜底", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界用 2×2 大传送门块兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；门内长 15 格，相邻门共用端部门框（部分方向多出 1 格门框）；只用完整门框（含边框/地毯，可越出平台最多4格）；门框不随刷怪平台裁剪", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；每区块 6 条门带，每条 15 格（内部更密）；仅保留基座为黑曜石/岩浆的传送门；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
         { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；边界漏覆盖用 2×2 大传送门块兜底", available: true }
     ]
 
@@ -255,7 +255,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("选中史莱姆区块的平台严格铺在 24<r≤128 环带；24 球内只铺底层填充或岩浆，不放黑曜石、不留空洞（d≤24 全填充闭合）。可刷怪面积仍只算 24<r≤128 与 2.08³ 碰撞检查。外圈游走缓冲 = 128 球在该层截面的半径 + 固定 8 格（H=0 为 136）。所有传送门柱基座必须是黑曜石或岩浆；玻璃/填充上的传送门会被删除，岩浆上的保留。堆门完整门框严格裁到 24–128，超界缩宽；被裁后未覆盖的边界平台格会裁掉。", backend.languageRevision)
+                text: backend.tr("选中史莱姆区块的平台严格铺在 24<r≤128 环带；24 球内只铺底层填充或岩浆，不放黑曜石、不留空洞（d≤24 全填充闭合）。可刷怪面积仍只算 24<r≤128 与 2.08³ 碰撞检查。外圈游走缓冲 = 128 球在该层截面的半径 + 固定 8 格（H=0 为 136）。所有传送门柱基座必须是黑曜石或岩浆；玻璃/填充上的传送门会被删除，岩浆上的保留。堆门/切门传送门长度改为 15：堆门共用端部门框，切门条带更密；门框可向平台外越界最多 4 格，门框不是刷怪平台、不随平台裁剪。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily

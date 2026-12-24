@@ -98,8 +98,10 @@ struct FarmProjectionStats {
 //   the 128-sphere cross-section radius + fixed 8 blocks (H dependent).
 //   All platform/solid edges get an 8-neighbour magma surround. Every portal
 //   column must stand on obsidian or magma (glass-backed portals are removed;
-//   magma-backed portals, including beyond 128, are kept). Stacked complete
-//   doors are cropped strictly to 24..128 and trimmed if left uncovered.
+//   magma-backed portals, including beyond 128, are kept). Stacked/cut portal
+//   length is 15: stacked doors share end frames, cut strips are denser.
+//   Only the spawn-platform obsidian is clipped to 24..128; door frames are
+//   NOT cropped and may overrun the platform (within the bm+/-4 door envelope).
 //   Portal structures may exceed the hard shell by at most 4 cells. Air fill
 //   is removed.
 //   Stacked uses complete framed doors only (NO single-block portal fallback);
