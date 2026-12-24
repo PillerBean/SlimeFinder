@@ -746,7 +746,12 @@ void MainWindow::fillResultTable()
             const int bz = coord->data(Qt::UserRole + 3).toInt();
             const bool hasY = coord->data(Qt::UserRole + 4).toBool();
             const int by = hasY ? coord->data(Qt::UserRole + 2).toInt() : 64;
-            const QString cmd = QStringLiteral("/tp @s %1 %2 %3").arg(bx).arg(by).arg(bz);
+            const QString cmd = hasY
+                ? QStringLiteral("/tp @s %1 %2 %3")
+                      .arg(static_cast<double>(bx) + 0.5, 0, 'f', 1)
+                      .arg(by)
+                      .arg(static_cast<double>(bz) + 0.5, 0, 'f', 1)
+                : QStringLiteral("/tp @s %1 %2 %3").arg(bx).arg(by).arg(bz);
             QApplication::clipboard()->setText(cmd);
             setStatus(slime::ui::tr(slime::ui::t("ui.tp_copied")).arg(cmd));
         });
@@ -958,4 +963,3 @@ bool MainWindow::isMultiFarmMode() const
 }
 
 // v3.5.5：环形覆盖搜索 —— 1 格精度找「半径 128 内覆盖史莱姆刷怪面积最大」的站位
-

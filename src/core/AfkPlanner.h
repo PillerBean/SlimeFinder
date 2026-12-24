@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "core/SlimeEngine.h" // Rect / Version
@@ -57,6 +58,13 @@ struct AfkCandidate {
     int farmActiveLayers = 0;
     int farmSulfurLayers = 0;
     double farmAverageEfficiency = 0.0;           // 平台顶面绝对 Y（旧版本为 1）
+    // v3.18.2.x: build-accurate usable spawn area (24 attempt-point + 2.08^3
+    // collision-free space), measured by exporting the candidate with the
+    // candidate architecture. Primary ring result sort / displayed percent.
+    bool hasUsableArea = false;
+    int64_t usableBlocks = 0;
+    double usablePercent = 0.0;
+    std::string bestArchitecture; // regular_stacked / cut / checker
 };
 
 class CacheManager;
@@ -216,4 +224,3 @@ private:
 };
 
 } // namespace slime
-

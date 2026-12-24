@@ -17,6 +17,7 @@
 #include <QMainWindow>
 
 #include "core/AfkPlanner.h"
+#include "core/FarmProjection.h"
 #include "core/BiomeMap.h"   // v3.5.5：环形覆盖候选（成员用 slime::AfkCandidate）
 #include <QString>
 #include <QStringList>
@@ -625,4 +626,3 @@ private:
 };
 
 } // namespace slime
-

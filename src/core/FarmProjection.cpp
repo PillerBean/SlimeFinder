@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <cmath>
 #include <cstring>
@@ -236,7 +237,8 @@ bool writeProjectionFile(const std::string& outPath,
                          int width, int depth,
                          int totalBlocks,
                          int slimeChunks, int builtChunks, int portalCount, int doorCount,
-                         int fallbackCount, int portalGroups,
+                         int fallbackCount, int fallbackBlocks, int portalGroups,
+                         int usableSpawnBlocks, double usableSpawnPercent,
                          int64_t seed, int afkX, int afkY, int afkZ,
                          int placementX, int placementY, int placementZ,
                          const FarmProjectionProfile& profile,
@@ -294,7 +296,15 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; portalBlocks=" + std::to_string(portalCount);
     desc += "; doors=" + std::to_string(doorCount);
     desc += "; fallbackPortals=" + std::to_string(fallbackCount);
+    desc += "; fallbackBlocks=" + std::to_string(fallbackBlocks);
     desc += "; portalGroups=" + std::to_string(portalGroups);
+    desc += "; usableSpawnBlocks=" + std::to_string(usableSpawnBlocks);
+    {
+        char ubuf[32];
+        std::snprintf(ubuf, sizeof(ubuf), "%.2f", usableSpawnPercent);
+        desc += "; usableSpawnPercent=" + std::string(ubuf);
+    }
+    desc += "; spawnCheck=attempt>24+2.08^3(1.20.5+)";
     desc += "; arch=" + architecture;
     desc += "; portalAxis=" + portalAxis;
     desc += legacy112 ? "; legacy=pre-flattening" : "";
@@ -486,23 +496,18 @@ bool inTrueSpawnShell(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
            d2 <= static_cast<double>(kOuterRadius) * kOuterRadius;
 }
 
-// Outer MiniHUD Despawn-Sphere display band (radius 128 + margin 1.5), outside
-// the hard shell but still outside the 24 inner sphere. Magma-only region.
-bool inMiniHudOuterBand(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+// Stacked doors may protrude slightly past the hard shell (complete framed door
+// only, <=2 cells). Used ONLY for door planning; platform/fill stay hard-shell.
+bool inStackedDoorEnvelope(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
 {
     const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
     const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
     const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
     const double d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 <= static_cast<double>(kInnerRadius) * kInnerRadius) return false;
-    if (d2 <= static_cast<double>(kOuterRadius) * kOuterRadius) return false;
-    constexpr double kMargin = 1.5;
-    const double cx = std::clamp(dx, -kMargin, kMargin);
-    const double cz = std::clamp(dz, -kMargin, kMargin);
-    const double ex = dx - cx;
-    const double ez = dz - cz;
-    const double total = static_cast<double>(kOuterRadius) + kMargin;
-    return ex * ex + dy * dy + ez * ez <= total * total;
+    constexpr int kOverrun = 4;
+    const double inner = static_cast<double>(kInnerRadius - kOverrun);
+    const double outer = static_cast<double>(kOuterRadius + kOverrun);
+    return d2 > inner * inner && d2 <= outer * outer;
 }
 
 struct ProjectionBuild {
@@ -520,6 +525,9 @@ struct ProjectionBuild {
     int doorCount = 0;
     int portalGroups = 0;
     int fallbackCount = 0;
+    int fallbackBlocks = 0;
+    int usableSpawnBlocks = 0;
+    double usableSpawnPercent = 0.0;
     int totalBlocks = 0;
 };
 
@@ -549,19 +557,20 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
 
     const size_t cellCount = static_cast<size_t>(kGridSize) * kGridSize;
     std::vector<uint8_t> boundaryMask(cellCount, 0);
-    std::vector<uint8_t> outerBandMask(cellCount, 0);
+    std::vector<uint8_t> doorMask(cellCount, 0);
 
     // ---- 1. Clip the platform first to the HARD game spawn sphere. ----
     // Top-centre point (x+0.5, F+1, z+0.5) vs the AFK block centre in X/Z and
-    // player feet Y.  The MiniHUD outer display margin is MAGMA ONLY outside
-    // this hard shell: platform/fill never exceed 24..128.
+    // player feet Y.  Platform/fill never exceed 24..128. Stacked complete
+    // framed doors may protrude by <=2 cells (doorMask); cut/checker fallback
+    // portals are added as 2x2 patches near the boundary.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (inTrueSpawnShell(gx, gz, baseY, afkX, afkY, afkZ))
                 boundaryMask[idx] = 1;
-            else if (inMiniHudOuterBand(gx, gz, baseY, afkX, afkY, afkZ))
-                outerBandMask[idx] = 1;
+            if (inStackedDoorEnvelope(gx, gz, baseY, afkX, afkY, afkZ))
+                doorMask[idx] = 1;
         }
     }
 
@@ -641,7 +650,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     const int gz = axisZ ? along : line;
                     if (gxOut) *gxOut = gx;
                     if (gzOut) *gzOut = gz;
-                    return inGrid(gx, gz) && boundaryMask[static_cast<size_t>(gi(gx, gz))];
+                    return inGrid(gx, gz) && doorMask[static_cast<size_t>(gi(gx, gz))];
                 };
                 int start = alongLo;
                 while (start <= alongHi) {
@@ -769,91 +778,93 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
         }
     }
     if (arch == FarmArchitecture::RegularStackedPortals) {
-        // Stacked doors must stay complete framed doors. Single portal blocks
-        // are NOT allowed as fallback. Remove uncovered platform cells instead
-        // of leaving idle spawn platforms.
-        for (size_t idx = 0; idx < cellCount; ++idx) {
-            if (uncovered[idx]) platform[idx] = 0;
-        }
-        out.builtChunks = 0;
-        for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
-            bool any = false;
-            for (int gz = selectedCz[ci] * 16; gz < selectedCz[ci] * 16 + 16 && !any; ++gz) {
-                for (int gx = selectedCx[ci] * 16; gx < selectedCx[ci] * 16 + 16; ++gx) {
-                    if (!inGrid(gx, gz)) continue;
-                    if (platform[static_cast<size_t>(gi(gx, gz))]) { any = true; break; }
-                }
+        // Expanded doorMask (hard shell +2) should cover all boundary platform
+        // cells with COMPLETE framed doors; no single-block portal fallback.
+        // Any pathological leftover would be trimmed rather than faked.
+        if (remaining > 0) {
+            for (size_t idx = 0; idx < cellCount; ++idx) {
+                if (uncovered[idx]) platform[idx] = 0;
             }
-            if (any) ++out.builtChunks;
         }
-        if (out.builtChunks == 0) {
-            if (err) *err = "堆门式边界无法容纳完整门框，没有可用平台";
-            return false;
-        }
-        std::fill(uncovered.begin(), uncovered.end(), 0);
-        remaining = 0;
     } else {
-    std::vector<uint8_t> candidate(cellCount, 0);
-    while (remaining > 0) {
-        std::fill(candidate.begin(), candidate.end(), 0);
-        for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
-            for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
-                const size_t idx = static_cast<size_t>(gi(gx, gz));
-                if (!uncovered[idx]) continue;
-                for (int nz = -1; nz <= 1; ++nz) {
-                    for (int nx = -1; nx <= 1; ++nx) {
-                        const int nxx = gx + nx, nzz = gz + nz;
-                        if (!inGrid(nxx, nzz)) continue;
-                        const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
-                        if (portalMask[nidx] || blockedY1[nidx]) continue;
-                        candidate[nidx] = 1;
+        // Boundary fallback = MORE / LARGER portal structures, not lone cells
+        // and not magma. Greedily place 2x2 portal patches in the boundary
+        // reserve / slight overrun zone (hard shell +2) around the nearest
+        // uncovered boundary platform cell. Patches may overlap main strips.
+        while (remaining > 0) {
+            int bestAx = 0, bestAz = 0;
+            bool haveBest = false;
+            int bestCover = 0, bestNewOnPlatform = 0, bestNewBlocks = 0;
+            for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
+                for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
+                    const size_t idx = static_cast<size_t>(gi(gx, gz));
+                    if (!uncovered[idx]) continue;
+                    for (int az = gz - 2; az <= gz + 1; ++az) {
+                        for (int ax = gx - 2; ax <= gx + 1; ++ax) {
+                            if (!inGrid(ax, az) || !inGrid(ax + 1, az + 1)) continue;
+                            bool valid = true;
+                            for (int ozi = 0; ozi < 2 && valid; ++ozi)
+                                for (int oxi = 0; oxi < 2; ++oxi)
+                                    if (!doorMask[static_cast<size_t>(gi(ax + oxi, az + ozi))]) {
+                                        valid = false; break;
+                                    }
+                            if (!valid) continue;
+                            int cover = 0, newOnP = 0, newBlocks = 0;
+                            for (int nz = -1; nz <= 2; ++nz)
+                                for (int nx = -1; nx <= 2; ++nx) {
+                                    const int nxx = ax + nx, nzz = az + nz;
+                                    if (!inGrid(nxx, nzz)) continue;
+                                    if (uncovered[static_cast<size_t>(gi(nxx, nzz))]) ++cover;
+                                }
+                            if (cover <= 0) continue;
+                            for (int ozi = 0; ozi < 2; ++ozi)
+                                for (int oxi = 0; oxi < 2; ++oxi) {
+                                    const size_t pidx = static_cast<size_t>(gi(ax + oxi, az + ozi));
+                                    if (!portalMask[pidx]) {
+                                        ++newBlocks;
+                                        if (platform[pidx]) ++newOnP;
+                                    }
+                                }
+                            // Prefer more uncovered cells covered, then fewer
+                            // new spawn-platform cells lost, then fewer blocks,
+                            // then lexicographically lower anchor.
+                            const bool better = !haveBest || cover > bestCover ||
+                                (cover == bestCover && (newOnP < bestNewOnPlatform ||
+                                 (newOnP == bestNewOnPlatform && newBlocks < bestNewBlocks)));
+                            if (better) {
+                                haveBest = true;
+                                bestAx = ax;
+                                bestAz = az;
+                                bestCover = cover;
+                                bestNewOnPlatform = newOnP;
+                                bestNewBlocks = newBlocks;
+                            }
+                        }
                     }
                 }
             }
-        }
-        int best = -1, bestCover = 0, bestOutside = -1, bestOnPlatform = -1;
-        for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
-            for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
-                const size_t idx = static_cast<size_t>(gi(gx, gz));
-                if (!candidate[idx] || portalMask[idx] || blockedY1[idx]) continue;
-                int cover = 0;
-                for (int nz = -1; nz <= 1; ++nz)
-                    for (int nx = -1; nx <= 1; ++nx) {
-                        const int nxx = gx + nx, nzz = gz + nz;
-                        if (!inGrid(nxx, nzz)) continue;
-                        if (uncovered[static_cast<size_t>(gi(nxx, nzz))]) ++cover;
+            if (!haveBest) {
+                if (err) *err = "球壳边界平台无法用 2x2 传送门补齐覆盖";
+                return false;
+            }
+            for (int ozi = 0; ozi < 2; ++ozi)
+                for (int oxi = 0; oxi < 2; ++oxi) {
+                    const size_t pidx = static_cast<size_t>(gi(bestAx + oxi, bestAz + ozi));
+                    if (!portalMask[pidx]) {
+                        portalMask[pidx] = 1;
+                        ++out.portalCount;
+                        ++out.fallbackBlocks;
                     }
-                const int outside = boundaryMask[idx] ? 0 : 1;
-                const int onPlatform = platform[idx] ? 1 : 0;
-                // Maximise coverage; prefer a cell outside the shell (no spawn
-                // surface lost), then a non-platform cell, then lower index.
-                if (cover > bestCover ||
-                    (cover == bestCover && (outside > bestOutside ||
-                     (outside == bestOutside && onPlatform < bestOnPlatform)))) {
-                    best = static_cast<int>(idx);
-                    bestCover = cover;
-                    bestOutside = outside;
-                    bestOnPlatform = onPlatform;
                 }
-            }
+            ++out.fallbackCount;
+            for (int nz = -1; nz <= 2; ++nz)
+                for (int nx = -1; nx <= 2; ++nx) {
+                    const int nxx = bestAx + nx, nzz = bestAz + nz;
+                    if (!inGrid(nxx, nzz)) continue;
+                    const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
+                    if (uncovered[nidx]) { uncovered[nidx] = 0; --remaining; }
+                }
         }
-        if (best < 0 || bestCover <= 0) {
-            if (err) *err = "球壳边界平台无法补齐传送门覆盖";
-            return false;
-        }
-        portalMask[static_cast<size_t>(best)] = 1;
-        ++out.portalCount;
-        ++out.fallbackCount;
-        const int bx = baseGX + best % kGridSize;
-        const int bz = baseGZ + best / kGridSize;
-        for (int nz = -1; nz <= 1; ++nz)
-            for (int nx = -1; nx <= 1; ++nx) {
-                const int nxx = bx + nx, nzz = bz + nz;
-                if (!inGrid(nxx, nzz)) continue;
-                const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
-                if (uncovered[nidx]) { uncovered[nidx] = 0; --remaining; }
-            }
-    }
     }
 
     // Count contiguous portal groups for cut mode: portals that already touch
@@ -957,7 +968,8 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     };
 
     // Bottom layer: platform + stacked door bottoms + fill strictly inside the
-    // hard shell; outside the hard shell only MAGMA (rim + MiniHUD margin band).
+    // hard shell. Outside the hard shell only a narrow magma rim around actual
+    // solid/portal structures (no full outer magma blanket).
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
@@ -965,7 +977,6 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
             else if (boundaryMask[idx])
                 at(gx, gz, 0) = fillIsAir ? 0 : static_cast<uint8_t>(idxFill);
-            else if (outerBandMask[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
         }
     }
 
@@ -1006,6 +1017,53 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             if (portalMask[static_cast<size_t>(gi(gx, gz))])
                 at(gx, gz, 1) = static_cast<uint8_t>(idxPortal);
         }
+    }
+
+    // ---- 5. Usable spawn area (game-accurate model) ----
+    // 24 is an ATTEMPT-POINT check: the spawn air block at (x+0.5, F+1, z+0.5)
+    // must be strictly farther than 24 from the player feet (block-centre X/Z).
+    // Independently, 1.20.5+ slime spawning checks the 4x-scaled spawn AABB
+    // (2.08^3) against blocks at the SAME anchor. Portal blocks have no collision;
+    // obsidian frames do. We additionally require the attempt block itself to be
+    // air (portal/frame cells are not counted as usable spawn surface).
+    {
+        const int h = afkY - (baseY + 1);
+        const double hd = static_cast<double>(h);
+        const double rOut2 = 128.0 * 128.0 - hd * hd;
+        const double rIn2 = 24.0 * 24.0 - hd * hd;
+        const double shellArea = 3.14159265358979323846 *
+            ((rOut2 > 0.0 ? rOut2 : 0.0) - (rIn2 > 0.0 ? rIn2 : 0.0));
+        int blocked = 0;
+        for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
+            for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
+                const size_t idx = static_cast<size_t>(gi(gx, gz));
+                if (!platform[idx]) continue;
+                const double dx = static_cast<double>(gx - afkX);
+                const double dy = static_cast<double>(baseY + 1 - afkY);
+                const double dz = static_cast<double>(gz - afkZ);
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 <= 576.0 || d2 > 16384.0) { ++blocked; continue; }
+                if (at(gx, gz, 1) != 0) { ++blocked; continue; } // portal/frame in attempt block
+                bool collide = false;
+                for (int oy = 1; oy <= 3 && !collide; ++oy) {
+                    for (int oz = -1; oz <= 1 && !collide; ++oz) {
+                        for (int ox = -1; ox <= 1; ++ox) {
+                            const int nxx = gx + ox, nzz = gz + oz;
+                            if (!inGrid(nxx, nzz)) continue;
+                            const uint8_t sv = at(nxx, nzz, oy);
+                            if (sv == 0 || sv == idxPortal) continue; // air / portal: no collision
+                            collide = true;
+                            break;
+                        }
+                    }
+                }
+                if (collide) ++blocked;
+                else ++out.usableSpawnBlocks;
+            }
+        }
+        out.usableSpawnPercent = shellArea > 1.0
+            ? static_cast<double>(out.usableSpawnBlocks) / shellArea * 100.0 : 0.0;
+        (void)blocked;
     }
 
     out.totalBlocks = 0;
@@ -1195,6 +1253,9 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
     out->doorCount = build.doorCount;
     out->portalGroups = build.portalGroups;
     out->fallbackCount = build.fallbackCount;
+    out->fallbackBlocks = build.fallbackBlocks;
+    out->usableSpawnBlocks = build.usableSpawnBlocks;
+    out->usableSpawnPercent = build.usableSpawnPercent;
     out->width = build.width;
     out->depth = build.depth;
     out->height = build.height;
@@ -1241,7 +1302,8 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
     if (!writeProjectionFile(outPath, build.palette, build.states, build.width, build.depth,
                              build.totalBlocks, build.slimeChunks, build.builtChunks,
                              build.portalCount, build.doorCount,
-                             build.fallbackCount, build.portalGroups,
+                             build.fallbackCount, build.fallbackBlocks, build.portalGroups,
+                             build.usableSpawnBlocks, build.usableSpawnPercent,
                              worldSeed, afkBlockX, afkBlockY, afkBlockZ,
                              build.placeX, build.placeY, build.placeZ,
                              profile, farmArchitectureId(arch), portalAxis, fillBlock, 0, err))
@@ -1254,6 +1316,9 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
         stats->doorCount = build.doorCount;
         stats->portalGroups = build.portalGroups;
         stats->fallbackCount = build.fallbackCount;
+        stats->fallbackBlocks = build.fallbackBlocks;
+        stats->usableSpawnBlocks = build.usableSpawnBlocks;
+        stats->usableSpawnPercent = build.usableSpawnPercent;
         stats->width = build.width;
         stats->depth = build.depth;
         stats->height = build.height;

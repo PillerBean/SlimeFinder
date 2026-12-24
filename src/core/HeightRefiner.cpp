@@ -18,6 +18,16 @@ struct AreaAt {
     int64_t blocks = 0;
     int h = 0;
 };
+
+// Game rule: attempt point must be STRICTLY farther than innerRadius
+// (distanceSq <= innerRadius^2 is rejected). Returns the smallest integer
+// vertical offset h with rho^2 + h^2 > innerRadius^2.
+int minHeightStrictInner(int rho2, int innerRadius)
+{
+    const int inner2 = innerRadius * innerRadius;
+    if (rho2 >= inner2) return 0;
+    return static_cast<int>(std::floor(std::sqrt(static_cast<double>(inner2 - rho2)))) + 1;
+}
 } // namespace
 
 int afkBaseYForVersion(int javaVersionId, bool bedrock) noexcept
@@ -54,7 +64,6 @@ double approximateHeightArea(int chunkX, int chunkZ, int innerRadius, int outerR
     const int radiusChunks = (outerRadius + 15) / 16;
     const int bx = chunkX * 16 + 8;
     const int bz = chunkZ * 16 + 8;
-    const int inner2 = innerRadius * innerRadius;
     const int outer2 = outerRadius * outerRadius;
     double diff[32] = {};
     for (int dz = -radiusChunks; dz <= radiusChunks; ++dz) {
@@ -64,13 +73,10 @@ double approximateHeightArea(int chunkX, int chunkZ, int innerRadius, int outerR
             const double w = weightAt(bx + dx * 16, bz + dz * 16);
             if (w <= 0.0) continue;
             const int rho2 = dx * dx * 256 + dz * dz * 256;
-            int lo2 = inner2 - rho2;
-            if (lo2 < 0) lo2 = 0;
             const int hi2 = outer2 - rho2;
-            if (hi2 < lo2) continue;
-            int lo = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(lo2))));
+            if (hi2 < 0) continue;
+            int lo = minHeightStrictInner(rho2, innerRadius);
             int hi = static_cast<int>(std::floor(std::sqrt(static_cast<double>(hi2))));
-            if (lo < 0) lo = 0;
             if (hi > 24) hi = 24;   // H>24 由 H=24 支配
             if (lo > hi) continue;
             const double area = w * 256.0;
@@ -159,13 +165,9 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
             const int rx = b.rx - ox, rz = b.rz - oz;
             const int rho2 = rx * rx + rz * rz;
             if (rho2 > outerRadius * outerRadius) continue;
-            int lo2 = innerRadius * innerRadius - rho2;
-            if (lo2 < 0) lo2 = 0;
             const int hi2 = outerRadius * outerRadius - rho2;
-            if (hi2 < lo2) continue;
-            int lo = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(lo2))));
+            int lo = minHeightStrictInner(rho2, innerRadius);
             int hi = static_cast<int>(std::floor(std::sqrt(static_cast<double>(hi2))));
-            if (lo < 0) lo = 0;
             if (hi > 24) hi = 24;
             if (lo <= hi) {
                 diff[lo] += b.w;
@@ -219,13 +221,9 @@ HeightResult HeightRefiner::refine(int blockX, int blockZ, int innerRadius,
         const int rx = b.rx - bestOx, rz = b.rz - bestOz;
         const int rho2 = rx * rx + rz * rz;
         if (rho2 > outerRadius * outerRadius) continue;
-        int lo2 = innerRadius * innerRadius - rho2;
-        if (lo2 < 0) lo2 = 0;
         const int hi2 = outerRadius * outerRadius - rho2;
-        if (hi2 < lo2) continue;
-        int lo = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(lo2))));
+        int lo = minHeightStrictInner(rho2, innerRadius);
         int hi = static_cast<int>(std::floor(std::sqrt(static_cast<double>(hi2))));
-        if (lo < 0) lo = 0;
         if (hi > 24) hi = 24;
         if (lo <= hi) {
             diff[lo] += b.w;

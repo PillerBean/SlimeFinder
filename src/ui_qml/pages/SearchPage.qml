@@ -1302,7 +1302,7 @@ Item {
                             }
                             Item { Layout.fillWidth: true }
                             Text {
-                                text: backend.resultCount > 0 ? backend.tr("点击行复制 /tp 命令", backend.languageRevision) : backend.tr("还没有结果", backend.languageRevision)
+                                text: backend.resultCount > 0 ? backend.tr("点击行复制 /tp（落点为方块中心）；百分比=可刷怪面积占比", backend.languageRevision) : backend.tr("还没有结果", backend.languageRevision)
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10

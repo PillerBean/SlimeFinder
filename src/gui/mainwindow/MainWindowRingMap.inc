@@ -1121,6 +1121,38 @@ void MainWindow::runRingSearch()
                     c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
                     ++done;
                 }
+                // v3.18.2.x（用户反馈：AFK 参考点要按三维实际价值选）：
+                //   前一轮只固定 2D 中心调 H。这里对前列候选把 AFK 的 (x,z,H)
+                //   一起做 ±16 邻域联合精修（粗4→细1），仍以原始三维折算面积
+                //   为目标；最终可刷怪面积会由下面的投影实际布局再裁决。
+                if (!bedrock && !cancelRequested()) {
+                    const size_t jointCap = (std::min)(static_cast<size_t>(12), cands.size());
+                    int jointDone = 0;
+                    for (size_t i = 0; i < jointCap; ++i) {
+                        if (cancelRequested()) break;
+                        auto& c = cands[i];
+                        auto r = refiner.refine(c.x, c.z, inner, outer, 16);
+                        if (!r.valid) continue;
+                        slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
+                                                              useBiome, baseY + r.bestHeight);
+                        const auto r2 = farmLayerRefiner.refine(r.x, r.z, inner, outer, 0);
+                        if (r2.valid) r = r2;
+                        c.hasHeight = true;
+                        c.bestHeight = r.bestHeight;
+                        c.heightBandLo = r.bandLo;
+                        c.heightBandHi = r.bandHi;
+                        c.effectiveArea = r.effectiveArea;
+                        c.heightBlocks = r.coveredBlocks;
+                        c.afkBaseY = baseY;
+                        c.x = r.x;
+                        c.z = r.z;
+                        c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                        c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                        ++jointDone;
+                    }
+                    std::fprintf(stderr, "[环形] AFK 联合精修 (x,z,H ±16)：%d/%zu 个候选\n",
+                                 jointDone, jointCap);
+                }
                 // v3.15.x（社区口径）：按“固定高度 2D 加权折算面积”（coveredWeight）重排，
                 //   与社区工具一致；高度信息只作为建议 Y/参考，不参与质量排序。
                 const bool weightedOut = static_cast<bool>(o.weightAt);
@@ -1141,6 +1173,97 @@ void MainWindow::runRingSearch()
                              cands.empty() ? -1.0
                                            : (weightedOut ? cands.front().coveredWeight
                                                           : static_cast<double>(cands.front().coveredBlocks)));
+            }
+        }
+
+        // v3.18.2.x（关键修正）：等效面积不再只看“尝试点在 24..128 球壳内的
+        //   史莱姆方块”。游戏规则是：
+        //     * 24 只检查尝试点 (x+0.5, F+1, z+0.5) 到玩家脚部的距离；
+        //     * 另做 2.08^3 刷怪碰撞箱检查（1.20.5+，史莱姆 4x spawn AABB），
+        //       黑曜石门框等碰撞方块会占掉相邻刷怪格。
+        //   这里用投影核心的真实布局逐候选、逐架构计算“可刷怪面积”，
+        //   直接以它作为环形结果的最终质量 / 排序 / 显示口径。
+        if (!bedrock && !cands.empty() && !cancelRequested()) {
+            std::string projVer;
+            for (const auto& jv : slime::javaVersionOptions()) {
+                if (jv.id == biomeVersionForStats) { projVer = jv.label; break; }
+            }
+            if (!projVer.empty()) {
+                const auto tu = std::chrono::steady_clock::now();
+                const int ubaseY = slime::afkBaseYForVersion(biomeVersionForStats, false);
+                const size_t altCap = (std::min)(static_cast<size_t>(6), cands.size());
+                int evaluated = 0;
+                for (size_t i = 0; i < cands.size(); ++i) {
+                    if (cancelRequested()) break;
+                    auto& c = cands[i];
+                    int hs[6] = {c.bestHeight, 0, 24, c.heightBandLo, c.heightBandHi, c.bestHeight};
+                    int hCount = 3;
+                    if (i < altCap) {
+                        for (int k = 3; k < 5; ++k) {
+                            bool dup = false;
+                            for (int q = 0; q < hCount; ++q) if (hs[q] == hs[k]) dup = true;
+                            if (!dup) hs[hCount++] = hs[k];
+                        }
+                    }
+                    double bestPct = -1.0;
+                    int bestBlocks = 0;
+                    int bestH = c.bestHeight;
+                    std::string bestArch;
+                    for (int hi = 0; hi < hCount && !cancelRequested(); ++hi) {
+                        const int h = hs[hi];
+                        if (h < 0 || h > 24) continue;
+                        for (const char* archId : {"regular_stacked", "cut", "checker"}) {
+                            slime::FarmProjectionPreview pv;
+                            std::string pe;
+                            if (!slime::previewSlimeFarmProjection(
+                                    seed, c.x, c.z, ubaseY + h, projVer, archId, "z", &pv, &pe) ||
+                                !pv.supported) {
+                                continue;
+                            }
+                            if (pv.usableSpawnPercent > bestPct + 1e-9 ||
+                                (std::abs(pv.usableSpawnPercent - bestPct) <= 1e-9 &&
+                                 pv.usableSpawnBlocks > bestBlocks)) {
+                                bestPct = pv.usableSpawnPercent;
+                                bestBlocks = pv.usableSpawnBlocks;
+                                bestH = h;
+                                bestArch = archId;
+                            }
+                        }
+                    }
+                    if (bestPct >= 0.0) {
+                        c.hasUsableArea = true;
+                        c.usableBlocks = bestBlocks;
+                        c.usablePercent = bestPct;
+                        c.bestArchitecture = bestArch;
+                        c.hasHeight = true;
+                        c.bestHeight = bestH;
+                        c.afkBaseY = ubaseY;
+                        ++evaluated;
+                    }
+                }
+                if (evaluated > 0) {
+                    std::stable_sort(cands.begin(), cands.end(),
+                                     [](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
+                                         if (a.hasUsableArea != b.hasUsableArea) return a.hasUsableArea;
+                                         if (std::abs(a.usablePercent - b.usablePercent) > 1e-9)
+                                             return a.usablePercent > b.usablePercent;
+                                         if (a.usableBlocks != b.usableBlocks)
+                                             return a.usableBlocks > b.usableBlocks;
+                                         return a.coveredWeight > b.coveredWeight;
+                                     });
+                    state->phase.store(5, std::memory_order_relaxed);
+                }
+                const double ums = std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - tu).count();
+                std::fprintf(stderr,
+                             "[环形] 可刷怪面积（24 点距 + 2.08^3 碰撞，投影实算）：%d/%zu 个候选，%.1f ms；"
+                             "最优 %.2f%% = %lld 格（%s, H=%d）\n",
+                             evaluated, cands.size(), ums,
+                             cands.empty() ? 0.0 : cands.front().usablePercent,
+                             cands.empty() ? 0LL : static_cast<long long>(cands.front().usableBlocks),
+                             cands.empty() ? "-" : (cands.front().bestArchitecture.empty()
+                                                          ? "-" : cands.front().bestArchitecture.c_str()),
+                             cands.empty() ? 0 : cands.front().bestHeight);
             }
         }
 
@@ -1226,10 +1349,33 @@ void MainWindow::runRingSearch()
             std::vector<slime::AfkCandidate> kept;
             kept.reserve(cands.size());
             for (const auto& c : cands) {
-                if (!seenQuality.insert(c.coveredBlocks).second) continue;
+                // “同质量”= 界面显示百分比相同（两位小数）；有可刷怪面积后用可刷怪百分比。
+                const int64_t key = c.hasUsableArea
+                    ? static_cast<int64_t>(std::llround(c.usablePercent * 100.0))
+                    : c.coveredBlocks;
+                if (!seenQuality.insert(key).second) continue;
                 kept.push_back(c);
             }
             cands.swap(kept);
+        }
+        // 最终规范排序：显示百分比 = 排序主键。必须在所有筛选/精修/去重之后、
+        // topN 截断之前执行；QML 不再二次排序，保证列表严格非递增。
+        {
+            bool anyUsable = false;
+            for (const auto& c : cands) if (c.hasUsableArea) { anyUsable = true; break; }
+            if (anyUsable) {
+                std::stable_sort(cands.begin(), cands.end(),
+                                 [](const slime::AfkCandidate& a, const slime::AfkCandidate& b) {
+                                     if (a.hasUsableArea != b.hasUsableArea) return a.hasUsableArea;
+                                     if (std::abs(a.usablePercent - b.usablePercent) > 1e-9)
+                                         return a.usablePercent > b.usablePercent;
+                                     if (a.usableBlocks != b.usableBlocks)
+                                         return a.usableBlocks > b.usableBlocks;
+                                     if (std::abs(a.effectiveArea - b.effectiveArea) > 1e-9)
+                                         return a.effectiveArea > b.effectiveArea;
+                                     return a.coveredWeight > b.coveredWeight;
+                                 });
+            }
         }
         if (static_cast<int>(cands.size()) > state->requestedTopN)
             cands.resize(static_cast<size_t>(state->requestedTopN));

@@ -54,6 +54,9 @@ struct FarmProjectionPreview {
     int doorCount = 0;    // stacked: complete framed doors; cut: merged touching portal strips
     int portalGroups = 0; // 4-connected portal groups (no block movement)
     int fallbackCount = 0; // cut/checker boundary-only repair portals (stacked = 0)
+    int fallbackBlocks = 0; // new portal blocks added by fallback patches
+    int usableSpawnBlocks = 0; // platform cells passing 24-point + 2.08^3 collision test
+    double usableSpawnPercent = 0.0;
     int width = 0;
     int depth = 0;
     int height = 6;
@@ -70,6 +73,9 @@ struct FarmProjectionStats {
     int doorCount = 0;
     int portalGroups = 0;
     int fallbackCount = 0;
+    int fallbackBlocks = 0;
+    int usableSpawnBlocks = 0;
+    double usableSpawnPercent = 0.0;
     int width = 0;
     int depth = 0;
     int height = 6;

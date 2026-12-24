@@ -13,9 +13,9 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；只用完整门框，不用单格传送门兜底；容纳不下完整门框的边界平台格裁掉", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
-        { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；仅壳边界漏覆盖处兜底", available: true }
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；只用完整门框（含边框/地毯，可向壳外最多4格覆盖边界平台）；不用单格门兜底", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界用 2×2 大传送门块兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
+        { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；边界漏覆盖用 2×2 大传送门块兜底", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -29,7 +29,13 @@ Item {
 
     function openFor(index) {
         resultIndex = index
-        architectureId = "regular_stacked"
+        // Ring results carry the architecture that won the build-accurate usable
+        // spawn-area comparison; default the export to that choice.
+        let ba = ""
+        if (index >= 0 && index < backend.results.length)
+            ba = backend.results[index].bestArchitecture || ""
+        architectureId = (ba === "regular_stacked" || ba === "cut" || ba === "checker")
+                ? ba : "regular_stacked"
         portalAxis = "z"
         axisCombo.currentIndex = 0
         materialCombo.currentIndex = 0
@@ -250,7 +256,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("平台/白玻璃严格限定在 24–128 硬刷怪球壳内（方块顶面中心；挂机点取方块 X/Z 中心 + 脚部 Y）。硬壳外只允许岩浆（铺到 MiniHUD 1.5 格显示边界），传送门仅可略微越界。", backend.languageRevision)
+                text: backend.tr("平台/白玻璃严格在 24–128 硬刷怪球壳内（方块顶面中心；挂机点=方块 X/Z 中心+脚部 Y）。24 只约束尝试点；另按 1.20.5+ 史莱姆 2.08³ 碰撞箱算可刷怪面积。界外不铺岩浆带，只允许窄岩浆边与传送门结构略微越界。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
@@ -258,7 +264,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("堆门式只建完整门框，不能容纳门框的边界平台会裁掉；切门/棋盘仅边界漏覆盖处兜底，切门合并已相邻门带。文件名只保留放置坐标，其余信息在文件 Description/Author。无高度结果默认挂机Y=底层+6。", backend.languageRevision)
+                text: backend.tr("堆门式只用完整门框（可向壳外延伸至多4格覆盖边界平台）；切门/棋盘边界用 2×2 大传送门块兜底。文件名只保留放置坐标，其余信息在 Description/Author。挂机点坐标为方块坐标，/tp 会到方块中心；无高度结果默认底层+6。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
@@ -337,6 +343,16 @@ Item {
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
                     }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: backend.tr("可刷怪面积", backend.languageRevision) + " " +
+                          root.info.usableSpawnBlocks + "  (" +
+                          Number(root.info.usableSpawnPercent || 0).toFixed(2) + "%)"
+                    color: Theme.brand700
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
                 }
                 RowLayout {
                     Layout.fillWidth: true

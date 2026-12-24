@@ -1080,6 +1080,14 @@ QString QmlUiBridge::resultCommand(int index) const
         const qlonglong z = row.value(QStringLiteral("z")).toLongLong();
         const qlonglong y = row.value(QStringLiteral("hasY")).toBool()
             ? row.value(QStringLiteral("y")).toLongLong() : 64;
+        // Ring/AFK results are block coordinates whose reference point is the
+        // BLOCK CENTRE for X/Z (the 24 check uses the actual player feet).
+        if (row.value(QStringLiteral("ring")).toBool()) {
+            return QStringLiteral("/tp @s %1 %2 %3")
+                .arg(QString::number(static_cast<double>(x) + 0.5, 'f', 1))
+                .arg(y)
+                .arg(QString::number(static_cast<double>(z) + 0.5, 'f', 1));
+        }
         return QStringLiteral("/tp @s %1 %2 %3").arg(x).arg(y).arg(z);
     }
     return m_window->cacheCommandFor(m_window->m_lastOutcome.results[static_cast<size_t>(index)]);
@@ -1182,6 +1190,8 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     out.insert(QStringLiteral("slimeChunks"), pv.slimeChunks);
     out.insert(QStringLiteral("builtChunks"), pv.builtChunks);
     out.insert(QStringLiteral("portalCount"), pv.portalCount);
+    out.insert(QStringLiteral("usableSpawnBlocks"), pv.usableSpawnBlocks);
+    out.insert(QStringLiteral("usableSpawnPercent"), pv.usableSpawnPercent);
     out.insert(QStringLiteral("doorCount"), pv.doorCount);
     out.insert(QStringLiteral("portalGroups"), pv.portalGroups);
     out.insert(QStringLiteral("fallbackCount"), pv.fallbackCount);
@@ -2144,12 +2154,19 @@ void QmlUiBridge::rebuildResults()
         qlonglong blockY = 0;
         double coverage = 0.0;
         qlonglong area = 0;
+        QString bestArch;
         if (ring && i < m_window->m_lastAfk.size()) {
             const auto& afk = m_window->m_lastAfk[i];
             blockX = afk.x;
             blockZ = afk.z;
-            coverage = afk.coveragePercent;
-            area = static_cast<qlonglong>(afk.coveredBlocks);
+            if (afk.hasUsableArea) {
+                coverage = afk.usablePercent;
+                area = static_cast<qlonglong>(afk.usableBlocks);
+                bestArch = QString::fromStdString(afk.bestArchitecture);
+            } else {
+                coverage = afk.coveragePercent;
+                area = static_cast<qlonglong>(afk.coveredBlocks);
+            }
             if (afk.hasHeight) {
                 hasY = true;
                 blockY = afk.afkBaseY + afk.bestHeight;
@@ -2168,6 +2185,9 @@ void QmlUiBridge::rebuildResults()
         row.insert(QStringLiteral("distance"), distance);
         row.insert(QStringLiteral("coverage"), coverage);
         row.insert(QStringLiteral("area"), area);
+        row.insert(QStringLiteral("bestArchitecture"), bestArch);
+        row.insert(QStringLiteral("usableArea"), ring && i < m_window->m_lastAfk.size() &&
+                                                  m_window->m_lastAfk[i].hasUsableArea);
         row.insert(QStringLiteral("command"), m_window->cacheCommandFor(r));
         row.insert(QStringLiteral("ring"), ring);
         row.insert(QStringLiteral("platform"), platform());

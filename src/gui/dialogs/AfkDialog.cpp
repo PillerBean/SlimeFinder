@@ -32,7 +32,12 @@ QString AfkDialog::commandFor(const slime::AfkCandidate& c)
 {
     // v3.15.x：高度相对平台顶面；旧版本平台顶面 Y=1，1.18+ 为 -63。
     const int y = c.hasHeight ? (c.afkBaseY + c.bestHeight) : 100;
-    return QStringLiteral("/tp @s %1 %2 %3").arg(c.x).arg(y).arg(c.z);
+    // AFK X/Z are block coordinates whose reference point is the block centre
+    // (the 24 check uses the actual player feet).
+    return QStringLiteral("/tp @s %1 %2 %3")
+        .arg(static_cast<double>(c.x) + 0.5, 0, 'f', 1)
+        .arg(y)
+        .arg(static_cast<double>(c.z) + 0.5, 0, 'f', 1);
 }
 
 QString AfkDialog::cellTextFor(const slime::AfkCandidate& c)
@@ -333,6 +338,5 @@ void AfkDialog::fillTable()
     }
     if (!m_results.empty()) m_table->selectRow(0);
 }
-
 
 
