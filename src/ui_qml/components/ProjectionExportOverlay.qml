@@ -13,7 +13,7 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；壳内缩短/补齐并重建完整门框；仅边界漏覆盖处用兜底传送门", available: true },
+        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；只用完整门框，不用单格传送门兜底；容纳不下完整门框的边界平台格裁掉", available: true },
         { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
         { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；仅壳边界漏覆盖处兜底", available: true }
     ]
@@ -250,7 +250,15 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("按 MiniHUD 球壳裁剪（方块顶面中心/玩家脚部；24 内不建，外圈含 1.5 格显示余量）；壳内主图案，只有边界漏覆盖处兜底；界外只允许岩浆与少量传送门；无高度结果默认挂机Y=底层+6。", backend.languageRevision)
+                text: backend.tr("平台/白玻璃严格限定在 24–128 硬刷怪球壳内（方块顶面中心；挂机点取方块 X/Z 中心 + 脚部 Y）。硬壳外只允许岩浆（铺到 MiniHUD 1.5 格显示边界），传送门仅可略微越界。", backend.languageRevision)
+                color: Theme.faint
+                wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+            }
+            Text {
+                Layout.fillWidth: true
+                text: backend.tr("堆门式只建完整门框，不能容纳门框的边界平台会裁掉；切门/棋盘仅边界漏覆盖处兜底，切门合并已相邻门带。文件名只保留放置坐标，其余信息在文件 Description/Author。无高度结果默认挂机Y=底层+6。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily

@@ -51,9 +51,9 @@ struct FarmProjectionPreview {
     int slimeChunks = 0;  // slime chunks intersecting the 128 circle
     int builtChunks = 0;  // chunks contributing at least one clipped platform cell
     int portalCount = 0;  // portal BLOCKS (not doors)
-    int doorCount = 0;    // stacked: shortened doors; cut: merged touching portal strips
+    int doorCount = 0;    // stacked: complete framed doors; cut: merged touching portal strips
     int portalGroups = 0; // 4-connected portal groups (no block movement)
-    int fallbackCount = 0; // boundary-only coverage repair portal blocks
+    int fallbackCount = 0; // cut/checker boundary-only repair portals (stacked = 0)
     int width = 0;
     int depth = 0;
     int height = 6;
@@ -80,16 +80,21 @@ struct FarmProjectionStats {
     FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Projection build rule (v3.18.2.1 local):
-//   MiniHUD / vanilla spawn sphere: test point = block TOP CENTRE
-//   (x+0.5, floorY+1, z+0.5), sphere centre = AFK feet (integer AFK coords).
-//   Inner "Can Spawn Sphere": radius 24, margin 0, inside (<=24) excluded.
-//   Outer MiniHUD "Despawn Sphere": radius 128 + margin 1.5, with horizontal
-//   delta clamped to +/-1.5 before the distance test.
-//   Platform / fill stay inside that boundary. Outside it only magma and a small
-//   number of fallback portal blocks are allowed; stacked door frames/carpet are
-//   kept inside. Every platform cell is covered by a portal in its 3x3 area;
-//   only shell-boundary uncovered cells get fallback portals.
+// Projection build rule (v3.18.2.0 local, round 2):
+//   Test point = floor block TOP CENTRE (x+0.5, floorY+1, z+0.5).
+//   Centre = AFK block centre in X/Z (afk+0.5) and player feet Y (afkY), so
+//   dx = gx-afkX, dy = floorY+1-afkY, dz = gz-afkZ.
+//   Hard game shell: 24^2 < d2 <= 128^2 (24 excluded, 128 included).
+//   Platform / fill / stacked door frames stay strictly inside the hard shell.
+//   Outside it: magma only, filling the MiniHUD Despawn display band
+//   (radius 128 + margin 1.5, horizontal delta clamped +/-1.5); portal blocks
+//   may exceed the hard shell by at most one cell (cut/checker boundary fallback).
+//   Stacked uses complete framed doors only (NO single-block portal fallback);
+//   boundary platform that cannot fit a framed door is trimmed.
+//   Cut/checker main pattern is platform-only; fallback portals cover only
+//   shell-boundary uncovered platform cells. Every built platform cell is in a
+//   portal's 3x3 area. Cut merges already-touching portal strips without moving
+//   any block; a merged group bbox stays <=21.
 bool exportSlimeFarmProjection(int64_t worldSeed,
                                int afkBlockX,
                                int afkBlockZ,
@@ -122,12 +127,12 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
                                 FarmProjectionPreview* out,
                                 std::string* err);
 
-// Local generation timestamp yyyyMMdd-HHmmss for filenames.
+// Local generation timestamp yyyyMMdd-HHmmss (preview/API compatibility; filenames no longer use it).
 std::string currentProjectionTimestamp();
 
-// Compact naming format (~40-47 display columns):
-// 堆门式Z_12345_-268,-64,-156_26.3.litematic
-// Material, generation time and full details live in Metadata/Description.
+// Ultra-short naming format: ONLY placement coordinates, e.g. -268,-64,-156.litematic.
+// Seed / Java version / architecture / fill / counts live in Metadata.Description
+// and the Metadata.Author summary; TimeCreated holds the generation time.
 std::string slimeFarmProjectionFileName(const std::string& javaVersion,
                                         int64_t worldSeed,
                                         const std::string& architectureId,

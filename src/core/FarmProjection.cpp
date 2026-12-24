@@ -284,7 +284,11 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkY) + "," + std::to_string(afkZ);
     desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
-    desc += "; shell=minihud-24-128-m1.5(3d)";
+    desc += "; sphere=minihud-topcentre-feet";
+    desc += "; afkCenter=blockXZ+feetY";
+    desc += "; inner=24(open)";
+    desc += "; outer=128(inclusive)";
+    desc += "; outerMargin=1.5(magmaOnly)";
     desc += "; slimeChunks=" + std::to_string(slimeChunks);
     desc += "; builtChunks=" + std::to_string(builtChunks);
     desc += "; portalBlocks=" + std::to_string(portalCount);
@@ -302,7 +306,10 @@ bool writeProjectionFile(const std::string& outPath,
     std::vector<uint8_t> meta;
     {
         std::vector<uint8_t> np; nbtStr(np, name); nbtTag(meta, 8, "Name", np);
-        std::vector<uint8_t> ap; nbtStr(ap, "SlimeFinder"); nbtTag(meta, 8, "Author", ap);
+        std::string author = "SlimeFinder | " + farmArchitectureDisplayNameFromId(architecture) +
+                             (portalAxis == "x" ? "X" : "Z") + " | seed " + std::to_string(seed) +
+                             " | Java " + profile.label + " | fill " + fillBlock;
+        std::vector<uint8_t> ap; nbtStr(ap, author); nbtTag(meta, 8, "Author", ap);
         std::vector<uint8_t> dp; nbtStr(dp, desc); nbtTag(meta, 8, "Description", dp);
         nbtTag(meta, 3, "RegionCount", i32Payload(1));
         if (profile.formatVersion <= 4) {
@@ -458,23 +465,37 @@ bool inShell(int gx, int gy, int gz, int afkX, int afkY, int afkZ)
 
 // MiniHUD / vanilla spawn-sphere boundary used for the projection clip.
 //   * Test point = TOP CENTRE of the floor block: (x+0.5, floorY+1, z+0.5)
-//   * Centre     = player feet (the /tp result coordinates, no +0.5)
-//   * Inner      = "Can Spawn Sphere": radius 24, margin 0; boundary NOT included
-//                  (d2 > 24^2 is required)
-//   * Outer      = MiniHUD "Despawn Sphere": radius 128, margin 1.5.
-//                  The horizontal delta is clamped to +/-margin before the
-//                  distance test against (128 + 1.5)^2 (same as ShapeSpawnSphere).
-// The outer margin is a display boundary: the platform/fill reach it (user chose
-// alignment with MiniHUD), while only magma and a few portal blocks are allowed
-// outside it.
-bool inMiniHudBoundaryShell(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+//   * Horizontal centre = the AFK BLOCK CENTRE (afkX+0.5, afkZ+0.5); the AFK
+//     coordinate is a block coordinate, as agreed for the AFK point.
+//   * Vertical centre = player feet Y (afkY), per MiniHUD issue #164.
+//   => dx = gx - afkX, dy = floorY+1 - afkY, dz = gz - afkZ.
+//   Inner "Can Spawn Sphere": radius 24, margin 0; d2 <= 24^2 is NOT allowed.
+//   Outer hard game boundary: d2 <= 128^2 (128 included).
+//   MiniHUD "Despawn Sphere" display boundary: radius 128 + margin 1.5, with
+//   horizontal deltas clamped to +/-1.5 before the distance test.  Platform and
+//   fill stay strictly inside the hard game shell; the outer margin band is
+//   MAGMA ONLY (to reach the MiniHUD display edge), and portal blocks may
+//   exceed the hard shell by at most one cell (boundary fallback only).
+bool inTrueSpawnShell(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
 {
-    const double dx = (static_cast<double>(gx) + 0.5) - static_cast<double>(afkX);
+    const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
     const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
-    const double dz = (static_cast<double>(gz) + 0.5) - static_cast<double>(afkZ);
+    const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    return d2 > static_cast<double>(kInnerRadius) * kInnerRadius &&
+           d2 <= static_cast<double>(kOuterRadius) * kOuterRadius;
+}
+
+// Outer MiniHUD Despawn-Sphere display band (radius 128 + margin 1.5), outside
+// the hard shell but still outside the 24 inner sphere. Magma-only region.
+bool inMiniHudOuterBand(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+{
+    const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
+    const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
+    const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
     const double d2 = dx * dx + dy * dy + dz * dz;
     if (d2 <= static_cast<double>(kInnerRadius) * kInnerRadius) return false;
-
+    if (d2 <= static_cast<double>(kOuterRadius) * kOuterRadius) return false;
     constexpr double kMargin = 1.5;
     const double cx = std::clamp(dx, -kMargin, kMargin);
     const double cz = std::clamp(dz, -kMargin, kMargin);
@@ -528,14 +549,19 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
 
     const size_t cellCount = static_cast<size_t>(kGridSize) * kGridSize;
     std::vector<uint8_t> boundaryMask(cellCount, 0);
+    std::vector<uint8_t> outerBandMask(cellCount, 0);
 
-    // ---- 1. Clip the platform first to the MiniHUD spherical shell. ----
-    // The test point is the TOP CENTRE of the fallback block at (x,F,z):
-    // (x+0.5, F+1, z+0.5); the sphere centre is the AFK feet coordinate.
+    // ---- 1. Clip the platform first to the HARD game spawn sphere. ----
+    // Top-centre point (x+0.5, F+1, z+0.5) vs the AFK block centre in X/Z and
+    // player feet Y.  The MiniHUD outer display margin is MAGMA ONLY outside
+    // this hard shell: platform/fill never exceed 24..128.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
-            if (inMiniHudBoundaryShell(gx, gz, baseY, afkX, afkY, afkZ))
-                boundaryMask[static_cast<size_t>(gi(gx, gz))] = 1;
+            const size_t idx = static_cast<size_t>(gi(gx, gz));
+            if (inTrueSpawnShell(gx, gz, baseY, afkX, afkY, afkZ))
+                boundaryMask[idx] = 1;
+            else if (inMiniHudOuterBand(gx, gz, baseY, afkX, afkY, afkZ))
+                outerBandMask[idx] = 1;
         }
     }
 
@@ -742,6 +768,31 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             if (!nearPortal(gx, gz)) { uncovered[idx] = 1; ++remaining; }
         }
     }
+    if (arch == FarmArchitecture::RegularStackedPortals) {
+        // Stacked doors must stay complete framed doors. Single portal blocks
+        // are NOT allowed as fallback. Remove uncovered platform cells instead
+        // of leaving idle spawn platforms.
+        for (size_t idx = 0; idx < cellCount; ++idx) {
+            if (uncovered[idx]) platform[idx] = 0;
+        }
+        out.builtChunks = 0;
+        for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
+            bool any = false;
+            for (int gz = selectedCz[ci] * 16; gz < selectedCz[ci] * 16 + 16 && !any; ++gz) {
+                for (int gx = selectedCx[ci] * 16; gx < selectedCx[ci] * 16 + 16; ++gx) {
+                    if (!inGrid(gx, gz)) continue;
+                    if (platform[static_cast<size_t>(gi(gx, gz))]) { any = true; break; }
+                }
+            }
+            if (any) ++out.builtChunks;
+        }
+        if (out.builtChunks == 0) {
+            if (err) *err = "堆门式边界无法容纳完整门框，没有可用平台";
+            return false;
+        }
+        std::fill(uncovered.begin(), uncovered.end(), 0);
+        remaining = 0;
+    } else {
     std::vector<uint8_t> candidate(cellCount, 0);
     while (remaining > 0) {
         std::fill(candidate.begin(), candidate.end(), 0);
@@ -802,6 +853,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                 const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
                 if (uncovered[nidx]) { uncovered[nidx] = 0; --remaining; }
             }
+    }
     }
 
     // Count contiguous portal groups for cut mode: portals that already touch
@@ -904,8 +956,8 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                           static_cast<size_t>(lz) * out.width + lx];
     };
 
-    // Bottom layer: platform + stacked door bottoms (inside the shell), magma
-    // rim (may be outside), and base material (inside the shell only).
+    // Bottom layer: platform + stacked door bottoms + fill strictly inside the
+    // hard shell; outside the hard shell only MAGMA (rim + MiniHUD margin band).
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
@@ -913,6 +965,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
             else if (boundaryMask[idx])
                 at(gx, gz, 0) = fillIsAir ? 0 : static_cast<uint8_t>(idxFill);
+            else if (outerBandMask[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
         }
     }
 
@@ -1056,16 +1109,16 @@ std::string slimeFarmProjectionFileName(const std::string& javaVersion,
                                         const std::string& fillBlock,
                                         const std::string& timestamp)
 {
-    // Compact name (Litematica's short list cannot show the old ~105-column
-    // form): architecture+orientation, seed, placement, Java version.
-    // Material/time/full details stay in Metadata.Description / TimeCreated.
+    // Ultra-short name: ONLY the placement coordinates. Seed / version /
+    // architecture / material / time are stored in Metadata (Description+Author).
+    (void)javaVersion;
+    (void)worldSeed;
+    (void)architectureId;
+    (void)portalAxis;
     (void)fillBlock;
     (void)timestamp;
-    const std::string arch = farmArchitectureDisplayNameFromId(architectureId);
-    const std::string axis = (portalAxis == "x") ? "X" : "Z";
-    return arch + axis + "_" + std::to_string(worldSeed) + "_" +
-           std::to_string(placementX) + "," + std::to_string(placementY) + "," +
-           std::to_string(placementZ) + "_" + javaVersion + ".litematic";
+    return std::to_string(placementX) + "," + std::to_string(placementY) + "," +
+           std::to_string(placementZ) + ".litematic";
 }
 
 bool computeSlimeFarmProjectionPlacement(int64_t worldSeed,

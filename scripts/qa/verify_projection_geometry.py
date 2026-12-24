@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Geometry audit for the MiniHUD-boundary projection rules.
+"""Geometry audit for the MiniHUD-boundary projection rules (round 2).
 
-Checks exported 26.3 projections (seed52 + seed12345, Z and X where useful)
-using the same real export path as the app:
-  * platform / fill inside the MiniHUD sphere shell;
-  * outside the shell only magma and a few (Chebyshev <=1) portal blocks;
-  * every platform cell has a portal in its 3x3 area;
-  * coverage repair portals exist ONLY at the shell boundary;
-  * cut mode merges already-touching portal blocks without moving any block:
-    doors == portalGroups == 4-connected portal groups, bbox <= 21;
-  * portalGroups / fallbackPortals / doors metadata matches decoding.
+Rules:
+  * Sphere centre: AFK block centre X/Z (+0.5), player feet Y.
+  * Test point: floor top centre (x+0.5, F+1, z+0.5).
+  * Platform/fill: strictly inside hard game shell 24^2 < d^2 <= 128^2.
+  * Outside hard shell: only MAGMA (incl. MiniHUD 128+1.5 display margin band)
+    and portal blocks that exceed by at most one cell.
+  * Stacked: framed doors only; NO single-block portal fallback. Boundary
+    platform cells that cannot be covered by a framed door are trimmed.
+  * Cut/checker: main pattern on platform; fallback portals ONLY next to
+    uncovered shell-boundary platform cells.
+  * Cut: doors == connected touching portal groups == portalGroups; bbox <= 21.
 """
 from __future__ import annotations
 
 import gzip
 import re
 import sys
-from collections import Counter, deque
+from collections import deque
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,7 +53,6 @@ def decode(path: Path):
     bits = 1
     while (1 << bits) < len(pal):
         bits += 1
-    vol = W * H * D
 
     def state(i):
         bit = i * bits
@@ -62,14 +63,23 @@ def decode(path: Path):
             v |= (longs[wi + 1] << (64 - sh)) & ((1 << bits) - 1)
         return v
 
-    return root, meta, desc, reg, W, H, D, pal, state
+    return root, meta, desc, W, H, D, pal, state
 
 
-def in_minihud_shell(gx, gz, floor_y, afk_x, afk_y, afk_z):
-    dx = (gx + 0.5) - afk_x
+def in_true_shell(gx, gz, floor_y, afk_x, afk_y, afk_z):
+    dx = gx - afk_x
     dy = (floor_y + 1.0) - afk_y
-    dz = (gz + 0.5) - afk_z
-    if dx * dx + dy * dy + dz * dz <= 24.0 * 24.0:
+    dz = gz - afk_z
+    d2 = dx * dx + dy * dy + dz * dz
+    return 24.0 * 24.0 < d2 <= 128.0 * 128.0
+
+
+def in_display_outer(gx, gz, floor_y, afk_x, afk_y, afk_z):
+    dx = gx - afk_x
+    dy = (floor_y + 1.0) - afk_y
+    dz = gz - afk_z
+    d2 = dx * dx + dy * dy + dz * dz
+    if d2 <= 24.0 * 24.0 or d2 <= 128.0 * 128.0:
         return False
     m = 1.5
     cx = max(-m, min(m, dx))
@@ -104,19 +114,17 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
     files = {}
     for arch in ("regular_stacked", "cut", "checker"):
         files[arch] = export(tmp, f"{label}_{arch}_{axis}.litematic", seed, afk_x, afk_z, arch, axis)
-
     data = {a: decode(f) for a, f in files.items()}
-    # Platform is the checker export's obsidian base (checker has no stack door bottoms).
-    _, _, cdesc, _, cW, cH, cD, cpal, cstate = data["checker"]
+    # Platform for cut/checker is all obsidian at y=0 (no door bottom frames).
+    _, _, _, cW, cH, cD, cpal, cstate = data["checker"]
     c_obs = cpal.index("minecraft:obsidian")
-    platform = {(x, z) for z in range(cD) for x in range(cW)
-                if cstate(z * cW + x) == c_obs}
-    for arch, (root, meta, desc, reg, W, H, D, pal, state) in data.items():
-        if (W, D) != (cW, cD):
-            errors.append(f"{arch}: size differs from checker")
+    check_platform = {(x, z) for z in range(cD) for x in range(cW)
+                      if cstate(z * cW + x) == c_obs}
+    for arch, (root, meta, desc, W, H, D, pal, state) in data.items():
         obs = pal.index("minecraft:obsidian")
         portal = pal.index("minecraft:nether_portal")
-        magma = pal.index("minecraft:magma_block")
+        carpet = pal.index("minecraft:white_carpet")
+        glass = pal.index("minecraft:white_stained_glass")
         m = re.search(r"afk=(-?\d+),(-?\d+),(-?\d+)", desc)
         ax, ay, az = map(int, m.groups())
         m = re.search(r"placement=(-?\d+),(-?\d+),(-?\d+)", desc)
@@ -125,23 +133,27 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         desc_fb = int(re.search(r"fallbackPortals=(\d+)", desc).group(1))
         desc_groups = int(re.search(r"portalGroups=(\d+)", desc).group(1))
         desc_doors = int(re.search(r"; doors=(\d+)", desc).group(1))
+        desc_built = int(re.search(r"builtChunks=(\d+)", desc).group(1))
 
-        def ways(x, y):
-            return state(y * W * D + x) if False else None
-
-        # Axis mapping: state index = y*W*D + z*W + x
         def st(x, z, y):
             return state(y * W * D + z * W + x)
 
-        # Reconstruct platform for cut/stacked from matching checker; verify base obsidian equality.
-        own_obs = {(x, z) for z in range(D) for x in range(W) if st(x, z, 0) == obs}
-        # Boundary mask (local cells inside MiniHUD shell).
+        # True shell mask + MiniHUD outer display band.
         bm = set()
+        outer_band = set()
         for z in range(D):
             for x in range(W):
-                if in_minihud_shell(x + px, z + pz, floor_y, ax, ay, az):
+                gx, gz = x + px, z + pz
+                if in_true_shell(gx, gz, floor_y, ax, ay, az):
                     bm.add((x, z))
-        # Outside blocks: only magma + portal; portal must be within 1 of shell.
+                elif in_display_outer(gx, gz, floor_y, ax, ay, az):
+                    outer_band.add((x, z))
+
+        platform = {(x, z) for z in range(D) for x in range(W) if st(x, z, 0) == obs}
+        portals = {(x, z) for z in range(D) for x in range(W)
+                   if any(st(x, z, y) == portal for y in range(H))}
+
+        # 1) Platform / fill strictly inside the hard shell. No non-magma/non-portal outside.
         bad_out = []
         portal_out = []
         for y in range(H):
@@ -150,96 +162,114 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     sv = st(x, z, y)
                     if sv == 0:
                         continue
+                    name = pal[sv]
                     if (x, z) not in bm:
-                        name = pal[sv]
                         if name == "minecraft:nether_portal":
                             portal_out.append((x, z))
                         elif name != "minecraft:magma_block":
                             bad_out.append((x, z, y, name))
         if bad_out:
-            errors.append(f"{arch}: non-magma/non-portal outside shell: {bad_out[:4]} ({len(bad_out)})")
+            errors.append(f"{arch}: non-magma/non-portal outside hard shell: {bad_out[:4]} ({len(bad_out)})")
         for p in portal_out:
             if not any((p[0] + dx, p[1] + dz) in bm for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
-                errors.append(f"{arch}: portal outside shell >1 away: {p}")
-        # All platform cells covered by portal in 3x3 (use portal blocks at any y).
-        portals = {(x, z) for z in range(D) for x in range(W)
-                   if any(st(x, z, y) == portal for y in range(H))}
-        uncovered = [p for p in platform if not near(p, portals)]
-        if uncovered:
-            errors.append(f"{arch}: {len(uncovered)} uncovered platform cells: {uncovered[:4]}")
-        # Boundary platform cells (4-neighbour outside shell).
-        boundary = {p for p in platform
-                    if any((p[0] + dx, p[1] + dz) not in bm
-                           for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
-        # fallback portals: derive from architecture-specific main pattern.
-        if arch == "checker":
-            main = set()
+                errors.append(f"{arch}: portal outside hard shell >1 away: {p}")
+        # Any non-magma at y=0 in the outer band?
+        for (x, z) in outer_band:
+            if st(x, z, 0) != 0 and pal[st(x, z, 0)] != "minecraft:magma_block":
+                errors.append(f"{arch}: outer display band cell is not magma at y0: {(x, z, pal[st(x, z, 0)])}")
+                break
+        # At least some outer-band cells exist (MiniHUD margin band present).
+        if not outer_band:
+            errors.append(f"{arch}: outer display band is empty")
+
+        # 2) Coverage + architecture-specific rules.
+        if arch == "regular_stacked":
+            # Every portal must be part of a framed 3-high door; no single-block fallback.
+            for (x, z) in portals:
+                if st(x, z, 1) != portal or st(x, z, 2) != portal or st(x, z, 3) != portal:
+                    errors.append(f"stacked: portal is not a 3-high door column at {(x, z)}")
+                    break
+                if st(x, z, 4) != obs or st(x, z, 5) != carpet:
+                    errors.append(f"stacked: portal column lacks top frame/carpet at {(x, z)}")
+                    break
+            if desc_fb != 0:
+                errors.append(f"stacked: fallbackPortals must be 0, got {desc_fb}")
+            uncovered = [p for p in platform if not near(p, portals)]
+            if uncovered:
+                errors.append(f"stacked: {len(uncovered)} uncovered solid/base cells: {uncovered[:5]}")
+            # builtChunks must count chunks that still have platform/solid cells.
+            built_set = set()
             for (x, z) in platform:
-                gx, gz = x + px, z + pz
-                phase = (gx - 2 * gz) if axis == "z" else (gz - 2 * gx)
-                if phase % 4 == 0:
-                    main.add((x, z))
-            fallback = portals - main
-        elif arch == "cut":
-            main = set()
-            for (x, z) in platform:
-                gx, gz = x + px, z + pz
-                lx = gx - (gx // 16) * 16
-                lz = gz - (gz // 16) * 16
-                if axis == "z":
-                    if lx in (0, 3, 6, 9, 12, 15) and 1 <= lz <= 14:
-                        main.add((x, z))
-                else:
-                    if lz in (0, 3, 6, 9, 12, 15) and 1 <= lx <= 14:
-                        main.add((x, z))
-            fallback = portals - main
-        else:
-            # stacked fallback portals are the single-block y=1 portals that do
-            # not have a portal above them at y=2 (main doors have y1..y3).
-            fallback = {(x, z) for (x, z) in portals if st(x, z, 1) == portal and st(x, z, 2) != portal}
-        if len(fallback) != desc_fb:
-            errors.append(f"{arch}: fallback count {len(fallback)} != desc {desc_fb}")
-        for p in fallback:
-            if not any((p[0] + dx, p[1] + dz) in boundary for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
-                errors.append(f"{arch}: fallback portal not next to shell-boundary platform cell: {p}")
-        inner_fb = [p for p in fallback if not near(p, boundary)]
-        if inner_fb:
-            errors.append(f"{arch}: interior fallback portals: {inner_fb[:4]}")
-        # Groups (4-neighbour on portal OR columns; all portal types have y1).
-        comps = components(portals)
-        if len(comps) != desc_groups:
-            errors.append(f"{arch}: decoded groups {len(comps)} != desc {desc_groups}")
-        if arch == "cut":
-            if desc_doors != desc_groups:
-                errors.append(f"cut: doors {desc_doors} != groups {desc_groups}")
-            big = [len(c) for c in comps
-                   if max(max(x for x, z in c) - min(x for x, z in c),
-                          max(z for x, z in c) - min(z for x, z in c)) + 1 > 21]
-            if big:
-                errors.append(f"cut: merged group bbox exceeds 21: {big[:4]}")
-            # Count one-wide runs to show how many touching strips were merged.
-            if axis == "z":
-                groups_by = {}
-                for x, z in portals:
-                    groups_by.setdefault(x, []).append(z)
-            else:
-                groups_by = {}
-                for x, z in portals:
-                    groups_by.setdefault(z, []).append(x)
-            runs = 0
-            for vals in groups_by.values():
-                vals = sorted(vals); prev = None
-                for v in vals:
-                    if prev is None or v != prev + 1:
-                        runs += 1
-                    prev = v
-            merged = runs - len(comps)
-        else:
+                built_set.add(((x + px) // 16, (z + pz) // 16))
+            if len(built_set) != desc_built:
+                errors.append(f"stacked: builtChunks {len(built_set)} != desc {desc_built}")
             merged = 0
+        else:
+            if len(covered := [p for p in platform if not near(p, portals)]) != 0:
+                errors.append(f"{arch}: {len(covered)} uncovered platform cells: {covered[:4]}")
+            boundary = {p for p in platform
+                        if any((p[0] + dx, p[1] + dz) not in bm
+                               for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+            if arch == "checker":
+                main = set()
+                for (x, z) in platform:
+                    gx, gz = x + px, z + pz
+                    phase = (gx - 2 * gz) if axis == "z" else (gz - 2 * gx)
+                    if phase % 4 == 0:
+                        main.add((x, z))
+            else:
+                main = set()
+                for (x, z) in platform:
+                    gx, gz = x + px, z + pz
+                    lx = gx - (gx // 16) * 16
+                    lz = gz - (gz // 16) * 16
+                    if axis == "z":
+                        if lx in (0, 3, 6, 9, 12, 15) and 1 <= lz <= 14:
+                            main.add((x, z))
+                    else:
+                        if lz in (0, 3, 6, 9, 12, 15) and 1 <= lx <= 14:
+                            main.add((x, z))
+            fallback = portals - main
+            if len(fallback) != desc_fb:
+                errors.append(f"{arch}: fallback count {len(fallback)} != desc {desc_fb}")
+            for p in fallback:
+                if not any((p[0] + dx, p[1] + dz) in boundary for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
+                    errors.append(f"{arch}: fallback portal not next to shell-boundary platform cell: {p}")
+            if arch == "cut":
+                comps = components(portals)
+                if len(comps) != desc_groups:
+                    errors.append(f"cut: decoded groups {len(comps)} != desc {desc_groups}")
+                if desc_doors != desc_groups:
+                    errors.append(f"cut: doors {desc_doors} != groups {desc_groups}")
+                for c in comps:
+                    w = max(x for x, z in c) - min(x for x, z in c) + 1
+                    h = max(z for x, z in c) - min(z for x, z in c) + 1
+                    if max(w, h) > 21:
+                        errors.append(f"cut: portal group bbox {w}x{h} exceeds 21")
+                        break
+                groups_by = {}
+                for x, z in portals:
+                    key, val = (x, z) if axis == "z" else (z, x)
+                    groups_by.setdefault(key, []).append(val)
+                runs = 0
+                for vals in groups_by.values():
+                    vals = sorted(vals); prev = None
+                    for v in vals:
+                        if prev is None or v != prev + 1:
+                            runs += 1
+                        prev = v
+                merged = runs - len(comps)
+            else:
+                merged = 0
+        if arch != "regular_stacked":
+            comps_all = components(portals)
+            if arch == "checker" and len(comps_all) != desc_groups:
+                errors.append(f"checker: decoded portal groups {len(comps_all)} != desc {desc_groups}")
         print(f"[{'PASS' if not errors else 'FAIL'}] {label} {arch} {axis}: "
-              f"platform={len(platform)} portals={len(portals)} fallback={len(fallback)} "
-              f"groups={len(comps)} doors={desc_doors} merged={merged} "
-              f"outsidePortal={len(portal_out)} badOutside={len(bad_out)} uncovered={len(uncovered)}")
+              f"platform={len(platform)} portals={len(portals)} fallback={desc_fb} "
+              f"groups={desc_groups} doors={desc_doors} merged={merged} "
+              f"built={desc_built} outsidePortal={len(portal_out)} badOutside={len(bad_out)} "
+              f"outerBand={len(outer_band)}")
     if errors:
         for e in errors[:10]:
             print("   ERR:", e)

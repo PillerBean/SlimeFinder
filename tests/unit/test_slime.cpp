@@ -4027,25 +4027,19 @@ static void testFarmProjection()
     std::printf("[48] Litematica farm projection: annulus, 3 architectures, orientation, naming\n");
     CHECK(slimeFarmProjectionFileName("26.3", 12345, "regular_stacked", "z",
                                       -268, -64, -156, "minecraft:white_stained_glass",
-                                      "20261223-224500") ==
-          "堆门式Z_12345_-268,-64,-156_26.3.litematic",
-          "compact filename format (architecture+axis_seed_placement_version)");
+                                      "20261223-224500") == "-268,-64,-156.litematic",
+          "filename contains only the placement coordinates");
     CHECK(slimeFarmProjectionFileName("26.3", 52, "cut", "x",
                                       -132, -64, -132, "minecraft:glass",
-                                      "20261223-224500") ==
-          "切门式X_52_-132,-64,-132_26.3.litematic",
-          "cut / X compact filename");
+                                      "20261223-224500") == "-132,-64,-132.litematic",
+          "cut / X filename contains only placement");
     CHECK(slimeFarmProjectionFileName("26.3", 52, "checker", "z",
                                       -132, -64, -132, "air",
-                                      "20261223-224500") ==
-          "稀疏棋盘式Z_52_-132,-64,-132_26.3.litematic",
-          "checker compact filename");
-    CHECK(slimeFarmProjectionFileName("26.3", 52, "regular_stacked", "z",
-                                      -132, -64, -132, "air", "x") ==
-          slimeFarmProjectionFileName("26.3", 52, "regular_stacked", "z",
-                                      -132, -64, -132, "minecraft:white_stained_glass", "y"),
-          "compact filename no longer depends on fill/time");
-
+                                      "20261223-224500") == "-132,-64,-132.litematic",
+          "checker filename contains only placement");
+    CHECK(slimeFarmProjectionFileName("1.12.2", 987654, "regular_stacked", "z",
+                                      -132, 0, -132, "air", "x") == "-132,0,-132.litematic",
+          "filename ignores seed/version/architecture/fill/time");
     FarmArchitecture arch;
     CHECK(farmArchitectureFromId("regular_stacked", &arch) && arch == FarmArchitecture::RegularStackedPortals,
           "stacked architecture id parses");
@@ -4066,7 +4060,7 @@ static void testFarmProjection()
     CHECK(computeSlimeFarmProjectionPlacement(52, 0, 0, "26.3", &pl, &plErr),
           "projection placement can be computed before export");
     CHECK(pl.x == -132 && pl.y == -64 && pl.z == -132,
-          "seed52 placement is -132,-64,-132 (AFK is local 132,132)");
+          "seed52 placement is -132,-64,-132 (AFK block local 132; horizontal centre 132.5)");
 
     FarmProjectionStats st;
     bool ok = exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "z",
@@ -4081,13 +4075,13 @@ static void testFarmProjection()
         CHECK(st.height == 6, "projection height is 6 layers");
         CHECK(st.placement.x == pl.x && st.placement.y == pl.y && st.placement.z == pl.z,
               "exported placement matches the precomputed origin");
-        CHECK(st.slimeChunks == 20 && st.builtChunks == 20, "20 slime chunks / 20 built chunks");
+        CHECK(st.slimeChunks == 18 && st.builtChunks == 18, "18 slime chunks / 18 built chunks");
         CHECK(st.width == 265 && st.depth == 265, "projection is exactly 265 x 265");
-        CHECK(st.doorCount == 104 && st.portalCount == 4105,
-              "stacked boundary doors + boundary-only fallback");
-        CHECK(st.fallbackCount == 19 && st.portalGroups == 122,
-              "stacked boundary fallback count / connected portal groups");
-        CHECK(st.totalBlocks == 60492, "stacked total non-air blocks match geometry");
+        CHECK(st.doorCount == 99 && st.portalCount == 3711,
+              "stacked uses framed doors only; uncovered boundary platform trimmed");
+        CHECK(st.fallbackCount == 0 && st.portalGroups == 99,
+              "stacked has NO portal-block fallback; connected groups match framed doors");
+        CHECK(st.totalBlocks == 59575, "stacked total non-air blocks match geometry");
     }
 
     FarmProjectionStats stAir;
@@ -4097,7 +4091,7 @@ static void testFarmProjection()
     if (ok && okAir) {
         CHECK(stAir.builtChunks == st.builtChunks && stAir.portalCount == st.portalCount,
               "air fill preserves platform/portal geometry");
-        CHECK(stAir.totalBlocks == 13306 && stAir.totalBlocks < st.totalBlocks,
+        CHECK(stAir.totalBlocks == 14754 && stAir.totalBlocks < st.totalBlocks,
               "air fill removes only the sphere glass");
         CHECK(stAir.width == st.width && stAir.depth == st.depth &&
               stAir.placement.x == st.placement.x && stAir.placement.z == st.placement.z,
@@ -4111,10 +4105,10 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "z",
                                         "minecraft:white_stained_glass", cutPath.string(), &stCut, &err),
               "cut export succeeds");
-        CHECK(stCut.portalCount == 1390 && stCut.doorCount == 111 && stCut.portalGroups == 111,
-              "cut: on-platform strips + 3 boundary fallbacks, contiguous strips merged");
-        CHECK(stCut.fallbackCount == 6 && stCut.totalBlocks == 54013 && stCut.width == 265 &&
-              stCut.builtChunks == 20,
+        CHECK(stCut.portalCount == 1274 && stCut.doorCount == 103 && stCut.portalGroups == 103,
+              "cut: on-platform strips + 4 boundary fallbacks, contiguous strips merged");
+        CHECK(stCut.fallbackCount == 4 && stCut.totalBlocks == 53674 && stCut.width == 265 &&
+              stCut.builtChunks == 18,
               "cut uses new sphere boundary / fill / magma rim");
         std::filesystem::remove(cutPath);
 
@@ -4123,9 +4117,9 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "checker", "z",
                                         "minecraft:white_stained_glass", chkPath.string(), &stChk, &err),
               "checker export succeeds");
-        CHECK(stChk.portalCount == 1060 && stChk.doorCount == 0 && stChk.fallbackCount == 0,
+        CHECK(stChk.portalCount == 967 && stChk.doorCount == 0 && stChk.fallbackCount == 0,
               "checker pattern on platform covers all cells; no fallback needed");
-        CHECK(stChk.totalBlocks == 53683 && stChk.width == 265 && stChk.builtChunks == 20,
+        CHECK(stChk.totalBlocks == 53367 && stChk.width == 265 && stChk.builtChunks == 18,
               "checker keeps the same new sphere base/rim");
         std::filesystem::remove(chkPath);
     }
@@ -4135,22 +4129,23 @@ static void testFarmProjection()
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "regular_stacked", "z", &pv, &err),
               "negative-coordinate annulus preview works");
-        CHECK(pv.slimeChunks == 27 && pv.builtChunks == 27,
-              "negative-coordinate selected chunks all contribute platform cells");
-        CHECK(pv.doorCount == 145 && pv.portalCount == 5993 && pv.fallbackCount == 14,
+        CHECK(pv.slimeChunks == 27 && pv.builtChunks == 25,
+              "stacked trims 2 boundary chunks that cannot fit framed doors");
+        CHECK(pv.doorCount == 142 && pv.portalCount == 5772 && pv.fallbackCount == 0 &&
+              pv.portalGroups == 138,
               "negative-coordinate stacked boundary counts match");
         CHECK(pv.width == 265 && pv.depth == 265 &&
               pv.placement.x == -268 && pv.placement.y == -64 && pv.placement.z == -156,
               "negative-coordinate placement follows 265x265 annulus bounds");
-        CHECK(pv.fileName == "堆门式Z_12345_-268,-64,-156_26.3.litematic",
-              "preview filename uses the compact format");
+        CHECK(pv.fileName == "-268,-64,-156.litematic",
+              "preview filename is only placement");
         FarmProjectionPreview pvCut, pvChk;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "cut", "z", &pvCut, &err) &&
-              pvCut.portalCount == 2011 && pvCut.doorCount == 150 && pvCut.portalGroups == 150 &&
-              pvCut.fallbackCount == 6 && pvCut.builtChunks == 27,
+              pvCut.portalCount == 1943 && pvCut.doorCount == 145 && pvCut.portalGroups == 145 &&
+              pvCut.fallbackCount == 8 && pvCut.builtChunks == 27,
               "negative-coordinate cut counts / 5 contiguous merges match");
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "checker", "z", &pvChk, &err) &&
-              pvChk.portalCount == 1528 && pvChk.fallbackCount == 8 && pvChk.builtChunks == 27,
+              pvChk.portalCount == 1475 && pvChk.fallbackCount == 5 && pvChk.builtChunks == 27,
               "negative-coordinate checker counts match");
     }
 
@@ -4159,24 +4154,25 @@ static void testFarmProjection()
         FarmProjectionPreview pvX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x", &pvX, &err),
               "X-orientation stacked preview works");
-        CHECK(pvX.portalAxis == "x" && pvX.doorCount == 105 && pvX.portalCount == 4107 &&
-              pvX.fallbackCount == 18,
+        CHECK(pvX.portalAxis == "x" && pvX.doorCount == 98 && pvX.portalCount == 3705 &&
+              pvX.fallbackCount == 0 && pvX.portalGroups == 98,
               "X-orientation stacked rotates and shortens doors");
-        CHECK(pvX.width == 265 && pvX.depth == 265 && pvX.builtChunks == 20,
+        CHECK(pvX.width == 265 && pvX.depth == 265 && pvX.builtChunks == 18,
               "X-orientation keeps the same clipped platform/sphere bounds");
         FarmProjectionPreview pvCutX, pvChkX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "x", &pvCutX, &err) &&
-              pvCutX.doorCount == 113 && pvCutX.portalCount == 1394 && pvCutX.fallbackCount == 5,
+              pvCutX.doorCount == 107 && pvCutX.portalCount == 1266 && pvCutX.fallbackCount == 7,
               "X-orientation cut counts match");
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "checker", "x", &pvChkX, &err) &&
-              pvChkX.portalCount == 1058 && pvChkX.fallbackCount == 1,
+              pvChkX.portalCount == 965 && pvChkX.fallbackCount == 0,
               "X-orientation checker transposes the pattern");
         const auto xPath = dir / "slime_farm_projection_axis_x.litematic";
         FarmProjectionStats stX;
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x",
                                         "minecraft:white_stained_glass", xPath.string(), &stX, &err),
               "X-orientation export works");
-        CHECK(stX.portalCount == 4107 && stX.doorCount == 105 && stX.totalBlocks == 60506,
+        CHECK(stX.portalCount == 3705 && stX.doorCount == 98 && stX.totalBlocks == 59555 &&
+              stX.fallbackCount == 0,
               "X-orientation stacked export counts match");
         std::filesystem::remove(xPath);
         FarmProjectionPreview badAxis;
@@ -4210,22 +4206,22 @@ static void testFarmProjection()
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z", &pv, &err),
               "1.17.1 preview works");
-        CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 20 && pv.portalCount == 4105,
+        CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 18 && pv.portalCount == 3711,
               "1.17.1 uses base Y 0 and the same sphere geometry");
-        CHECK(pv.fileName == "堆门式Z_52_-132,0,-132_1.17.1.litematic",
-              "1.17.1 filename uses the compact format");
+        CHECK(pv.fileName == "-132,0,-132.litematic",
+              "1.17.1 filename is only placement");
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.2", "regular_stacked", "z", &pv, &err),
               "26.2 preview works");
         CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 4903, "26.2 uses Y -64 and DV 4903");
-        CHECK(pv.fileName == "堆门式Z_52_-132,-64,-132_26.2.litematic",
-              "26.2 filename uses placement/version");
+        CHECK(pv.fileName == "-132,-64,-132.litematic",
+              "26.2 filename is only placement");
 
         const auto v517Path = dir / "slime_farm_projection_1_17_1.litematic";
         FarmProjectionStats st517;
         CHECK(exportSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z",
                                         "minecraft:white_stained_glass", v517Path.string(), &st517, &err),
               "1.17.1 v5 export works");
-        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 60492,
+        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 59575,
               "1.17.1 export stats are v5/Y0");
         std::error_code ec517;
         std::filesystem::remove(v517Path, ec517);
@@ -4235,18 +4231,18 @@ static void testFarmProjection()
         FarmProjectionPreview pv12;
         CHECK(previewSlimeFarmProjection(52, 0, 0, 6, "1.12.2", "regular_stacked", "z", &pv12, &err),
               "1.12.2 preview works");
-        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 4105 &&
-              pv12.builtChunks == 20,
+        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 3711 &&
+              pv12.builtChunks == 18,
               "1.12.2 uses Y0 and the same sphere geometry");
-        CHECK(pv12.fileName == "堆门式Z_52_-132,0,-132_1.12.2.litematic",
-              "1.12.2 filename uses the compact format");
+        CHECK(pv12.fileName == "-132,0,-132.litematic",
+              "1.12.2 filename is only placement");
         const auto v1122Path = dir / "slime_farm_projection_1_12_2.litematic";
         FarmProjectionStats st1122;
         CHECK(exportSlimeFarmProjection(52, 0, 0, 6, "1.12.2", "regular_stacked", "z",
                                         "minecraft:white_stained_glass", v1122Path.string(), &st1122, &err),
               "1.12.2 v4 export works");
         CHECK(st1122.profile.formatVersion == 4 && st1122.placement.y == 0 &&
-              st1122.totalBlocks == 60492,
+              st1122.totalBlocks == 59575,
               "1.12.2 export stats are v4/Y0");
         CHECK(std::filesystem::exists(v1122Path), "1.12.2 v4 projection file exists");
         std::error_code ec1122;
@@ -4279,8 +4275,9 @@ static void testFarmProjection()
                 CHECK(pv.supported && pv.profile.label == label && pv.portalCount > 0 &&
                       pv.placement.y == pr.baseY && pv.width == 265,
                       "supported version previews keep their own profile/base Y/bounds");
-                CHECK(pv.fileName.find("_" + label + ".litematic") != std::string::npos,
-                      "filename carries the selected Java version");
+                CHECK(pv.fileName == std::to_string(pv.placement.x) + "," + std::to_string(pv.placement.y) + "," +
+                      std::to_string(pv.placement.z) + ".litematic",
+                      "filename contains only placement coordinates");
             }
             FarmProjectionPreview pvx;
             CHECK(previewSlimeFarmProjection(52, 0, 0, pr.baseY + 6, label, "regular_stacked", "x", &pvx, &err) &&
@@ -4294,7 +4291,7 @@ static void testFarmProjection()
     const auto cjkDir = dir / L"投影测试目录";
     std::error_code cec;
     std::filesystem::create_directories(cjkDir, cec);
-    const auto cjkPath = cjkDir / L"堆门式Z_52_-132,-64,-132_26.3.litematic";
+    const auto cjkPath = cjkDir / L"-132,-64,-132.litematic";
     const std::u8string cjkU8 = cjkPath.u8string();
     const std::string cjkPathStr(cjkU8.begin(), cjkU8.end());
     FarmProjectionStats stCjk;
