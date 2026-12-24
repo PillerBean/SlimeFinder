@@ -96,7 +96,8 @@ struct FarmProjectionStats {
 //   Inside 24 is fill/magma only (no obsidian, no air). 24 still only limits
 //   usable spawn endpoints (24<r<=128 + 2.08^3 AABB). Outer walk apron is
 //   the 128-sphere cross-section radius + fixed 8 blocks (H dependent).
-//   All platform/solid edges get an 8-neighbour magma surround. Every portal
+//   Only the actual spawn platform gets an 8-neighbour 1-block magma ring;
+//   overhanging door frames/bottoms do NOT get an extra second layer. Every portal
 //   column must stand on obsidian or magma (glass-backed portals are removed;
 //   magma-backed portals, including beyond 128, are kept). Stacked/cut portal
 //   length is 15: stacked doors share end frames, cut strips are denser.

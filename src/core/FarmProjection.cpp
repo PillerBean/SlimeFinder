@@ -954,12 +954,13 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
         return groups;
     };
     // ---- 4. Solid base (platform + stacked door bottom frames).
-    // Magma surround rule (round 5):
-    //   * every platform/solid edge is wrapped by an 8-neighbour magma ring;
+    // Magma surround rule (round 10 final optimization):
+    //   * ONLY the actual spawn platform gets an 8-neighbour 1-block magma
+    //     ring. Door-frame/door-bottom obsidian that overhangs the platform
+    //     does NOT get its own second magma layer behind the frame row.
+    //   * normal platform edges (all architectures) still keep their full
+    //     1-block ring; this is not a general removal of perimeter magma.
     //   * the outermost fill ring is ALL platform/fill material, NOT magma.
-    //     Cells of selected slime chunks on that rim have no spawn platform
-    //     (platform is only inside the hard 24..128 shell), so magma there
-    //     would be pointless decoration; remove it.
     // ------------------------------------------------------------------------
     solid = platform;
     if (arch == FarmArchitecture::RegularStackedPortals) {
@@ -982,7 +983,9 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     const int nxx = gx + nx, nzz = gz + nz;
                     if (!inGrid(nxx, nzz)) continue;
                     const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
-                    if (solid[nidx]) { touch = true; break; }
+                    // Ring source is the spawn platform ONLY (not door frames
+                    // or overhanging door bottoms).
+                    if (platform[nidx]) { touch = true; break; }
                 }
             }
             if (touch) ring[idx] = 1;

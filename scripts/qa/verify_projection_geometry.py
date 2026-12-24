@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Geometry audit for the round-5 projection rules.
+"""Geometry audit for the round-10 projection rules.
 
 Checks real exported 26.3 projections:
-  * Platform strictly inside the hard 24..128 shell (block-centre X/Z + feet Y).
+  * Spawn platform strictly inside 24..128 (selected slime chunks only);
+    inner24 is fill/magma only; no air holes (d2=24^2 closed).
   * 24 is only an attempt-point check; separately, the 2.08^3 spawn AABB
     (1.20.5+ slime 4x spawn dimensions) is checked for collision blocks.
-  * Full walk apron: 24 hole + outer 128..136 => solid fill, never usable.
-  * Every platform/solid edge has an 8-neighbour magma surround.
+  * Outer walk apron = 128-sphere cross-section radius + fixed 8, fill only.
+  * ONLY the spawn platform gets an 8-neighbour 1-block magma ring; overhanging
+    stacked door frames/bottoms get no extra magma layer.
   * Outermost fill ring is ALL fill material; there is no magma without an
     adjacent spawning platform.
   * Outside the hard shell: only fill in the apron, the platform-surround magma,
     the selected-slime-chunk outer-rim magma, and portal structures within +4.
-  * Stacked: every portal column is a 3-high complete framed door; fallback=0;
-    no platform cell trimmed; every platform cell covered.
-  * Cut/checker: boundary-only 2x2 portal fallback patches; every platform cell
-    covered; fallback block count matches metadata.
+  * Stacked: complete framed doors, portal length15 with shared end frames;
+    frames may overrun the cropped platform by <=4; fallback=0; no platform trim.
+  * Cut: length-15 strips at t=0..14, support-filtered, zero fallback; all
+    platform cells covered. Checker unchanged sparse pattern.
+  * Every portal column stands on obsidian or magma (glass-backed removed).
   * Cut doors == portalGroups == 4-connected groups; bbox <= 21.
   * Metadata usableSpawnBlocks equals independent recomputation from decoded blocks.
 """
@@ -200,11 +203,12 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                 break
         edge_magma = sum(1 for (x, z) in edge if st(x, z, 0) == magma)
         edge_fill = sum(1 for (x, z) in edge if st(x, z, 0) == glass)
-        # Every platform cell must be surrounded by magma on all 8 sides where
-        # the neighbour is not itself platform. This is the "slime chunks inside
-        # range have magma surround" requirement, restored in round 5.
+        # Round 10: ONLY the actual spawn platform gets the 1-block 8-neighbour
+        # magma ring. A neighbour that is y0 obsidian (platform OR door frame /
+        # overhanging door bottom) needs no magma; door overhang gets no second
+        # magma layer behind its frame row. Normal platform edges stay ringed.
         platform_surround_missing = []
-        for (x, z) in platform:
+        for (x, z) in check_platform:
             for dx in (-1, 0, 1):
                 for dz in (-1, 0, 1):
                     if not (dx or dz): continue
