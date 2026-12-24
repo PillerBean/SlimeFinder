@@ -86,18 +86,20 @@ struct FarmProjectionStats {
     FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Projection build rule (v3.18.2.0 local, round 6):
+// Projection build rule (v3.18.2.0 local, round 7):
 //   Test point = floor block TOP CENTRE (x+0.5, floorY+1, z+0.5).
 //   Centre = AFK block centre in X/Z (afk+0.5) and player feet Y (afkY), so
 //   dx = gx-afkX, dy = floorY+1-afkY, dz = gz-afkZ.
 //   Hard game shell: 24^2 < d2 <= 128^2 (24 excluded, 128 included).
 //   Platform / fill / stacked door frames stay strictly inside the hard shell.
-//   Platform: selected slime chunks fill r <= 128 INCLUDING the inner 24
-//   sphere. Inside 24, non-platform cells are all magma (no glass/air).
-//   24 still only limits usable spawn endpoints (24<r<=128 + 2.08^3 AABB).
-//   The 128..136 outer ring is solid walk apron fill (not counted usable).
-//   All platform/solid edges get an 8-neighbour magma surround. The outermost
-//   fill ring is ALL fill material (no magma without a spawn platform).
+//   Platform: selected slime chunks strictly inside the 24<r<=128 annulus.
+//   Inside 24 is fill/magma only (no obsidian, no air). 24 still only limits
+//   usable spawn endpoints (24<r<=128 + 2.08^3 AABB). Outer walk apron is
+//   the 128-sphere cross-section radius + fixed 8 blocks (H dependent).
+//   All platform/solid edges get an 8-neighbour magma surround. Every portal
+//   column must stand on obsidian or magma (glass-backed portals are removed;
+//   magma-backed portals, including beyond 128, are kept). Stacked complete
+//   doors are cropped strictly to 24..128 and trimmed if left uncovered.
 //   Portal structures may exceed the hard shell by at most 4 cells. Air fill
 //   is removed.
 //   Stacked uses complete framed doors only (NO single-block portal fallback);

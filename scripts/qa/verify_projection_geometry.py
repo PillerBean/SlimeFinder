@@ -84,8 +84,12 @@ def in_walk_apron(gx, gz, floor_y, afk_x, afk_y, afk_z):
     dx = gx - afk_x
     dy = (floor_y + 1.0) - afk_y
     dz = gz - afk_z
-    d2 = dx * dx + dy * dy + dz * dz
-    return 128.0 * 128.0 < d2 <= 136.0 * 136.0
+    hard2 = 128.0 * 128.0 - dy * dy
+    if hard2 < 0.0:
+        return False
+    outer = hard2 ** 0.5 + 8.0
+    h2 = dx * dx + dz * dz
+    return h2 > hard2 and h2 <= outer * outer
 
 
 def in_hard_disk(gx, gz, floor_y, afk_x, afk_y, afk_z):
@@ -214,40 +218,58 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                           f"{platform_surround_missing[:4]} ({len(platform_surround_missing)})")
         if edge_magma != 0 or edge_fill != len(edge):
             errors.append(f"{arch}: outer rim must be all fill ({edge_magma} magma / {edge_fill} fill / {len(edge)} total)")
-        # Platform must cover every cell of selected slime chunks within r<=128,
-        # including the inner 24 sphere. check_platform is the canonical platform
-        # set (decoded from checker); cut/checker keep it unchanged, stacked adds
-        # only y0 door-bottom frames.
+        # Platform must cover every cell of selected slime chunks inside the
+        # 24..128 annulus; NO obsidian is allowed inside 24 or beyond 128.
+        # check_platform (from checker) is the canonical full annulus platform.
         selected_chunks = {((x + px) // 16, (z + pz) // 16) for (x, z) in check_platform}
-        expected_platform = {(x, z) for (x, z) in hard_disk
+        expected_platform = {(x, z) for (x, z) in bm
                              if ((x + px) // 16, (z + pz) // 16) in selected_chunks}
         if check_platform != expected_platform:
-            errors.append(f"{arch}: platform does not exactly fill selected slime chunks r<=128 "
+            errors.append(f"{arch}: platform does not exactly fill selected slime chunks 24<r<=128 "
                           f"(missing={len(expected_platform - check_platform)}, "
                           f"extra={len(check_platform - expected_platform)})")
+        plat_actual = platform & check_platform
         if arch in ("cut", "checker") and platform != expected_platform:
-            errors.append(f"{arch}: y0 obsidian platform differs from selected-chunk r<=128 set")
+            errors.append(f"{arch}: y0 obsidian platform differs from selected-chunk annulus set")
         if arch == "regular_stacked":
-            if not expected_platform.issubset(platform):
-                errors.append("stacked: platform missing expected selected-chunk cells")
-            if any(not near(p, bm, OVERRUN) for p in (platform - expected_platform)):
-                errors.append("stacked: unexpected obsidian outside platform/door envelope")
-        # Inner 24 sphere: only platform (obsidian/portal/frames) or magma, no glass,
-        # no air. The old strict-24 boundary left 4 unfilled cardinal cells at H=0.
+            if not plat_actual.issubset(expected_platform):
+                errors.append("stacked: platform has cells outside expected annulus")
+            # Stacked may trim only boundary cells that are NOT portal-covered
+            # after complete doors have been cropped to 24..128.
+            trimmed = expected_platform - plat_actual
+            if any(near(p, portals, 1) for p in trimmed):
+                errors.append("stacked: trimmed platform cells that were still portal-covered")
+            if any((x, z) not in bm for (x, z) in platform):
+                errors.append("stacked: obsidian present outside 24..128")
+        elif plat_actual != expected_platform:
+            errors.append(f"{arch}: actual platform missing expected cells")
+        # Portal coverage after support filtering.
+        uncovered = [p for p in plat_actual if not near(p, portals, 1)]
+        if uncovered:
+            errors.append(f"{arch}: platform cells without a portal in 3x3 after filtering: "
+                          f"{[(x + px, z + pz) for x, z in uncovered[:5]]} ({len(uncovered)})")
+        # Support rule: every portal column must stand on obsidian or magma at y0.
+        bad_support = [(x + px, z + pz, pal[st(x, z, 0)] if st(x, z, 0) else "air")
+                       for (x, z) in portals if st(x, z, 0) not in (obs, magma)]
+        if bad_support:
+            errors.append(f"{arch}: portal columns without obsidian/magma support: "
+                          f"{bad_support[:5]} ({len(bad_support)})")
+        fill_m = re.search(r"fill=([^;]+);", desc)
+        fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
+        # Inner 24 sphere: only fill (platform material) or magma; no obsidian,
+        # no glass-beyond-fill, no air. Equality d2=24^2 must be filled too.
         missing_inner = []
         for (x, z) in inner:
             sv = st(x, z, 0)
             nm = pal[sv] if sv else "air"
-            if nm not in ("minecraft:obsidian", "minecraft:magma_block"):
+            if nm not in (fill_name, "minecraft:magma_block"):
                 missing_inner.append((x + px, z + pz, nm))
         if missing_inner:
-            errors.append(f"{arch}: inner24 must be platform or magma at y0: "
+            errors.append(f"{arch}: inner24 must be fill or magma at y0: "
                           f"{missing_inner[:5]} ({len(missing_inner)})")
         holes = [(x + px, z + pz) for (x, z) in outer_disk if st(x, z, 0) == 0]
         if holes:
             errors.append(f"{arch}: unfilled holes inside r<=136 at {holes[:5]} ({len(holes)})")
-        fill_m = re.search(r"fill=([^;]+);", desc)
-        fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
         for y in range(H):
             for z in range(D):
                 for x in range(W):
@@ -266,12 +288,10 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                                             near((x, z), platform, 1))
                         if y != 0 or (x, z) not in env or not on_platform_ring:
                             out_far.append((x, z, y, nm))
-                    elif nm == "minecraft:obsidian" and arch == "regular_stacked":
-                        if not near((x, z), bm, OVERRUN):
-                            out_far.append((x, z, y, nm))
-                    elif nm == "minecraft:white_carpet" and arch == "regular_stacked":
-                        if not near((x, z), bm, OVERRUN):
-                            out_far.append((x, z, y, nm))
+                    elif nm in ("minecraft:obsidian", "minecraft:white_carpet"):
+                        # Round 7: no obsidian/door-frame/carpet overrun outside
+                        # the 24..128 annulus; stacked doors are cropped/shrunk.
+                        bad_out.append((x, z, y, nm))
                     elif nm == fill_name:
                         if y != 0 or (x, z) not in apron:
                             bad_out.append((x, z, y, nm))
@@ -281,14 +301,12 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             errors.append(f"{arch}: forbidden block outside hard shell: {bad_out[:5]} ({len(bad_out)})")
         if out_far:
             errors.append(f"{arch}: outside-shell block outside its allowed band: {out_far[:4]}")
-        # Full walk apron must be completely solid: fill, platform-surround
-        # magma, or a stacked door bottom.
+        # Full outer walk apron must be completely solid: fill or surround magma.
         missing_apron = []
         for (x, z) in apron:
             sv = st(x, z, 0)
             nm = pal[sv] if sv else "air"
-            if nm not in (fill_name, "minecraft:magma_block") and not (
-                    arch == "regular_stacked" and nm == "minecraft:obsidian"):
+            if nm not in (fill_name, "minecraft:magma_block"):
                 missing_apron.append((x, z, nm))
         if missing_apron:
             errors.append(f"{arch}: walk apron missing fill at {missing_apron[:4]} ({len(missing_apron)})")
@@ -297,10 +315,10 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         # Size / placement / apron metadata.
         if (W, D) != (273, 273) or px != ax - 136 or pz != az - 136:
             errors.append(f"{arch}: region/placement mismatch W={W} D={D} place=({px},{pz}) afk=({ax},{az})")
-        for key in ("walkApronOuter=8(fullRing);", "inner=24(usableOpen);",
-                    "magmaSurround=platformRing;",
-                    "outerRim=fill(all);", "inner24=platformOrMagma(noGlass);",
-                    "platformMask=slimeChunks&r<=128(includesInner24);"):
+        for key in ("walkApronOuter=8(sphereCrossSection+8);", "inner=24(usableOpen);",
+                    "magmaSurround=platformRing;", "portalSupport=obsidianOrMagma;",
+                    "outerRim=fill(all);", "inner24=fillOrMagma(noAir);",
+                    "platformMask=slimeChunks&24<r<=128(excludesInner24);"):
             if key not in desc:
                 errors.append(f"{arch}: missing description key {key}")
         if not portal_out and arch != "regular_stacked":
@@ -316,20 +334,11 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     break
             if desc_fb != 0 or desc_fbb != 0:
                 errors.append(f"stacked: fallback must be 0 (got count={desc_fb}, blocks={desc_fbb})")
-            missing_platform = check_platform - platform
-            if missing_platform:
-                errors.append(f"stacked: platform cells trimmed: {len(missing_platform)} {list(missing_platform)[:4]}")
-            uncovered = [p for p in check_platform if not near(p, portals)]
-            if uncovered:
-                errors.append(f"stacked: {len(uncovered)} uncovered platform cells: {uncovered[:5]}")
             comps = components(portals)
             if len(comps) != desc_groups:
                 errors.append(f"stacked: decoded groups {len(comps)} != desc {desc_groups}")
             merged = 0
         else:
-            uncovered = [p for p in check_platform if not near(p, portals)]
-            if uncovered:
-                errors.append(f"{arch}: {len(uncovered)} uncovered platform cells: {uncovered[:5]}")
             boundary = {p for p in check_platform
                         if any((p[0] + dx, p[1] + dz) not in bm
                                for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
@@ -354,15 +363,13 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                 errors.append(f"{arch}: fallback blocks {len(fallback)} != desc {desc_fbb}")
             if desc_fb <= 0 and desc_fbb > 0:
                 errors.append(f"{arch}: fallback patches {desc_fb} but blocks {desc_fbb}")
-            if desc_fb > 0 and desc_fbb < desc_fb:
-                errors.append(f"{arch}: fallback blocks < patches")
+            fb_comps = components(fallback)
+            if len(fb_comps) != desc_fb:
+                errors.append(f"{arch}: fallback components {len(fb_comps)} != desc {desc_fb}")
             for p in fallback:
                 if not near(p, boundary, 2):
                     errors.append(f"{arch}: fallback portal not near shell-boundary platform: {p}")
                     break
-            # 2x2 patch fallback must not be an isolated single-cell repair
-            if desc_fb > 0 and desc_fbb < 2 * desc_fb:
-                errors.append(f"{arch}: fallback blocks {desc_fbb} < 2*patches {desc_fb}; not larger portals?")
             comps = components(portals)
             if len(comps) != desc_groups:
                 errors.append(f"{arch}: decoded groups {len(comps)} != desc {desc_groups}")
@@ -391,8 +398,9 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
 
         # 3) usable spawn blocks: independent recomputation
         usable = 0
-        # stacked platform = checker's full hard-shell platform; cut/checker same set
-        for (x, z) in check_platform:
+        # Actual platform after any stacked trimming: plat_actual is the
+        # canonical checker platform intersected with decoded y0 obsidian.
+        for (x, z) in plat_actual:
             gx, gz = x + px, z + pz
             dx, dy, dz = gx - ax, (floor_y + 1) - ay, gz - az
             d2 = dx * dx + dy * dy + dz * dz

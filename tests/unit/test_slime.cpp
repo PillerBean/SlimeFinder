@@ -4077,11 +4077,11 @@ static void testFarmProjection()
               "exported placement matches the precomputed origin");
         CHECK(st.slimeChunks == 18 && st.builtChunks == 18, "18 slime chunks / 18 built chunks");
         CHECK(st.width == 273 && st.depth == 273, "projection is exactly 273 x 273 (shell 128 + apron 8; outer rim fill)");
-        CHECK(st.doorCount == 102 && st.portalCount == 3783,
-              "stacked uses complete framed doors only; expanded door envelope covers boundary");
-        CHECK(st.fallbackCount == 0 && st.fallbackBlocks == 0 && st.portalGroups == 102,
+        CHECK(st.doorCount == 99 && st.portalCount == 3711,
+              "stacked uses complete framed doors cropped to 24..128; boundary trimmed only when uncovered");
+        CHECK(st.fallbackCount == 0 && st.fallbackBlocks == 0 && st.portalGroups == 99,
               "stacked has NO portal-block fallback; connected groups match framed doors");
-        CHECK(st.totalBlocks == 65314 && st.usableSpawnBlocks == 2811,
+        CHECK(st.totalBlocks == 65164 && st.usableSpawnBlocks == 2768,
               "stacked total blocks / usable spawn area match geometry");
     }
 
@@ -4092,7 +4092,7 @@ static void testFarmProjection()
     if (ok && okAir) {
         CHECK(stAir.builtChunks == st.builtChunks && stAir.portalCount == st.portalCount,
               "air fill preserves platform/portal geometry");
-        CHECK(stAir.totalBlocks == 65314 && stAir.totalBlocks == st.totalBlocks,
+        CHECK(stAir.totalBlocks == 65164 && stAir.totalBlocks == st.totalBlocks,
               "air request now normalises to solid glass (air option removed)");
         CHECK(stAir.width == st.width && stAir.depth == st.depth &&
               stAir.placement.x == st.placement.x && stAir.placement.z == st.placement.z,
@@ -4106,11 +4106,11 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "z",
                                         "minecraft:white_stained_glass", cutPath.string(), &stCut, &err),
               "cut export succeeds");
-        CHECK(stCut.portalCount == 1284 && stCut.doorCount == 102 && stCut.portalGroups == 102,
-              "cut: on-platform strips + 2x2 fallback patches, contiguous strips merged");
-        CHECK(stCut.fallbackCount == 4 && stCut.fallbackBlocks == 14 && stCut.totalBlocks == 59273 &&
+        CHECK(stCut.portalCount == 1282 && stCut.doorCount == 102 && stCut.portalGroups == 102,
+              "cut: strips + magma-supported fallback fragments, contiguous strips merged");
+        CHECK(stCut.fallbackCount == 4 && stCut.fallbackBlocks == 12 && stCut.totalBlocks == 59271 &&
               stCut.width == 273 && stCut.builtChunks == 18 && stCut.usableSpawnBlocks == 3846,
-              "cut uses hard shell + full walk apron / magma surround / 2x2 fallback patches");
+              "cut uses hard shell + cross-section+8 walk apron / magma surround / supported fallback");
         std::filesystem::remove(cutPath);
 
         const auto chkPath = dir / "slime_farm_projection_checker.litematic";
@@ -4131,10 +4131,10 @@ static void testFarmProjection()
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "regular_stacked", "z", &pv, &err),
               "negative-coordinate annulus preview works");
-        CHECK(pv.slimeChunks == 28 && pv.builtChunks == 28,
-              "all negative-coordinate chunks (incl. one wholly inside 24) stay built");
-        CHECK(pv.doorCount == 160 && pv.portalCount == 6573 && pv.fallbackCount == 0 &&
-              pv.portalGroups == 155 && pv.usableSpawnBlocks == 4404,
+        CHECK(pv.slimeChunks == 27 && pv.builtChunks == 27,
+              "all negative-coordinate chunks inside 24..128 stay built");
+        CHECK(pv.doorCount == 142 && pv.portalCount == 5772 && pv.fallbackCount == 0 &&
+              pv.portalGroups == 138 && pv.usableSpawnBlocks == 4373,
               "negative-coordinate stacked boundary counts match");
         CHECK(pv.width == 273 && pv.depth == 273 &&
               pv.placement.x == -272 && pv.placement.y == -64 && pv.placement.z == -160,
@@ -4143,13 +4143,13 @@ static void testFarmProjection()
               "preview filename is only placement");
         FarmProjectionPreview pvCut, pvChk;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "cut", "z", &pvCut, &err) &&
-              pvCut.portalCount == 2199 && pvCut.doorCount == 156 && pvCut.portalGroups == 156 &&
-              pvCut.fallbackCount == 5 && pvCut.fallbackBlocks == 17 &&
-              pvCut.builtChunks == 28 && pvCut.usableSpawnBlocks == 5899,
+              pvCut.portalCount == 1950 && pvCut.doorCount == 143 && pvCut.portalGroups == 143 &&
+              pvCut.fallbackCount == 6 && pvCut.fallbackBlocks == 15 &&
+              pvCut.builtChunks == 27 && pvCut.usableSpawnBlocks == 5899,
               "negative-coordinate cut counts / 9 contiguous merges match");
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "checker", "z", &pvChk, &err) &&
-              pvChk.portalCount == 1664 && pvChk.fallbackCount == 1 && pvChk.fallbackBlocks == 4 &&
-              pvChk.builtChunks == 28 && pvChk.usableSpawnBlocks == 5899,
+              pvChk.portalCount == 1477 && pvChk.fallbackCount == 4 && pvChk.fallbackBlocks == 7 &&
+              pvChk.builtChunks == 27 && pvChk.usableSpawnBlocks == 5899,
               "negative-coordinate checker counts match");
     }
 
@@ -4158,15 +4158,15 @@ static void testFarmProjection()
         FarmProjectionPreview pvX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x", &pvX, &err),
               "X-orientation stacked preview works");
-        CHECK(pvX.portalAxis == "x" && pvX.doorCount == 102 && pvX.portalCount == 3792 &&
-              pvX.fallbackCount == 0 && pvX.portalGroups == 102 && pvX.usableSpawnBlocks == 2817,
+        CHECK(pvX.portalAxis == "x" && pvX.doorCount == 98 && pvX.portalCount == 3705 &&
+              pvX.fallbackCount == 0 && pvX.portalGroups == 98 && pvX.usableSpawnBlocks == 2775,
               "X-orientation stacked rotates and shortens doors");
         CHECK(pvX.width == 273 && pvX.depth == 273 && pvX.builtChunks == 18,
               "X-orientation keeps the same clipped platform/sphere bounds");
         FarmProjectionPreview pvCutX, pvChkX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "x", &pvCutX, &err) &&
-              pvCutX.doorCount == 104 && pvCutX.portalCount == 1284 && pvCutX.fallbackCount == 7 &&
-              pvCutX.fallbackBlocks == 25 && pvCutX.usableSpawnBlocks == 3846,
+              pvCutX.doorCount == 104 && pvCutX.portalCount == 1277 && pvCutX.fallbackCount == 7 &&
+              pvCutX.fallbackBlocks == 18 && pvCutX.usableSpawnBlocks == 3846,
               "X-orientation cut counts match");
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "checker", "x", &pvChkX, &err) &&
               pvChkX.portalCount == 965 && pvChkX.fallbackCount == 0 && pvChkX.usableSpawnBlocks == 3846,
@@ -4176,8 +4176,8 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x",
                                         "minecraft:white_stained_glass", xPath.string(), &stX, &err),
               "X-orientation export works");
-        CHECK(stX.portalCount == 3792 && stX.doorCount == 102 && stX.totalBlocks == 65329 &&
-              stX.fallbackCount == 0 && stX.usableSpawnBlocks == 2817,
+        CHECK(stX.portalCount == 3705 && stX.doorCount == 98 && stX.totalBlocks == 65144 &&
+              stX.fallbackCount == 0 && stX.usableSpawnBlocks == 2775,
               "X-orientation stacked export counts match");
         std::filesystem::remove(xPath);
         FarmProjectionPreview badAxis;
@@ -4211,8 +4211,8 @@ static void testFarmProjection()
         FarmProjectionPreview pv;
         CHECK(previewSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z", &pv, &err),
               "1.17.1 preview works");
-        CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 18 && pv.portalCount == 3783 &&
-              pv.usableSpawnBlocks == 2811,
+        CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 18 && pv.portalCount == 3711 &&
+              pv.usableSpawnBlocks == 2768,
               "1.17.1 uses base Y 0 and the same sphere geometry");
         CHECK(pv.fileName == "-136_0_-136.litematic",
               "1.17.1 filename is only placement");
@@ -4227,7 +4227,7 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z",
                                         "minecraft:white_stained_glass", v517Path.string(), &st517, &err),
               "1.17.1 v5 export works");
-        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 65314,
+        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 65164,
               "1.17.1 export stats are v5/Y0");
         std::error_code ec517;
         std::filesystem::remove(v517Path, ec517);
@@ -4237,7 +4237,7 @@ static void testFarmProjection()
         FarmProjectionPreview pv12;
         CHECK(previewSlimeFarmProjection(52, 0, 0, 6, "1.12.2", "regular_stacked", "z", &pv12, &err),
               "1.12.2 preview works");
-        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 3783 &&
+        CHECK(pv12.supported && pv12.placement.y == 0 && pv12.portalCount == 3711 &&
               pv12.builtChunks == 18,
               "1.12.2 uses Y0 and the same sphere geometry");
         CHECK(pv12.fileName == "-136_0_-136.litematic",
@@ -4248,7 +4248,7 @@ static void testFarmProjection()
                                         "minecraft:white_stained_glass", v1122Path.string(), &st1122, &err),
               "1.12.2 v4 export works");
         CHECK(st1122.profile.formatVersion == 4 && st1122.placement.y == 0 &&
-              st1122.totalBlocks == 65314,
+              st1122.totalBlocks == 65164,
               "1.12.2 export stats are v4/Y0");
         CHECK(std::filesystem::exists(v1122Path), "1.12.2 v4 projection file exists");
         std::error_code ec1122;
