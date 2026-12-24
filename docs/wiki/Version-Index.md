@@ -6,6 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
+| SlimeFinder v3.18.3.0（测试版：投影标准定稿 / 猪人诱杀 / 基岩填充 / 导出 UI 重做） | 测试版 | [v3.18.3.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.3.0) |
 | SlimeFinder v3.18.2.0（测试版：Litematica 农场投影导出） | 测试版 | [v3.18.2.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.2.0) |
 | SlimeFinder v3.18.1.5（正式版：语言实时切换 / 输入体验 / GPU 正确性） | 正式版 | [v3.18.1.5](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.5) |
 | SlimeFinder v3.18.1.4（测试版：GPU 正确性 / 开关绑定修复） | 测试版 | [v3.18.1.4](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.4) |
@@ -196,4 +197,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 189 个已发布版本。
+共 190 个已发布版本。
