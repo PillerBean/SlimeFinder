@@ -77,6 +77,14 @@ def in_true_shell(gx, gz, floor_y, afk_x, afk_y, afk_z):
     return 24.0 * 24.0 < d2 <= 128.0 * 128.0
 
 
+def in_walk_apron(gx, gz, floor_y, afk_x, afk_y, afk_z):
+    dx = gx - afk_x
+    dy = (floor_y + 1.0) - afk_y
+    dz = gz - afk_z
+    d2 = dx * dx + dy * dy + dz * dz
+    return d2 < 24.0 * 24.0 or (128.0 * 128.0 < d2 <= 134.0 * 134.0)
+
+
 def near(p, s, rad=1):
     return any((p[0] + dx, p[1] + dz) in s
                for dx in range(-rad, rad + 1) for dz in range(-rad, rad + 1))
@@ -132,17 +140,25 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             return state(y * W * D + z * W + x)
 
         bm = set()
+        apron = set()
         for z in range(D):
             for x in range(W):
                 if in_true_shell(x + px, z + pz, floor_y, ax, ay, az):
                     bm.add((x, z))
+                elif in_walk_apron(x + px, z + pz, floor_y, ax, ay, az):
+                    apron.add((x, z))
+        env = bm | apron
         platform = {(x, z) for z in range(D) for x in range(W) if st(x, z, 0) == obs}
         portals = {(x, z) for z in range(D) for x in range(W)
                    if any(st(x, z, y) == portal for y in range(H))}
 
-        # 1) outside hard shell rules
+        # 1) outside hard shell: full walk apron (solid fill), narrow 1-block
+        #    magma rim outside the apron, plus portal structures <=4 cells.
         outside = Counter(); bad_out = []; portal_out = []
         out_far = []
+        magma_pos = set()
+        fill_m = re.search(r"fill=([^;]+);", desc)
+        fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
         for y in range(H):
             for z in range(D):
                 for x in range(W):
@@ -150,35 +166,47 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     if sv == 0: continue
                     if (x, z) in bm: continue
                     nm = pal[sv]; outside[nm] += 1
-                    if not near((x, z), bm, OVERRUN):
-                        out_far.append((x, z, y, nm))
                     if nm == "minecraft:nether_portal":
                         portal_out.append((x, z))
+                        if not near((x, z), bm, OVERRUN):
+                            out_far.append((x, z, y, nm))
                     elif nm == "minecraft:magma_block":
-                        pass
+                        magma_pos.add((x, z))
+                        if y != 0 or not near((x, z), env, 1):
+                            out_far.append((x, z, y, nm))
                     elif nm == "minecraft:obsidian" and arch == "regular_stacked":
-                        pass
+                        if not near((x, z), bm, OVERRUN):
+                            out_far.append((x, z, y, nm))
                     elif nm == "minecraft:white_carpet" and arch == "regular_stacked":
-                        pass
+                        if not near((x, z), bm, OVERRUN):
+                            out_far.append((x, z, y, nm))
+                    elif nm == fill_name:
+                        if y != 0 or (x, z) not in apron:
+                            bad_out.append((x, z, y, nm))
                     else:
                         bad_out.append((x, z, y, nm))
         if bad_out:
             errors.append(f"{arch}: forbidden block outside hard shell: {bad_out[:5]} ({len(bad_out)})")
         if out_far:
-            errors.append(f"{arch}: block farther than {OVERRUN} outside shell: {out_far[:4]}")
-        if outside.get("minecraft:white_stained_glass", 0):
-            errors.append(f"{arch}: glass outside shell")
-        # Narrow magma rim, not a blanket: check small count, y0 only, adjacent to solid.
-        magma_pos = {(x, z) for z in range(D) for x in range(W)
-                     if (x, z) not in bm and st(x, z, 0) == magma}
-        if len(magma_pos) > 500:
-            errors.append(f"{arch}: magma outside hard shell too large ({len(magma_pos)}), looks like a blanket")
-        solid_any = {(x, z) for z in range(D) for x in range(W)
-                     if any(st(x, z, y) in (obs, portal) for y in range(H))}
-        for p in magma_pos:
-            if not near(p, solid_any, 1):
-                errors.append(f"{arch}: stray magma not adjacent to solid/portal at {p}")
-                break
+            errors.append(f"{arch}: outside-shell block outside its allowed band: {out_far[:4]}")
+        # Full walk apron must be completely filled (fill or stacked door bottom).
+        missing_apron = []
+        for (x, z) in apron:
+            sv = st(x, z, 0)
+            nm = pal[sv] if sv else "air"
+            if nm != fill_name and not (arch == "regular_stacked" and nm == "minecraft:obsidian"):
+                missing_apron.append((x, z, nm))
+        if missing_apron:
+            errors.append(f"{arch}: walk apron missing fill at {missing_apron[:4]} ({len(missing_apron)})")
+        # 1-block magma rim must only be outside the filled envelope.
+        if not magma_pos:
+            errors.append(f"{arch}: missing outer 1-block magma rim")
+        # Size / placement / apron metadata.
+        if (W, D) != (271, 271) or px != ax - 135 or pz != az - 135:
+            errors.append(f"{arch}: region/placement mismatch W={W} D={D} place=({px},{pz}) afk=({ax},{az})")
+        for key in ("walkApronOuter=6(fullRing);", "walkApronInner=24(fullDisk);", "rim=1(magma);"):
+            if key not in desc:
+                errors.append(f"{arch}: missing description key {key}")
         if not portal_out and arch != "regular_stacked":
             # main portal pattern reaches boundary; fallback may be zero in easy seeds
             pass

@@ -1327,7 +1327,8 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
     if (fill.isEmpty()) fill = QStringLiteral("minecraft:white_stained_glass");
     if (fill.compare(QLatin1String("air"), Qt::CaseInsensitive) == 0 ||
         fill.compare(QLatin1String("minecraft:air"), Qt::CaseInsensitive) == 0) {
-        fill = QStringLiteral("air");
+        setError(QStringLiteral("已取消空气填充选项；请选择实心方块作为底层与游走平台材料"));
+        return false;
     } else {
         if (!fill.contains(QLatin1Char(':'))) fill = QStringLiteral("minecraft:") + fill;
         for (const QChar c : fill) {

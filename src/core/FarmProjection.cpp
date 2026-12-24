@@ -273,14 +273,11 @@ bool writeProjectionFile(const std::string& outPath,
     const int64_t nowMs = static_cast<int64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
-    std::string name;
-    {
-        const std::u8string u8name = std::filesystem::u8path(outPath).filename().u8string();
-        name.assign(u8name.begin(), u8name.end());
-    }
-    if (name.empty())
-        name = slimeFarmProjectionFileName(profile.label, seed, farmArchitectureId(FarmArchitecture::RegularStackedPortals),
-                                           portalAxis, placementX, placementY, placementZ, fillBlock, currentProjectionTimestamp());
+    // Metadata.Name is the compact human-readable placement label shown in
+    // Litematica's info panel. It is intentionally decoupled from the shorter
+    // on-disk filename (`x_y_z.litematic`); full details stay in Description.
+    const std::string name = std::to_string(placementX) + "," + std::to_string(placementY) +
+                             "," + std::to_string(placementZ);
     std::string desc = "SlimeFinder Java " + profile.label + " farm projection";
     desc += "; seed=" + std::to_string(seed);
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkY) + "," + std::to_string(afkZ);
@@ -290,7 +287,9 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afkCenter=blockXZ+feetY";
     desc += "; inner=24(open)";
     desc += "; outer=128(inclusive)";
-    desc += "; outerMargin=1.5(magmaOnly)";
+    desc += "; walkApronOuter=6(fullRing)";
+    desc += "; walkApronInner=24(fullDisk)";
+    desc += "; rim=1(magma)";
     desc += "; slimeChunks=" + std::to_string(slimeChunks);
     desc += "; builtChunks=" + std::to_string(builtChunks);
     desc += "; portalBlocks=" + std::to_string(portalCount);
@@ -316,9 +315,12 @@ bool writeProjectionFile(const std::string& outPath,
     std::vector<uint8_t> meta;
     {
         std::vector<uint8_t> np; nbtStr(np, name); nbtTag(meta, 8, "Name", np);
-        std::string author = "SlimeFinder | " + farmArchitectureDisplayNameFromId(architecture) +
-                             (portalAxis == "x" ? "X" : "Z") + " | seed " + std::to_string(seed) +
-                             " | Java " + profile.label + " | fill " + fillBlock;
+        // Litematica draws "Schematic by: " + Author on a single ~170 px line.
+        // Keep the in-game author summary short enough to fit; full attribution
+        // and every detail remain in Description.
+        const std::string archShort = (architecture == "regular_stacked") ? "堆"
+                                    : (architecture == "cut") ? "切" : "棋";
+        const std::string author = "s" + std::to_string(seed) + " " + archShort + " " + profile.label;
         std::vector<uint8_t> ap; nbtStr(ap, author); nbtTag(meta, 8, "Author", ap);
         std::vector<uint8_t> dp; nbtStr(dp, desc); nbtTag(meta, 8, "Description", dp);
         nbtTag(meta, 3, "RegionCount", i32Payload(1));
@@ -431,10 +433,11 @@ const ProjectionProfileRow kProjectionProfiles[] = {
     {"1.12.2",  1343, 4, -1, 0},
 };
 
-constexpr int kOuterRadius = 128;
-constexpr int kInnerRadius = 24;
-constexpr int kGridExtent = 132; // shell radius + rim + slight portal excess
-constexpr int kGridSize = kGridExtent * 2 + 1;
+    constexpr int kOuterRadius = 128;
+    constexpr int kInnerRadius = 24;
+    constexpr int kWalkApronOuter = 6; // full outer walk apron: 128..134
+    constexpr int kGridExtent = kOuterRadius + kWalkApronOuter + 1; // 135: apron + 1 magma rim
+    constexpr int kGridSize = kGridExtent * 2 + 1;
 constexpr int kDoorLocalX[6] = {0, 3, 6, 9, 12, 15};
 
 // Block-center distance from the AFK block center. For block center (gx+0.5)
@@ -510,6 +513,25 @@ bool inStackedDoorEnvelope(int gx, int gz, int floorY, int afkX, int afkY, int a
     return d2 > inner * inner && d2 <= outer * outer;
 }
 
+// Full walk apron (v3.18.2.x): solid floor at F in the whole 24 inner hole and
+// in the 128..128+6 outer ring. Those cells NEVER count as spawnable endpoints;
+// they only give the random spawn-walk start position a chance to select the
+// platform-level air block y=F+1 (the start y is chosen from the start column's
+// WORLD_SURFACE before the horizontal -5..+5 walk). The search / usable area
+// stays strictly 24..128.
+bool inWalkApron(int gx, int gz, int floorY, int afkX, int afkY, int afkZ)
+{
+    const double dx = static_cast<double>(gx) - static_cast<double>(afkX);
+    const double dy = (static_cast<double>(floorY) + 1.0) - static_cast<double>(afkY);
+    const double dz = static_cast<double>(gz) - static_cast<double>(afkZ);
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    const double hard = static_cast<double>(kOuterRadius) * kOuterRadius;
+    const double outer = static_cast<double>(kOuterRadius + kWalkApronOuter) *
+                         static_cast<double>(kOuterRadius + kWalkApronOuter);
+    return d2 < static_cast<double>(kInnerRadius) * kInnerRadius ||
+           (d2 > hard && d2 <= outer);
+}
+
 struct ProjectionBuild {
     std::vector<PaletteEntry> palette;
     std::vector<uint8_t> states;
@@ -540,8 +562,12 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
 {
     out = ProjectionBuild{};
     std::string fillBlock = fillBlockIn.empty() ? "minecraft:white_stained_glass" : fillBlockIn;
-    const bool fillIsAir = (fillBlock == "air" || fillBlock == "minecraft:air");
-    if (fillIsAir) fillBlock = "air";
+    // v3.18.2.x: the "air fill" option was removed. An apron must be a solid
+    // heightmap surface (walking starts select y=F+1 from the start column's
+    // WORLD_SURFACE), so an air request is normalised to white glass.
+    if (fillBlock == "air" || fillBlock == "minecraft:air")
+        fillBlock = "minecraft:white_stained_glass";
+    const bool fillIsAir = false;
     const bool axisZ = (portalAxis != "x");
     const int baseY = profile.baseY;
 
@@ -558,6 +584,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     const size_t cellCount = static_cast<size_t>(kGridSize) * kGridSize;
     std::vector<uint8_t> boundaryMask(cellCount, 0);
     std::vector<uint8_t> doorMask(cellCount, 0);
+    std::vector<uint8_t> apronMask(cellCount, 0);
 
     // ---- 1. Clip the platform first to the HARD game spawn sphere. ----
     // Top-centre point (x+0.5, F+1, z+0.5) vs the AFK block centre in X/Z and
@@ -569,6 +596,8 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (inTrueSpawnShell(gx, gz, baseY, afkX, afkY, afkZ))
                 boundaryMask[idx] = 1;
+            else if (inWalkApron(gx, gz, baseY, afkX, afkY, afkZ))
+                apronMask[idx] = 1;
             if (inStackedDoorEnvelope(gx, gz, baseY, afkX, afkY, afkZ))
                 doorMask[idx] = 1;
         }
@@ -914,23 +943,26 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
-            if (solid[idx]) continue;
+            if (solid[idx] || boundaryMask[idx] || apronMask[idx]) continue;
             bool touch = false;
             for (int nz = -1; nz <= 1 && !touch; ++nz) {
                 for (int nx = -1; nx <= 1; ++nx) {
                     if (!nx && !nz) continue;
                     const int nxx = gx + nx, nzz = gz + nz;
                     if (!inGrid(nxx, nzz)) continue;
-                    if (solid[static_cast<size_t>(gi(nxx, nzz))]) { touch = true; break; }
+                    const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
+                    if (solid[nidx] || boundaryMask[nidx] || apronMask[nidx]) {
+                        touch = true; break;
+                    }
                 }
             }
             if (touch) ring[idx] = 1;
         }
     }
 
-    // Fixed 265 x 265 region, centred on the AFK block coordinate. The MiniHUD
-    // margin boundary reaches up to -131..+130 in X/Z; rim + slight portal
-    // overhang fit within -132..+132, so the AFK point stays at local (132,132).
+    // Fixed 271 x 271 region, centred on the AFK block coordinate. Hard shell
+    // 128 + full walk apron 6 = 134, plus one magma rim = 135; the AFK point is
+    // local (135,135). Search/usable area still only uses 24..128.
     out.width = kGridSize;
     out.depth = kGridSize;
     out.placeX = baseGX;
@@ -967,16 +999,16 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                           static_cast<size_t>(lz) * out.width + lx];
     };
 
-    // Bottom layer: platform + stacked door bottoms + fill strictly inside the
-    // hard shell. Outside the hard shell only a narrow magma rim around actual
-    // solid/portal structures (no full outer magma blanket).
+    // Bottom layer: platform + stacked door bottoms + solid fill. Fill covers
+    // both the hard shell and the full walk apron (24 hole + outer 128..134);
+    // a narrow one-block magma rim wraps the whole filled envelope.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (solid[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxObsidian);
             else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
-            else if (boundaryMask[idx])
-                at(gx, gz, 0) = fillIsAir ? 0 : static_cast<uint8_t>(idxFill);
+            else if (boundaryMask[idx] || apronMask[idx])
+                at(gx, gz, 0) = static_cast<uint8_t>(idxFill);
         }
     }
 
@@ -1168,15 +1200,17 @@ std::string slimeFarmProjectionFileName(const std::string& javaVersion,
                                         const std::string& fillBlock,
                                         const std::string& timestamp)
 {
-    // Ultra-short name: ONLY the placement coordinates. Seed / version /
-    // architecture / material / time are stored in Metadata (Description+Author).
+    // Decimal placement coordinates in a compact underscore form. Commas were
+    // removed because Litematica's file-list column is very narrow and clips
+    // the tail; Y is kept here too (it is still a pure decimal coordinate).
+    // The full human-readable placement is also stored as Metadata.Name.
     (void)javaVersion;
     (void)worldSeed;
     (void)architectureId;
     (void)portalAxis;
     (void)fillBlock;
     (void)timestamp;
-    return std::to_string(placementX) + "," + std::to_string(placementY) + "," +
+    return std::to_string(placementX) + "_" + std::to_string(placementY) + "_" +
            std::to_string(placementZ) + ".litematic";
 }
 

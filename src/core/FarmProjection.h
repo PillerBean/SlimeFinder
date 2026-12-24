@@ -86,15 +86,17 @@ struct FarmProjectionStats {
     FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Projection build rule (v3.18.2.0 local, round 2):
+// Projection build rule (v3.18.2.0 local, round 4):
 //   Test point = floor block TOP CENTRE (x+0.5, floorY+1, z+0.5).
 //   Centre = AFK block centre in X/Z (afk+0.5) and player feet Y (afkY), so
 //   dx = gx-afkX, dy = floorY+1-afkY, dz = gz-afkZ.
 //   Hard game shell: 24^2 < d2 <= 128^2 (24 excluded, 128 included).
 //   Platform / fill / stacked door frames stay strictly inside the hard shell.
-//   Outside it: magma only, filling the MiniHUD Despawn display band
-//   (radius 128 + margin 1.5, horizontal delta clamped +/-1.5); portal blocks
-//   may exceed the hard shell by at most one cell (cut/checker boundary fallback).
+//   Walk apron: the whole 24 inner hole and the full 128..134 outer ring are
+//   solid fill (NOT counted as usable spawn area). They only give the random
+//   spawn-walk start point a chance to select y=F+1 from WORLD_SURFACE.
+//   Outside the filled envelope only a 1-block magma rim remains; portal
+//   structures may exceed the hard shell by at most 4 cells. Air fill is removed.
 //   Stacked uses complete framed doors only (NO single-block portal fallback);
 //   boundary platform that cannot fit a framed door is trimmed.
 //   Cut/checker main pattern is platform-only; fallback portals cover only
@@ -136,9 +138,9 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
 // Local generation timestamp yyyyMMdd-HHmmss (preview/API compatibility; filenames no longer use it).
 std::string currentProjectionTimestamp();
 
-// Ultra-short naming format: ONLY placement coordinates, e.g. -268,-64,-156.litematic.
-// Seed / Java version / architecture / fill / counts live in Metadata.Description
-// and the Metadata.Author summary; TimeCreated holds the generation time.
+// Decimal placement name: x_y_z.litematic (e.g. -135_-64_-135.litematic).
+// Metadata.Name = x,y,z (readable placement label), Metadata.Author = compact
+// "s<seed> <arch> <version>", Metadata.Description = all details.
 std::string slimeFarmProjectionFileName(const std::string& javaVersion,
                                         int64_t worldSeed,
                                         const std::string& architectureId,

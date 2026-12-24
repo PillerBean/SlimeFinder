@@ -11,7 +11,7 @@ Item {
     property var info: ({})
     property string architectureId: "regular_stacked"
     property string portalAxis: "z"
-    property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "air", "custom"]
+    property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "custom"]
     property var architectureModel: [
         { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；只用完整门框（含边框/地毯，可向壳外最多4格覆盖边界平台）；不用单格门兜底", available: true },
         { id: "cut", name: "切门式", desc: "无门框；壳内门位条带 + 边界用 2×2 大传送门块兜底；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
@@ -49,7 +49,7 @@ Item {
     }
 
     function resolvedFill() {
-        if (materialCombo.currentIndex === 3) {
+        if (materialCombo.currentIndex === 2) {
             let t = customField.text.trim()
             if (t.length === 0) return "minecraft:white_stained_glass"
             if (t.indexOf(":") < 0) t = "minecraft:" + t
@@ -231,14 +231,13 @@ Item {
                     Layout.preferredWidth: 168
                     model: [backend.tr("白色染色玻璃", backend.languageRevision),
                             backend.tr("普通玻璃", backend.languageRevision),
-                            backend.tr("空气（不铺底层）", backend.languageRevision),
                             backend.tr("自定义方块 ID", backend.languageRevision)]
                     currentIndex: 0
                     onActivated: root.refresh()
                 }
                 Field {
                     id: customField
-                    visible: materialCombo.currentIndex === 3
+                    visible: materialCombo.currentIndex === 2
                     Layout.fillWidth: true
                     Layout.preferredWidth: 210
                     placeholder: "minecraft:white_concrete"
@@ -256,7 +255,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("平台/白玻璃严格在 24–128 硬刷怪球壳内（方块顶面中心；挂机点=方块 X/Z 中心+脚部 Y）。24 只约束尝试点；另按 1.20.5+ 史莱姆 2.08³ 碰撞箱算可刷怪面积。界外不铺岩浆带，只允许窄岩浆边与传送门结构略微越界。", backend.languageRevision)
+                text: backend.tr("平台/白玻璃严格在 24–128 硬刷怪球壳内（方块顶面中心；挂机点=方块 X/Z 中心+脚部 Y）。24 只约束尝试点；另按 1.20.5+ 史莱姆 2.08³ 碰撞箱算可刷怪面积。24 洞整圈铺满 + 外圈 128–134 整圈铺实心游走缓冲（不计可刷怪面积，只为刷怪游走起点），最外圈仅 1 格岩浆边。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
@@ -264,7 +263,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("堆门式只用完整门框（可向壳外延伸至多4格覆盖边界平台）；切门/棋盘边界用 2×2 大传送门块兜底。文件名只保留放置坐标，其余信息在 Description/Author。挂机点坐标为方块坐标，/tp 会到方块中心；无高度结果默认底层+6。", backend.languageRevision)
+                text: backend.tr("堆门式只用完整门框（可向壳外延伸至多4格覆盖边界平台）；切门/棋盘边界用 2×2 大传送门块兜底。已取消空气填充。文件名用十进制 x_y_z，Metadata.Name 显示完整坐标；挂机点坐标为方块坐标，/tp 会到方块中心；无高度结果默认底层+6。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
