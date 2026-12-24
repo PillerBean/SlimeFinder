@@ -273,7 +273,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             dx, dy, dz = gx - ax, (floor_y + 1) - ay, gz - az
             d2 = dx * dx + dy * dy + dz * dz
             if d2 <= 576 or d2 > 16384: continue
-            if st(x, z, 1) != 0: continue  # attempt block must be air
+            # Portal blocks are valid spawn surface (MC-79212); only collision
+            # blocks in the 2.08^3 spawn AABB remove a platform cell.
             collide = False
             for oy in (1, 2, 3):
                 for oz in (-1, 0, 1):

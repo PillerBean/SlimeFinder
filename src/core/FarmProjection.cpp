@@ -1024,8 +1024,10 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     // must be strictly farther than 24 from the player feet (block-centre X/Z).
     // Independently, 1.20.5+ slime spawning checks the 4x-scaled spawn AABB
     // (2.08^3) against blocks at the SAME anchor. Portal blocks have no collision;
-    // obsidian frames do. We additionally require the attempt block itself to be
-    // air (portal/frame cells are not counted as usable spawn surface).
+    // obsidian frames do. Portal cells are VALID spawn surface: mob spawning no
+    // longer requires an air attempt block, and slimes can spawn inside nether
+    // portal blocks (MC-79212, still confirmed in 26.3). Only collision blocks
+    // (e.g. obsidian frames) in the 3x3x3 spawn volume remove a platform cell.
     {
         const int h = afkY - (baseY + 1);
         const double hd = static_cast<double>(h);
@@ -1043,7 +1045,6 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                 const double dz = static_cast<double>(gz - afkZ);
                 const double d2 = dx * dx + dy * dy + dz * dz;
                 if (d2 <= 576.0 || d2 > 16384.0) { ++blocked; continue; }
-                if (at(gx, gz, 1) != 0) { ++blocked; continue; } // portal/frame in attempt block
                 bool collide = false;
                 for (int oy = 1; oy <= 3 && !collide; ++oy) {
                     for (int oz = -1; oz <= 1 && !collide; ++oz) {

@@ -4081,7 +4081,7 @@ static void testFarmProjection()
               "stacked uses complete framed doors only; expanded door envelope covers boundary");
         CHECK(st.fallbackCount == 0 && st.fallbackBlocks == 0 && st.portalGroups == 102,
               "stacked has NO portal-block fallback; connected groups match framed doors");
-        CHECK(st.totalBlocks == 57151 && st.usableSpawnBlocks == 1755,
+        CHECK(st.totalBlocks == 57151 && st.usableSpawnBlocks == 2811,
               "stacked total blocks / usable spawn area match geometry");
     }
 
@@ -4109,7 +4109,7 @@ static void testFarmProjection()
         CHECK(stCut.portalCount == 1284 && stCut.doorCount == 102 && stCut.portalGroups == 102,
               "cut: on-platform strips + 2x2 fallback patches, contiguous strips merged");
         CHECK(stCut.fallbackCount == 4 && stCut.fallbackBlocks == 14 && stCut.totalBlocks == 51081 &&
-              stCut.width == 265 && stCut.builtChunks == 18 && stCut.usableSpawnBlocks == 2576,
+              stCut.width == 265 && stCut.builtChunks == 18 && stCut.usableSpawnBlocks == 3846,
               "cut uses hard shell / narrow magma rim / 2x2 fallback patches");
         std::filesystem::remove(cutPath);
 
@@ -4121,7 +4121,7 @@ static void testFarmProjection()
         CHECK(stChk.portalCount == 967 && stChk.doorCount == 0 && stChk.fallbackCount == 0,
               "checker pattern on platform covers all cells; no fallback needed");
         CHECK(stChk.totalBlocks == 50764 && stChk.width == 265 && stChk.builtChunks == 18 &&
-              stChk.usableSpawnBlocks == 2879,
+              stChk.usableSpawnBlocks == 3846,
               "checker keeps the same new sphere base/rim");
         std::filesystem::remove(chkPath);
     }
@@ -4134,7 +4134,7 @@ static void testFarmProjection()
         CHECK(pv.slimeChunks == 27 && pv.builtChunks == 27,
               "all negative-coordinate chunks stay built; no platform trimming");
         CHECK(pv.doorCount == 147 && pv.portalCount == 5883 && pv.fallbackCount == 0 &&
-              pv.portalGroups == 143 && pv.usableSpawnBlocks == 2751,
+              pv.portalGroups == 143 && pv.usableSpawnBlocks == 4404,
               "negative-coordinate stacked boundary counts match");
         CHECK(pv.width == 265 && pv.depth == 265 &&
               pv.placement.x == -268 && pv.placement.y == -64 && pv.placement.z == -156,
@@ -4145,11 +4145,11 @@ static void testFarmProjection()
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "cut", "z", &pvCut, &err) &&
               pvCut.portalCount == 1960 && pvCut.doorCount == 143 && pvCut.portalGroups == 143 &&
               pvCut.fallbackCount == 7 && pvCut.fallbackBlocks == 25 &&
-              pvCut.builtChunks == 27 && pvCut.usableSpawnBlocks == 3964,
+              pvCut.builtChunks == 27 && pvCut.usableSpawnBlocks == 5899,
               "negative-coordinate cut counts / 10 contiguous merges match");
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "checker", "z", &pvChk, &err) &&
               pvChk.portalCount == 1486 && pvChk.fallbackCount == 4 && pvChk.fallbackBlocks == 16 &&
-              pvChk.builtChunks == 27 && pvChk.usableSpawnBlocks == 4429,
+              pvChk.builtChunks == 27 && pvChk.usableSpawnBlocks == 5899,
               "negative-coordinate checker counts match");
     }
 
@@ -4159,17 +4159,17 @@ static void testFarmProjection()
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x", &pvX, &err),
               "X-orientation stacked preview works");
         CHECK(pvX.portalAxis == "x" && pvX.doorCount == 102 && pvX.portalCount == 3792 &&
-              pvX.fallbackCount == 0 && pvX.portalGroups == 102 && pvX.usableSpawnBlocks == 1761,
+              pvX.fallbackCount == 0 && pvX.portalGroups == 102 && pvX.usableSpawnBlocks == 2817,
               "X-orientation stacked rotates and shortens doors");
         CHECK(pvX.width == 265 && pvX.depth == 265 && pvX.builtChunks == 18,
               "X-orientation keeps the same clipped platform/sphere bounds");
         FarmProjectionPreview pvCutX, pvChkX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "x", &pvCutX, &err) &&
               pvCutX.doorCount == 104 && pvCutX.portalCount == 1284 && pvCutX.fallbackCount == 7 &&
-              pvCutX.fallbackBlocks == 25 && pvCutX.usableSpawnBlocks == 2587,
+              pvCutX.fallbackBlocks == 25 && pvCutX.usableSpawnBlocks == 3846,
               "X-orientation cut counts match");
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "checker", "x", &pvChkX, &err) &&
-              pvChkX.portalCount == 965 && pvChkX.fallbackCount == 0 && pvChkX.usableSpawnBlocks == 2881,
+              pvChkX.portalCount == 965 && pvChkX.fallbackCount == 0 && pvChkX.usableSpawnBlocks == 3846,
               "X-orientation checker transposes the pattern");
         const auto xPath = dir / "slime_farm_projection_axis_x.litematic";
         FarmProjectionStats stX;
@@ -4177,7 +4177,7 @@ static void testFarmProjection()
                                         "minecraft:white_stained_glass", xPath.string(), &stX, &err),
               "X-orientation export works");
         CHECK(stX.portalCount == 3792 && stX.doorCount == 102 && stX.totalBlocks == 57178 &&
-              stX.fallbackCount == 0 && stX.usableSpawnBlocks == 1761,
+              stX.fallbackCount == 0 && stX.usableSpawnBlocks == 2817,
               "X-orientation stacked export counts match");
         std::filesystem::remove(xPath);
         FarmProjectionPreview badAxis;
@@ -4212,7 +4212,7 @@ static void testFarmProjection()
         CHECK(previewSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z", &pv, &err),
               "1.17.1 preview works");
         CHECK(pv.supported && pv.placement.y == 0 && pv.builtChunks == 18 && pv.portalCount == 3783 &&
-              pv.usableSpawnBlocks == 1755,
+              pv.usableSpawnBlocks == 2811,
               "1.17.1 uses base Y 0 and the same sphere geometry");
         CHECK(pv.fileName == "-132,0,-132.litematic",
               "1.17.1 filename is only placement");
