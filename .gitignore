@@ -59,3 +59,4 @@ desktop.ini
 
 timing_samples.tsv
 timing_predictions.tsv
+__pycache__/
