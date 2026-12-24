@@ -14,7 +14,7 @@ Item {
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "custom"]
     property var architectureModel: [
         { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；门内长 15 格，相邻门共用端部门框（部分方向多出 1 格门框）；只用完整门框（含边框/地毯，可越出平台最多4格）；门框不随刷怪平台裁剪", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；每区块 6 条门带，每条 15 格（内部更密）；仅保留基座为黑曜石/岩浆的传送门；已相邻的连续门带自动合并（≤21 格，不改位置）", available: true },
+        { id: "cut", name: "切门式", desc: "无门框；每区块 6 条门带，每条 15 格，位于 t=0..14（内部更密、边界无兜底）；仅保留基座为黑曜石/岩浆的传送门；相邻连续门带自动合并（≤21 格，不改位置）", available: true },
         { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；边界漏覆盖用 2×2 大传送门块兜底", available: true }
     ]
 

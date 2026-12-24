@@ -4106,11 +4106,11 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "z",
                                         "minecraft:white_stained_glass", cutPath.string(), &stCut, &err),
               "cut export succeeds");
-        CHECK(stCut.portalCount == 1367 && stCut.doorCount == 102 && stCut.portalGroups == 102,
-              "cut: strips + magma-supported fallback fragments, contiguous strips merged");
-        CHECK(stCut.fallbackCount == 4 && stCut.fallbackBlocks == 12 && stCut.totalBlocks == 59356 &&
+        CHECK(stCut.portalCount == 1405 && stCut.doorCount == 102 && stCut.portalGroups == 102,
+              "cut: length-15 strips at t=0..14; full coverage, zero fallback");
+        CHECK(stCut.fallbackCount == 0 && stCut.fallbackBlocks == 0 && stCut.totalBlocks == 59394 &&
               stCut.width == 273 && stCut.builtChunks == 18 && stCut.usableSpawnBlocks == 3846,
-              "cut uses hard shell + cross-section+8 walk apron / magma surround / supported fallback");
+              "cut uses hard shell + cross-section+8 walk apron / magma surround / t0..14 strips");
         std::filesystem::remove(cutPath);
 
         const auto chkPath = dir / "slime_farm_projection_checker.litematic";
@@ -4143,8 +4143,8 @@ static void testFarmProjection()
               "preview filename is only placement");
         FarmProjectionPreview pvCut, pvChk;
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "cut", "z", &pvCut, &err) &&
-              pvCut.portalCount == 2088 && pvCut.doorCount == 145 && pvCut.portalGroups == 145 &&
-              pvCut.fallbackCount == 4 && pvCut.fallbackBlocks == 10 &&
+              pvCut.portalCount == 2100 && pvCut.doorCount == 144 && pvCut.portalGroups == 144 &&
+              pvCut.fallbackCount == 0 && pvCut.fallbackBlocks == 0 &&
               pvCut.builtChunks == 27 && pvCut.usableSpawnBlocks == 5899,
               "negative-coordinate cut counts / 9 contiguous merges match");
         CHECK(previewSlimeFarmProjection(12345, -136, -24, -58, "26.3", "checker", "z", &pvChk, &err) &&
@@ -4165,8 +4165,8 @@ static void testFarmProjection()
               "X-orientation keeps the same clipped platform/sphere bounds");
         FarmProjectionPreview pvCutX, pvChkX;
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "cut", "x", &pvCutX, &err) &&
-              pvCutX.doorCount == 104 && pvCutX.portalCount == 1362 && pvCutX.fallbackCount == 7 &&
-              pvCutX.fallbackBlocks == 18 && pvCutX.usableSpawnBlocks == 3846,
+              pvCutX.doorCount == 102 && pvCutX.portalCount == 1398 && pvCutX.fallbackCount == 0 &&
+              pvCutX.fallbackBlocks == 0 && pvCutX.usableSpawnBlocks == 3846,
               "X-orientation cut counts match");
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.3", "checker", "x", &pvChkX, &err) &&
               pvChkX.portalCount == 965 && pvChkX.fallbackCount == 0 && pvChkX.usableSpawnBlocks == 3846,

@@ -757,19 +757,19 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             }
         }
     } else if (arch == FarmArchitecture::CutPortals) {
-        // Main cut portals: only on platform cells, at the six original door
-        // lines and inside the original 14-block interior. No off-platform
-        // extension here; only uncovered SHELL-BOUNDARY cells get fallback later.
+        // Main cut portals: six door lines, length-15 strips at t=0..14 (row 0
+        // covers the former boundary gap; row 15 stays open so adjacent chunks
+        // do not merge into a 32-long >21 portal). Candidates are laid across
+        // every selected chunk cell; the support filter keeps obsidian/magma.
         for (size_t ci = 0; ci < selectedCx.size(); ++ci) {
             const int cx = selectedCx[ci], cz = selectedCz[ci];
             const int chunkMinX = cx * 16, chunkMinZ = cz * 16;
             for (int di = 0; di < 6; ++di) {
-                for (int t = 1; t <= 15; ++t) {
+                for (int t = 0; t <= 14; ++t) {
                     const int gx = axisZ ? chunkMinX + kDoorLocalX[di] : chunkMinX + t;
                     const int gz = axisZ ? chunkMinZ + t : chunkMinZ + kDoorLocalX[di];
                     if (!inGrid(gx, gz)) continue;
                     const size_t idx = static_cast<size_t>(gi(gx, gz));
-                    if (!platform[idx]) continue;
                     portalMask[idx] = 1;
                     ++out.portalCount;
                 }

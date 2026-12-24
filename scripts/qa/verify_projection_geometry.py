@@ -356,15 +356,17 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     phase = (gx - 2 * gz) if axis == "z" else (gz - 2 * gx)
                     if phase % 4 == 0: main.add((x, z))
             else:
+                # Cut full-16-row pattern: candidates on every selected-chunk
+                # cell, then only obsidian/magma-backed columns survive.
                 main = set()
-                for (x, z) in check_platform:
-                    gx, gz = x + px, z + pz
-                    lx = gx - (gx // 16) * 16
-                    lz = gz - (gz // 16) * 16
-                    if axis == "z":
-                        if lx in (0, 3, 6, 9, 12, 15) and 1 <= lz <= 15: main.add((x, z))
-                    else:
-                        if lz in (0, 3, 6, 9, 12, 15) and 1 <= lx <= 15: main.add((x, z))
+                for (cx, cz) in selected_chunks:
+                    for di in (0, 3, 6, 9, 12, 15):
+                        for t in range(0, 15):
+                            gx = cx * 16 + (di if axis == "z" else t)
+                            gz = cz * 16 + (t if axis == "z" else di)
+                            x, z = gx - px, gz - pz
+                            if not (0 <= x < W and 0 <= z < D): continue
+                            if st(x, z, 0) in (obs, magma): main.add((x, z))
             fallback = portals - main
             if len(fallback) != desc_fbb:
                 errors.append(f"{arch}: fallback blocks {len(fallback)} != desc {desc_fbb}")
