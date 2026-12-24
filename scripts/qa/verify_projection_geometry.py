@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Geometry audit for the round-10 projection rules.
+"""Geometry audit for the round-11 projection rules (incl. 1.14+ piglin traps).
 
 Checks real exported 26.3 projections:
   * Spawn platform strictly inside 24..128 (selected slime chunks only);
@@ -20,6 +20,8 @@ Checks real exported 26.3 projections:
   * Every portal column stands on obsidian or magma (glass-backed removed).
   * Cut doors == portalGroups == 4-connected groups; bbox <= 21.
   * Metadata usableSpawnBlocks equals independent recomputation from decoded blocks.
+  * Java 1.14+ trap: 3x3 wither-rose ring at F+1 + floating turtle egg at F+2
+    in non-slime chunks only; 23-block lure coverage of every platform cell.
 """
 from __future__ import annotations
 
@@ -36,6 +38,33 @@ from verify_projection_versions import read_nbt  # noqa: E402
 ROOT = HERE.parents[1]
 EXE = ROOT / "build" / "slime_tests.exe"
 OVERRUN = 4
+MULT = 0x5DEECE66D
+MASK48 = (1 << 48) - 1
+
+
+def _i32(v: int) -> int:
+    v &= 0xFFFFFFFF
+    return v - (1 << 32) if v >= (1 << 31) else v
+
+
+def is_slime_java(seed: int, cx: int, cz: int) -> bool:
+    """Exact Java slime chunk predicate used by SlimeEngine::isSlimeChunkJava."""
+    row = (seed + _i32(cz * cz) * 4392871 + _i32(cz * 389711)) & ((1 << 64) - 1)
+    t1 = _i32(_i32(cx * cx) * 4987142)
+    t2 = _i32(cx * 5947611)
+    s = (row + (t1 & ((1 << 64) - 1)) + (t2 & ((1 << 64) - 1))) & ((1 << 64) - 1)
+    s = ((s ^ 987234911) ^ MULT) & MASK48
+    for _ in range(8):
+        s = (s * MULT + 11) & MASK48
+        bits = s >> 17
+        val = bits % 10
+        if bits - val + 9 >= 0:
+            return val == 0
+    return False
+
+
+def footprint_of(tx: int, tz: int):
+    return [(tx + ox, tz + oz) for ox in (-1, 0, 1) for oz in (-1, 0, 1)]
 
 
 def export(tmp: Path, name: str, seed: int, afk_x: int, afk_z: int,
@@ -147,6 +176,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         carpet = pal.index("minecraft:white_carpet")
         glass = pal.index("minecraft:white_stained_glass")
         magma = pal.index("minecraft:magma_block")
+        wrose = pal.index("minecraft:wither_rose") if "minecraft:wither_rose" in pal else -1
+        egg = pal.index("minecraft:turtle_egg") if "minecraft:turtle_egg" in pal else -1
         m = re.search(r"afk=(-?\d+),(-?\d+),(-?\d+)", desc)
         ax, ay, az = map(int, m.groups())
         m = re.search(r"placement=(-?\d+),(-?\d+),(-?\d+)", desc)
@@ -159,6 +190,14 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         desc_built = int(re.search(r"builtChunks=(\d+)", desc).group(1))
         desc_usable = int(re.search(r"usableSpawnBlocks=(\d+)", desc).group(1))
         desc_usable_pct = float(re.search(r"usableSpawnPercent=([\d.]+)", desc).group(1))
+        desc_traps = int(re.search(r"piglinTraps=(\d+)", desc).group(1))
+        if desc_traps > 0:
+            desc_roses = int(re.search(r"piglinTrapRoses=(\d+)", desc).group(1))
+            desc_eggs = int(re.search(r"piglinTrapEggs=(\d+)", desc).group(1))
+            m = re.search(r"piglinTrapCovered=(\d+)/(\d+)", desc)
+            desc_covered, desc_target = map(int, m.groups())
+        else:
+            desc_roses = desc_eggs = desc_covered = desc_target = 0
 
         def st(x, z, y):
             return state(y * W * D + z * W + x)
@@ -303,6 +342,10 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     elif nm == fill_name:
                         if y != 0 or (x, z) not in apron:
                             bad_out.append((x, z, y, nm))
+                    elif nm in ("minecraft:wither_rose", "minecraft:turtle_egg"):
+                        # Piglin-trap blocks in the outer band are validated as
+                        # complete trap sites below.
+                        pass
                     else:
                         bad_out.append((x, z, y, nm))
         if bad_out:
@@ -409,6 +452,78 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             else:
                 merged = 0
 
+        # 2b) Round-11 piglin traps (Java 1.14+). Structure per 3x3 site:
+        #   F+1: 111 / 101 / 111 wither roses around centre air;
+        #   F+2: 000 / 020 / 000 single floating turtle egg (default eggs=1);
+        #   F+3/F+4: air (turtle egg needs 2 air above);
+        #   all nine footprint cells are floor fill in NON-slime chunks.
+        # Eggs cover every selected-chunk spawn-platform cell within 23 blocks
+        # horizontally (Chebyshev square = 47x7x47 detection box).
+        if desc_traps > 0:
+            if wrose < 0 or egg < 0:
+                errors.append(f"{arch}: piglinTraps>0 but rose/egg block missing from palette")
+            else:
+                rose_cells = {(x, z) for z in range(D) for x in range(W) if st(x, z, 1) == wrose}
+                egg_cells = {(x, z) for z in range(D) for x in range(W) if st(x, z, 2) == egg}
+                rose_any = [(x, z, y) for y in range(H) for z in range(D) for x in range(W)
+                            if st(x, z, y) == wrose]
+                egg_any = [(x, z, y) for y in range(H) for z in range(D) for x in range(W)
+                           if st(x, z, y) == egg]
+                if len(egg_cells) != desc_traps:
+                    errors.append(f"{arch}: egg sites {len(egg_cells)} != desc {desc_traps}")
+                if len(rose_cells) != desc_roses or len(rose_cells) != 8 * desc_traps:
+                    errors.append(f"{arch}: rose blocks {len(rose_cells)} != desc {desc_roses}")
+                if len(rose_any) != len(rose_cells) or len(egg_any) != len(egg_cells):
+                    errors.append(f"{arch}: rose/egg exists outside F+1/F+2 trap layers")
+                footprint = set()
+                for (tx, tz) in sorted(egg_cells):
+                    ring = {(tx + ox, tz + oz) for ox in (-1, 0, 1) for oz in (-1, 0, 1)
+                            if ox or oz}
+                    footprint |= ring | {(tx, tz)}
+                    bad_site = None
+                    for (xx, zz) in footprint_of(tx, tz):
+                        if not (0 <= xx < W and 0 <= zz < D):
+                            bad_site = ("out-of-grid", xx, zz); break
+                        gxx, gzz = xx + px, zz + pz
+                        if st(xx, zz, 0) != glass:
+                            bad_site = ("floor-not-fill", xx, zz, pal[st(xx, zz, 0)] if st(xx, zz, 0) else "air"); break
+                        if is_slime_java(seed, gxx // 16, gzz // 16):
+                            bad_site = ("slime-chunk", xx, zz); break
+                        want1 = wrose if (xx, zz) in ring else 0
+                        if st(xx, zz, 1) != want1:
+                            bad_site = ("rose-layer", xx, zz, st(xx, zz, 1), want1); break
+                        want2 = egg if (xx, zz) == (tx, tz) else 0
+                        if st(xx, zz, 2) != want2:
+                            bad_site = ("egg-layer", xx, zz, st(xx, zz, 2), want2); break
+                        for yy in (3, 4, 5):
+                            if st(xx, zz, yy) != 0:
+                                bad_site = ("air-above-egg", xx, zz, yy); break
+                        if bad_site: break
+                    if bad_site:
+                        errors.append(f"{arch}: bad piglin trap at {(tx + px, tz + pz)}: {bad_site}")
+                        break
+                if rose_cells != footprint - egg_cells:
+                    errors.append(f"{arch}: rose cells are not exactly the 8-neighbour rings of egg sites")
+                centers = sorted(egg_cells)
+                for i in range(len(centers)):
+                    for j in range(i + 1, len(centers)):
+                        if max(abs(centers[i][0] - centers[j][0]),
+                               abs(centers[i][1] - centers[j][1])) <= 2:
+                            errors.append(f"{arch}: overlapping 3x3 piglin traps at {centers[i]} / {centers[j]}")
+                            break
+                target = check_platform
+                covered = {(x, z) for (x, z) in target
+                           if any(abs(x - ex) <= 23 and abs(z - ez) <= 23 for (ex, ez) in egg_cells)}
+                if len(target) != desc_target:
+                    errors.append(f"{arch}: piglin trap target {len(target)} != desc {desc_target}")
+                if len(covered) != desc_covered:
+                    errors.append(f"{arch}: piglin trap covered {len(covered)} != desc {desc_covered}")
+                if len(covered) != len(target):
+                    errors.append(f"{arch}: piglin trap coverage incomplete: {len(covered)}/{len(target)}")
+        elif desc_traps == 0 and (wrose >= 0 or egg >= 0):
+            # 26.3 supports traps, so a zero count would be a planner failure.
+            errors.append(f"{arch}: trap palette present but piglinTraps=0")
+
         # 3) usable spawn blocks: independent recomputation
         usable = 0
         # Actual platform after any stacked trimming: plat_actual is the
@@ -427,7 +542,7 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                         xx, zz = x + ox, z + oz
                         if not (0 <= xx < W and 0 <= zz < D): continue
                         sv = st(xx, zz, oy)
-                        if sv == 0 or sv == portal: continue
+                        if sv == 0 or sv == portal or sv == wrose: continue
                         collide = True; break
                     if collide: break
                 if collide: break
@@ -443,7 +558,8 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         print(f"[{'PASS' if not errors else 'FAIL'}] {label} {arch} {axis}: "
               f"platform={len(platform)} portals={len(portals)} fallback={desc_fb}/{desc_fbb}b "
               f"groups={len(comps)} doors={desc_doors} merged={merged} built={desc_built} "
-              f"usable={usable} ({desc_usable_pct:.2f}%) outsidePortal={len(portal_out)} "
+              f"usable={usable} ({desc_usable_pct:.2f}%) piglinTraps={desc_traps} "
+              f"lureCover={desc_covered}/{desc_target} outsidePortal={len(portal_out)} "
               f"magmaOut={len(magma_pos)} badOut={len(bad_out)}")
     if errors:
         for e in errors[:12]:

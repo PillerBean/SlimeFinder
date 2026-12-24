@@ -1,4 +1,12 @@
-# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-24 round 11）
+# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-24 round 12）
+
+## Round 12：猪人诱杀 + 基岩填充
+
+- 按用户给定 3×3 结构生成僵尸猪人诱杀：`F+1` 8 玫瑰围中心空气，`F+2` 居中 1 海龟蛋；仅非史莱姆区块，Java 1.14.4+。
+- 吸引覆盖以全部选中平台格为目标：seed114514 堆门 30 组覆盖 14374/14374（100%）；seed52 14 组；seed12345 16/19 组；三架构共享同一布局。
+- 版本门槛：海龟蛋 1.13+、凋零玫瑰 1.14+；**1.13.2 与 1.12.2 不生成 trap**。21 版本 × 3 架构 63 次导出全部重跑通过。
+- 底层填充新增 **基岩** 预设；导出界面增加猪人诱杀统计行。
+- 详细落地记录：[piglin_trap_placement.md](piglin_trap_placement.md)；结构与分布图：[round12_piglin_trap_structure.png](round12_piglin_trap_structure.png)、[round12_piglin_traps_seed114514.png](round12_piglin_traps_seed114514.png)；UI 截图：[projection_ui_round12.png](projection_ui_round12.png)。
 
 ## Round 11：冻结标准 + 全版本对齐检查 + 投影 UI 优化
 

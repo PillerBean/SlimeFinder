@@ -11,7 +11,8 @@ Item {
     property var info: ({})
     property string architectureId: "regular_stacked"
     property string portalAxis: "z"
-    property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "custom"]
+    property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "minecraft:bedrock", "custom"]
+    property int customMaterialIndex: 3
     property var architectureModel: [
         { id: "regular_stacked", name: "堆门式", short: "堆门", desc: "6 门/区块 · 门长 15 · 端框共用，门框可外伸 4 格", available: true },
         { id: "cut", name: "切门式", short: "切门", desc: "无框 · 6 条 15 格门带（t=0..14）· 无兜底", available: true },
@@ -49,7 +50,7 @@ Item {
     }
 
     function resolvedFill() {
-        if (materialCombo.currentIndex === 2) {
+        if (materialCombo.currentIndex === root.customMaterialIndex) {
             let t = customField.text.trim()
             if (t.length === 0) return "minecraft:white_stained_glass"
             if (t.indexOf(":") < 0) t = "minecraft:" + t
@@ -267,16 +268,17 @@ Item {
                 }
                 AppComboBox {
                     id: materialCombo
-                    Layout.preferredWidth: 156
+                    Layout.preferredWidth: 176
                     model: [backend.tr("白色染色玻璃", backend.languageRevision),
                             backend.tr("普通玻璃", backend.languageRevision),
+                            backend.tr("基岩", backend.languageRevision),
                             backend.tr("自定义方块 ID", backend.languageRevision)]
                     currentIndex: 0
                     onActivated: root.refresh()
                 }
                 Field {
                     id: customField
-                    visible: materialCombo.currentIndex === 2
+                    visible: materialCombo.currentIndex === root.customMaterialIndex
                     Layout.fillWidth: true
                     Layout.maximumWidth: 250
                     placeholder: "minecraft:white_concrete"
@@ -395,6 +397,14 @@ Item {
                                 font.pixelSize: 10
                                 wrapMode: Text.WordWrap
                             }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("1.14+：非史莱姆区块布 3×3 猪人诱杀（8 玫瑰+海龟蛋），覆盖全部平台。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
                         }
                     }
                 }
@@ -457,6 +467,33 @@ Item {
                         color: Theme.muted
                         font.family: "Consolas"
                         font.pixelSize: 10
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: backend.tr("猪人诱杀", backend.languageRevision)
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: root.info.piglinTrapSupported === true
+                              ? (root.info.piglinTraps + " " + backend.tr("组", backend.languageRevision) +
+                                 "  ·  " + backend.tr("玫瑰", backend.languageRevision) + " " +
+                                 root.info.piglinTrapRoses + " + " + backend.tr("海龟蛋", backend.languageRevision) + " " +
+                                 root.info.piglinTrapEggs + "  ·  " + backend.tr("吸引覆盖", backend.languageRevision) +
+                                 " " + root.info.piglinTrapCovered + "/" + root.info.piglinTrapTarget +
+                                 " (" + (root.info.piglinTrapTarget > 0
+                                         ? Number(100 * root.info.piglinTrapCovered / root.info.piglinTrapTarget).toFixed(2)
+                                         : "0.00") + "%)")
+                              : backend.tr("不适用（需 Java 1.14.4+；海龟蛋 1.13+、凋零玫瑰 1.14+）", backend.languageRevision)
+                        color: root.info.piglinTrapSupported === true ? Theme.brand700 : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.weight: root.info.piglinTrapSupported === true ? Font.DemiBold : Font.Normal
                     }
                 }
                 Rectangle {

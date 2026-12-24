@@ -479,5 +479,12 @@
   "保存后在 Litematica 中把放置原点设为上面的基准点。": "After saving, set the Litematica placement origin to the point above.",
   "6 门/区块 · 门长 15 · 端框共用，门框可外伸 4 格": "6 doors/chunk · length 15 · shared end frames; frames may overhang 4 cells",
   "无框 · 6 条 15 格门带（t=0..14）· 无兜底": "No frames · 6 x 15-block strips (t=0..14) · zero fallback",
-  "无框 · 棋盘单格门 · 边界 2×2 兜底": "No frames · sparse checker portals · boundary 2x2 fallback"
+  "无框 · 棋盘单格门 · 边界 2×2 兜底": "No frames · sparse checker portals · boundary 2x2 fallback",
+  "1.14+：非史莱姆区块布 3×3 猪人诱杀（8 玫瑰+海龟蛋），覆盖全部平台。": "1.14+: 3x3 piglin traps (8 roses + turtle egg) in non-slime chunks; covers the whole platform.",
+  "猪人诱杀": "Piglin traps",
+  "组": "sites",
+  "玫瑰": "roses",
+  "海龟蛋": "turtle eggs",
+  "吸引覆盖": "lure coverage",
+  "不适用（需 Java 1.14.4+；海龟蛋 1.13+、凋零玫瑰 1.14+）": "Not available (needs Java 1.14.4+; turtle eggs 1.13+, wither roses 1.14+)"
 }

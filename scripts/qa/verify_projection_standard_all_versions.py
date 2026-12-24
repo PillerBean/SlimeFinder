@@ -37,6 +37,8 @@ EXPECTED = {
     "cut": ("102", "1405", "0", "0", "102", "3846", "59394"),
     "checker": ("0", "967", "0", "0", "967", "3846", "58956"),
 }
+TRAPS_SEED52 = 14  # greedy coverage sites for the 3846-cell seed52 platform
+FIRST_TRAP_DV = 1976  # Java 1.14.4: both turtle egg (1.13+) and wither rose (1.14+)
 
 
 def main() -> int:
@@ -69,8 +71,25 @@ def main() -> int:
                 got = (g("doors"), g("portalBlocks"), g("fallbackPortals"),
                        g("fallbackBlocks"), g("portalGroups"),
                        g("usableSpawnBlocks"), str(meta.get("TotalBlocks")))
-                if got != EXPECTED[arch]:
-                    errors.append(f"{label}/{arch}: stats {got} != {EXPECTED[arch]}")
+                traps_supported = dv >= FIRST_TRAP_DV
+                traps = TRAPS_SEED52 if traps_supported else 0
+                exp = list(EXPECTED[arch])
+                exp[6] = str(int(exp[6]) + traps * 9)
+                if got != tuple(exp):
+                    errors.append(f"{label}/{arch}: stats {got} != {tuple(exp)} (traps={traps})")
+                desc_ok = (
+                    (f"piglinTrapSupport={'java1.14+' if traps_supported else 'requiresJava1.14+'};" in desc)
+                    and f"piglinTraps={traps};" in desc
+                )
+                if not desc_ok:
+                    errors.append(f"{label}/{arch}: piglin trap desc mismatch (traps={traps})")
+                if traps_supported:
+                    if (f"piglinTrapCovered=3846/3846;" not in desc or
+                            "piglinTrapRoses=112;" not in desc or
+                            "piglinTrapEggs=14;" not in desc or
+                            "piglinTrapShape=3x3(roseRing@F+1,egg@F+2);" not in desc or
+                            "piglinTrapTerritory=nonSlimeChunksOnly;" not in desc):
+                        errors.append(f"{label}/{arch}: piglin trap structure/coverage desc missing")
                 if size != (273, 6, 273):
                     errors.append(f"{label}/{arch}: size {size} != 273x6x273")
                 want_name = f"-136,{base_y},-136"

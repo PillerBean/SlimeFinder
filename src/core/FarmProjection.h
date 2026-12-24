@@ -55,6 +55,12 @@ struct FarmProjectionPreview {
     int portalGroups = 0; // 4-connected portal groups (no block movement)
     int fallbackCount = 0; // cut/checker boundary-only repair portals (stacked = 0)
     int fallbackBlocks = 0; // new portal blocks added by fallback patches
+    bool piglinTrapSupported = false; // both turtle eggs (1.13+) and wither roses (1.14+) exist
+    int piglinTraps = 0;       // 3x3 rose-ring + turtle-egg trap sites
+    int piglinTrapRoses = 0;   // 8 per trap
+    int piglinTrapEggs = 0;    // 1 per trap
+    int piglinTrapCoveredCells = 0; // spawn-platform cells within 23 horizontal blocks of an egg
+    int piglinTrapTargetCells = 0;  // total spawn-platform cells targeted for attraction
     int usableSpawnBlocks = 0; // platform cells passing 24-point + 2.08^3 collision test
     double usableSpawnPercent = 0.0;
     int width = 0;
@@ -74,6 +80,12 @@ struct FarmProjectionStats {
     int portalGroups = 0;
     int fallbackCount = 0;
     int fallbackBlocks = 0;
+    bool piglinTrapSupported = false;
+    int piglinTraps = 0;
+    int piglinTrapRoses = 0;
+    int piglinTrapEggs = 0;
+    int piglinTrapCoveredCells = 0;
+    int piglinTrapTargetCells = 0;
     int usableSpawnBlocks = 0;
     double usableSpawnPercent = 0.0;
     int width = 0;
@@ -111,6 +123,14 @@ struct FarmProjectionStats {
 //   shell-boundary uncovered platform cells. Every built platform cell is in a
 //   portal's 3x3 area. Cut merges already-touching portal strips without moving
 //   any block; a merged group bbox stays <=21.
+//   Round 12 (Java 1.14.4+ only; turtle egg 1.13+, wither rose 1.14+):
+//   3x3 piglin traps, footprint wholly in non-slime chunks on plain fill:
+//   F+1 = 8-neighbour wither-rose ring with centre air; F+2 = centre turtle
+//   egg (eggs=1,hatch=0) with F+3/F+4 air above. Sites are greedily placed
+//   for full 47x7x47 lure coverage of every spawn-platform cell; no footprint
+//   overlap, no platform/portal/magma changes. 1.13.2/1.12.2 get no trap.
+//   Fill preset also supports minecraft:bedrock. Java 1.14.4+ trap blocks add
+//   9 non-air blocks per site (8 roses + 1 egg) on otherwise-air layers.
 bool exportSlimeFarmProjection(int64_t worldSeed,
                                int afkBlockX,
                                int afkBlockZ,

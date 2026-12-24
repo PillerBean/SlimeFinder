@@ -18,6 +18,10 @@ namespace {
 constexpr int kAfkRadius = 128;
 constexpr int kPortalHeight = 3;
 constexpr int kLayers = 6; // F .. F+5
+// Turtle eggs exist since 1.13 (Update Aquatic), wither roses since 1.14
+// (Village & Pillage), so the piglin trap needs BOTH: first supported profile
+// is 1.14.4 (DataVersion 1976). 1.12.2 and 1.13.2 exports get no trap blocks.
+constexpr int kFirstPiglinTrapDataVersion = 1976;
 
 constexpr int kPaletteAir = 0;
 
@@ -238,6 +242,9 @@ bool writeProjectionFile(const std::string& outPath,
                          int totalBlocks,
                          int slimeChunks, int builtChunks, int portalCount, int doorCount,
                          int fallbackCount, int fallbackBlocks, int portalGroups,
+                         bool piglinTrapSupported, int piglinTraps, int piglinTrapRoses,
+                         int piglinTrapEggs, int piglinTrapCoveredCells,
+                         int piglinTrapTargetCells,
                          int usableSpawnBlocks, double usableSpawnPercent,
                          int64_t seed, int afkX, int afkY, int afkZ,
                          int placementX, int placementY, int placementZ,
@@ -300,6 +307,18 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; fallbackPortals=" + std::to_string(fallbackCount);
     desc += "; fallbackBlocks=" + std::to_string(fallbackBlocks);
     desc += "; portalGroups=" + std::to_string(portalGroups);
+    desc += "; piglinTrapSupport=" +
+            std::string(piglinTrapSupported ? "java1.14+" : "requiresJava1.14+");
+    desc += "; piglinTraps=" + std::to_string(piglinTraps);
+    if (piglinTrapSupported) {
+        desc += "; piglinTrapRoses=" + std::to_string(piglinTrapRoses);
+        desc += "; piglinTrapEggs=" + std::to_string(piglinTrapEggs);
+        desc += "; piglinTrapCovered=" + std::to_string(piglinTrapCoveredCells) +
+                "/" + std::to_string(piglinTrapTargetCells);
+        desc += "; piglinTrapShape=3x3(roseRing@F+1,egg@F+2)";
+        desc += "; piglinTrapTerritory=nonSlimeChunksOnly";
+        desc += "; piglinTrapAttract=23h/3v(47x7x47)";
+    }
     desc += "; usableSpawnBlocks=" + std::to_string(usableSpawnBlocks);
     {
         char ubuf[32];
@@ -564,6 +583,12 @@ struct ProjectionBuild {
     int portalGroups = 0;
     int fallbackCount = 0;
     int fallbackBlocks = 0;
+    bool piglinTrapSupported = false;
+    int piglinTraps = 0;
+    int piglinTrapRoses = 0;
+    int piglinTrapEggs = 0;
+    int piglinTrapCoveredCells = 0;
+    int piglinTrapTargetCells = 0;
     int usableSpawnBlocks = 0;
     double usableSpawnPercent = 0.0;
     int totalBlocks = 0;
@@ -1069,6 +1094,18 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     const int idxCarpet = static_cast<int>(out.palette.size());
     out.palette.push_back(legacy112 ? PaletteEntry{"minecraft:carpet", {{"color", "white"}}}
                                     : PaletteEntry{"minecraft:white_carpet", {}});
+    const bool piglinTrapSupported = profile.dataVersion >= kFirstPiglinTrapDataVersion;
+    out.piglinTrapSupported = piglinTrapSupported;
+    int idxWitherRose = -1;
+    int idxTurtleEgg = -1;
+    if (piglinTrapSupported) {
+        // Wither rose: 1.14+; turtle egg: 1.13+ (here both exist). Turtle eggs
+        // can be placed on any block and need no support (wiki); eggs=1,hatch=0.
+        idxWitherRose = static_cast<int>(out.palette.size());
+        out.palette.push_back({"minecraft:wither_rose", {}});
+        idxTurtleEgg = static_cast<int>(out.palette.size());
+        out.palette.push_back({"minecraft:turtle_egg", {{"eggs", "1"}, {"hatch", "0"}}});
+    }
 
     const size_t layerSize = static_cast<size_t>(out.width) * out.depth;
     out.states.assign(layerSize * kLayers, 0);
@@ -1183,6 +1220,120 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
         (void)blocked;
     }
 
+    // ---- 6. Zombified-piglin lure/kill traps (Java 1.14.4+) ---------------
+    // Structure per site (3x3 footprint, all cells in NON-slime chunks):
+    //   F+1:  111 / 101 / 111   (8 wither roses on fill; centre air)
+    //   F+2:  000 / 020 / 000   (1 turtle egg floating over centre air;
+    //                            turtle eggs need no support and 2 air above)
+    //   floor: existing fill at y=F (no new floor block).
+    // The egg attracts zombified piglins within 23 horizontal / 3 vertical
+    // blocks (47x7x47 detection box). We greedily pick non-overlapping sites
+    // until every selected-chunk spawn-platform cell is covered.
+    if (piglinTrapSupported) {
+        std::vector<uint8_t> uncovered = platform;
+        int remaining = 0;
+        for (uint8_t v : uncovered) remaining += v;
+        out.piglinTrapTargetCells = remaining;
+
+        auto nonSlimeChunkCell = [&](int gx, int gz) {
+            return !SlimeEngine::isSlimeChunkJava(seed, floorDiv(gx, 16), floorDiv(gz, 16));
+        };
+        std::vector<int> candidates;
+        for (int lz = 1; lz < kGridSize - 1; ++lz) {
+            for (int lx = 1; lx < kGridSize - 1; ++lx) {
+                const int gx = baseGX + lx, gz = baseGZ + lz;
+                const long long dx = static_cast<long long>(gx) - afkX;
+                const long long dz = static_cast<long long>(gz) - afkZ;
+                const long long h2 = dx * dx + dz * dz;
+                // Lure stations live in the 24..128 annulus (horizontal
+                // placement band); their 3x3 footprint may spill into the
+                // walk apron / outer band, never into a slime chunk.
+                if (h2 <= static_cast<long long>(kInnerRadius) * kInnerRadius ||
+                    h2 > static_cast<long long>(kOuterRadius) * kOuterRadius) continue;
+                bool ok = true;
+                for (int oz = -1; oz <= 1 && ok; ++oz) {
+                    for (int ox = -1; ox <= 1 && ok; ++ox) {
+                        const int nx = gx + ox, nz = gz + oz;
+                        const int nlx = lx + ox, nlz = lz + oz;
+                        const size_t nidx = static_cast<size_t>(nlz) * kGridSize + nlx;
+                        if (solid[nidx] || ring[nidx] ||
+                            !(innerMask[nidx] || boundaryMask[nidx] || apronMask[nidx]) ||
+                            !nonSlimeChunkCell(nx, nz)) {
+                            ok = false;
+                            break;
+                        }
+                        for (int y = 1; y <= 5; ++y) {
+                            if (out.states[static_cast<size_t>(y) * layerSize + nidx] != 0) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (ok) candidates.push_back(lz * kGridSize + lx);
+            }
+        }
+
+        std::vector<int> prefix(static_cast<size_t>(kGridSize + 1) * (kGridSize + 1), 0);
+        std::vector<int> centers;
+        while (remaining > 0) {
+            std::fill(prefix.begin(), prefix.end(), 0);
+            for (int z = 0; z < kGridSize; ++z) {
+                int row = 0;
+                for (int x = 0; x < kGridSize; ++x) {
+                    row += uncovered[static_cast<size_t>(z) * kGridSize + x];
+                    prefix[static_cast<size_t>(z + 1) * (kGridSize + 1) + (x + 1)] =
+                        prefix[static_cast<size_t>(z) * (kGridSize + 1) + (x + 1)] + row;
+                }
+            }
+            auto rectSum = [&](int x0, int z0, int x1, int z1) {
+                const size_t s = static_cast<size_t>(kGridSize + 1);
+                return prefix[static_cast<size_t>(z1 + 1) * s + (x1 + 1)] -
+                       prefix[static_cast<size_t>(z0) * s + (x1 + 1)] -
+                       prefix[static_cast<size_t>(z1 + 1) * s + x0] +
+                       prefix[static_cast<size_t>(z0) * s + x0];
+            };
+            int bestCover = 0, bestCand = -1;
+            for (int c : candidates) {
+                const int cx = c % kGridSize, cz = c / kGridSize;
+                const int x0 = std::max(0, cx - 23), x1 = std::min(kGridSize - 1, cx + 23);
+                const int z0 = std::max(0, cz - 23), z1 = std::min(kGridSize - 1, cz + 23);
+                const int cover = rectSum(x0, z0, x1, z1);
+                if (cover > bestCover) { bestCover = cover; bestCand = c; }
+            }
+            if (bestCand < 0 || bestCover <= 0) break;
+            centers.push_back(bestCand);
+            const int bx = bestCand % kGridSize, bz = bestCand / kGridSize;
+            for (int z = std::max(0, bz - 23); z <= std::min(kGridSize - 1, bz + 23); ++z) {
+                for (int x = std::max(0, bx - 23); x <= std::min(kGridSize - 1, bx + 23); ++x) {
+                    uint8_t& u = uncovered[static_cast<size_t>(z) * kGridSize + x];
+                    if (u) { u = 0; --remaining; }
+                }
+            }
+            std::vector<int> next;
+            next.reserve(candidates.size());
+            for (int c : candidates) {
+                const int cx = c % kGridSize, cz = c / kGridSize;
+                if (std::abs(cx - bx) > 2 || std::abs(cz - bz) > 2) next.push_back(c);
+            }
+            candidates.swap(next);
+        }
+        out.piglinTraps = static_cast<int>(centers.size());
+        out.piglinTrapRoses = out.piglinTraps * 8;
+        out.piglinTrapEggs = out.piglinTraps;
+        out.piglinTrapCoveredCells = out.piglinTrapTargetCells - remaining;
+        for (int c : centers) {
+            const int tx = baseGX + c % kGridSize, tz = baseGZ + c / kGridSize;
+            for (int oz = -1; oz <= 1; ++oz) {
+                for (int ox = -1; ox <= 1; ++ox) {
+                    if (!ox && !oz) continue;
+                    at(tx + ox, tz + oz, 1) = static_cast<uint8_t>(idxWitherRose);
+                }
+            }
+            at(tx, tz, 2) = static_cast<uint8_t>(idxTurtleEgg);
+        }
+    }
+
     out.totalBlocks = 0;
     for (uint8_t state : out.states) if (state != 0) ++out.totalBlocks;
     return true;
@@ -1257,6 +1408,7 @@ std::string farmFillDisplayName(const std::string& fillBlockIn)
     if (f == "air" || f == "minecraft:air") return "空气";
     if (f == "minecraft:white_stained_glass" || f == "white_stained_glass") return "白色染色玻璃";
     if (f == "minecraft:glass" || f == "glass") return "普通玻璃";
+    if (f == "minecraft:bedrock" || f == "bedrock") return "基岩";
     return f;
 }
 
@@ -1373,6 +1525,12 @@ bool previewSlimeFarmProjection(int64_t worldSeed,
     out->portalGroups = build.portalGroups;
     out->fallbackCount = build.fallbackCount;
     out->fallbackBlocks = build.fallbackBlocks;
+    out->piglinTrapSupported = build.piglinTrapSupported;
+    out->piglinTraps = build.piglinTraps;
+    out->piglinTrapRoses = build.piglinTrapRoses;
+    out->piglinTrapEggs = build.piglinTrapEggs;
+    out->piglinTrapCoveredCells = build.piglinTrapCoveredCells;
+    out->piglinTrapTargetCells = build.piglinTrapTargetCells;
     out->usableSpawnBlocks = build.usableSpawnBlocks;
     out->usableSpawnPercent = build.usableSpawnPercent;
     out->width = build.width;
@@ -1422,6 +1580,9 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
                              build.totalBlocks, build.slimeChunks, build.builtChunks,
                              build.portalCount, build.doorCount,
                              build.fallbackCount, build.fallbackBlocks, build.portalGroups,
+                             build.piglinTrapSupported, build.piglinTraps,
+                             build.piglinTrapRoses, build.piglinTrapEggs,
+                             build.piglinTrapCoveredCells, build.piglinTrapTargetCells,
                              build.usableSpawnBlocks, build.usableSpawnPercent,
                              worldSeed, afkBlockX, afkBlockY, afkBlockZ,
                              build.placeX, build.placeY, build.placeZ,
@@ -1436,6 +1597,12 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
         stats->portalGroups = build.portalGroups;
         stats->fallbackCount = build.fallbackCount;
         stats->fallbackBlocks = build.fallbackBlocks;
+        stats->piglinTrapSupported = build.piglinTrapSupported;
+        stats->piglinTraps = build.piglinTraps;
+        stats->piglinTrapRoses = build.piglinTrapRoses;
+        stats->piglinTrapEggs = build.piglinTrapEggs;
+        stats->piglinTrapCoveredCells = build.piglinTrapCoveredCells;
+        stats->piglinTrapTargetCells = build.piglinTrapTargetCells;
         stats->usableSpawnBlocks = build.usableSpawnBlocks;
         stats->usableSpawnPercent = build.usableSpawnPercent;
         stats->width = build.width;
