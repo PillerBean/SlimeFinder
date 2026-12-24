@@ -123,6 +123,7 @@ void QmlUiBridge::setPlatform(int value)
     if (!m_window || !m_window->m_w) return;
     if (value == 1) m_window->m_w->bedrockRadio->setChecked(true);
     else m_window->m_w->javaRadio->setChecked(true);
+    if (m_window->m_hasLastOutcome) rebuildResults();
     emit platformChanged();
     emit versionsChanged();
     emit canStartChanged();
@@ -136,6 +137,11 @@ QString QmlUiBridge::javaVersion() const
 void QmlUiBridge::setJavaVersion(const QString& value)
 {
     if (m_window && m_window->m_w) selectComboText(m_window->m_w->mapVersionCombo, value);
+    // Projection export follows the currently selected Java version.  The
+    // search result itself is version-independent for slime/ring geometry, so
+    // refresh row metadata (and the overlay) immediately instead of keeping a
+    // stale snapshot of the version selected when the search finished.
+    if (m_window && m_window->m_hasLastOutcome) rebuildResults();
     emit javaVersionChanged();
 }
 
@@ -1090,6 +1096,17 @@ void QmlUiBridge::copyResultCommand(int index)
     if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
 }
 
+qlonglong QmlUiBridge::projectionSeedForIndex(int index) const
+{
+    if (!m_window) return 0;
+    if (index >= 0 && index < m_results.size()) {
+        const QVariantMap row = m_results.at(index).toMap();
+        if (row.contains(QStringLiteral("seed")))
+            return row.value(QStringLiteral("seed")).toLongLong();
+    }
+    return static_cast<qlonglong>(m_window->m_lastInfo.options.worldSeed);
+}
+
 QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
                                          const QString& portalAxis, const QString& fillBlock) const
 {
@@ -1111,19 +1128,23 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
         afkX = (r.minX + r.maxX + 1) * 8;
         afkZ = (r.minZ + r.maxZ + 1) * 8;
     }
-    QString versionLabel = javaVersion();
+    // The export must strictly follow the currently selected Java version and
+    // the seed of the displayed search result.  Never read worldSeed from a
+    // zero-initialised RunInfo (ring searches used to leave options empty) and
+    // never keep a stale version snapshot after the user changes the combo.
+    const QString versionLabel = javaVersion();
+    const qlonglong searchSeed = projectionSeedForIndex(index);
     bool hasY = false;
     qlonglong rowY = 0;
     bool javaRow = (platform() == 0 && m_window->m_lastInfo.version == slime::Version::Java);
     if (index < m_results.size()) {
         const QVariantMap row = m_results.at(index).toMap();
-        versionLabel = row.value(QStringLiteral("javaVersion")).toString();
         hasY = row.value(QStringLiteral("hasY")).toBool();
         rowY = row.value(QStringLiteral("y")).toLongLong();
         javaRow = row.value(QStringLiteral("platform")).toInt() == 0 &&
                   m_window->m_lastInfo.version == slime::Version::Java;
     }
-    out.insert(QStringLiteral("seed"), static_cast<qlonglong>(m_window->m_lastInfo.options.worldSeed));
+    out.insert(QStringLiteral("seed"), searchSeed);
     out.insert(QStringLiteral("version"), versionLabel);
     out.insert(QStringLiteral("afkX"), afkX);
     out.insert(QStringLiteral("afkZ"), afkZ);
@@ -1148,7 +1169,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     slime::FarmProjectionPreview pv;
     std::string err;
     const bool ok = slime::previewSlimeFarmProjection(
-        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, afkY,
+        static_cast<int64_t>(searchSeed), afkX, afkZ, afkY,
         versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(), &pv, &err);
     if (!ok) {
         out.insert(QStringLiteral("reasonCode"), QString::fromStdString(
@@ -1175,7 +1196,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     QString fillName = fillBlock.trimmed();
     if (fillName.isEmpty()) fillName = QStringLiteral("minecraft:white_stained_glass");
     out.insert(QStringLiteral("fileName"), QString::fromStdString(slime::slimeFarmProjectionFileName(
-        versionLabel.toStdString(), m_window->m_lastInfo.options.worldSeed,
+        versionLabel.toStdString(), static_cast<int64_t>(searchSeed),
         archId.toStdString(), axisId.toStdString(),
         pv.placement.x, pv.placement.y, pv.placement.z,
         fillName.toStdString(), slime::currentProjectionTimestamp())));
@@ -1197,16 +1218,15 @@ QString QmlUiBridge::projectionDefaultPath(int index, const QString& architectur
         afkX = (r.minX + r.maxX + 1) * 8;
         afkZ = (r.minZ + r.maxZ + 1) * 8;
     }
-    QString versionLabel = javaVersion();
-    if (index < m_results.size())
-        versionLabel = m_results.at(index).toMap().value(QStringLiteral("javaVersion")).toString();
+    const QString versionLabel = javaVersion();
+    const qlonglong searchSeed = projectionSeedForIndex(index);
     if (platform() != 0 || m_window->m_lastInfo.version != slime::Version::Java ||
         !slime::isFarmProjectionSupportedJavaVersion(versionLabel.toStdString()))
         return {};
     slime::FarmProjectionPlacement placement;
     std::string placementErr;
     if (!slime::computeSlimeFarmProjectionPlacement(
-            m_window->m_lastInfo.options.worldSeed, afkX, afkZ,
+            static_cast<int64_t>(searchSeed), afkX, afkZ,
             versionLabel.toStdString(), &placement, &placementErr))
         return {};
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
@@ -1218,7 +1238,7 @@ QString QmlUiBridge::projectionDefaultPath(int index, const QString& architectur
     const QString axisId = (portalAxis == QLatin1String("x")) ? QStringLiteral("x") : QStringLiteral("z");
     return dir + QLatin1Char('/') +
            QString::fromStdString(slime::slimeFarmProjectionFileName(
-               versionLabel.toStdString(), m_window->m_lastInfo.options.worldSeed,
+               versionLabel.toStdString(), static_cast<int64_t>(searchSeed),
                archId.toStdString(), axisId.toStdString(),
                placement.x, placement.y, placement.z,
                fillName.toStdString(), slime::currentProjectionTimestamp()));
@@ -1239,11 +1259,11 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
         setError(QStringLiteral("结果序号无效"));
         return false;
     }
-    QString versionLabel = javaVersion();
+    const QString versionLabel = javaVersion();
+    const qlonglong searchSeed = projectionSeedForIndex(index);
     bool javaRow = (platform() == 0 && m_window->m_lastInfo.version == slime::Version::Java);
     if (index < m_results.size()) {
         const QVariantMap row = m_results.at(index).toMap();
-        versionLabel = row.value(QStringLiteral("javaVersion")).toString();
         javaRow = row.value(QStringLiteral("platform")).toInt() == 0 &&
                   m_window->m_lastInfo.version == slime::Version::Java;
     }
@@ -1309,7 +1329,7 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
     slime::FarmProjectionStats st;
     std::string err;
     const bool ok = slime::exportSlimeFarmProjection(
-        m_window->m_lastInfo.options.worldSeed, afkX, afkZ, afkY,
+        static_cast<int64_t>(searchSeed), afkX, afkZ, afkY,
         versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(),
         fill.toStdString(), outPath.toStdString(), &st, &err);
     if (!ok) {
@@ -2150,6 +2170,7 @@ void QmlUiBridge::rebuildResults()
         row.insert(QStringLiteral("ring"), ring);
         row.insert(QStringLiteral("platform"), platform());
         row.insert(QStringLiteral("javaVersion"), javaVersion());
+        row.insert(QStringLiteral("seed"), static_cast<qlonglong>(m_window->m_lastInfo.options.worldSeed));
         m_results << row;
     }
     emit resultsChanged();

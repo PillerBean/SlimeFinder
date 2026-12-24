@@ -1503,6 +1503,10 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     out.stats.scanMs = secs * 1000.0;
     RunInfo info;
     info.version = result->version;
+    info.options.worldSeed = result->seed;
+    info.options.version = result->version;
+    info.options.startX = result->startX;
+    info.options.startZ = result->startZ;
     info.startX = result->startX;
     info.startZ = result->startZ;
     info.region = result->region;
@@ -2121,6 +2125,10 @@ void MainWindow::showRingInterimResults()
     out.totalFound = static_cast<int>(interim.size());
     RunInfo info;
     info.version = m_ringUiState->version;
+    info.options.worldSeed = m_ringUiState->seed;
+    info.options.version = m_ringUiState->version;
+    info.options.startX = m_ringUiState->startX;
+    info.options.startZ = m_ringUiState->startZ;
     info.startX = m_ringUiState->startX;
     info.startZ = m_ringUiState->startZ;
     info.region = m_ringUiState->region;

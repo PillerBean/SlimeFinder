@@ -283,7 +283,7 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkY) + "," + std::to_string(afkZ);
     desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
-    desc += "; annulus=24-128";
+    desc += "; shell=24-128(3d)";
     desc += "; slimeChunks=" + std::to_string(slimeChunks);
     desc += "; builtChunks=" + std::to_string(builtChunks);
     desc += "; portalBlocks=" + std::to_string(portalCount);

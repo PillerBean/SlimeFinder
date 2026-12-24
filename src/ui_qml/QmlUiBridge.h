@@ -279,6 +279,7 @@ public:
                                                   const QString& portalAxis, const QString& fillBlock) const;
     Q_INVOKABLE bool exportFarmProjection(int index, const QString& architecture,
                                           const QString& portalAxis, const QString& fillBlock, const QString& outPath);
+    qlonglong projectionSeedForIndex(int index) const;
     Q_INVOKABLE void copyAllCommands();
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE void clearError();
