@@ -98,7 +98,7 @@ struct FarmProjectionStats {
     FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Projection build rule (v3.18.2.0 local, round 7):
+// Projection build rule (v3.18.3.0 local, round 7):
 //   Test point = floor block TOP CENTRE (x+0.5, floorY+1, z+0.5).
 //   Centre = AFK block centre in X/Z (afk+0.5) and player feet Y (afkY), so
 //   dx = gx-afkX, dy = floorY+1-afkY, dz = gz-afkZ.
