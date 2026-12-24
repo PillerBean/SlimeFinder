@@ -1195,6 +1195,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     out.insert(QStringLiteral("doorCount"), pv.doorCount);
     out.insert(QStringLiteral("portalGroups"), pv.portalGroups);
     out.insert(QStringLiteral("fallbackCount"), pv.fallbackCount);
+    out.insert(QStringLiteral("fallbackBlocks"), pv.fallbackBlocks);
     out.insert(QStringLiteral("width"), pv.width);
     out.insert(QStringLiteral("depth"), pv.depth);
     out.insert(QStringLiteral("height"), pv.height);

@@ -13,9 +13,9 @@ Item {
     property string portalAxis: "z"
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "custom"]
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", desc: "每区块 6 门；门内长 15 格，相邻门共用端部门框（部分方向多出 1 格门框）；只用完整门框（含边框/地毯，可越出平台最多4格）；门框不随刷怪平台裁剪", available: true },
-        { id: "cut", name: "切门式", desc: "无门框；每区块 6 条门带，每条 15 格，位于 t=0..14（内部更密、边界无兜底）；仅保留基座为黑曜石/岩浆的传送门；相邻连续门带自动合并（≤21 格，不改位置）", available: true },
-        { id: "checker", name: "稀疏棋盘式", desc: "无门框；平台内按 100010001 / 001000100 周期铺单格门；边界漏覆盖用 2×2 大传送门块兜底", available: true }
+        { id: "regular_stacked", name: "堆门式", short: "堆门", desc: "6 门/区块 · 门长 15 · 端框共用，门框可外伸 4 格", available: true },
+        { id: "cut", name: "切门式", short: "切门", desc: "无框 · 6 条 15 格门带（t=0..14）· 无兜底", available: true },
+        { id: "checker", name: "稀疏棋盘式", short: "棋盘", desc: "无框 · 棋盘单格门 · 边界 2×2 兜底", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -58,6 +58,29 @@ Item {
         return materialIds[Math.max(0, materialCombo.currentIndex)]
     }
 
+    function architectureText() {
+        const a = root.architectureId
+        const doors = root.info.doorCount || 0
+        const groups = root.info.portalGroups || 0
+        const columns = root.info.portalCount || 0
+        if (a === "regular_stacked")
+            return backend.tr("完整门", backend.languageRevision) + " " + doors +
+                   "  ·  " + backend.tr("门组", backend.languageRevision) + " " + groups +
+                   "  ·  " + backend.tr("门块", backend.languageRevision) + " " + columns
+        if (a === "cut")
+            return backend.tr("门/组", backend.languageRevision) + " " + groups +
+                   "  ·  " + backend.tr("门柱", backend.languageRevision) + " " + columns
+        return backend.tr("单格门柱", backend.languageRevision) + " " + columns
+    }
+
+    function fallbackText() {
+        const c = root.info.fallbackCount || 0
+        if (c <= 0) return backend.tr("兜底 0", backend.languageRevision)
+        return backend.tr("兜底", backend.languageRevision) + " " + c +
+               "  ·  " + (root.info.fallbackBlocks || 0) + " " +
+               backend.tr("块", backend.languageRevision)
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#00000055"
@@ -66,8 +89,8 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
-        width: Math.min(760, parent.width - 40)
-        height: Math.min(660, parent.height - 24)
+        width: Math.min(820, parent.width - 40)
+        height: Math.min(620, parent.height - 24)
         radius: 16
         color: Theme.paper
         border.width: 1
@@ -81,9 +104,10 @@ Item {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 18
+            anchors.margins: 20
             spacing: 10
 
+            // ---- Header ---------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -93,11 +117,11 @@ Item {
                         text: backend.tr("导出 Litematica 投影", backend.languageRevision)
                         color: Theme.ink
                         font.family: Theme.fontFamily
-                        font.pixelSize: 16
+                        font.pixelSize: 17
                         font.weight: Font.DemiBold
                     }
                     Text {
-                        text: backend.tr("选择农场架构与主要材料，按当前结果生成投影文件。", backend.languageRevision)
+                        text: backend.tr("选择农场架构与底层材料，按当前结果生成投影文件。", backend.languageRevision)
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: 10
@@ -106,12 +130,11 @@ Item {
                 Item { Layout.fillWidth: true }
                 AppButton { iconName: "close"; small: true; onClicked: root.opened = false }
             }
-            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
 
-            // Result identity strip
+            // ---- Result identity strip -----------------------------------
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 42
+                Layout.preferredHeight: 40
                 radius: Theme.radiusSmall
                 color: Theme.surface2
                 border.width: 1
@@ -129,36 +152,50 @@ Item {
                         font.weight: Font.DemiBold
                     }
                     Text {
-                        text: "Java " + root.info.version + "  ·  " + backend.tr("种子", backend.languageRevision) + " " + root.info.seed
+                        text: "Java " + root.info.version + "  ·  " +
+                              backend.tr("种子", backend.languageRevision) + " " + root.info.seed
                         color: Theme.ink2
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: backend.tr("挂机点", backend.languageRevision) + " " + root.info.afkX + " / " + root.info.afkY + " / " + root.info.afkZ
+                        text: backend.tr("挂机点", backend.languageRevision) + "  " +
+                              root.info.afkX + " / " + root.info.afkY + " / " + root.info.afkZ
                         color: Theme.muted
-                        font.family: Theme.fontFamily
+                        font.family: "Consolas"
                         font.pixelSize: 10
                     }
                 }
             }
 
-            Text {
-                text: backend.tr("农场架构", backend.languageRevision)
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
+            // ---- Architecture --------------------------------------------
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: backend.tr("农场架构", backend.languageRevision)
+                    color: Theme.ink2
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    text: backend.tr("默认选中可刷怪面积最优架构", backend.languageRevision)
+                    color: Theme.faint
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: 8
                 Repeater {
                     model: root.architectureModel
                     delegate: Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 66
+                        Layout.preferredHeight: 74
                         radius: Theme.radiusSmall
                         color: !modelData.available ? Theme.surface2
                              : (root.architectureId === modelData.id ? Theme.brand50 : Theme.surface)
@@ -169,13 +206,11 @@ Item {
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 10
-                            spacing: 2
+                            spacing: 3
                             RowLayout {
                                 spacing: 6
                                 Rectangle {
-                                    width: 9
-                                    height: 9
-                                    radius: 5
+                                    width: 9; height: 9; radius: 5
                                     color: root.architectureId === modelData.id ? Theme.brand600 : "transparent"
                                     border.width: 1
                                     border.color: root.architectureId === modelData.id ? Theme.brand600 : Theme.faint
@@ -187,6 +222,14 @@ Item {
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
                                 }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    visible: root.architectureId === modelData.id
+                                    text: backend.tr("已选", backend.languageRevision)
+                                    color: Theme.brand700
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                }
                             }
                             Text {
                                 Layout.fillWidth: true
@@ -194,7 +237,8 @@ Item {
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
-                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                wrapMode: Text.WordWrap
+                                lineHeight: 1.15
                             }
                         }
                         MouseArea {
@@ -210,25 +254,20 @@ Item {
                 }
             }
 
-            Text {
-                text: backend.tr("主要材料替换", backend.languageRevision)
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-            }
+            // ---- Material & orientation ----------------------------------
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
-                    text: backend.tr("底层主要材料：白色染色玻璃 →", backend.languageRevision)
+                    text: backend.tr("底层材料", backend.languageRevision)
                     color: Theme.ink2
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
+                    font.weight: Font.DemiBold
                 }
                 AppComboBox {
                     id: materialCombo
-                    Layout.preferredWidth: 168
+                    Layout.preferredWidth: 156
                     model: [backend.tr("白色染色玻璃", backend.languageRevision),
                             backend.tr("普通玻璃", backend.languageRevision),
                             backend.tr("自定义方块 ID", backend.languageRevision)]
@@ -239,50 +278,23 @@ Item {
                     id: customField
                     visible: materialCombo.currentIndex === 2
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 210
+                    Layout.maximumWidth: 250
                     placeholder: "minecraft:white_concrete"
                     inputHeight: 30
                     onEditingFinished: root.refresh()
                 }
                 Item { Layout.fillWidth: true }
-            }
-            Text {
-                Layout.fillWidth: true
-                text: backend.tr("其余黑曜石、岩浆块、传送门与白色地毯固定不变。", backend.languageRevision)
-                color: Theme.faint
-                font.family: Theme.fontFamily
-                font.pixelSize: 10
-            }
-            Text {
-                Layout.fillWidth: true
-                text: backend.tr("选中史莱姆区块的平台严格铺在 24<r≤128 环带；24 球内只铺底层填充或岩浆，不放黑曜石、不留空洞（d≤24 全填充闭合）。可刷怪面积仍只算 24<r≤128 与 2.08³ 碰撞检查。外圈游走缓冲 = 128 球在该层截面的半径 + 固定 8 格（H=0 为 136）。所有传送门柱基座必须是黑曜石或岩浆；玻璃/填充上的传送门会被删除，岩浆上的保留。堆门/切门传送门长度改为 15：堆门共用端部门框，切门条带更密；门框可向平台外越界最多 4 格，门框不是刷怪平台、不随平台裁剪。岩浆只围绕真正刷怪平台的 8 邻域铺 1 格；门框/底框外伸不再额外包一层岩浆，最外圈全填充。", backend.languageRevision)
-                color: Theme.faint
-                wrapMode: Text.WordWrap
-                font.family: Theme.fontFamily
-                font.pixelSize: 10
-            }
-            Text {
-                Layout.fillWidth: true
-                text: backend.tr("堆门式只用完整门框（可向壳外延伸至多4格覆盖边界平台）；切门/棋盘边界用 2×2 大传送门块兜底。已取消空气填充。文件名用十进制 x_y_z，Metadata.Name 显示完整坐标；挂机点坐标为方块坐标，/tp 会到方块中心；无高度结果默认底层+6。", backend.languageRevision)
-                color: Theme.faint
-                wrapMode: Text.WordWrap
-                font.family: Theme.fontFamily
-                font.pixelSize: 10
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
                 Text {
                     text: backend.tr("地狱门朝向", backend.languageRevision)
-                    color: Theme.muted
+                    color: Theme.ink2
                     font.family: Theme.fontFamily
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                 }
                 AppComboBox {
                     id: axisCombo
-                    Layout.preferredWidth: 170
-                    model: [backend.tr("沿 Z 排列（默认）", backend.languageRevision),
+                    Layout.preferredWidth: 154
+                    model: [backend.tr("沿 Z 排列", backend.languageRevision),
                             backend.tr("沿 X 排列", backend.languageRevision)]
                     currentIndex: 0
                     onCurrentIndexChanged: {
@@ -293,26 +305,110 @@ Item {
                         }
                     }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: backend.tr("旋转堆门/切门/棋盘的传送门排列方向；平台、球壳与材料不变。", backend.languageRevision)
-                    color: Theme.faint
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true
+                text: backend.tr("其余黑曜石、岩浆块、传送门与白色地毯固定；已取消空气填充。朝向只旋转门排列，平台/球壳/材料不变。", backend.languageRevision)
+                color: Theme.faint
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                elide: Text.ElideRight
+            }
+
+            // ---- Rule summary card ---------------------------------------
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: ruleColumn.implicitHeight + 20
+                radius: Theme.radiusSmall
+                color: Theme.surface2
+                border.width: 1
+                border.color: Theme.line
+                ColumnLayout {
+                    id: ruleColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 4
+                    Text {
+                        text: backend.tr("最终排版规则速览", backend.languageRevision)
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 16
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 3
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("刷怪平台：选中史莱姆区块的 24<r≤128 环带；24 内无黑曜石。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("24 内只铺填充或岩浆，无空洞；外圈 = 128 球截面半径 + 8 格。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("堆门：门长 15、端框共用；门框可外伸 4 格，不随平台裁剪。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 3
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("切门：6×15 格门带（t=0..14），基座过滤，无兜底。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("传送门柱必须落在黑曜石或岩浆上；玻璃基座的门删除。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "• " + backend.tr("岩浆只围真正刷怪平台的 8 邻域 1 格；最外圈全部填充。", backend.languageRevision)
+                                color: Theme.ink2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
-
-            // Supported summary
+            // ---- Supported summary ---------------------------------------
             ColumnLayout {
                 visible: root.info.supported === true
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: 7
+
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 18
+                    spacing: 16
                     Text {
                         text: backend.tr("选中区块", backend.languageRevision) + " " + root.info.slimeChunks +
                               "  ·  " + backend.tr("建造区块", backend.languageRevision) + " " + root.info.builtChunks
@@ -321,10 +417,30 @@ Item {
                         font.pixelSize: 11
                     }
                     Text {
-                        text: backend.tr("传送门方块", backend.languageRevision) + " " + root.info.portalCount
+                        text: root.architectureText()
                         color: Theme.ink2
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: root.fallbackText()
+                        color: (root.info.fallbackCount || 0) > 0 ? Theme.brand700 : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+                    Text {
+                        text: backend.tr("可刷怪面积", backend.languageRevision) + " " +
+                              root.info.usableSpawnBlocks + "  (" +
+                              Number(root.info.usableSpawnPercent || 0).toFixed(2) + "%)"
+                        color: Theme.brand700
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
                     }
                     Text {
                         text: backend.tr("投影尺寸", backend.languageRevision) + " " +
@@ -339,65 +455,60 @@ Item {
                               (root.info.formatSubVersion >= 0 ? "." + root.info.formatSubVersion : "") +
                               "  ·  DV " + root.info.dataVersion
                         color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 10
-                    }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: backend.tr("可刷怪面积", backend.languageRevision) + " " +
-                          root.info.usableSpawnBlocks + "  (" +
-                          Number(root.info.usableSpawnPercent || 0).toFixed(2) + "%)"
-                    color: Theme.brand700
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Text {
-                        text: backend.tr("放置基准点（Litematica 原点）", backend.languageRevision)
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 10
-                    }
-                    Text {
-                        text: root.info.placementX + ", " + root.info.placementY + ", " + root.info.placementZ
-                        color: Theme.brand700
                         font.family: "Consolas"
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        text: backend.tr("（局部 0,0,0 对应的世界坐标）", backend.languageRevision)
-                        color: Theme.faint
-                        font.family: Theme.fontFamily
                         font.pixelSize: 10
                     }
                 }
-                Text {
+                Rectangle {
                     Layout.fillWidth: true
-                    text: backend.tr("建议文件名", backend.languageRevision) + "：" + root.info.fileName
-                    color: Theme.muted
-                    font.family: "Consolas"
-                    font.pixelSize: 10
-                    elide: Text.ElideMiddle
+                    Layout.preferredHeight: 40
+                    radius: Theme.radiusSmall
+                    color: Theme.surface
+                    border.width: 1
+                    border.color: Theme.line
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 8
+                        Text {
+                            text: backend.tr("放置基准点", backend.languageRevision)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                        }
+                        Text {
+                            text: root.info.placementX + ", " + root.info.placementY + ", " + root.info.placementZ
+                            color: Theme.brand700
+                            font.family: "Consolas"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: backend.tr("建议文件名", backend.languageRevision) + " " + root.info.fileName
+                            color: Theme.muted
+                            font.family: "Consolas"
+                            font.pixelSize: 10
+                            elide: Text.ElideMiddle
+                            Layout.maximumWidth: 300
+                        }
+                    }
                 }
             }
 
-            // Unsupported reason
+            // ---- Unsupported notice --------------------------------------
             Rectangle {
                 visible: root.info.supported !== true
                 Layout.fillWidth: true
-                Layout.preferredHeight: 86
+                Layout.preferredHeight: 96
                 radius: Theme.radiusSmall
                 color: Theme.amberSoft
                 border.width: 1
                 border.color: Theme.line
                 Text {
                     anchors.fill: parent
-                    anchors.margins: 12
+                    anchors.margins: 14
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     color: Theme.ink2
                     font.family: Theme.fontFamily
@@ -414,13 +525,14 @@ Item {
 
             Item { Layout.fillHeight: true }
 
+            // ---- Footer ---------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
                     Layout.fillWidth: true
                     text: root.info.supported === true
-                          ? backend.tr("保存后可在 Litematica 中把放置原点设为上面的基准点。", backend.languageRevision)
+                          ? backend.tr("保存后在 Litematica 中把放置原点设为上面的基准点。", backend.languageRevision)
                           : ""
                     color: Theme.faint
                     font.family: Theme.fontFamily

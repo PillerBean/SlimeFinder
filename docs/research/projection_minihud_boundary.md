@@ -1,4 +1,11 @@
-# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-24 round 10）
+# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-24 round 11）
+
+## Round 11：冻结标准 + 全版本对齐检查 + 投影 UI 优化
+
+- 投影几何/命名标准已冻结，独立成文：[projection_final_standard.md](projection_final_standard.md)。
+- 跨版本对齐检查：新增 [verify_projection_standard_all_versions.py](../../scripts/qa/verify_projection_standard_all_versions.py)，**21 个 Java 版本 × 3 架构 = 63 次真实导出全部通过**；既有的 NBT/format/palette 审计 24/24 亦通过。
+- 投影导出界面重做：[projection_ui_round11.md](projection_ui_round11.md) / [projection_ui_round11.png](projection_ui_round11.png)。
+- 僵尸猪人诱杀结构尚未定稿，仅形成位置/机制备忘：[piglin_trap_placement.md](piglin_trap_placement.md)；未写入投影生成器。
 
 ## Round 10：岩浆环最终精简 —— 只包刷怪平台，不包门框外伸
 
