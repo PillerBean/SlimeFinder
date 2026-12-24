@@ -255,7 +255,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: backend.tr("平台/白玻璃严格在 24–128 硬刷怪球壳内（方块顶面中心；挂机点=方块 X/Z 中心+脚部 Y）。24 只约束尝试点；另按 1.20.5+ 史莱姆 2.08³ 碰撞箱算可刷怪面积。24 洞整圈铺满 + 外圈 128–134 整圈铺实心游走缓冲（不计可刷怪面积，只为刷怪游走起点），最外圈仅 1 格岩浆边。", backend.languageRevision)
+                text: backend.tr("平台/白玻璃严格在 24–128 硬刷怪球壳内（方块顶面中心；挂机点=方块 X/Z 中心+脚部 Y）。24 只约束尝试点；另按 1.20.5+ 史莱姆 2.08³ 碰撞箱算可刷怪面积。24 洞整圈铺满 + 外圈 128–136 整圈铺实心游走缓冲（不计可刷怪面积，只为刷怪游走起点）；选中史莱姆区块的平台边缘按 8 邻域铺岩浆包围；最外圈为平台材料，只有与选中史莱姆区块重合的格子保留岩浆。", backend.languageRevision)
                 color: Theme.faint
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily

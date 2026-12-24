@@ -86,17 +86,19 @@ struct FarmProjectionStats {
     FarmArchitecture architecture = FarmArchitecture::RegularStackedPortals;
 };
 
-// Projection build rule (v3.18.2.0 local, round 4):
+// Projection build rule (v3.18.2.0 local, round 5):
 //   Test point = floor block TOP CENTRE (x+0.5, floorY+1, z+0.5).
 //   Centre = AFK block centre in X/Z (afk+0.5) and player feet Y (afkY), so
 //   dx = gx-afkX, dy = floorY+1-afkY, dz = gz-afkZ.
 //   Hard game shell: 24^2 < d2 <= 128^2 (24 excluded, 128 included).
 //   Platform / fill / stacked door frames stay strictly inside the hard shell.
-//   Walk apron: the whole 24 inner hole and the full 128..134 outer ring are
+//   Walk apron: the whole 24 inner hole and the full 128..136 outer ring are
 //   solid fill (NOT counted as usable spawn area). They only give the random
 //   spawn-walk start point a chance to select y=F+1 from WORLD_SURFACE.
-//   Outside the filled envelope only a 1-block magma rim remains; portal
-//   structures may exceed the hard shell by at most 4 cells. Air fill is removed.
+//   All platform/solid edges get an 8-neighbour magma surround. The outermost
+//   fill ring uses fill material except cells overlapping selected slime
+//   chunks (those stay magma). Portal structures may exceed the hard shell by
+//   at most 4 cells. Air fill is removed.
 //   Stacked uses complete framed doors only (NO single-block portal fallback);
 //   boundary platform that cannot fit a framed door is trimmed.
 //   Cut/checker main pattern is platform-only; fallback portals cover only

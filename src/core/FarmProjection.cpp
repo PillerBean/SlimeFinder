@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace slime {
@@ -287,9 +288,10 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afkCenter=blockXZ+feetY";
     desc += "; inner=24(open)";
     desc += "; outer=128(inclusive)";
-    desc += "; walkApronOuter=6(fullRing)";
+    desc += "; walkApronOuter=8(fullRing)";
     desc += "; walkApronInner=24(fullDisk)";
-    desc += "; rim=1(magma)";
+    desc += "; magmaSurround=platformRing";
+    desc += "; outerRim=fill(exceptSelectedSlimeChunk=magma)";
     desc += "; slimeChunks=" + std::to_string(slimeChunks);
     desc += "; builtChunks=" + std::to_string(builtChunks);
     desc += "; portalBlocks=" + std::to_string(portalCount);
@@ -435,8 +437,10 @@ const ProjectionProfileRow kProjectionProfiles[] = {
 
     constexpr int kOuterRadius = 128;
     constexpr int kInnerRadius = 24;
-    constexpr int kWalkApronOuter = 6; // full outer walk apron: 128..134
-    constexpr int kGridExtent = kOuterRadius + kWalkApronOuter + 1; // 135: apron + 1 magma rim
+    constexpr int kWalkApronOuter = 8; // full outer walk apron: 128..136
+    // Outer rim is platform/fill material, except cells inside selected slime
+    // chunks (those stay magma so the slime-chunk platform keeps its surround).
+    constexpr int kGridExtent = kOuterRadius + kWalkApronOuter; // 136
     constexpr int kGridSize = kGridExtent * 2 + 1;
 constexpr int kDoorLocalX[6] = {0, 3, 6, 9, 12, 15};
 
@@ -514,7 +518,7 @@ bool inStackedDoorEnvelope(int gx, int gz, int floorY, int afkX, int afkY, int a
 }
 
 // Full walk apron (v3.18.2.x): solid floor at F in the whole 24 inner hole and
-// in the 128..128+6 outer ring. Those cells NEVER count as spawnable endpoints;
+// in the 128..128+8 outer ring. Those cells NEVER count as spawnable endpoints;
 // they only give the random spawn-walk start position a chance to select the
 // platform-level air block y=F+1 (the start y is chosen from the start column's
 // WORLD_SURFACE before the horizontal -5..+5 walk). The search / usable area
@@ -929,7 +933,13 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     out.portalGroups = countPortalGroups();
     if (arch == FarmArchitecture::CutPortals) out.doorCount = out.portalGroups;
 
-    // ---- 4. Solid base (platform + stacked door bottom frames); magma rim. ----
+    // ---- 4. Solid base (platform + stacked door bottom frames).
+    // Magma surround rule (round 5):
+    //   * every platform/solid edge is wrapped by an 8-neighbour magma ring;
+    //   * the outermost fill ring is platform/fill material, NOT magma;
+    //     the only exception is an outermost-ring cell that lies inside a
+    //     selected slime chunk -> keep magma there.
+    // ------------------------------------------------------------------------
     solid = platform;
     if (arch == FarmArchitecture::RegularStackedPortals) {
         for (const auto& door : doorRuns) {
@@ -943,7 +953,7 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
-            if (solid[idx] || boundaryMask[idx] || apronMask[idx]) continue;
+            if (solid[idx]) continue;
             bool touch = false;
             for (int nz = -1; nz <= 1 && !touch; ++nz) {
                 for (int nx = -1; nx <= 1; ++nx) {
@@ -951,18 +961,46 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                     const int nxx = gx + nx, nzz = gz + nz;
                     if (!inGrid(nxx, nzz)) continue;
                     const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
-                    if (solid[nidx] || boundaryMask[nidx] || apronMask[nidx]) {
-                        touch = true; break;
-                    }
+                    if (solid[nidx]) { touch = true; break; }
                 }
             }
             if (touch) ring[idx] = 1;
         }
     }
 
-    // Fixed 271 x 271 region, centred on the AFK block coordinate. Hard shell
-    // 128 + full walk apron 6 = 134, plus one magma rim = 135; the AFK point is
-    // local (135,135). Search/usable area still only uses 24..128.
+    std::unordered_set<long long> selectedChunkKeys;
+    selectedChunkKeys.reserve(selectedCx.size() * 2 + 1);
+    for (size_t i = 0; i < selectedCx.size(); ++i) {
+        selectedChunkKeys.insert((static_cast<long long>(selectedCx[i]) << 32) ^
+                                 (static_cast<unsigned int>(selectedCz[i])));
+    }
+    auto inSelectedSlimeChunk = [&](int gx, int gz) {
+        const int cx = floorDiv(gx, 16), cz = floorDiv(gz, 16);
+        return selectedChunkKeys.count((static_cast<long long>(cx) << 32) ^
+                                       static_cast<unsigned int>(cz)) != 0;
+    };
+    std::vector<uint8_t> rimMagma(cellCount, 0);
+    for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
+        for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
+            const size_t idx = static_cast<size_t>(gi(gx, gz));
+            if (!boundaryMask[idx] && !apronMask[idx]) continue;
+            bool edge = false;
+            for (int nz = -1; nz <= 1 && !edge; ++nz) {
+                for (int nx = -1; nx <= 1; ++nx) {
+                    if (!nx && !nz) continue;
+                    const int nxx = gx + nx, nzz = gz + nz;
+                    if (!inGrid(nxx, nzz)) { edge = true; break; }
+                    const size_t nidx = static_cast<size_t>(gi(nxx, nzz));
+                    if (!boundaryMask[nidx] && !apronMask[nidx]) { edge = true; break; }
+                }
+            }
+            if (edge && inSelectedSlimeChunk(gx, gz)) rimMagma[idx] = 1;
+        }
+    }
+
+    // Fixed 273 x 273 region, centred on the AFK block coordinate. Hard shell
+    // 128 + full walk apron 8 = 136; the AFK point is local (136,136).
+    // Search/usable area still only uses 24..128.
     out.width = kGridSize;
     out.depth = kGridSize;
     out.placeX = baseGX;
@@ -1000,13 +1038,14 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
     };
 
     // Bottom layer: platform + stacked door bottoms + solid fill. Fill covers
-    // both the hard shell and the full walk apron (24 hole + outer 128..134);
-    // a narrow one-block magma rim wraps the whole filled envelope.
+    // the whole disk through radius 136 (24 hole + hard shell + 128..136 apron).
+    // Magma = 8-neighbour surround of platform/solid + outer-rim cells that lie
+    // inside selected slime chunks; the rest of the outermost ring is fill.
     for (int gz = baseGZ; gz < baseGZ + kGridSize; ++gz) {
         for (int gx = baseGX; gx < baseGX + kGridSize; ++gx) {
             const size_t idx = static_cast<size_t>(gi(gx, gz));
             if (solid[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxObsidian);
-            else if (ring[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
+            else if (ring[idx] || rimMagma[idx]) at(gx, gz, 0) = static_cast<uint8_t>(idxMagma);
             else if (boundaryMask[idx] || apronMask[idx])
                 at(gx, gz, 0) = static_cast<uint8_t>(idxFill);
         }

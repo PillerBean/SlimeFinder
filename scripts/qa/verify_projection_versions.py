@@ -222,10 +222,11 @@ def check_file(path: Path, label: str, dv: int, fv: int, sub: int, base_y: int,
            "afkCenter=blockXZ+feetY;" in desc and
            "inner=24(open);" in desc and
            "outer=128(inclusive);" in desc and
-           "walkApronOuter=6(fullRing);" in desc and
+           "walkApronOuter=8(fullRing);" in desc and
            "walkApronInner=24(fullDisk);" in desc and
-           "rim=1(magma);" in desc,
-           "description must record hard shell + full walk apron + 1-block rim")
+           "magmaSurround=platformRing;" in desc and
+           "outerRim=fill(exceptSelectedSlimeChunk=magma);" in desc,
+           "description must record hard shell + full walk apron + magma surround + fill outer rim")
     expect("portalAxis=" + axis + ";" in desc, f"description portalAxis mismatch (want {axis})")
     expect("arch=" + arch + ";" in desc, "description arch mismatch")
 
@@ -233,7 +234,7 @@ def check_file(path: Path, label: str, dv: int, fv: int, sub: int, base_y: int,
     expect(list(regions.keys()) == ["slime_farm"], "expected exactly region slime_farm")
     reg = regions.get("slime_farm", {})
     size = triple(reg.get("Size"))
-    expect(size == (271, 6, 271), f"region Size {size} != (271,6,271)")
+    expect(size == (273, 6, 273), f"region Size {size} != (273,6,273)")
     expect(triple(meta.get("EnclosingSize")) == size, "EnclosingSize != Region Size")
     expect(triple(reg.get("Position")) == (0, 0, 0), "Region Position must be (0,0,0)")
 
@@ -323,14 +324,14 @@ def main() -> int:
                          afk_x=-136, afk_z=-24)
         errs = check_file(out, "26.3", 5023, 7, 1, -64, seed=12345)
         desc = str(read_nbt(gzip.decompress(out.read_bytes()))[1]["Metadata"]["Description"])
-        if "afk=-136,-58,-24;" not in desc or "placement=-271,-64,-159;" not in desc or "builtChunks=27;" not in desc:
+        if "afk=-136,-58,-24;" not in desc or "placement=-272,-64,-160;" not in desc or "builtChunks=27;" not in desc:
             errs.append("seed12345 AFK/placement/builtChunks metadata mismatch")
         checks += 1
         if errs:
             failures.append(("seed12345", errs))
             print("[FAIL] seed12345: " + "; ".join(errs[:5]))
         else:
-            print("[PASS] seed12345: metadata follows seed (placement -271,-64,-159, built 27)")
+            print("[PASS] seed12345: metadata follows seed (placement -272,-64,-160, built 27)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

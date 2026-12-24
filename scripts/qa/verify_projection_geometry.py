@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Geometry audit for the round-3 projection rules.
+"""Geometry audit for the round-5 projection rules.
 
 Checks real exported 26.3 projections:
-  * Platform/fill strictly inside the hard 24..128 shell (block-centre X/Z + feet Y).
+  * Platform strictly inside the hard 24..128 shell (block-centre X/Z + feet Y).
   * 24 is only an attempt-point check; separately, the 2.08^3 spawn AABB
     (1.20.5+ slime 4x spawn dimensions) is checked for collision blocks.
-  * Outside the hard shell: only a narrow magma rim plus portal structures
-    (stacked complete doors / cut-checker 2x2 fallback patches) within +4 cells;
-    no full outer magma blanket, no glass/platform outside.
+  * Full walk apron: 24 hole + outer 128..136 => solid fill, never usable.
+  * Every platform/solid edge has an 8-neighbour magma surround.
+  * Outermost fill ring is fill material except cells inside selected slime
+    chunks (magma). No full outer magma ring.
+  * Outside the hard shell: only fill in the apron, the platform-surround magma,
+    the selected-slime-chunk outer-rim magma, and portal structures within +4.
   * Stacked: every portal column is a 3-high complete framed door; fallback=0;
     no platform cell trimmed; every platform cell covered.
   * Cut/checker: boundary-only 2x2 portal fallback patches; every platform cell
@@ -82,7 +85,7 @@ def in_walk_apron(gx, gz, floor_y, afk_x, afk_y, afk_z):
     dy = (floor_y + 1.0) - afk_y
     dz = gz - afk_z
     d2 = dx * dx + dy * dy + dz * dz
-    return d2 < 24.0 * 24.0 or (128.0 * 128.0 < d2 <= 134.0 * 134.0)
+    return d2 < 24.0 * 24.0 or (128.0 * 128.0 < d2 <= 136.0 * 136.0)
 
 
 def near(p, s, rad=1):
@@ -152,11 +155,50 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         portals = {(x, z) for z in range(D) for x in range(W)
                    if any(st(x, z, y) == portal for y in range(H))}
 
-        # 1) outside hard shell: full walk apron (solid fill), narrow 1-block
-        #    magma rim outside the apron, plus portal structures <=4 cells.
+        # 1) outside hard shell: full walk apron (solid fill), plus portal
+        #    structures <=4 cells, platform-surround magma, and the outermost
+        #    fill ring (fill except selected-slime-chunk cells -> magma).
         outside = Counter(); bad_out = []; portal_out = []
         out_far = []
         magma_pos = set()
+        selected_chunks = {((x + px) // 16, (z + pz) // 16) for (x, z) in check_platform}
+        edge = set()
+        for (x, z) in env:
+            if any((x + dx, z + dz) not in env
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz):
+                edge.add((x, z))
+        edge_magma = 0
+        edge_fill = 0
+        for (x, z) in edge:
+            selected = ((x + px) // 16, (z + pz) // 16) in selected_chunks
+            want = magma if selected else glass
+            if st(x, z, 0) != want:
+                errors.append(f"{arch}: outermost fill ring wrong at {(x + px, z + pz)} "
+                              f"(selected={selected}, got {pal[st(x, z, 0)] if st(x, z, 0) else 'air'})")
+                break
+        edge_magma = sum(1 for (x, z) in edge if st(x, z, 0) == magma)
+        edge_fill = sum(1 for (x, z) in edge if st(x, z, 0) == glass)
+        # Every platform cell must be surrounded by magma on all 8 sides where
+        # the neighbour is not itself platform. This is the "slime chunks inside
+        # range have magma surround" requirement, restored in round 5.
+        platform_surround_missing = []
+        for (x, z) in platform:
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    if not (dx or dz): continue
+                    nx, nz = x + dx, z + dz
+                    if not (0 <= nx < W and 0 <= nz < D): continue
+                    if (nx, nz) in platform: continue
+                    if st(nx, nz, 0) != magma:
+                        platform_surround_missing.append((nx + px, nz + pz, pal[st(nx, nz, 0)] if st(nx, nz, 0) else "air"))
+        if platform_surround_missing:
+            errors.append(f"{arch}: platform lacks 8-neighbour magma surround at "
+                          f"{platform_surround_missing[:4]} ({len(platform_surround_missing)})")
+        if edge_magma == 0:
+            errors.append(f"{arch}: expected selected slime chunks to keep magma on the outer rim")
+        if edge_fill <= edge_magma:
+            errors.append(f"{arch}: outer rim is mostly magma ({edge_magma} magma / {edge_fill} fill); "
+                          f"it should be fill except selected slime chunks")
         fill_m = re.search(r"fill=([^;]+);", desc)
         fill_name = fill_m.group(1) if fill_m else "minecraft:white_stained_glass"
         for y in range(H):
@@ -172,7 +214,11 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                             out_far.append((x, z, y, nm))
                     elif nm == "minecraft:magma_block":
                         magma_pos.add((x, z))
-                        if y != 0 or not near((x, z), env, 1):
+                        on_platform_ring = ((x, z) not in platform and
+                                            near((x, z), platform, 1))
+                        on_outer_selected = ((x, z) in edge and
+                                             ((x + px) // 16, (z + pz) // 16) in selected_chunks)
+                        if y != 0 or (x, z) not in env or not (on_platform_ring or on_outer_selected):
                             out_far.append((x, z, y, nm))
                     elif nm == "minecraft:obsidian" and arch == "regular_stacked":
                         if not near((x, z), bm, OVERRUN):
@@ -189,22 +235,25 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             errors.append(f"{arch}: forbidden block outside hard shell: {bad_out[:5]} ({len(bad_out)})")
         if out_far:
             errors.append(f"{arch}: outside-shell block outside its allowed band: {out_far[:4]}")
-        # Full walk apron must be completely filled (fill or stacked door bottom).
+        # Full walk apron must be completely solid: fill, platform-surround
+        # magma, or a stacked door bottom.
         missing_apron = []
         for (x, z) in apron:
             sv = st(x, z, 0)
             nm = pal[sv] if sv else "air"
-            if nm != fill_name and not (arch == "regular_stacked" and nm == "minecraft:obsidian"):
+            if nm not in (fill_name, "minecraft:magma_block") and not (
+                    arch == "regular_stacked" and nm == "minecraft:obsidian"):
                 missing_apron.append((x, z, nm))
         if missing_apron:
             errors.append(f"{arch}: walk apron missing fill at {missing_apron[:4]} ({len(missing_apron)})")
-        # 1-block magma rim must only be outside the filled envelope.
         if not magma_pos:
-            errors.append(f"{arch}: missing outer 1-block magma rim")
+            errors.append(f"{arch}: missing magma surround outside hard shell")
         # Size / placement / apron metadata.
-        if (W, D) != (271, 271) or px != ax - 135 or pz != az - 135:
+        if (W, D) != (273, 273) or px != ax - 136 or pz != az - 136:
             errors.append(f"{arch}: region/placement mismatch W={W} D={D} place=({px},{pz}) afk=({ax},{az})")
-        for key in ("walkApronOuter=6(fullRing);", "walkApronInner=24(fullDisk);", "rim=1(magma);"):
+        for key in ("walkApronOuter=8(fullRing);", "walkApronInner=24(fullDisk);",
+                    "magmaSurround=platformRing;",
+                    "outerRim=fill(exceptSelectedSlimeChunk=magma);"):
             if key not in desc:
                 errors.append(f"{arch}: missing description key {key}")
         if not portal_out and arch != "regular_stacked":
