@@ -58,8 +58,8 @@ struct FarmProjectionPreview {
     int fallbackCount = 0; // cut/checker boundary-only repair portals (stacked = 0)
     int fallbackBlocks = 0; // new portal blocks added by fallback patches
     bool piglinTrapSupported = false; // both turtle eggs (1.13+) and wither roses (1.14+) exist
-    int piglinTraps = 0;       // 3x3 rose-ring + turtle-egg trap sites
-    int piglinTrapRoses = 0;   // 8 per trap
+    int piglinTraps = 0;       // 1x1 column trap sites (netherrack + rose + turtle egg)
+    int piglinTrapRoses = 0;   // 1 per trap (F+1)
     int piglinTrapEggs = 0;    // 1 per trap
     int piglinTrapCoveredCells = 0; // spawn-platform cells within 23 horizontal blocks of an egg
     int piglinTrapTargetCells = 0;  // total spawn-platform cells targeted for attraction

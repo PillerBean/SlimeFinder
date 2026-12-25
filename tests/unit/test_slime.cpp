@@ -4235,12 +4235,12 @@ static void testFarmProjection()
               "stacked uses length-15 complete doors (shared frames; frames may overrun platform)");
         CHECK(st.fallbackCount == 0 && st.fallbackBlocks == 0 && st.portalGroups == 102,
               "stacked has NO portal-block fallback; connected groups match framed doors");
-        CHECK(st.totalBlocks == 66425 && st.usableSpawnBlocks == 3160,
-              "stacked total blocks / usable spawn area match geometry (+14 piglin traps)");
-        CHECK(st.piglinTrapSupported && st.piglinTraps == 14 && st.piglinTrapRoses == 112 &&
+        CHECK(st.totalBlocks == 66327 && st.usableSpawnBlocks == 3160,
+              "stacked total blocks / usable spawn area match geometry (+14 1x1 trap columns)");
+        CHECK(st.piglinTrapSupported && st.piglinTraps == 14 && st.piglinTrapRoses == 14 &&
               st.piglinTrapEggs == 14 && st.piglinTrapTargetCells == 3846 &&
               st.piglinTrapCoveredCells == 3846,
-              "seed52 gets 14 non-overlapping 3x3 piglin traps covering all 3846 platform cells");
+              "seed52 gets 14 non-slime 1x1 piglin columns covering all 3846 platform cells");
     }
 
     FarmProjectionStats stAir;
@@ -4250,7 +4250,7 @@ static void testFarmProjection()
     if (ok && okAir) {
         CHECK(stAir.builtChunks == st.builtChunks && stAir.portalCount == st.portalCount,
               "air fill preserves platform/portal geometry");
-        CHECK(stAir.totalBlocks == 66425 && stAir.totalBlocks == st.totalBlocks,
+        CHECK(stAir.totalBlocks == 66327 && stAir.totalBlocks == st.totalBlocks,
               "air request now normalises to solid glass (air option removed)");
         CHECK(stAir.width == st.width && stAir.depth == st.depth &&
               stAir.placement.x == st.placement.x && stAir.placement.z == st.placement.z,
@@ -4266,9 +4266,9 @@ static void testFarmProjection()
               "cut export succeeds");
         CHECK(stCut.portalCount == 1405 && stCut.doorCount == 102 && stCut.portalGroups == 102,
               "cut: length-15 strips at t=0..14; full coverage, zero fallback");
-        CHECK(stCut.fallbackCount == 0 && stCut.fallbackBlocks == 0 && stCut.totalBlocks == 59520 &&
+        CHECK(stCut.fallbackCount == 0 && stCut.fallbackBlocks == 0 && stCut.totalBlocks == 59422 &&
               stCut.width == 273 && stCut.builtChunks == 18 && stCut.usableSpawnBlocks == 3846,
-              "cut uses hard shell + cross-section+8 walk apron / magma surround / t0..14 strips (+14 traps)");
+              "cut uses hard shell + cross-section+8 walk apron / magma surround / t0..14 strips (+14 trap columns)");
         CHECK(stCut.piglinTraps == 14 && stCut.piglinTrapCoveredCells == 3846,
               "cut shares the same piglin trap layout as stacked");
         std::filesystem::remove(cutPath);
@@ -4280,9 +4280,9 @@ static void testFarmProjection()
               "checker export succeeds");
         CHECK(stChk.portalCount == 967 && stChk.doorCount == 0 && stChk.fallbackCount == 0,
               "checker pattern on platform covers all cells; no fallback needed");
-        CHECK(stChk.totalBlocks == 59082 && stChk.width == 273 && stChk.builtChunks == 18 &&
+        CHECK(stChk.totalBlocks == 58984 && stChk.width == 273 && stChk.builtChunks == 18 &&
               stChk.usableSpawnBlocks == 3846,
-              "checker keeps the same new sphere base/rim (+14 traps)");
+              "checker keeps the same new sphere base/rim (+14 trap columns)");
         CHECK(stChk.piglinTraps == 14 && stChk.piglinTrapCoveredCells == 3846,
               "checker shares the same piglin trap layout as stacked");
         std::filesystem::remove(chkPath);
@@ -4341,7 +4341,7 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "x",
                                         "minecraft:white_stained_glass", xPath.string(), &stX, &err),
               "X-orientation export works");
-        CHECK(stX.portalCount == 4326 && stX.doorCount == 102 && stX.totalBlocks == 66345 &&
+        CHECK(stX.portalCount == 4326 && stX.doorCount == 102 && stX.totalBlocks == 66247 &&
               stX.fallbackCount == 0 && stX.usableSpawnBlocks == 3114,
               "X-orientation stacked export counts match");
         CHECK(stX.piglinTraps == 14 && stX.piglinTrapCoveredCells == 3846,
@@ -4385,6 +4385,35 @@ static void testFarmProjection()
               "1.17.1 gets the 1.14+ piglin trap layout");
         CHECK(pv.fileName == "-136_0_-136.litematic",
               "1.17.1 filename is only placement");
+        // AFK reference validity at the old world bottom (min Y=0): old
+        // versions use AFK base Y=1 (vs -63 for 1.18+), so H=0 -> Y=1 and
+        // H=5 -> Y=6. 1.17.1 at H=0 must still build a valid low-Y projection.
+        {
+            auto idOf = [](const char* label) {
+                for (const auto& v : slime::javaVersionOptions())
+                    if (std::string(v.label) == label) return v.id;
+                return -1;
+            };
+            CHECK(slime::afkBaseYForVersion(idOf("1.17.1"), false) == 1 &&
+                  slime::afkBaseYForVersion(idOf("1.14.4"), false) == 1 &&
+                  slime::afkBaseYForVersion(idOf("1.18.2"), false) == -63 &&
+                  slime::afkBaseYForVersion(idOf("26.3"), false) == -63,
+                  "AFK reference base is Y=1 for min-Y=0 versions and Y=-63 for 1.18+");
+            FarmProjectionPreview pvLow0;
+            CHECK(previewSlimeFarmProjection(52, 0, 0, 1, "1.17.1", "regular_stacked", "z",
+                                             &pvLow0, &err) && pvLow0.supported &&
+                  pvLow0.placement.y == 0 && pvLow0.piglinTrapSupported &&
+                  pvLow0.piglinTraps == 14 && pvLow0.piglinTrapTargetCells == 3860 &&
+                  pvLow0.piglinTrapCoveredCells == 3860,
+                  "1.17.1 H=0 AFK Y=1 is valid at baseY=0, trap columns F=0..2, 3860 cells covered");
+            FarmProjectionPreview pvModern0;
+            CHECK(previewSlimeFarmProjection(52, 0, 0, -63, "26.3", "regular_stacked", "z",
+                                             &pvModern0, &err) && pvModern0.supported &&
+                  pvModern0.placement.y == -64 && pvModern0.piglinTraps == 14 &&
+                  pvModern0.piglinTrapTargetCells == 3860 &&
+                  pvModern0.piglinTrapCoveredCells == 3860,
+                  "26.3 H=0 AFK Y=-63 is valid at baseY=-64");
+        }
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.2", "regular_stacked", "z", &pv, &err),
               "26.2 preview works");
         CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 4903, "26.2 uses Y -64 and DV 4903");
@@ -4396,8 +4425,8 @@ static void testFarmProjection()
         CHECK(exportSlimeFarmProjection(52, 0, 0, 6, "1.17.1", "regular_stacked", "z",
                                         "minecraft:white_stained_glass", v517Path.string(), &st517, &err),
               "1.17.1 v5 export works");
-        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 66425,
-              "1.17.1 export stats are v5/Y0 (+14 piglin traps)");
+        CHECK(st517.profile.formatVersion == 5 && st517.placement.y == 0 && st517.totalBlocks == 66327,
+              "1.17.1 export stats are v5/Y0 (+14 piglin trap columns)");
         std::error_code ec517;
         std::filesystem::remove(v517Path, ec517);
     }
@@ -4447,8 +4476,8 @@ static void testFarmProjection()
               "1.13.2 export has no trap blocks");
         CHECK(exportSlimeFarmProjection(52, 0, 0, 6, "1.14.4", "regular_stacked", "z",
                                         "minecraft:white_stained_glass", p114Path.string(), &s114, &err) &&
-              s114.totalBlocks == 66425 && s114.piglinTraps == 14,
-              "1.14.4 export adds 14 traps (126 blocks)");
+              s114.totalBlocks == 66327 && s114.piglinTraps == 14,
+              "1.14.4 export adds 14 trap columns (+28 net blocks over fill)");
         std::error_code ec;
         std::filesystem::remove(p113Path, ec);
         std::filesystem::remove(p114Path, ec);
@@ -4462,7 +4491,7 @@ static void testFarmProjection()
         FarmProjectionStats stBed;
         CHECK(exportSlimeFarmProjection(52, 0, 0, -58, "26.3", "regular_stacked", "z",
                                         "minecraft:bedrock", bedPath.string(), &stBed, &err) &&
-              stBed.totalBlocks == 66425 && stBed.piglinTraps == 14 &&
+              stBed.totalBlocks == 66327 && stBed.piglinTraps == 14 &&
               stBed.usableSpawnBlocks == 3160,
               "bedrock fill exports the same geometry/piglin traps as glass");
         std::error_code ecBed;

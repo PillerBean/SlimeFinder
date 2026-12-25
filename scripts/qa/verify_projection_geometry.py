@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Geometry audit for the round-11 projection rules (incl. 1.14+ piglin traps).
+"""Geometry audit for the round-13 projection rules (incl. 1.14+ piglin columns).
 
 Checks real exported 26.3 projections:
   * Spawn platform strictly inside 24..128 (selected slime chunks only);
@@ -20,7 +20,7 @@ Checks real exported 26.3 projections:
   * Every portal column stands on obsidian or magma (glass-backed removed).
   * Cut doors == portalGroups == 4-connected groups; bbox <= 21.
   * Metadata usableSpawnBlocks equals independent recomputation from decoded blocks.
-  * Java 1.14+ trap: 3x3 wither-rose ring at F+1 + floating turtle egg at F+2
+  * Java 1.14+ trap: 1x1 column (netherrack@F, wither rose@F+1, turtle egg@F+2)
     in non-slime chunks only; 23-block lure coverage of every platform cell.
 """
 from __future__ import annotations
@@ -68,9 +68,9 @@ def footprint_of(tx: int, tz: int):
 
 
 def export(tmp: Path, name: str, seed: int, afk_x: int, afk_z: int,
-           arch: str, axis: str = "z") -> Path:
+           arch: str, axis: str = "z", version: str = "26.3", afk_y: int = -58) -> Path:
     out = tmp / name
-    cmd = [str(EXE), "--projection", "26.3", arch, axis, "-58",
+    cmd = [str(EXE), "--projection", version, arch, axis, str(afk_y),
            str(seed), str(afk_x), str(afk_z), "minecraft:white_stained_glass", str(out)]
     import subprocess
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -158,11 +158,13 @@ def components(cells):
     return out
 
 
-def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
+def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str,
+          version: str = "26.3", afk_y: int = -58):
     errors = []
     files = {}
     for arch in ("regular_stacked", "cut", "checker"):
-        files[arch] = export(tmp, f"{label}_{arch}_{axis}.litematic", seed, afk_x, afk_z, arch, axis)
+        files[arch] = export(tmp, f"{label}_{arch}_{axis}.litematic", seed, afk_x, afk_z,
+                             arch, axis, version, afk_y)
     data = {a: decode(f) for a, f in files.items()}
     # Cut/checker y=0 obsidian = full hard-shell platform (no door bottoms).
     _, _, _, cW, cH, cD, cpal, cstate = data["checker"]
@@ -178,8 +180,11 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         magma = pal.index("minecraft:magma_block")
         wrose = pal.index("minecraft:wither_rose") if "minecraft:wither_rose" in pal else -1
         egg = pal.index("minecraft:turtle_egg") if "minecraft:turtle_egg" in pal else -1
+        nether = pal.index("minecraft:netherrack") if "minecraft:netherrack" in pal else -1
         m = re.search(r"afk=(-?\d+),(-?\d+),(-?\d+)", desc)
         ax, ay, az = map(int, m.groups())
+        if ay != afk_y:
+            errors.append(f"{arch}: afkY {ay} != requested {afk_y} (version {version})")
         m = re.search(r"placement=(-?\d+),(-?\d+),(-?\d+)", desc)
         px, py, pz = map(int, m.groups())
         floor_y = py
@@ -194,10 +199,12 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
         if desc_traps > 0:
             desc_roses = int(re.search(r"piglinTrapRoses=(\d+)", desc).group(1))
             desc_eggs = int(re.search(r"piglinTrapEggs=(\d+)", desc).group(1))
+            m_nether = re.search(r"piglinTrapNetherrack=(\d+)", desc)
+            desc_nether = int(m_nether.group(1)) if m_nether else -1
             m = re.search(r"piglinTrapCovered=(\d+)/(\d+)", desc)
             desc_covered, desc_target = map(int, m.groups())
         else:
-            desc_roses = desc_eggs = desc_covered = desc_target = 0
+            desc_roses = desc_eggs = desc_covered = desc_target = desc_nether = 0
 
         def st(x, z, y):
             return state(y * W * D + z * W + x)
@@ -342,9 +349,10 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     elif nm == fill_name:
                         if y != 0 or (x, z) not in apron:
                             bad_out.append((x, z, y, nm))
-                    elif nm in ("minecraft:wither_rose", "minecraft:turtle_egg"):
-                        # Piglin-trap blocks in the outer band are validated as
-                        # complete trap sites below.
+                    elif nm in ("minecraft:wither_rose", "minecraft:turtle_egg",
+                                "minecraft:netherrack"):
+                        # Piglin-trap columns in the outer band are validated as
+                        # complete 3-block sites below.
                         pass
                     else:
                         bad_out.append((x, z, y, nm))
@@ -452,65 +460,59 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
             else:
                 merged = 0
 
-        # 2b) Round-11 piglin traps (Java 1.14+). Structure per 3x3 site:
-        #   F+1: 111 / 101 / 111 wither roses around centre air;
-        #   F+2: 000 / 020 / 000 single floating turtle egg (default eggs=1);
-        #   F+3/F+4: air (turtle egg needs 2 air above);
-        #   all nine footprint cells are floor fill in NON-slime chunks.
-        # Eggs cover every selected-chunk spawn-platform cell within 23 blocks
-        # horizontally (Chebyshev square = 47x7x47 detection box).
+        # 2b) Round-13 1x1 piglin trap columns (Java 1.14.4+). Per site:
+        #   F   : netherrack (replaces the plain-fill centre cell at base layer);
+        #   F+1 : wither rose;
+        #   F+2 : turtle egg (eggs=1,hatch=0; no support needed);
+        #   F+3..F+5: air.
+        # Only the centre cell is used; it must be in a NON-slime chunk. The
+        # egg covers every spawn-platform cell within 23 blocks horizontally
+        # (Chebyshev square = 47x7x47 detection box).
         if desc_traps > 0:
-            if wrose < 0 or egg < 0:
-                errors.append(f"{arch}: piglinTraps>0 but rose/egg block missing from palette")
+            if wrose < 0 or egg < 0 or nether < 0:
+                errors.append(f"{arch}: piglinTraps>0 but netherrack/rose/egg block missing from palette")
             else:
+                nether_cells = {(x, z) for z in range(D) for x in range(W) if st(x, z, 0) == nether}
                 rose_cells = {(x, z) for z in range(D) for x in range(W) if st(x, z, 1) == wrose}
                 egg_cells = {(x, z) for z in range(D) for x in range(W) if st(x, z, 2) == egg}
+                nether_any = [(x, z, y) for y in range(H) for z in range(D) for x in range(W)
+                              if st(x, z, y) == nether]
                 rose_any = [(x, z, y) for y in range(H) for z in range(D) for x in range(W)
                             if st(x, z, y) == wrose]
                 egg_any = [(x, z, y) for y in range(H) for z in range(D) for x in range(W)
                            if st(x, z, y) == egg]
                 if len(egg_cells) != desc_traps:
                     errors.append(f"{arch}: egg sites {len(egg_cells)} != desc {desc_traps}")
-                if len(rose_cells) != desc_roses or len(rose_cells) != 8 * desc_traps:
+                if len(rose_cells) != desc_roses or len(rose_cells) != desc_traps:
                     errors.append(f"{arch}: rose blocks {len(rose_cells)} != desc {desc_roses}")
-                if len(rose_any) != len(rose_cells) or len(egg_any) != len(egg_cells):
-                    errors.append(f"{arch}: rose/egg exists outside F+1/F+2 trap layers")
-                footprint = set()
+                if len(nether_cells) != desc_traps or desc_nether != desc_traps:
+                    errors.append(f"{arch}: netherrack blocks {len(nether_cells)} != desc {desc_nether}")
+                if (len(nether_any) != len(nether_cells) or len(rose_any) != len(rose_cells) or
+                        len(egg_any) != len(egg_cells)):
+                    errors.append(f"{arch}: netherrack/rose/egg exists outside F/F+1/F+2 trap layers")
+                if not (nether_cells == rose_cells == egg_cells):
+                    errors.append(f"{arch}: trap column layers have different (x,z) sites")
                 for (tx, tz) in sorted(egg_cells):
-                    ring = {(tx + ox, tz + oz) for ox in (-1, 0, 1) for oz in (-1, 0, 1)
-                            if ox or oz}
-                    footprint |= ring | {(tx, tz)}
                     bad_site = None
-                    for (xx, zz) in footprint_of(tx, tz):
-                        if not (0 <= xx < W and 0 <= zz < D):
-                            bad_site = ("out-of-grid", xx, zz); break
-                        gxx, gzz = xx + px, zz + pz
-                        if st(xx, zz, 0) != glass:
-                            bad_site = ("floor-not-fill", xx, zz, pal[st(xx, zz, 0)] if st(xx, zz, 0) else "air"); break
-                        if is_slime_java(seed, gxx // 16, gzz // 16):
-                            bad_site = ("slime-chunk", xx, zz); break
-                        want1 = wrose if (xx, zz) in ring else 0
-                        if st(xx, zz, 1) != want1:
-                            bad_site = ("rose-layer", xx, zz, st(xx, zz, 1), want1); break
-                        want2 = egg if (xx, zz) == (tx, tz) else 0
-                        if st(xx, zz, 2) != want2:
-                            bad_site = ("egg-layer", xx, zz, st(xx, zz, 2), want2); break
+                    gxx, gzz = tx + px, tz + pz
+                    hdx, hdz = gxx - ax, gzz - az
+                    if not (24 * 24 < hdx * hdx + hdz * hdz <= 128 * 128):
+                        bad_site = ("not-in-24..128-annulus", gxx, gzz)
+                    elif is_slime_java(seed, gxx // 16, gzz // 16):
+                        bad_site = ("slime-chunk", gxx, gzz)
+                    elif st(tx, tz, 0) != nether:
+                        bad_site = ("netherrack-F", tx, tz, st(tx, tz, 0))
+                    elif st(tx, tz, 1) != wrose:
+                        bad_site = ("rose-F+1", tx, tz, st(tx, tz, 1))
+                    elif st(tx, tz, 2) != egg:
+                        bad_site = ("egg-F+2", tx, tz, st(tx, tz, 2))
+                    else:
                         for yy in (3, 4, 5):
-                            if st(xx, zz, yy) != 0:
-                                bad_site = ("air-above-egg", xx, zz, yy); break
-                        if bad_site: break
+                            if st(tx, tz, yy) != 0:
+                                bad_site = ("air-above-egg", tx, tz, yy); break
                     if bad_site:
                         errors.append(f"{arch}: bad piglin trap at {(tx + px, tz + pz)}: {bad_site}")
                         break
-                if rose_cells != footprint - egg_cells:
-                    errors.append(f"{arch}: rose cells are not exactly the 8-neighbour rings of egg sites")
-                centers = sorted(egg_cells)
-                for i in range(len(centers)):
-                    for j in range(i + 1, len(centers)):
-                        if max(abs(centers[i][0] - centers[j][0]),
-                               abs(centers[i][1] - centers[j][1])) <= 2:
-                            errors.append(f"{arch}: overlapping 3x3 piglin traps at {centers[i]} / {centers[j]}")
-                            break
                 target = check_platform
                 covered = {(x, z) for (x, z) in target
                            if any(abs(x - ex) <= 23 and abs(z - ez) <= 23 for (ex, ez) in egg_cells)}
@@ -520,7 +522,7 @@ def audit(tmp: Path, label: str, seed: int, afk_x: int, afk_z: int, axis: str):
                     errors.append(f"{arch}: piglin trap covered {len(covered)} != desc {desc_covered}")
                 if len(covered) != len(target):
                     errors.append(f"{arch}: piglin trap coverage incomplete: {len(covered)}/{len(target)}")
-        elif desc_traps == 0 and (wrose >= 0 or egg >= 0):
+        elif desc_traps == 0 and (wrose >= 0 or egg >= 0 or nether >= 0):
             # 26.3 supports traps, so a zero count would be a planner failure.
             errors.append(f"{arch}: trap palette present but piglinTraps=0")
 
@@ -578,6 +580,14 @@ def main() -> int:
         for label, seed, ax, az in [("seed52", 52, 0, 0), ("seed12345", 12345, -136, -24)]:
             failures += audit(tmp, label, seed, ax, az, "z")
         failures += audit(tmp, "seed52", 52, 0, 0, "x")
+        # v3.18.4: low-world (base Y=0) and H=0/H=5 AFK-reference coverage.
+        # 1.14.4/1.17.1 still use world bottom Y=0; their AFK base Y is 1
+        # (vs -63 for 1.18+). H=0 => AFK Y=1 (old) / -63 (modern); H=5 =>
+        # AFK Y=6 (old) / -58 (modern). Trap columns must sit at F/F+1/F+2.
+        failures += audit(tmp, "j1701_h5", 52, 0, 0, "z", "1.17.1", 6)
+        failures += audit(tmp, "j1701_h0", 52, 0, 0, "z", "1.17.1", 1)
+        failures += audit(tmp, "j1404_h0", 52, 0, 0, "z", "1.14.4", 1)
+        failures += audit(tmp, "j263_h0", 52, 0, 0, "z", "26.3", -63)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if failures:

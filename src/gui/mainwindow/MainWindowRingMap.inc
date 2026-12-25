@@ -1214,8 +1214,13 @@ void MainWindow::runRingSearch()
                 const int ubaseY = slime::afkBaseYForVersion(biomeVersionForStats, false);
                 const size_t altCap = (std::min)(static_cast<size_t>(6), cands.size());
                 int evaluated = 0;
-                for (size_t i = 0; i < cands.size(); ++i) {
-                    if (cancelRequested()) break;
+                // v3.18.4（GPU 全图降速修复）：可用面积投影实算本身是纯 CPU、纯局部
+                //   状态，按候选并行；此前顺序 50 候选 × 3 架构 × 高度多档，在全图
+                //   会额外占掉约 6 s，看起来像 GPU 预筛变慢。排序/结果与串行完全一致。
+#pragma omp parallel for schedule(dynamic, 1) reduction(+:evaluated)
+                for (int ii = 0; ii < static_cast<int>(cands.size()); ++ii) {
+                    if (cancelRequested()) continue;
+                    const size_t i = static_cast<size_t>(ii);
                     auto& c = cands[i];
                     int hs[6] = {c.bestHeight, 0, 24, c.heightBandLo, c.heightBandHi, c.bestHeight};
                     int hCount = 3;

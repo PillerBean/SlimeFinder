@@ -502,5 +502,7 @@
   "仅 Java 可用；基岩版固定默认": "Java only; Bedrock uses the default",
   "单一群系：全主世界固定一个群系（1.13+）": "Single Biome: one fixed biome for the whole Overworld (1.13+)",
   "群系巨大化：Large Biomes 群系布局": "Large Biomes: Large Biomes biome layout",
-  "默认/巨大化：群系同默认，巨大化只改地形": "Default/Amplified: same biomes; Amplified only changes terrain"
+  "默认/巨大化：群系同默认，巨大化只改地形": "Default/Amplified: same biomes; Amplified only changes terrain",
+  "地狱岩": "Netherrack",
+  "1.14+：非史莱姆区块布 1×1 猪人诱杀柱（F 地狱岩 / F+1 玫瑰 / F+2 海龟蛋），覆盖全部平台。": "1.14+: 1x1 piglin lure columns in non-slime chunks (F netherrack / F+1 rose / F+2 turtle egg), covering the whole platform."
 }

@@ -317,9 +317,10 @@ bool writeProjectionFile(const std::string& outPath,
     if (piglinTrapSupported) {
         desc += "; piglinTrapRoses=" + std::to_string(piglinTrapRoses);
         desc += "; piglinTrapEggs=" + std::to_string(piglinTrapEggs);
+        desc += "; piglinTrapNetherrack=" + std::to_string(piglinTraps);
         desc += "; piglinTrapCovered=" + std::to_string(piglinTrapCoveredCells) +
                 "/" + std::to_string(piglinTrapTargetCells);
-        desc += "; piglinTrapShape=3x3(roseRing@F+1,egg@F+2)";
+        desc += "; piglinTrapShape=1x1Column(netherrack@F,rose@F+1,egg@F+2)";
         desc += "; piglinTrapTerritory=nonSlimeChunksOnly";
         desc += "; piglinTrapAttract=23h/3v(47x7x47)";
     }
@@ -1100,11 +1101,15 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                                     : PaletteEntry{"minecraft:white_carpet", {}});
     const bool piglinTrapSupported = profile.dataVersion >= kFirstPiglinTrapDataVersion;
     out.piglinTrapSupported = piglinTrapSupported;
+    int idxNetherrack = -1;
     int idxWitherRose = -1;
     int idxTurtleEgg = -1;
     if (piglinTrapSupported) {
-        // Wither rose: 1.14+; turtle egg: 1.13+ (here both exist). Turtle eggs
-        // can be placed on any block and need no support (wiki); eggs=1,hatch=0.
+        // Wither rose: 1.14+; turtle egg: 1.13+ (here both exist). Netherrack
+        // is the F-layer base of the 1x1 column. Turtle eggs need no support
+        // (wiki); eggs=1,hatch=0.
+        idxNetherrack = static_cast<int>(out.palette.size());
+        out.palette.push_back({"minecraft:netherrack", {}});
         idxWitherRose = static_cast<int>(out.palette.size());
         out.palette.push_back({"minecraft:wither_rose", {}});
         idxTurtleEgg = static_cast<int>(out.palette.size());
@@ -1224,15 +1229,17 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
         (void)blocked;
     }
 
-    // ---- 6. Zombified-piglin lure/kill traps (Java 1.14.4+) ---------------
-    // Structure per site (3x3 footprint, all cells in NON-slime chunks):
-    //   F+1:  111 / 101 / 111   (8 wither roses on fill; centre air)
-    //   F+2:  000 / 020 / 000   (1 turtle egg floating over centre air;
-    //                            turtle eggs need no support and 2 air above)
-    //   floor: existing fill at y=F (no new floor block).
+    // ---- 6. Zombified-piglin lure/kill trap columns (Java 1.14.4+) --------
+    // Structure per site: a 1x1 vertical column in a NON-slime chunk:
+    //   F   : netherrack (replaces the centre fill block at base layer F)
+    //   F+1 : wither rose
+    //   F+2 : turtle egg (eggs=1,hatch=0; no support needed, 2 air above)
+    //   F+3..F+5: air.
     // The egg attracts zombified piglins within 23 horizontal / 3 vertical
-    // blocks (47x7x47 detection box). We greedily pick non-overlapping sites
-    // until every selected-chunk spawn-platform cell is covered.
+    // blocks (47x7x47 detection box). Single-cell sites need no 3x3 floor
+    // footprint, but the centre must still be plain fill / non-slime and the
+    // surrounding 8 cells remain untouched (platform/magma/door masks intact).
+    // We greedily pick sites until every spawn-platform cell is covered.
     if (piglinTrapSupported) {
         std::vector<uint8_t> uncovered = platform;
         int remaining = 0;
@@ -1250,29 +1257,22 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
                 const long long dz = static_cast<long long>(gz) - afkZ;
                 const long long h2 = dx * dx + dz * dz;
                 // Lure stations live in the 24..128 annulus (horizontal
-                // placement band); their 3x3 footprint may spill into the
-                // walk apron / outer band, never into a slime chunk.
+                // placement band); the single column never enters a slime
+                // chunk and never touches the platform, ring or doors.
                 if (h2 <= static_cast<long long>(kInnerRadius) * kInnerRadius ||
                     h2 > static_cast<long long>(kOuterRadius) * kOuterRadius) continue;
-                bool ok = true;
-                for (int oz = -1; oz <= 1 && ok; ++oz) {
-                    for (int ox = -1; ox <= 1 && ok; ++ox) {
-                        const int nx = gx + ox, nz = gz + oz;
-                        const int nlx = lx + ox, nlz = lz + oz;
-                        const size_t nidx = static_cast<size_t>(nlz) * kGridSize + nlx;
-                        if (solid[nidx] || ring[nidx] ||
-                            !(innerMask[nidx] || boundaryMask[nidx] || apronMask[nidx]) ||
-                            !nonSlimeChunkCell(nx, nz)) {
-                            ok = false;
-                            break;
-                        }
-                        for (int y = 1; y <= 5; ++y) {
-                            if (out.states[static_cast<size_t>(y) * layerSize + nidx] != 0) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                    }
+                const size_t idx = static_cast<size_t>(lz) * kGridSize + lx;
+                // The single column must sit inside the true 24..128 hard shell
+                // (boundaryMask), not in the outer walk apron: the apron stays
+                // all-fill/magma, exactly as in the pre-column layout.
+                if (solid[idx] || ring[idx] || !boundaryMask[idx] ||
+                    !nonSlimeChunkCell(gx, gz)) continue;
+                // Only the single centre column is used. A plain-fill cell
+                // cannot be 8-adjacent to the obsidian platform (that ring is
+                // magma), so its F+2 egg can never collide with platform spawns.
+                bool ok = (out.states[idx] != 0); // base-layer fill must exist
+                for (int y = 1; y <= 5 && ok; ++y) {
+                    if (out.states[static_cast<size_t>(y) * layerSize + idx] != 0) ok = false;
                 }
                 if (ok) candidates.push_back(lz * kGridSize + lx);
             }
@@ -1323,17 +1323,13 @@ bool buildProjection(int64_t seed, int afkX, int afkY, int afkZ,
             candidates.swap(next);
         }
         out.piglinTraps = static_cast<int>(centers.size());
-        out.piglinTrapRoses = out.piglinTraps * 8;
+        out.piglinTrapRoses = out.piglinTraps;
         out.piglinTrapEggs = out.piglinTraps;
         out.piglinTrapCoveredCells = out.piglinTrapTargetCells - remaining;
         for (int c : centers) {
             const int tx = baseGX + c % kGridSize, tz = baseGZ + c / kGridSize;
-            for (int oz = -1; oz <= 1; ++oz) {
-                for (int ox = -1; ox <= 1; ++ox) {
-                    if (!ox && !oz) continue;
-                    at(tx + ox, tz + oz, 1) = static_cast<uint8_t>(idxWitherRose);
-                }
-            }
+            at(tx, tz, 0) = static_cast<uint8_t>(idxNetherrack);
+            at(tx, tz, 1) = static_cast<uint8_t>(idxWitherRose);
             at(tx, tz, 2) = static_cast<uint8_t>(idxTurtleEgg);
         }
     }

@@ -133,7 +133,17 @@ int main(int argc, char** argv)
 
     const int javaVersionId = defaultJavaVersionId();
     BiomeMap biome;
-    const bool biomeOk = biome.init(javaVersionId, seed);
+    WorldGenOptions wgOpt;
+    if (const char* wgEnv = std::getenv("RING_WORLDGEN")) {
+        const std::string wgStr = wgEnv;
+        const size_t colon = wgStr.find(':');
+        WorldGenType wgType = WorldGenType::DefaultOrAmplified;
+        if (worldGenTypeFromId(colon == std::string::npos ? wgStr : wgStr.substr(0, colon).c_str(), &wgType)) {
+            wgOpt.type = wgType;
+            if (colon != std::string::npos) wgOpt.singleBiomeId = std::atoi(wgStr.c_str() + colon + 1);
+        }
+    }
+    const bool biomeOk = biome.init(javaVersionId, seed, wgOpt);
     std::shared_ptr<BiomeWeightGrid> wgrid;
     int weightScale = 0;
     int gridW = 0, gridH = 0;
@@ -992,7 +1002,6 @@ int main(int argc, char** argv)
     }
     return 0;
 }
-
 
 
 

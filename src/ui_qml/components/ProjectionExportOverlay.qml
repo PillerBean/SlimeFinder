@@ -408,7 +408,7 @@ Item {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: "• " + backend.tr("1.14+：非史莱姆区块布 3×3 猪人诱杀（8 玫瑰+海龟蛋），覆盖全部平台。", backend.languageRevision)
+                                text: "• " + backend.tr("1.14+：非史莱姆区块布 1×1 猪人诱杀柱（F 地狱岩 / F+1 玫瑰 / F+2 海龟蛋），覆盖全部平台。", backend.languageRevision)
                                 color: Theme.ink2
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
@@ -493,7 +493,8 @@ Item {
                               ? (root.info.piglinTraps + " " + backend.tr("组", backend.languageRevision) +
                                  "  ·  " + backend.tr("玫瑰", backend.languageRevision) + " " +
                                  root.info.piglinTrapRoses + " + " + backend.tr("海龟蛋", backend.languageRevision) + " " +
-                                 root.info.piglinTrapEggs + "  ·  " + backend.tr("吸引覆盖", backend.languageRevision) +
+                                 root.info.piglinTrapEggs + " + " + backend.tr("地狱岩", backend.languageRevision) + " " +
+                                 root.info.piglinTrapNetherrack + "  ·  " + backend.tr("吸引覆盖", backend.languageRevision) +
                                  " " + root.info.piglinTrapCovered + "/" + root.info.piglinTrapTarget +
                                  " (" + (root.info.piglinTrapTarget > 0
                                          ? Number(100 * root.info.piglinTrapCovered / root.info.piglinTrapTarget).toFixed(2)

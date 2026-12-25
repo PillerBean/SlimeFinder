@@ -1364,6 +1364,7 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     out.insert(QStringLiteral("piglinTraps"), pv.piglinTraps);
     out.insert(QStringLiteral("piglinTrapRoses"), pv.piglinTrapRoses);
     out.insert(QStringLiteral("piglinTrapEggs"), pv.piglinTrapEggs);
+    out.insert(QStringLiteral("piglinTrapNetherrack"), pv.piglinTraps);
     out.insert(QStringLiteral("piglinTrapCovered"), pv.piglinTrapCoveredCells);
     out.insert(QStringLiteral("piglinTrapTarget"), pv.piglinTrapTargetCells);
     out.insert(QStringLiteral("width"), pv.width);
