@@ -633,7 +633,7 @@
   "ui.b796f2d4ca85": "就绪",
   "ui.b7b5afae98c6": "匿名统计已关闭",
   "ui.b80b8286c79e": "不可用，将回退 CPU",
-  "ui.b857b5d1e865": "<h3 style=\"margin-top:18px; margin-bottom:6px\">鸣谢</h3>\n<p style=\"margin-top:0; margin-bottom:4px; color:#666\">感谢以下朋友为本项目提供想法与帮助：</p>\n<table cellspacing=\"0\" cellpadding=\"5\" width=\"100%\">\n<tr><td width=\"190\" valign=\"top\"><b>B 站 @Farv18</b></td><td>提出「模拟距离」设置想法（按模拟距离自动收窄刷怪环带外沿）。</td></tr>\n<tr><td valign=\"top\"><b>li_zi_O_o（B 站 li_zi_o_o）</b></td><td>在思路分享的基础上，还对投影文件的农场结构提出了建议。</td></tr>\n<tr><td valign=\"top\"><b>B 站 离殇之枫</b></td><td>基岩版农场架构的指导，以及基岩版机制的补充。</td></tr>\n<tr><td valign=\"top\"><b>老鼠</b></td><td>参与部分测试，并提供体验反馈与改进意见。</td></tr>\n</table>\n<p style=\"margin-top:10px; color:#888\">另有未具名的测试反馈与开源社区资料（Minecraft Wiki、cubiomes、基岩版算法逆向 @protolambda / @jocopa3）一并致谢。</p>",
+  "ui.b857b5d1e865": "<h3 style=\"margin-top:18px; margin-bottom:6px\">鸣谢</h3>\n<p style=\"margin-top:0; margin-bottom:4px; color:#666\">感谢以下朋友为本项目提供想法与帮助：</p>\n<table cellspacing=\"0\" cellpadding=\"5\" width=\"100%\">\n<tr><td width=\"190\" valign=\"top\"><b>B 站 @Farv18</b></td><td>提出「模拟距离」设置想法（按模拟距离自动收窄刷怪环带外沿）。</td></tr>\n<tr><td valign=\"top\"><b>li_zi_O_o（B 站 li_zi_o_o）</b></td><td>分享了部分性能优化思路，并对投影文件的农场结构提出了建议。</td></tr>\n<tr><td valign=\"top\"><b>B 站 离殇之枫</b></td><td>基岩版农场架构的指导，以及基岩版机制的补充。</td></tr>\n<tr><td valign=\"top\"><b>老鼠</b></td><td>参与部分测试，并提供体验反馈与改进意见。</td></tr>\n</table>\n<p style=\"margin-top:10px; color:#888\">另有未具名的测试反馈与开源社区资料（Minecraft Wiki、cubiomes、基岩版算法逆向 @protolambda / @jocopa3）一并致谢。</p>",
   "ui.b859c7be7501": "错误",
   "ui.b85b877657d1": "日志已启用：%1模式",
   "ui.b93a1ef02fdf": "安装更新",
