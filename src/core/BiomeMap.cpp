@@ -111,12 +111,100 @@ inline int cellCoord(int block, int scale)
 }
 inline int cellY(int scale) { return scale <= 1 ? kSurfaceY : (kSurfaceY >> 2); }
 
+// Curated Overworld single-biome candidates. IDs follow cubiomes; the min
+// version fields are the first Java release where that biome can be selected.
+// Labels are bilingual (canonical English + 中文) because biome names are not
+// in the QML i18n catalogue. Order is roughly classic -> newer.
+struct SingleBiomeDef {
+    int id;
+    const char* name;
+    const char* label;
+    int minMajor, minMinor, minPatch;
+};
+const SingleBiomeDef kSingleBiomeDefs[] = {
+    { 0, "ocean", "ocean · 海洋", 1, 0, 0 },
+    { 1, "plains", "plains · 平原", 1, 0, 0 },
+    { 2, "desert", "desert · 沙漠", 1, 0, 0 },
+    { 3, "mountains", "mountains/windswept_hills · 山地/风袭丘陵", 1, 0, 0 },
+    { 4, "forest", "forest · 森林", 1, 0, 0 },
+    { 5, "taiga", "taiga · 针叶林", 1, 0, 0 },
+    { 6, "swamp", "swamp · 沼泽", 1, 0, 0 },
+    { 7, "river", "river · 河流", 1, 0, 0 },
+    { 10, "frozen_ocean", "frozen_ocean · 冻洋", 1, 0, 0 },
+    { 11, "frozen_river", "frozen_river · 冻河", 1, 0, 0 },
+    { 12, "snowy_tundra", "snowy_tundra/snowy_plains · 雪原", 1, 0, 0 },
+    { 13, "snowy_mountains", "snowy_mountains · 雪山", 1, 0, 0 },
+    { 14, "mushroom_fields", "mushroom_fields · 蘑菇岛", 1, 0, 0 },
+    { 15, "mushroom_field_shore", "mushroom_field_shore · 蘑菇岛岸", 1, 0, 0 },
+    { 16, "beach", "beach · 沙滩", 1, 0, 0 },
+    { 17, "desert_hills", "desert_hills · 沙漠丘陵", 1, 0, 0 },
+    { 18, "wooded_hills", "wooded_hills · 繁茂丘陵", 1, 0, 0 },
+    { 19, "taiga_hills", "taiga_hills · 针叶林丘陵", 1, 0, 0 },
+    { 20, "mountain_edge", "mountain_edge · 山地边缘", 1, 0, 0 },
+    { 21, "jungle", "jungle · 丛林", 1, 0, 0 },
+    { 22, "jungle_hills", "jungle_hills · 丛林丘陵", 1, 0, 0 },
+    { 23, "jungle_edge", "jungle_edge · 丛林边缘", 1, 0, 0 },
+    { 24, "deep_ocean", "deep_ocean · 深海", 1, 0, 0 },
+    { 25, "stone_shore", "stone_shore · 石岸", 1, 0, 0 },
+    { 26, "snowy_beach", "snowy_beach · 雪滩", 1, 0, 0 },
+    { 27, "birch_forest", "birch_forest · 桦木森林", 1, 0, 0 },
+    { 28, "birch_forest_hills", "birch_forest_hills · 桦木森林丘陵", 1, 0, 0 },
+    { 29, "dark_forest", "dark_forest · 黑森林", 1, 0, 0 },
+    { 30, "snowy_taiga", "snowy_taiga · 积雪针叶林", 1, 0, 0 },
+    { 31, "snowy_taiga_hills", "snowy_taiga_hills · 积雪针叶林丘陵", 1, 0, 0 },
+    { 32, "giant_tree_taiga", "giant_tree_taiga · 巨型针叶林", 1, 0, 0 },
+    { 33, "giant_tree_taiga_hills", "giant_tree_taiga_hills · 巨型针叶林丘陵", 1, 0, 0 },
+    { 34, "wooded_mountains", "wooded_mountains · 繁茂山地", 1, 0, 0 },
+    { 35, "savanna", "savanna · 热带草原", 1, 0, 0 },
+    { 36, "savanna_plateau", "savanna_plateau · 热带高原", 1, 0, 0 },
+    { 37, "badlands", "badlands · 恶地", 1, 0, 0 },
+    { 38, "wooded_badlands_plateau", "wooded_badlands_plateau · 繁茂恶地高原", 1, 0, 0 },
+    { 39, "badlands_plateau", "badlands_plateau · 恶地高原", 1, 0, 0 },
+    { 129, "sunflower_plains", "sunflower_plains · 向日葵平原", 1, 0, 0 },
+    { 132, "flower_forest", "flower_forest · 繁花森林", 1, 0, 0 },
+    { 44, "warm_ocean", "warm_ocean · 暖水海洋", 1, 13, 0 },
+    { 45, "lukewarm_ocean", "lukewarm_ocean · 温水海洋", 1, 13, 0 },
+    { 46, "cold_ocean", "cold_ocean · 冷水海洋", 1, 13, 0 },
+    { 47, "deep_warm_ocean", "deep_warm_ocean · 暖水深海", 1, 13, 0 },
+    { 48, "deep_lukewarm_ocean", "deep_lukewarm_ocean · 温水深海", 1, 13, 0 },
+    { 49, "deep_cold_ocean", "deep_cold_ocean · 冷水深海", 1, 13, 0 },
+    { 50, "deep_frozen_ocean", "deep_frozen_ocean · 冻洋深海", 1, 13, 0 },
+    { 168, "bamboo_jungle", "bamboo_jungle · 竹林", 1, 14, 0 },
+    { 169, "bamboo_jungle_hills", "bamboo_jungle_hills · 竹林丘陵", 1, 14, 0 },
+    { 174, "dripstone_caves", "dripstone_caves · 溶洞", 1, 18, 0 },
+    { 175, "lush_caves", "lush_caves · 繁茂洞穴", 1, 18, 0 },
+    { 177, "meadow", "meadow · 草甸", 1, 18, 0 },
+    { 178, "grove", "grove · 雪林", 1, 18, 0 },
+    { 179, "snowy_slopes", "snowy_slopes · 积雪山坡", 1, 18, 0 },
+    { 180, "jagged_peaks", "jagged_peaks · 尖峭山峰", 1, 18, 0 },
+    { 181, "frozen_peaks", "frozen_peaks · 冰封山峰", 1, 18, 0 },
+    { 182, "stony_peaks", "stony_peaks · 裸岩山峰", 1, 18, 0 },
+    { 183, "deep_dark", "deep_dark · 深暗之域", 1, 19, 0 },
+    { 184, "mangrove_swamp", "mangrove_swamp · 红树林沼泽", 1, 19, 0 },
+    { 185, "cherry_grove", "cherry_grove · 樱花树林", 1, 20, 0 },
+    { 186, "pale_garden", "pale_garden · 苍白花园", 1, 21, 4 },
+    { 187, "sulfur_caves", "sulfur_caves · 硫磺洞穴", 26, 2, 0 },
+    { 188, "dappled_forest", "dappled_forest · 斑驳森林", 26, 2, 0 },
+};
+
+bool versionAtLeast(const VersionRow* row, int major, int minor, int patch)
+{
+    if (!row) return false;
+    int a = 0, b = 0, c = 0;
+    const int n = std::sscanf(row->label, "%d.%d.%d", &a, &b, &c);
+    if (n < 2) return false; // Beta labels are not supported here
+    if (a != major) return a > major;
+    if (b != minor) return b > minor;
+    return c >= patch;
+}
+
 
 } // namespace
 
 struct BiomeMap::Impl {
     Generator g{};
     bool ready = false;
+    uint32_t flags = 0;
 };
 
 const std::vector<JavaVersionOption>& javaVersionOptions()
@@ -133,6 +221,78 @@ const std::vector<JavaVersionOption>& javaVersionOptions()
 int defaultJavaVersionId()
 {
     return kVersions[0].id; // 26.3
+}
+
+const char* worldGenTypeId(WorldGenType type)
+{
+    switch (type) {
+    case WorldGenType::LargeBiomes: return "large_biomes";
+    case WorldGenType::SingleBiome: return "single_biome";
+    case WorldGenType::DefaultOrAmplified:
+    default: return "default_or_amplified";
+    }
+}
+
+bool worldGenTypeFromId(const std::string& id, WorldGenType* out)
+{
+    WorldGenType t;
+    if (id == "default_or_amplified" || id == "default" || id == "amplified")
+        t = WorldGenType::DefaultOrAmplified;
+    else if (id == "large_biomes" || id == "large")
+        t = WorldGenType::LargeBiomes;
+    else if (id == "single_biome" || id == "single")
+        t = WorldGenType::SingleBiome;
+    else
+        return false;
+    if (out) *out = t;
+    return true;
+}
+
+std::string worldGenKey(const WorldGenOptions& wg)
+{
+    std::string key = worldGenTypeId(wg.type);
+    if (wg.type == WorldGenType::SingleBiome)
+        key += ":" + std::to_string(wg.singleBiomeId);
+    return key;
+}
+
+bool isWorldGenSupportedForVersion(int versionId, WorldGenType type)
+{
+    const VersionRow* row = rowForId(versionId);
+    if (!row) return false;
+    switch (type) {
+    case WorldGenType::DefaultOrAmplified: return true;
+    case WorldGenType::LargeBiomes: return versionAtLeast(row, 1, 3, 0);
+    case WorldGenType::SingleBiome: return versionAtLeast(row, 1, 13, 0);
+    default: return false;
+    }
+}
+
+std::vector<SingleBiomeChoice> singleBiomeChoicesForVersion(int versionId)
+{
+    std::vector<SingleBiomeChoice> out;
+    const VersionRow* row = rowForId(versionId);
+    if (!row || !versionAtLeast(row, 1, 13, 0)) return out;
+    for (const auto& d : kSingleBiomeDefs) {
+        if (!versionAtLeast(row, d.minMajor, d.minMinor, d.minPatch)) continue;
+        out.push_back(SingleBiomeChoice{d.id, d.name, d.label,
+                                        d.minMajor, d.minMinor, d.minPatch});
+    }
+    return out;
+}
+
+bool isSingleBiomeValidForVersion(int versionId, int biomeId)
+{
+    for (const auto& c : singleBiomeChoicesForVersion(versionId))
+        if (c.id == biomeId) return true;
+    return false;
+}
+
+const char* singleBiomeChoiceName(int versionId, int biomeId)
+{
+    for (const auto& c : singleBiomeChoicesForVersion(versionId))
+        if (c.id == biomeId) return c.name;
+    return "";
 }
 
 bool isJavaVersion118OrLater(int versionId)
@@ -158,9 +318,10 @@ void BiomeMap::reset()
     delete m_impl;
     m_impl = nullptr;
     m_valid = false;
+    m_worldGen = WorldGenOptions{};
 }
 
-bool BiomeMap::init(int versionId, int64_t seed)
+bool BiomeMap::init(int versionId, int64_t seed, WorldGenOptions worldGen)
 {
     reset();
     const VersionRow* row = rowForId(versionId);
@@ -168,22 +329,40 @@ bool BiomeMap::init(int versionId, int64_t seed)
         std::fprintf(stderr, "[群系] 不支持的版本 id=%d\n", versionId);
         return false;
     }
+    if (!isWorldGenSupportedForVersion(versionId, worldGen.type)) {
+        std::fprintf(stderr, "[群系] 版本 Java %s 不支持世界类型 %s\n", row->label,
+                     worldGenTypeId(worldGen.type));
+        return false;
+    }
+    if (worldGen.type == WorldGenType::SingleBiome &&
+        !isSingleBiomeValidForVersion(versionId, worldGen.singleBiomeId)) {
+        std::fprintf(stderr, "[群系] 单一群系 id=%d 不适用于 Java %s\n",
+                     worldGen.singleBiomeId, row->label);
+        return false;
+    }
     std::lock_guard<std::mutex> lk(m_mu);
     m_impl = new Impl();
-    setupGenerator(&m_impl->g, row->mc, 0);
-    applySeed(&m_impl->g, DIM_OVERWORLD, static_cast<uint64_t>(seed));
+    if (worldGen.type != WorldGenType::SingleBiome) {
+        m_impl->flags = (worldGen.type == WorldGenType::LargeBiomes) ? LARGE_BIOMES : 0u;
+        setupGenerator(&m_impl->g, row->mc, m_impl->flags);
+        applySeed(&m_impl->g, DIM_OVERWORLD, static_cast<uint64_t>(seed));
+    }
     m_impl->ready = true;
     m_valid = true;
     m_versionId = versionId;
     m_seed = seed;
-    std::fprintf(stderr, "[群系] 初始化：Java %s（cubiomes mc=%d）种子=%lld\n", row->label, row->mc,
-                 static_cast<long long>(seed));
+    m_worldGen = worldGen;
+    std::fprintf(stderr, "[群系] 初始化：Java %s（cubiomes mc=%d）种子=%lld 世界类型=%s%s\n",
+                 row->label, row->mc, static_cast<long long>(seed),
+                 worldGenTypeId(worldGen.type),
+                 worldGen.type == WorldGenType::SingleBiome ? " (fixed biome)" : "");
     return true;
 }
 
 int BiomeMap::biomeAtY(int blockX, int blockY, int blockZ, int scale) const
 {
     if (!m_valid || !m_impl || !m_impl->ready) return -1;
+    if (m_worldGen.type == WorldGenType::SingleBiome) return m_worldGen.singleBiomeId;
     const int s = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
     const int y = (s == 1) ? blockY : (blockY >= 0 ? blockY / 4 : -(((-blockY) + 3) / 4));
     std::lock_guard<std::mutex> lk(m_mu);
@@ -193,6 +372,7 @@ int BiomeMap::biomeAtY(int blockX, int blockY, int blockZ, int scale) const
 int BiomeMap::biomeAt(int blockX, int blockZ, int scale) const
 {
     if (!m_valid || !m_impl || !m_impl->ready) return -1;
+    if (m_worldGen.type == WorldGenType::SingleBiome) return m_worldGen.singleBiomeId;
     const int s = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
     std::lock_guard<std::mutex> lk(m_mu);
     const int id = getBiomeAt(&m_impl->g, s, cellCoord(blockX, s), cellY(s), cellCoord(blockZ, s));
@@ -209,6 +389,11 @@ bool BiomeMap::genAreaAtY(int scale, int blockX, int blockY, int blockZ, int wCe
 {
     out.clear();
     if (wCells <= 0 || hCells <= 0) return false;
+    if (!m_valid || !m_impl || !m_impl->ready) return false;
+    if (m_worldGen.type == WorldGenType::SingleBiome) {
+        out.assign(static_cast<size_t>(wCells) * hCells, m_worldGen.singleBiomeId);
+        return true;
+    }
     const int s = (scale == 1 || scale == 4 || scale == 16 || scale == 64) ? scale : 4;
     Range r;
     r.scale = s;
@@ -226,11 +411,13 @@ bool BiomeMap::genAreaAtY(int scale, int blockX, int blockY, int blockZ, int wCe
     // 1.17 及更早是图层链，图层自带堆缓冲，不能跨线程复用同一个生成器，保持串行。
     int mc = 0;
     int64_t seed = 0;
+    uint32_t flags = 0;
     {
         std::lock_guard<std::mutex> lk(m_mu);
         if (!m_valid || !m_impl || !m_impl->ready) return false;
         mc = m_impl->g.mc;
         seed = m_seed;
+        flags = m_impl->flags;
     }
     int bands = 1;
     const long long cells = static_cast<long long>(wCells) * hCells;
@@ -256,7 +443,7 @@ bool BiomeMap::genAreaAtY(int scale, int blockX, int blockY, int blockZ, int wCe
         const int z1 = static_cast<int>(static_cast<long long>(hCells) * (b + 1) / bands);
         if (z1 <= z0) continue;
         Generator local;
-        setupGenerator(&local, mc, 0);
+        setupGenerator(&local, mc, flags);
         applySeed(&local, DIM_OVERWORLD, static_cast<uint64_t>(seed));
         Range br = r;
         br.z = r.z + z0;
@@ -354,4 +541,3 @@ double BiomeWeightGrid::weightAt(int blockX, int blockZ) const
 }
 
 } // namespace slime
-

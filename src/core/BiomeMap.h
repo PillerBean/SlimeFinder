@@ -25,6 +25,48 @@ struct JavaVersionOption {
 const std::vector<JavaVersionOption>& javaVersionOptions();
 int defaultJavaVersionId();
 
+// Java 专属世界生成类型（决定群系布局；不影响 slime chunk / 投影几何）。
+//   DefaultOrAmplified: 默认 + 巨大化（Amplified 只改地形高度，群系与默认相同）
+//   LargeBiomes:        群系巨大化（cubiomes LARGE_BIOMES）
+//   SingleBiome:        单一群系（全 Overworld 固定一个群系，1.13+）
+enum class WorldGenType : int {
+    DefaultOrAmplified = 0,
+    LargeBiomes = 1,
+    SingleBiome = 2,
+};
+
+struct WorldGenOptions {
+    WorldGenType type = WorldGenType::DefaultOrAmplified;
+    int singleBiomeId = 1; // plains (only used by SingleBiome)
+};
+
+inline bool operator==(const WorldGenOptions& a, const WorldGenOptions& b)
+{
+    return a.type == b.type &&
+           (a.type != WorldGenType::SingleBiome || a.singleBiomeId == b.singleBiomeId);
+}
+inline bool operator!=(const WorldGenOptions& a, const WorldGenOptions& b) { return !(a == b); }
+
+const char* worldGenTypeId(WorldGenType type);
+bool worldGenTypeFromId(const std::string& id, WorldGenType* out);
+std::string worldGenKey(const WorldGenOptions& wg);
+bool isWorldGenSupportedForVersion(int versionId, WorldGenType type);
+
+struct SingleBiomeChoice {
+    int id = 0;
+    const char* name = "";
+    const char* label = ""; // bilingual: English canonical + 中文
+    int minMajor = 1;
+    int minMinor = 0;
+    int minPatch = 0;
+};
+
+// Version-filtered Overworld single-biome candidates (Surface). The list is a
+// stable, curated set of major Overworld biomes; unknown/invalid IDs are rejected.
+std::vector<SingleBiomeChoice> singleBiomeChoicesForVersion(int versionId);
+bool isSingleBiomeValidForVersion(int versionId, int biomeId);
+const char* singleBiomeChoiceName(int versionId, int biomeId);
+
 // v3.15.5：Java 1.18+ 判定（世界最低层 -64；多人农场 AFK 最小玩家覆盖的版本前提）。
 // 版本 id 未知 / 旧版（1.17 及更早）/ Beta 一律返回 false。
 bool isJavaVersion118OrLater(int versionId);
@@ -36,10 +78,11 @@ public:
     BiomeMap(const BiomeMap&) = delete;
     BiomeMap& operator=(const BiomeMap&) = delete;
 
-    // versionId 来自 javaVersionOptions()；失败（不支持的版本）返回 false
-    bool init(int versionId, int64_t seed);
+    // versionId 来自 javaVersionOptions()；失败（不支持的版本/世界类型）返回 false
+    bool init(int versionId, int64_t seed, WorldGenOptions worldGen = WorldGenOptions{});
     bool valid() const noexcept { return m_valid; }
     void reset();
+    WorldGenOptions worldGen() const noexcept { return m_worldGen; }
 
     // 方块坐标处的群系 id（scale: 1 / 4 / 16 / 64，越小越精细；1 最慢）
     int biomeAt(int blockX, int blockZ, int scale = 4) const;
@@ -66,6 +109,7 @@ private:
     bool m_valid = false;
     int m_versionId = -1;
     int64_t m_seed = 0;
+    WorldGenOptions m_worldGen;
 };
 
 // v3.5.13：按需采样的「群系刷怪权重网格」（严格 1 格统计用）

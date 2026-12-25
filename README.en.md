@@ -93,6 +93,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 - **Single farm**: ring coverage planning with recommended AFK point, effective area and teleport coordinates;
 - **Multi farm**: joint portal optimization with full coverage, minimum bots and time budget;
 - **Bedrock farm**: Checker Layered architecture, layer-average efficiency, AFK point recomputed from final efficiency, simulated-chunk limits, 3D biomes, sulfur-cave competition;
+- **Java world generation types**: Default / Amplified (same biome layout; Amplified only changes terrain height), Large Biomes, and Single Biome (1.13+; choose the version first, then an Overworld biome; zero-weight biomes show a warning). Applies to the map, weighted search, AFK and multi-farm; projections record it in Description only.
 - **Height recommendation**: Java samples 3D biomes at the actual farm layer; Bedrock uses versioned Y ranges.
 - **Three ring-scan tiers**: random sampling / annulus upper-bound check / exhaustive (phase acceleration removed).
 - **Auto density (default)**: returns the best N by target count with full-prescan quality first; results are density-sorted and the threshold field appears only in Advanced settings.

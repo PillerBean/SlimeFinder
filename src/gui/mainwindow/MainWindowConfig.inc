@@ -218,8 +218,10 @@ void MainWindow::writeConfigFile(bool gpuEnabled, const QStringList& terminalHis
         << "    \"largeRangeWarnChunks\": " << m_settings.largeRangeWarnChunks << ",\n"
         << "    \"theme\": \"" << jsonEscapeUtf8(m_settings.theme) << "\",\n"
         << "    \"language\": \"" << jsonEscapeUtf8(m_settings.language) << "\",\n"
-        << "    \"mapVersion\": " << m_mapJavaVersionId << ",\n"
-        << "    \"mapVersionSchema\": 2,\n"
+    << "    \"mapVersion\": " << m_mapJavaVersionId << ",\n"
+    << "    \"mapVersionSchema\": 2,\n"
+    << "    \"worldGen\": " << static_cast<int>(m_worldGen.type) << ",\n"
+    << "    \"singleBiome\": " << m_worldGen.singleBiomeId << ",\n"
         << "    \"fullscreenMode\": \"" << jsonEscapeUtf8(m_settings.fullscreenMode) << "\",\n"
         << "    \"soundOnComplete\": " << (m_settings.soundOnComplete ? "true" : "false") << ",\n"
         << "    \"soundVolume\": " << m_settings.soundVolume << ",\n"
@@ -885,4 +887,3 @@ void MainWindow::openPanPage()
 // ============================================================================
 #include "MainWindowSettingsUi.inc"
 #include "MainWindowRingMap.inc"
-

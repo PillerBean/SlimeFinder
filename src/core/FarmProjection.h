@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "core/BiomeMap.h" // WorldGenOptions (metadata only; geometry is world-type independent)
+
 namespace slime {
 
 // Version-isolated .litematic / Minecraft profile. 1.13.2+ share the flat
@@ -141,7 +143,8 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
                                const std::string& fillBlock,
                                const std::string& outPath,
                                FarmProjectionStats* stats,
-                               std::string* err);
+                               std::string* err,
+                               WorldGenOptions worldGen = WorldGenOptions{});
 
 // Computes the placement origin (build-region min X/Z, profile.baseY). The
 // annulus/fill/magma bounds do not depend on the selected architecture.

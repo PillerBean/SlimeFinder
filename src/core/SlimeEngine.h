@@ -241,6 +241,9 @@ struct PrescanParams {
     int topPerBand = 512;        // 每带最多保留多少条（用于分散到全图）
     int maxSeeds = 4000;         // 最终种子数
     int minSeparation = 16;      // 种子最小间距（区块）
+    // Java-only world generation key for score-affecting biome weighting
+    // (empty = default; large_biomes / single_biome:<id> isolate caches).
+    std::string worldGenKey;
 };
 
 struct PatternMatchParams {

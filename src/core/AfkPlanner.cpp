@@ -2027,7 +2027,7 @@ AfkPlanner::StrictStatsInfo AfkPlanner::measureStrictForCandidates(std::vector<A
         std::unique_ptr<BiomeMap> localBiome;
         if (useBiome) {
             localBiome = std::make_unique<BiomeMap>();
-            if (!localBiome->init(javaVersionId, seed)) localBiome.reset();
+        if (!localBiome->init(javaVersionId, seed, opt.worldGen)) localBiome.reset();
         }
 #pragma omp for schedule(dynamic, 1)
         for (int t = 0; t < nCands * bands; ++t) {

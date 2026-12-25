@@ -33,6 +33,16 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString bedrockVersion READ bedrockVersion WRITE setBedrockVersion NOTIFY bedrockVersionChanged)
     Q_PROPERTY(QStringList javaVersions READ javaVersions NOTIFY versionsChanged)
     Q_PROPERTY(QStringList bedrockVersions READ bedrockVersions NOTIFY versionsChanged)
+    // Java-only world generation type: 0 = 默认/巨大化, 1 = 群系巨大化, 2 = 单一群系.
+    Q_PROPERTY(QStringList worldGenChoices READ worldGenChoices NOTIFY worldGenChanged)
+    Q_PROPERTY(int worldGenIndex READ worldGenIndex WRITE setWorldGenIndex NOTIFY worldGenChanged)
+    Q_PROPERTY(bool worldGenAvailable READ worldGenAvailable NOTIFY worldGenChanged)
+    Q_PROPERTY(QString worldGenSummary READ worldGenSummary NOTIFY worldGenChanged)
+    Q_PROPERTY(QStringList singleBiomeLabels READ singleBiomeLabels NOTIFY worldGenChanged)
+    Q_PROPERTY(int singleBiomeIndex READ singleBiomeIndex WRITE setSingleBiomeIndex NOTIFY worldGenChanged)
+    Q_PROPERTY(double singleBiomeWeight READ singleBiomeWeight NOTIFY worldGenChanged)
+    Q_PROPERTY(QString singleBiomeInfo READ singleBiomeInfo NOTIFY worldGenChanged)
+    Q_PROPERTY(bool singleBiomeZeroWeight READ singleBiomeZeroWeight NOTIFY worldGenChanged)
     Q_PROPERTY(QString seed READ seed WRITE setSeed NOTIFY seedChanged)
     Q_PROPERTY(int searchMode READ searchMode WRITE setSearchMode NOTIFY searchModeChanged)
     Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY radiusChanged)
@@ -142,6 +152,17 @@ public:
     void setBedrockVersion(const QString& value);
     QStringList javaVersions() const;
     QStringList bedrockVersions() const;
+    QStringList worldGenChoices() const;
+    int worldGenIndex() const;
+    void setWorldGenIndex(int index);
+    bool worldGenAvailable() const;
+    QString worldGenSummary() const;
+    QStringList singleBiomeLabels() const;
+    int singleBiomeIndex() const;
+    void setSingleBiomeIndex(int index);
+    double singleBiomeWeight() const;
+    QString singleBiomeInfo() const;
+    bool singleBiomeZeroWeight() const;
     QString seed() const;
     void setSeed(const QString& value);
     int searchMode() const;
@@ -330,6 +351,7 @@ public:
 signals:
     void platformChanged();
     void javaVersionChanged();
+    void worldGenChanged();
     void bedrockVersionChanged();
     void versionsChanged();
     void seedChanged();
@@ -380,6 +402,8 @@ signals:
 private:
     void poll();
     void rebuildResults();
+    bool normalizeWorldGenForVersion();
+    void invalidateWorldGenDependentState();
     void setError(const QString& text);
     void emitIfChanged(const QString& key, const QVariant& value, const char* signal);
     void emitIfChangedInt(const QString& key, int value, const char* signal);

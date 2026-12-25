@@ -73,7 +73,12 @@ std::string javaPrescanSeedCacheKey(const PrescanParams& p)
                   static_cast<long long>(p.worldSeed), p.minX, p.maxX, p.minZ, p.maxZ,
                   p.windowSize, static_cast<unsigned long long>(coverageBits), p.bandRows,
                   p.topPerBand, p.maxSeeds, p.minSeparation);
-    return std::string(buf);
+    std::string key(buf);
+    // Default world keeps the historical key byte-for-byte (old caches remain
+    // reusable). Large biomes / single biome must never reuse default-weighted
+    // prescan seed sets.
+    if (!p.worldGenKey.empty()) key += "|worldgen=" + p.worldGenKey;
+    return key;
 }
 
 bool loadPrescanSeedCache(const std::string& path, const std::string& key,

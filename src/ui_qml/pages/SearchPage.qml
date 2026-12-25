@@ -91,7 +91,7 @@ Item {
 
                 AppCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 244
+                    Layout.preferredHeight: 300 + (backend.platform === 0 && backend.worldGenIndex === 2 ? 72 : 0)
                     title: backend.tr("搜索设置", backend.languageRevision)
                     tag: backend.platform === 0 ? "Java" : backend.tr("基岩", backend.languageRevision)
                     hint: backend.tr("平台、版本与种子", backend.languageRevision)
@@ -144,6 +144,69 @@ Item {
                                 else backend.bedrockVersion = currentText
                             }
                         }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: backend.tr("世界类型", backend.languageRevision)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                        AppComboBox {
+                            id: worldGenCombo
+                            Layout.preferredWidth: 160
+                            enabled: backend.platform === 0 && !backend.running
+                            model: backend.worldGenChoices
+                            currentIndex: backend.worldGenIndex
+                            onActivated: backend.worldGenIndex = currentIndex
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: backend.platform === 1
+                                  ? backend.tr("仅 Java 可用；基岩版固定默认", backend.languageRevision)
+                                  : (backend.worldGenIndex === 2
+                                     ? backend.tr("单一群系：全主世界固定一个群系（1.13+）", backend.languageRevision)
+                                     : (backend.worldGenIndex === 1
+                                        ? backend.tr("群系巨大化：Large Biomes 群系布局", backend.languageRevision)
+                                        : backend.tr("默认/巨大化：群系同默认，巨大化只改地形", backend.languageRevision)))
+                            color: Theme.faint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
+                        }
+                    }
+                    RowLayout {
+                        visible: backend.platform === 0 && backend.worldGenIndex === 2
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: backend.tr("固定群系", backend.languageRevision)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                        AppComboBox {
+                            id: singleBiomeCombo
+                            Layout.fillWidth: true
+                            enabled: backend.platform === 0 && !backend.running
+                            model: backend.singleBiomeLabels
+                            currentIndex: backend.singleBiomeIndex
+                            onActivated: backend.singleBiomeIndex = currentIndex
+                        }
+                    }
+                    Text {
+                        visible: backend.platform === 0 && backend.worldGenIndex === 2
+                        Layout.fillWidth: true
+                        text: backend.singleBiomeInfo
+                        color: backend.singleBiomeZeroWeight ? Theme.amber : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        font.weight: backend.singleBiomeZeroWeight ? Font.DemiBold : Font.Normal
+                        wrapMode: Text.WordWrap
                     }
                     Field {
                         id: pageSeedField
@@ -714,6 +777,7 @@ Item {
                     function onTargetCountChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onPlatformChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onJavaVersionChanged() { actionBar.clearEmptyOnConfigChange() }
+                    function onWorldGenChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onBedrockVersionChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onGpuEnabledChanged() { actionBar.clearEmptyOnConfigChange() }
                     function onSearchPrescanCacheHitChanged() {
@@ -1213,6 +1277,15 @@ Item {
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
+                            }
+                            Text {
+                                visible: backend.platform === 0
+                                text: "· " + backend.worldGenSummary
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 260
                             }
                             Item { Layout.fillWidth: true }
                             AppButton { text: backend.tr("适配", backend.languageRevision); ghost: true; small: true; onClicked: mapView.resetView() }

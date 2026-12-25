@@ -20,10 +20,9 @@
 
 #include "core/SlimeEngine.h" // Rect / Version
 #include "core/SpawnWeights.h" // Platform（v3.14.1：双平台群系权重）
+#include "core/BiomeMap.h"     // WorldGenOptions（Java 世界生成类型）
 
 namespace slime {
-
-class BiomeMap;
 
 // 一个挂机点候选（坐标为方块坐标 = 格）
 struct AfkCandidate {
@@ -76,6 +75,7 @@ struct AfkPlanOptions {
     Version version = Version::Java;  // v3.16.x: predicate platform for direct GPU sampling
     int64_t worldSeed = 0;            // v3.16.x: Java seed for direct GPU sampling; Bedrock ignored
     int biomeSampleY = 39;      // v3.16.x: fixed farm-layer Y for 3D biome weighting
+    WorldGenOptions worldGen;   // Java world type (default/large/single-biome)
     double minCoverage = 0.0;    // v3.5.8 最小覆盖率（环带内覆盖率 0~1），低于此值的候选被过滤
     int topN = 5;               // 返回前 N 个
     int minSeparation = 24;     // 候选点之间的最小间距（方块），避免给出几乎重合的点

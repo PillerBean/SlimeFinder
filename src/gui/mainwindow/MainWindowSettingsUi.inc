@@ -42,6 +42,32 @@ void MainWindow::loadAppSettings()
         if (schema < 2 && storedMapVersion == 0) storedMapVersion = slime::defaultJavaVersionId();
         m_mapJavaVersionId = storedMapVersion;
     }
+    // v3.18.4: Java world generation type (0 = default/amplified, 1 = large biomes,
+    // 2 = single biome) + selected single biome. Old configs default to 0.
+    {
+        slime::WorldGenOptions wg;
+        const int rawType = cfgInt(path, "settings.worldGen", 0);
+        const int rawBiome = cfgInt(path, "settings.singleBiome", 1);
+        slime::WorldGenType type = (rawType == 1) ? slime::WorldGenType::LargeBiomes
+                                   : (rawType == 2) ? slime::WorldGenType::SingleBiome
+                                                    : slime::WorldGenType::DefaultOrAmplified;
+        if (!slime::isWorldGenSupportedForVersion(m_mapJavaVersionId, type))
+            type = slime::WorldGenType::DefaultOrAmplified;
+        wg.type = type;
+        if (type == slime::WorldGenType::SingleBiome &&
+            slime::isSingleBiomeValidForVersion(m_mapJavaVersionId, rawBiome)) {
+            wg.singleBiomeId = rawBiome;
+        } else {
+            wg.singleBiomeId = 1; // plains
+            if (type == slime::WorldGenType::SingleBiome &&
+                !slime::isSingleBiomeValidForVersion(m_mapJavaVersionId, wg.singleBiomeId)) {
+                const auto choices = slime::singleBiomeChoicesForVersion(m_mapJavaVersionId);
+                if (!choices.empty()) wg.singleBiomeId = choices.front().id;
+                else wg.type = slime::WorldGenType::DefaultOrAmplified;
+            }
+        }
+        m_worldGen = wg;
+    }
     s.fullscreenMode = QString::fromStdString(cfgString(path, "settings.fullscreenMode", s.fullscreenMode.toStdString()));
     s.soundOnComplete = cfgBool(path, "settings.soundOnComplete", s.soundOnComplete);
     s.soundVolume = cfgInt(path, "settings.soundVolume", s.soundVolume);

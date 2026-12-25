@@ -15,6 +15,7 @@ struct MainWindow::RingSearchResult {
     slime::Version version = slime::Version::Java;
     int64_t seed = 0;
     int biomeVersion = 0;
+    slime::WorldGenOptions worldGen; // Java world type snapshot (default for Bedrock)
     Rect region;
     std::chrono::steady_clock::time_point started;
     double computeSecs = 0.0;
@@ -253,8 +254,11 @@ void MainWindow::runRingSearch()
             pp.minCoverage = 0.20;   // v3.14：生产预筛阈值 0.18 -> 0.20（质量三 seed 验证一致，命中量/回写下降）
             pp.bandRows = 4096;
             pp.topPerBand = 512;
-            pp.maxSeeds = 4000;
-            pp.minSeparation = 16;
+    pp.maxSeeds = 4000;
+    pp.minSeparation = 16;
+    if (!bedrock && m_worldGen.type != slime::WorldGenType::DefaultOrAmplified &&
+        slime::isWorldGenSupportedForVersion(m_mapJavaVersionId, m_worldGen.type))
+        pp.worldGenKey = slime::worldGenKey(m_worldGen);
             const std::string cacheDir = m_settings.cacheDir.isEmpty()
                                              ? appDirUtf8()
                                              : m_settings.cacheDir.toStdString();
@@ -366,6 +370,10 @@ void MainWindow::runRingSearch()
         kRingOuter = (simChunks <= 4) ? 44 : 128;
     }
     slime::AfkPlanOptions o;
+    const slime::WorldGenOptions ringWorldGen =
+        (!ringBedrock && slime::isWorldGenSupportedForVersion(m_mapJavaVersionId, m_worldGen.type))
+            ? m_worldGen : slime::WorldGenOptions{};
+    o.worldGen = ringWorldGen;
     o.area = slime::Rect{ minX, maxX, minZ, maxZ };
     o.radius = kRingOuter;
     m_lastRingOuter = kRingOuter;   // v3.6.18：自检/状态可见的有效外沿
@@ -517,11 +525,13 @@ void MainWindow::runRingSearch()
     // v3.5.7：Java 版把「群系刷怪权重」一并算进去（建农场时效率优先）
     // v3.5.7：复用同一个 BiomeMap（setupGenerator 一次性 ~0.8s，反复创建会明显拖慢连续搜索）
     if (useBiomeWeight) {
-        if (!m_ringBiome || m_ringBiomeVersion != m_mapJavaVersionId || m_ringBiomeSeed != seed) {
+        if (!m_ringBiome || m_ringBiomeVersion != m_mapJavaVersionId || m_ringBiomeSeed != seed ||
+            m_ringBiomeWorldGen != ringWorldGen) {
             m_ringBiome = std::make_unique<slime::BiomeMap>();
-            if (!m_ringBiome->init(m_mapJavaVersionId, seed)) m_ringBiome.reset();
+            if (!m_ringBiome->init(m_mapJavaVersionId, seed, ringWorldGen)) m_ringBiome.reset();
             m_ringBiomeVersion = m_mapJavaVersionId;
             m_ringBiomeSeed = seed;
+            m_ringBiomeWorldGen = ringWorldGen;
         }
     } else {
         m_ringBiome.reset();
@@ -557,11 +567,13 @@ void MainWindow::runRingSearch()
             int versionId = -1, gs = 0, x0 = 0, z0 = 0, w = 0, h = 0;
             int platform = 0;   // v3.14.1：Java/Bedrock 权重表不同，缓存键必须分平台
             int64_t seed = 0;
+            slime::WorldGenOptions worldGen;
             std::vector<float> data;
         };
         static WGridCache s_wgrid;
         const bool cacheHit = s_wgrid.valid && s_wgrid.versionId == m_mapJavaVersionId && s_wgrid.seed == seed &&
                               s_wgrid.platform == static_cast<int>(weightPlatform) &&
+                              s_wgrid.worldGen == ringWorldGen &&
                               s_wgrid.gs == gs && s_wgrid.x0 == c64x0 && s_wgrid.z0 == c64z0 &&
                               s_wgrid.w == gw && s_wgrid.h == gh;
         if (cacheHit) {
@@ -574,6 +586,7 @@ void MainWindow::runRingSearch()
             s_wgrid.versionId = m_mapJavaVersionId;
             s_wgrid.platform = static_cast<int>(weightPlatform);
             s_wgrid.seed = seed;
+            s_wgrid.worldGen = ringWorldGen;
             s_wgrid.gs = gs;
             s_wgrid.x0 = c64x0;
             s_wgrid.z0 = c64z0;
@@ -602,6 +615,7 @@ void MainWindow::runRingSearch()
     state->version = v;
     state->seed = seed;
     state->biomeVersion = m_mapJavaVersionId;
+    state->worldGen = ringWorldGen;
     state->region = slime::Rect{ minX, maxX, minZ, maxZ };
     state->started = std::chrono::steady_clock::now();
     state->ringInner = kRingInner;
@@ -736,6 +750,8 @@ void MainWindow::runRingSearch()
                 pp.topPerBand = 512;
                 pp.maxSeeds = 4000;
                 pp.minSeparation = 16;
+                if (state->worldGen.type != slime::WorldGenType::DefaultOrAmplified)
+                    pp.worldGenKey = slime::worldGenKey(state->worldGen);
                 std::vector<slime::PrescanSeed> seeds;
                 std::string perr;
                 const std::string prescanGameVersion =
@@ -881,7 +897,8 @@ void MainWindow::runRingSearch()
                         const int inner = (std::max)(0, o.innerRadius);
                         const int outer = (std::max)(1, state->ringOuter);
                         slime::BiomeMap seedBiome;
-                        const bool seedBiomeOk = state->useBiomeWeight && seedBiome.init(biomeVersionForStats, seed);
+                        const bool seedBiomeOk = state->useBiomeWeight &&
+                            seedBiome.init(biomeVersionForStats, seed, state->worldGen);
                         auto seedWeight = [&seedBiome, seedBiomeOk, weightPlatform](int bx, int bz) -> double {
                             if (!seedBiomeOk) return 1.0;
                             return slime::spawnWeight(seedBiome.biomeAtY(bx, 39, bz, 4), weightPlatform);
@@ -906,7 +923,8 @@ void MainWindow::runRingSearch()
                             const slime::Platform platform =
                                 bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
                             const bool useBiome = state->useBiomeWeight;
-                            slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome, 39);
+                            slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome, 39,
+                                                             state->worldGen);
                             if (seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                                 state->heightSeedCands.reserve(static_cast<size_t>(blockTop));
@@ -1084,7 +1102,8 @@ void MainWindow::runRingSearch()
             const auto th = std::chrono::steady_clock::now();
             const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
             const bool useBiome = state->useBiomeWeight;
-            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome, 39);
+            slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome, 39,
+                                          state->worldGen);
             if (refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                 const int inner = (std::max)(0, o.innerRadius);
@@ -1104,7 +1123,8 @@ void MainWindow::runRingSearch()
                     if (!r.valid) continue;
                     if (!bedrock) {
                         slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
-                                                              useBiome, baseY + r.bestHeight);
+                                                              useBiome, baseY + r.bestHeight,
+                                                              state->worldGen);
                         const auto r2 = farmLayerRefiner.refine(c.x, c.z, inner, outer, 0);
                         if (r2.valid) r = r2;
                     }
@@ -1134,7 +1154,8 @@ void MainWindow::runRingSearch()
                         auto r = refiner.refine(c.x, c.z, inner, outer, 16);
                         if (!r.valid) continue;
                         slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
-                                                              useBiome, baseY + r.bestHeight);
+                                                              useBiome, baseY + r.bestHeight,
+                                                              state->worldGen);
                         const auto r2 = farmLayerRefiner.refine(r.x, r.z, inner, outer, 0);
                         if (r2.valid) r = r2;
                         c.hasHeight = true;
@@ -1274,7 +1295,7 @@ void MainWindow::runRingSearch()
         if (bedrock && !cands.empty()) {
             const int simChunks = std::clamp(state->simDistance > 0 ? state->simDistance : 8, 4, 12);
             slime::BiomeMap farmBiome;
-            if (farmBiome.init(biomeVersionForStats, seed)) {
+            if (farmBiome.init(biomeVersionForStats, seed, state->worldGen)) {
                 const auto bt = std::chrono::steady_clock::now();
                 slime::BedrockFarmOptions fo;
                 fo.innerRadius = (std::max)(0, o.innerRadius);
@@ -1834,7 +1855,12 @@ void MainWindow::updateMapFromForm(bool suppressStatus)
         }
         if (m_mapJavaVersionId > newest18) biomeVersion = slime::defaultJavaVersionId();
     }
-    m_map->setBiomeSource(biomeVersion, l.seed);
+    // Java-only world generation type (default/amplified, large biomes, single
+    // biome). Bedrock ignores it and always uses the default biome source.
+    slime::WorldGenOptions mapWorldGen = bedrock ? slime::WorldGenOptions{} : m_worldGen;
+    if (!slime::isWorldGenSupportedForVersion(biomeVersion, mapWorldGen.type))
+        mapWorldGen = slime::WorldGenOptions{};
+    m_map->setBiomeSource(biomeVersion, l.seed, mapWorldGen);
     m_map->setBiomeParityNote(bedrock);
 
     // 视图：v3.5.16 不再随搜索范围自动移动地图中心（用户反馈「改范围会让地图中心莫名同步、位置错位」）。
@@ -2142,6 +2168,7 @@ void MainWindow::showAfkDialog()
 {
     AfkDialog::Context ctx;
     ctx.version = (m_w->bedrockRadio && m_w->bedrockRadio->isChecked()) ? 1 : 0;
+    ctx.worldGen = (ctx.version == 0) ? m_worldGen : slime::WorldGenOptions{};
     ctx.simDistance = m_w->simDistance ? std::clamp(m_w->simDistance->value(), 4, 12) : 8;
     ctx.bedrockVersionLabel = m_w->bedrockVersionCombo
                                   ? m_w->bedrockVersionCombo->currentData().toString()

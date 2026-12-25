@@ -2329,6 +2329,160 @@ static void testBiomeMap()
 }
 
 // v3.5.2（任务 3）：群系刷怪权重（Wiki 数据）+ 加权挂机点排序
+static void testWorldGen()
+{
+    std::printf("\n[49] Java 世界生成类型（默认/巨大化、群系巨大化、单一群系）\n");
+    auto idByLabel = [](const char* label) {
+        for (const auto& v : slime::javaVersionOptions())
+            if (std::string(v.label) == label) return v.id;
+        return -1;
+    };
+    const int v263 = slime::defaultJavaVersionId();
+    const int v116 = idByLabel("1.16.5");
+    const int v113 = idByLabel("1.13.2");
+    const int v112 = idByLabel("1.12.2");
+
+    slime::WorldGenType t = slime::WorldGenType::SingleBiome;
+    CHECK(slime::worldGenTypeFromId("default_or_amplified", &t) &&
+          t == slime::WorldGenType::DefaultOrAmplified, "worldgen id: default_or_amplified");
+    CHECK(slime::worldGenTypeFromId("amplified", &t) && t == slime::WorldGenType::DefaultOrAmplified,
+          "Amplified 与默认归同一类");
+    CHECK(slime::worldGenTypeFromId("large", &t) && t == slime::WorldGenType::LargeBiomes,
+          "worldgen id: large_biomes");
+    CHECK(slime::worldGenTypeFromId("single_biome", &t) && t == slime::WorldGenType::SingleBiome,
+          "worldgen id: single_biome");
+    CHECK(std::string(slime::worldGenKey({slime::WorldGenType::LargeBiomes, 1})) == "large_biomes" &&
+          std::string(slime::worldGenKey({slime::WorldGenType::SingleBiome, 6})) == "single_biome:6" &&
+          std::string(slime::worldGenKey({})) == "default_or_amplified",
+          "worldgen cache keys are stable and isolated");
+
+    CHECK(slime::isWorldGenSupportedForVersion(v263, slime::WorldGenType::LargeBiomes) &&
+          slime::isWorldGenSupportedForVersion(v263, slime::WorldGenType::SingleBiome) &&
+          slime::isWorldGenSupportedForVersion(v116, slime::WorldGenType::LargeBiomes),
+          "1.16.5/26.3 support Large Biomes; 26.3 supports Single Biome");
+    CHECK(slime::isWorldGenSupportedForVersion(v113, slime::WorldGenType::SingleBiome),
+          "1.13.2 (Buffet/Surface) supports Single Biome");
+    CHECK(slime::isWorldGenSupportedForVersion(v112, slime::WorldGenType::LargeBiomes) &&
+          !slime::isWorldGenSupportedForVersion(v112, slime::WorldGenType::SingleBiome),
+          "1.12.2: Large Biomes yes, Single Biome no");
+
+    const auto c263 = slime::singleBiomeChoicesForVersion(v263);
+    const auto c113 = slime::singleBiomeChoicesForVersion(v113);
+    const auto c112 = slime::singleBiomeChoicesForVersion(v112);
+    CHECK(!c263.empty() && !c113.empty() && c112.empty(),
+          "single-biome choices are version-filtered (empty for 1.12.2)");
+    CHECK(slime::isSingleBiomeValidForVersion(v263, 1) &&
+          slime::isSingleBiomeValidForVersion(v263, 185) &&
+          !slime::isSingleBiomeValidForVersion(v113, 185),
+          "cherry_grove valid in 26.3 but not 1.13.2");
+    CHECK(!slime::isSingleBiomeValidForVersion(v263, 189),
+          "26.4-only ice_caves not offered in 26.3");
+
+    // Large Biomes really changes the biome map (old layer stack + modern noise).
+    auto largeDiffers = [](int vid) {
+        slime::BiomeMap a, b;
+        if (!a.init(vid, 12345) || !b.init(vid, 12345, {slime::WorldGenType::LargeBiomes, 1}))
+            return false;
+        std::vector<int> ia, ib;
+        if (!a.genAreaAtY(4, -2048, 39, -2048, 96, 96, ia) ||
+            !b.genAreaAtY(4, -2048, 39, -2048, 96, 96, ib)) return false;
+        int diff = 0;
+        for (size_t i = 0; i < ia.size() && i < ib.size(); ++i) diff += (ia[i] != ib[i]);
+        return diff > 20;
+    };
+    CHECK(largeDiffers(v263), "Large Biomes changes 26.3 biome layout");
+    CHECK(largeDiffers(v116), "Large Biomes changes 1.16.5 biome layout");
+    CHECK(largeDiffers(v112), "Large Biomes changes 1.12.2 biome layout");
+
+    // Large Biomes parallel genAreaAtY must match per-point biomeAtY.
+    {
+        slime::BiomeMap b;
+        CHECK(b.init(v263, 12345, {slime::WorldGenType::LargeBiomes, 1}), "large biomes init");
+        std::vector<int> ids;
+        CHECK(b.genAreaAtY(4, -1000, 39, -1000, 24, 24, ids), "large biomes parallel area");
+        int bad = 0;
+        for (int z = 0; z < 24; ++z)
+            for (int x = 0; x < 24; ++x)
+                if (ids[static_cast<size_t>(z) * 24 + x] !=
+                    b.biomeAtY(-1000 + x * 4, 39, -1000 + z * 4, 4)) ++bad;
+        CHECK(bad == 0, "large biomes genAreaAtY == biomeAtY (flags propagated to parallel generators)");
+    }
+
+    // Single Biome: every query is the fixed biome; no cubiomes generation.
+    {
+        slime::BiomeMap s;
+        CHECK(s.init(v263, 12345, {slime::WorldGenType::SingleBiome, 6}), "single biome init");
+        CHECK(s.biomeAt(0, 0, 4) == 6 && s.biomeAt(98765, -43210, 4) == 6 &&
+              s.biomeAtY(-100000, 200, 100000, 1) == 6,
+              "single biome returns the fixed id at every point/scale");
+        std::vector<int> ids;
+        CHECK(s.genAreaAtY(4, -5000, 63, 7000, 32, 20, ids) && ids.size() == 640 &&
+              std::all_of(ids.begin(), ids.end(), [](int v) { return v == 6; }),
+              "single biome genArea fills every cell with the fixed id");
+        CHECK(s.genArea(4, 0, 0, 8, 8, ids) && std::all_of(ids.begin(), ids.end(), [](int v) { return v == 6; }),
+              "single biome genArea uses fixed id");
+        slime::BiomeMap bad;
+        CHECK(!bad.init(v112, 12345, {slime::WorldGenType::SingleBiome, 6}),
+              "1.12.2 rejects Single Biome");
+        slime::BiomeMap badId;
+        CHECK(!badId.init(v113, 12345, {slime::WorldGenType::SingleBiome, 185}),
+              "single biome id must exist in the selected version");
+    }
+
+    // Amplified grouped with default: the same enum has identical biome maps.
+    {
+        slime::BiomeMap a, b;
+        CHECK(a.init(v263, 12345, {slime::WorldGenType::DefaultOrAmplified, 1}) &&
+              b.init(v263, 12345, {slime::WorldGenType::DefaultOrAmplified, 1}),
+              "default/amplified init");
+        std::vector<int> ia, ib;
+        CHECK(a.genAreaAtY(4, -512, 39, -512, 32, 32, ia) &&
+              b.genAreaAtY(4, -512, 39, -512, 32, 32, ib) && ia == ib,
+              "default and amplified share the same biome model by construction");
+    }
+
+    // HeightRefiner / strict weighted scoring must follow the worldgen choice.
+    {
+        slime::HeightRefiner d(slime::Version::Java, 12345, v263, slime::Platform::Java,
+                               true, 39, slime::WorldGenOptions{});
+        slime::HeightRefiner zero(slime::Version::Java, 12345, v263, slime::Platform::Java,
+                                  true, 39, {slime::WorldGenType::SingleBiome, 14});
+        slime::HeightRefiner plains(slime::Version::Java, 12345, v263, slime::Platform::Java,
+                                    true, 39, {slime::WorldGenType::SingleBiome, 1});
+        slime::HeightRefiner forest(slime::Version::Java, 12345, v263, slime::Platform::Java,
+                                    true, 39, {slime::WorldGenType::SingleBiome, 4});
+        const auto rd = d.refine(0, 0, 24, 128);
+        const auto rz = zero.refine(0, 0, 24, 128);
+        const auto rp = plains.refine(0, 0, 24, 128);
+        const auto rf = forest.refine(0, 0, 24, 128);
+        CHECK(rd.valid && rz.valid && rp.valid && rf.valid,
+              "height refiner initializes with worldgen options");
+        CHECK(rd.coveredBlocks > 0 && rd.effectiveArea > 0.0, "default weighted area > 0");
+        CHECK(rp.coveredBlocks == rf.coveredBlocks && rp.coveredBlocks > 0,
+              "positive-weight single biomes pick the same covered-block geometry");
+        CHECK(rz.effectiveArea == 0.0, "single biome mushroom_fields -> weighted area 0");
+        CHECK(rp.effectiveArea > 0.0 && rf.effectiveArea > rp.effectiveArea,
+              "single biome weights scale the effective area (forest 1.0 > plains ~0.9904)");
+    }
+
+    // Java prescan cache key is isolated for Large Biomes / Single Biome.
+    {
+        slime::PrescanParams p;
+        p.version = slime::Version::Java;
+        p.worldSeed = 52;
+        p.minX = -100; p.maxX = 100; p.minZ = -100; p.maxZ = 100;
+        const std::string kDefault = slime::javaPrescanSeedCacheKey(p);
+        p.worldGenKey = slime::worldGenKey({slime::WorldGenType::LargeBiomes, 1});
+        const std::string kLarge = slime::javaPrescanSeedCacheKey(p);
+        p.worldGenKey = slime::worldGenKey({slime::WorldGenType::SingleBiome, 6});
+        const std::string kSingle = slime::javaPrescanSeedCacheKey(p);
+        CHECK(kDefault != kLarge && kLarge != kSingle && kDefault != kSingle &&
+              kLarge.find("worldgen=large_biomes") != std::string::npos &&
+              kSingle.find("worldgen=single_biome:6") != std::string::npos,
+              "prescan cache keys isolate world generation types");
+    }
+}
+
 static void testSpawnWeights()
 {
     std::printf("\n[31] 群系刷怪权重 + 加权挂机点\n");
@@ -4412,6 +4566,7 @@ static int runUnitTests()
     if (wantGroup(45)) testSlimeRowWordParity();
     if (wantGroup(47)) testJavaRareSolver();
     if (wantGroup(48)) testFarmProjection();
+    if (wantGroup(49)) testWorldGen();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;

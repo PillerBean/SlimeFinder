@@ -252,6 +252,7 @@ bool writeProjectionFile(const std::string& outPath,
                          const std::string& architecture,
                          const std::string& portalAxis,
                          const std::string& fillBlock,
+                         const WorldGenOptions& worldGen,
                          int64_t fileBytesOut,
                          std::string* err)
 {
@@ -290,6 +291,9 @@ bool writeProjectionFile(const std::string& outPath,
     desc += "; afk=" + std::to_string(afkX) + "," + std::to_string(afkY) + "," + std::to_string(afkZ);
     desc += "; placement=" + std::to_string(placementX) + "," + std::to_string(placementY) + "," + std::to_string(placementZ);
     desc += "; fill=" + fillBlock;
+    desc += "; worldgen=" + std::string(worldGenTypeId(worldGen.type));
+    if (worldGen.type == WorldGenType::SingleBiome)
+        desc += "; singleBiome=" + std::string(BiomeMap::nameFor(worldGen.singleBiomeId));
     desc += "; sphere=minihud-topcentre-feet";
     desc += "; afkCenter=blockXZ+feetY";
     desc += "; inner=24(usableOpen)";
@@ -1554,7 +1558,8 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
                                const std::string& fillBlockIn,
                                const std::string& outPath,
                                FarmProjectionStats* stats,
-                               std::string* err)
+                               std::string* err,
+                               WorldGenOptions worldGen)
 {
     if (err) err->clear();
     FarmProjectionProfile profile;
@@ -1586,7 +1591,7 @@ bool exportSlimeFarmProjection(int64_t worldSeed,
                              build.usableSpawnBlocks, build.usableSpawnPercent,
                              worldSeed, afkBlockX, afkBlockY, afkBlockZ,
                              build.placeX, build.placeY, build.placeZ,
-                             profile, farmArchitectureId(arch), portalAxis, fillBlock, 0, err))
+                             profile, farmArchitectureId(arch), portalAxis, fillBlock, worldGen, 0, err))
         return false;
 
     if (stats) {

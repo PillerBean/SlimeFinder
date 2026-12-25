@@ -122,18 +122,20 @@ int MapPreviewWidget::afkIndexAt(const QPoint& px) const
     return -1;
 }
 
-bool MapPreviewWidget::setBiomeSource(int versionId, int64_t seed)
+bool MapPreviewWidget::setBiomeSource(int versionId, int64_t seed, slime::WorldGenOptions worldGen)
 {
     // v3.15.6.0：版本+种子未变化时复用现有群系源与分块缓存。
     // 此前每次 updateMapFromForm 都重建 BiomeMap 并清空 tile，导致同一张图重复采样。
-    if (m_biome && m_biome->valid() && m_biomeVersionId == versionId && m_biomeSeed == seed) {
+    if (m_biome && m_biome->valid() && m_biomeVersionId == versionId && m_biomeSeed == seed &&
+        m_worldGen == worldGen) {
         m_layer.biomeAvailable = true;
         return true;
     }
     m_biome = std::make_unique<slime::BiomeMap>();
     m_biomeVersionId = versionId;
     m_biomeSeed = seed;
-    const bool ok = m_biome->init(versionId, seed);
+    m_worldGen = worldGen;
+    const bool ok = m_biome->init(versionId, seed, worldGen);
     m_layer.biomeAvailable = ok;
     invalidateBiomeCache();
     invalidateLayer();   // v3.5.22：切版本/换种子后必须重画合成底图（此前会沿用旧图，缩放才刷新）
@@ -1218,5 +1220,4 @@ void MapPreviewWidget::mouseDoubleClickEvent(QMouseEvent* ev)
     resetView();
     ev->accept();
 }
-
 

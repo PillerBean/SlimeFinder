@@ -159,6 +159,15 @@ Item {
                         font.family: Theme.fontFamily
                         font.pixelSize: 11
                     }
+                    Text {
+                        visible: root.info.worldGenLabel !== undefined
+                        text: "· " + (root.info.worldGenLabel || "")
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 220
+                    }
                     Item { Layout.fillWidth: true }
                     Text {
                         text: backend.tr("挂机点", backend.languageRevision) + "  " +

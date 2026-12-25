@@ -1,6 +1,6 @@
-# Java 专属世界生成支持：方案决策记录（待实施）
+# Java 专属世界生成支持：方案决策与落地记录
 
-状态：**方案已定，尚未动工**（2026-12-24）。本轮只记录决策、随 v3.18.3.0 测试版发布文档；世界生成功能代码未进入本版。
+状态：**已实现（2026-12-25，本地构建）**。未发布新版本；应用版本仍为 v3.18.3.0。最初决策记录于 2026-12-24（随 v3.18.3.0 发布文档），实现于后续本地改动。
 
 ## 三个类型
 
@@ -39,6 +39,53 @@
 - 需补测试：Large Biomes 与默认的群系差异/并行一致性；Single Biome 全查询固定/1.12.2 拒绝/权重0警告；Amplified 与默认逐项相等；缓存隔离；QML 状态矩阵；投影仅多 metadata 行、几何与全部版本总量不变。
 - 方案完整背景见本轮对话记录及 `docs/research/projection_final_standard.md`。
 
-## 本轮发布说明
+## 实现落地（2026-12-25）
 
-v3.18.3.0 只包含：投影标准定稿、猪人诱杀、基岩填充、投影导出 UI 重做、基岩版棋盘多层式等内容；**不包含世界生成类型实现**。
+### 核心
+
+- `src/core/BiomeMap.h/.cpp` 新增 `WorldGenType { DefaultOrAmplified, LargeBiomes, SingleBiome }`、`WorldGenOptions { type, singleBiomeId }`、`worldGenTypeId/fromId`、`worldGenKey`、版本支持判定与 `singleBiomeChoicesForVersion`。
+- `BiomeMap::init(versionId, seed, WorldGenOptions = {})`：
+  - `LargeBiomes`：`setupGenerator(..., LARGE_BIOMES)`；`genAreaAtY` 的并行局部 `Generator` 也带同一 flag（旧图层栈 + 1.18+ noise 均验证）；
+  - `SingleBiome`：`biomeAt`/`biomeAtY`/`genArea`/`genAreaAtY` 直接返回固定群系（不建 cubiomes 生成器）；1.13+ 才允许；
+  - `DefaultOrAmplified`：flags=0，与默认相同；不实现地形高度模型。
+- 单群系候选表：按版本提供主要 Overworld 群系（经典 0–39、1.13 海洋变体、1.14 竹林、1.18 洞穴/山地、1.19 深暗/红树林、1.20 樱花、1.21.4 苍白花园、26.2 硫磺洞穴/斑驳森林等），1.13.2 起可选；1.12.2 空列表。
+- 传播到所有群系使用者：
+  - `AfkPlanOptions.worldGen` + `measureStrictForCandidates` 内部 `BiomeMap`；
+  - `HeightRefiner(..., worldGen)` 的全部 4 处 Ring 调用与 2 处 AFK 对话框调用；
+  - Ring：`m_ringBiome` 缓存带 worldGen、WGridCache worldGen 字段、seedBiome/farmBiome、prescan 缓存 key；
+  - Multi-farm：worker 内 `BiomeMap::init(..., multiWorldGen)`；
+  - Map：`MapPreviewWidget::setBiomeSource(version, seed, worldGen)` + 缓存 key；
+  - AFK 对话框 `Context.worldGen`。
+
+### 缓存
+
+- `PrescanParams.worldGenKey`：默认世界留空（历史 key 逐字节不变，旧缓存继续可用）；群系巨大化/单群系带 `|worldgen=large_biomes` / `|worldgen=single_biome:<id>`。
+- `javaPrescanSeedCacheKey` 追加 worldgen key；Ring `m_ringBiome`、`WGridCache` 使用 worldGen 比较；切换世界类型调用 `invalidateWorldGenDependentState()`：清 Ring 群系缓存、清旧结果、刷新地图、保存配置。
+- 默认/巨大化与旧默认缓存兼容；大群系/单群系不会复用默认加权结果。
+
+### UI / 配置 / 投影
+
+- 搜索设置新增“世界类型”三选一：`默认 / 巨大化`、`群系巨大化`、`单一群系`；基岩版禁用并固定默认；1.12.2 的列表只剩 `默认 / 巨大化` 与 `群系巨大化`。
+- 选择“单一群系”才显示“固定群系”下拉（版本过滤，中英双语标签）；显示“史莱姆刷怪权重”；权重 0 时橙色警告“该群系不刷史莱姆，可刷怪面积为 0”（地图标题同时标注“不刷史莱姆”）。
+- 地图标题追加 `· 默认 / 巨大化 | 群系巨大化 | 单一群系 · <biome>`；单一群系地图为纯色。
+- `config.json` 新增 `settings.worldGen`（0/1/2）与 `settings.singleBiome`；旧配置默认 0/1；加载时按当前版本校验并回退。已实测配置持久化（26.3 + single swamp 重启恢复）。
+- 投影几何/文件名完全不变；`Metadata.Description` 新增 `worldgen=default_or_amplified|large_biomes|single_biome`，单群系再加 `singleBiome=<name>`。实测同 seed/placement 的大群系与单群系导出总块数一致（61983），仅 metadata 不同。
+
+### 验证
+
+- 新单测组 `[49] Java 世界生成类型`：
+  - Large Biomes 在 26.3 / 1.16.5 / 1.12.2 均改变群系图；并行 `genAreaAtY` 与逐点 `biomeAtY` 一致；
+  - Single Biome 所有查询固定；1.12.2 拒绝；1.13.2 拒绝 1.18+ 群系；26.3 不提供 26.4 ice_caves；
+  - Default/Amplified 同类；prescan 缓存 key 隔离；
+  - HeightRefiner：单群系蘑菇岛有效面积=0；森林权重 1.0 > 平原 ~0.9904；覆盖块数一致。
+- 全量 `slime_tests --unit`、投影几何/版本/63 版本标准审计仍通过。
+- QML 实测：26.3 下 Large Biomes 地图与默认不同并重新搜索；Single Biome plains 搜索正常；`mushroom_fields` 显示权重 0 警告且搜索无结果；从单群系切到 1.12.2 自动回退“默认 / 巨大化”，单群系选项隐藏；地图标题/投影结果条显示世界类型。
+- 已知限制：单群系列表为精选的**主要** Overworld 群系（未穷举所有旧版变体）；只支持 Overworld Surface；不实现 Amplified 地形高度；未单独进游戏验证所有版本（群系算法由 cubiomes 单测与版本审计覆盖）。
+
+![Large Biomes UI](worldgen_ui_large.png)
+
+![Single Biome mushroom_fields 权重 0 警告](worldgen_ui_single.png)
+
+## 历史：v3.18.3.0 发布说明
+
+v3.18.3.0 只包含：投影标准定稿、猪人诱杀、基岩填充、投影导出 UI 重做、基岩版棋盘多层式等内容；**世界生成类型实现未进入该发布版**，在后续本地改动中实现。

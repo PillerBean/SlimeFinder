@@ -40,7 +40,8 @@ double approximateHeightArea(int chunkX, int chunkZ, int innerRadius, int outerR
 class HeightRefiner {
 public:
     HeightRefiner(Version version, int64_t seed, int javaVersionId, Platform platform,
-                  bool useBiome, int biomeSampleY = 39);
+                  bool useBiome, int biomeSampleY = 39,
+                  WorldGenOptions worldGen = WorldGenOptions{});
     bool valid() const noexcept { return m_valid; }
 
     // Searches the 16x16 block neighborhood (coarse step 4, fine step 1),
@@ -55,6 +56,7 @@ private:
     Platform m_platform = Platform::Java;
     int64_t m_seed = 0;
     int m_biomeSampleY = 39;
+    WorldGenOptions m_worldGen;
     BiomeMap m_biome;
 };
 

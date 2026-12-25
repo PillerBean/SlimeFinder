@@ -45,14 +45,16 @@ int afkBaseYForVersion(int javaVersionId, bool bedrock) noexcept
 }
 
 HeightRefiner::HeightRefiner(Version version, int64_t seed, int javaVersionId,
-                             Platform platform, bool useBiome, int biomeSampleY)
-    : m_version(version), m_platform(platform), m_seed(seed), m_biomeSampleY(biomeSampleY)
+                             Platform platform, bool useBiome, int biomeSampleY,
+                             WorldGenOptions worldGen)
+    : m_version(version), m_platform(platform), m_seed(seed), m_biomeSampleY(biomeSampleY),
+      m_worldGen(worldGen)
 {
     // v3.14.1：群系权重改为双平台默认；Bedrock 1.18+ 与 Java 同种子群系一致，
     // 旧版 Bedrock 由调用方传入 useBiome=false 回退纯方块数。
     m_useBiome = useBiome;
     m_valid = true;
-    if (m_useBiome) m_valid = m_biome.init(javaVersionId, seed);
+    if (m_useBiome) m_valid = m_biome.init(javaVersionId, seed, m_worldGen);
 }
 
 // v3.15.x（质量优化 Q2）：chunk 级高度近似面积（见头文件说明）。

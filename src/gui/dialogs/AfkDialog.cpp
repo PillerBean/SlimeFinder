@@ -159,7 +159,13 @@ void AfkDialog::recompute()
     // v3.16.x: both platforms need a 3D biome map; Bedrock uses Java parity for 1.18+.
     const int platform = m_platform ? m_platform->currentData().toInt() : 0;
     const int versionId = m_version ? m_version->currentData().toInt() : slime::defaultJavaVersionId();
-    m_biome.init(versionId, m_ctx.seed);
+    slime::WorldGenOptions wg = m_ctx.worldGen;
+    if (platform == 1 || !slime::isWorldGenSupportedForVersion(versionId, wg.type))
+        wg = slime::WorldGenOptions{};
+    if (wg.type == slime::WorldGenType::SingleBiome &&
+        !slime::isSingleBiomeValidForVersion(versionId, wg.singleBiomeId))
+        wg = slime::WorldGenOptions{};
+    m_biome.init(versionId, m_ctx.seed, wg);
     m_weighted = (platform == 0 && m_biome.valid());
 
     // 范围保护：窗口过大时在中心收窄；加权模式窗口上限更小（planner 限 1024 方块）
@@ -184,6 +190,7 @@ void AfkDialog::recompute()
     o.coarseStep = 4;
     o.version = (platform == 1) ? slime::Version::Bedrock : slime::Version::Java;
     o.worldSeed = m_ctx.seed;
+    o.worldGen = wg;
     if (m_weighted) {
         o.weightAt = [this](int bx, int bz) { return weightAtBlock(bx, bz); };
     }
@@ -237,7 +244,7 @@ void AfkDialog::recompute()
                 return a.farmAverageEfficiency > b.farmAverageEfficiency;
             });
         } else {
-            slime::HeightRefiner refiner(ver, m_ctx.seed, versionId, plat, m_weighted, 39);
+            slime::HeightRefiner refiner(ver, m_ctx.seed, versionId, plat, m_weighted, 39, wg);
             if (refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(versionId, platform == 1);
                 for (auto& c : m_results) {
@@ -245,7 +252,7 @@ void AfkDialog::recompute()
                     if (!r.valid) continue;
                     if (platform != 1) {
                         slime::HeightRefiner farmLayerRefiner(ver, m_ctx.seed, versionId, plat, m_weighted,
-                                                              baseY + r.bestHeight);
+                                                              baseY + r.bestHeight, wg);
                         const auto r2 = farmLayerRefiner.refine(c.x, c.z, 24, radius, 16);
                         if (r2.valid) r = r2;
                     }
@@ -338,5 +345,4 @@ void AfkDialog::fillTable()
     }
     if (!m_results.empty()) m_table->selectRow(0);
 }
-
 

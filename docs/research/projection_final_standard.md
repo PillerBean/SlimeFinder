@@ -10,6 +10,7 @@
   - `Name` = `placementX,placementY,placementZ`；
   - `Author` = `s<seed> <堆|切|棋> <Java版本>`；
   - `Description` 记录全部统计与规则键。
+- `Metadata.Description` 的可选世界生成记录（几何不受影响）：`worldgen=default_or_amplified|large_biomes|single_biome`；单一群系再加 `singleBiome=<name>`。文件名不改，仍只含 placement 坐标。
 - 可选底层填充：白染色玻璃 / 普通玻璃 / **基岩 `minecraft:bedrock`** / 自定义方块 ID；`fill=` 记录实际选择。
 - 支持的 Java 版本（21 个）：26.3 / 26.2 / 26.1 / 1.21.11 / 1.21.9 / 1.21.6 / 1.21.5 / 1.21.4 / 1.21.3 / 1.21.1 / 1.20.6 / 1.19.4 / 1.19.2 / 1.18.2 / 1.17.1 / 1.16.5 / 1.16.1 / 1.15.2 / 1.14.4 / 1.13.2 / 1.12.2。Litematic v4/5/6/7、DataVersion、旧版扁平化前的方块名由版本 profile 处理。
 

@@ -486,11 +486,13 @@ private:
     QWidget* m_progressRowWidget = nullptr; // 进度行容器（自检断言位置/高度用）
     QSplitter* m_vSplit = nullptr;
     int m_mapJavaVersionId = 0;        // v3.5.4：地图群系版本
+    slime::WorldGenOptions m_worldGen; // Java 世界生成类型（默认/巨大化同类、群系巨大化、单一群系）
     QWidget* m_mapPanel = nullptr;     // v3.5.4：搜索页右侧地图面板
     std::vector<slime::AfkCandidate> m_lastAfk;
     std::unique_ptr<slime::BiomeMap> m_ringBiome;   // v3.5.7：环形加权复用
     int m_ringBiomeVersion = -1;
     int64_t m_ringBiomeSeed = 0;   // v3.5.5：环形覆盖的候选点
+    slime::WorldGenOptions m_ringBiomeWorldGen; // Java world type of cached ring BiomeMap
     QWidget* m_mapPlaceholder = nullptr;
     MapPreviewWidget* m_map = nullptr;
     QWidget* m_resultPane = nullptr;   // v3.5.5：结果面板（可折叠）

@@ -479,6 +479,9 @@ void MainWindow::runMultiFarmSearch()
     const int workerThreads =
         (m_w->threads && m_w->threads->value() > 0) ? m_w->threads->value() : 0;
     const int mapVersionId = m_mapJavaVersionId;
+    const slime::WorldGenOptions multiWorldGen =
+        slime::isWorldGenSupportedForVersion(mapVersionId, m_worldGen.type)
+            ? m_worldGen : slime::WorldGenOptions{};
     // v3.15.5（AFK 最小玩家数覆盖）：窗口得分 raw 口径不变 —— 群系权重在平台层 Y=-63
     // 采样；假人覆盖由核心按锁定几何（平台 -63 / 假人 -38）后处理，不影响窗口得分。
     const int weightY = multiFarmWeightY();
@@ -562,7 +565,7 @@ void MainWindow::runMultiFarmSearch()
     const QString biomeInitErrorText = slime::ui::t("ui.multiFarm.error.biomeInit");
     const QString coreErrorText = slime::ui::t("ui.multiFarm.error.coreException");
     m_multiThread = std::thread([this, seed, centerX, centerZ, searchHalf, scatterHalf, portalCount,
-                                 budgetMs, workerThreads, searchMode, weightY, mapVersionId,
+                                 budgetMs, workerThreads, searchMode, weightY, mapVersionId, multiWorldGen,
                                  gpu, biomeInitErrorText, coreErrorText]() {
         slime::MultiFarmOptions opt;
         opt.version = slime::Version::Java;
@@ -580,7 +583,7 @@ void MainWindow::runMultiFarmSearch()
         opt.gpu = gpu;
         opt.cancel = &m_multiFarmCancel;
         auto biome = std::make_shared<slime::BiomeMap>();
-        if (!biome->init(mapVersionId, seed)) {
+        if (!biome->init(mapVersionId, seed, multiWorldGen)) {
             slime::MultiFarmResult bad;
             bad.ok = false;
             bad.error = biomeInitErrorText.toStdString();

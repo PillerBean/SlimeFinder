@@ -1,4 +1,10 @@
-# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-24 round 12）
+# Java 农场：可刷怪面积选址 / AFK 参考点 / 边界传送门兜底 / 游走缓冲（2026-12-25 round 13）
+
+## Round 13：Java 世界生成类型（本地，未发版）
+
+- `DefaultOrAmplified`（默认/巨大化同类）、`LargeBiomes`（群系巨大化）、`SingleBiome`（单一群系，1.13+，版本先选 + 任意 Overworld 主群系）。
+- 全局接入搜索加权/地图/AFK/多传送门农场；缓存按 worldgen key 隔离；投影几何不变，Description 记录 `worldgen` / `singleBiome`。
+- 详细决策与落地记录：[worldgen_support_plan.md](worldgen_support_plan.md)。
 
 ## Round 12：猪人诱杀 + 基岩填充
 

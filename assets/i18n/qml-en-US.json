@@ -1,4 +1,4 @@
-﻿{
+{
   " 个": " items",
   " 个包": " packages",
   " 个结果": " results",
@@ -486,5 +486,21 @@
   "玫瑰": "roses",
   "海龟蛋": "turtle eggs",
   "吸引覆盖": "lure coverage",
-  "不适用（需 Java 1.14.4+；海龟蛋 1.13+、凋零玫瑰 1.14+）": "Not available (needs Java 1.14.4+; turtle eggs 1.13+, wither roses 1.14+)"
+  "不适用（需 Java 1.14.4+；海龟蛋 1.13+、凋零玫瑰 1.14+）": "Not available (needs Java 1.14.4+; turtle eggs 1.13+, wither roses 1.14+)",
+  "默认 / 巨大化": "Default / Amplified",
+  "群系巨大化": "Large Biomes",
+  "单一群系": "Single Biome",
+  "不刷史莱姆": "no slime spawns",
+  "史莱姆刷怪权重": "Slime spawn weight",
+  "该群系不刷史莱姆，可刷怪面积为 0": "This biome spawns no slimes; effective spawn area is 0",
+  "世界类型": "World type",
+  "仅 Java 可用；基岩版固定默认群系": "Java only; Bedrock always uses the default biome source",
+  "整个主世界固定为一个群系（1.13+）": "Whole Overworld uses one fixed biome (1.13+)",
+  "按大型群系规则生成群系布局": "Biome layout uses Large Biomes rules",
+  "默认 / 巨大化：群系布局相同（巨大化只改地形高度）": "Default / Amplified: same biome layout (Amplified only changes terrain height)",
+  "固定群系": "Fixed biome",
+  "仅 Java 可用；基岩版固定默认": "Java only; Bedrock uses the default",
+  "单一群系：全主世界固定一个群系（1.13+）": "Single Biome: one fixed biome for the whole Overworld (1.13+)",
+  "群系巨大化：Large Biomes 群系布局": "Large Biomes: Large Biomes biome layout",
+  "默认/巨大化：群系同默认，巨大化只改地形": "Default/Amplified: same biomes; Amplified only changes terrain"
 }

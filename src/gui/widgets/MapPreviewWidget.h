@@ -63,7 +63,7 @@ public:
         m_showInfo = info; m_showScale = scale; update();
     }
     QString placeholderText() const { return m_placeholder; }
-    bool setBiomeSource(int versionId, int64_t seed);
+    bool setBiomeSource(int versionId, int64_t seed, slime::WorldGenOptions worldGen = {});
     // v3.15.0：多人农场覆盖显示（大/小方形、K 个窗口、映射中心、工具人）
     struct MultiFarmOverlay {
         bool active = false;
@@ -192,6 +192,7 @@ private:
     std::unique_ptr<slime::BiomeMap> m_biome;
     int m_biomeVersionId = 0;   // v3.6.12：底图缓存 key
     int64_t m_biomeSeed = 0;
+    slime::WorldGenOptions m_worldGen; // Java world type + fixed biome
     int m_mapCacheHits() const noexcept { return m_tiles.size(); }   // v3.6.13：当前缓存块数
     mutable QImage m_diagImage;   // v3.6.13：分块拼图缓存（自检用）
     // v3.5.7：合成底图缓存（群系 + 史莱姆区块 + 网格），平移时直接贴图

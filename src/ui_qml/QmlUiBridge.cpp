@@ -126,6 +126,7 @@ void QmlUiBridge::setPlatform(int value)
     if (m_window->m_hasLastOutcome) rebuildResults();
     emit platformChanged();
     emit versionsChanged();
+    emit worldGenChanged();
     emit canStartChanged();
 }
 
@@ -137,12 +138,19 @@ QString QmlUiBridge::javaVersion() const
 void QmlUiBridge::setJavaVersion(const QString& value)
 {
     if (m_window && m_window->m_w) selectComboText(m_window->m_w->mapVersionCombo, value);
+    const bool wgChanged = normalizeWorldGenForVersion();
     // Projection export follows the currently selected Java version.  The
     // search result itself is version-independent for slime/ring geometry, so
     // refresh row metadata (and the overlay) immediately instead of keeping a
     // stale snapshot of the version selected when the search finished.
-    if (m_window && m_window->m_hasLastOutcome) rebuildResults();
+    if (wgChanged) {
+        invalidateWorldGenDependentState();
+    } else if (m_window && m_window->m_hasLastOutcome) {
+        rebuildResults();
+        m_window->updateMapFromForm(true);
+    }
     emit javaVersionChanged();
+    emit worldGenChanged();
 }
 
 QString QmlUiBridge::bedrockVersion() const
@@ -164,6 +172,160 @@ QStringList QmlUiBridge::javaVersions() const
 QStringList QmlUiBridge::bedrockVersions() const
 {
     return m_window && m_window->m_w ? comboTexts(m_window->m_w->bedrockVersionCombo) : QStringList();
+}
+
+// ---- Java-only world generation type  ------------------------------------
+// Three UI choices: 默认/巨大化 (same biome layout), 群系巨大化, 单一群系.
+// The type is global for search, map, AFK, multi-farm and projection metadata.
+namespace {
+void worldGenAllowedTypes(int versionId, std::vector<slime::WorldGenType>& out)
+{
+    out.clear();
+    out.push_back(slime::WorldGenType::DefaultOrAmplified);
+    if (versionId < 0) return;
+    if (slime::isWorldGenSupportedForVersion(versionId, slime::WorldGenType::LargeBiomes))
+        out.push_back(slime::WorldGenType::LargeBiomes);
+    if (slime::isWorldGenSupportedForVersion(versionId, slime::WorldGenType::SingleBiome))
+        out.push_back(slime::WorldGenType::SingleBiome);
+}
+} // namespace
+
+QStringList QmlUiBridge::worldGenChoices() const
+{
+    QStringList out;
+    std::vector<slime::WorldGenType> types;
+    worldGenAllowedTypes(m_window ? m_window->m_mapJavaVersionId : -1, types);
+    for (slime::WorldGenType t : types) {
+        if (t == slime::WorldGenType::LargeBiomes) out << tr("群系巨大化");
+        else if (t == slime::WorldGenType::SingleBiome) out << tr("单一群系");
+        else out << tr("默认 / 巨大化");
+    }
+    return out;
+}
+
+int QmlUiBridge::worldGenIndex() const
+{
+    if (!m_window) return 0;
+    std::vector<slime::WorldGenType> types;
+    worldGenAllowedTypes(m_window ? m_window->m_mapJavaVersionId : -1, types);
+    for (size_t i = 0; i < types.size(); ++i)
+        if (types[i] == m_window->m_worldGen.type) return static_cast<int>(i);
+    return 0;
+}
+
+bool QmlUiBridge::normalizeWorldGenForVersion()
+{
+    if (!m_window) return false;
+    slime::WorldGenOptions wg = m_window->m_worldGen;
+    if (!slime::isWorldGenSupportedForVersion(m_window->m_mapJavaVersionId, wg.type))
+        wg.type = slime::WorldGenType::DefaultOrAmplified;
+    if (wg.type == slime::WorldGenType::SingleBiome &&
+        !slime::isSingleBiomeValidForVersion(m_window->m_mapJavaVersionId, wg.singleBiomeId)) {
+        const auto choices = slime::singleBiomeChoicesForVersion(m_window->m_mapJavaVersionId);
+        if (!choices.empty()) wg.singleBiomeId = choices.front().id;
+        else wg.type = slime::WorldGenType::DefaultOrAmplified;
+    }
+    if (wg == m_window->m_worldGen) return false;
+    m_window->m_worldGen = wg;
+    return true;
+}
+
+void QmlUiBridge::invalidateWorldGenDependentState()
+{
+    if (!m_window) return;
+    m_window->m_ringBiome.reset();
+    m_window->m_ringBiomeVersion = -1;
+    m_window->m_ringUiState.reset();
+    m_window->clearResultsForNewSearch();
+    m_window->updateMapFromForm(true);
+    m_window->saveMapVersionToConfig();
+    rebuildResults();
+}
+
+void QmlUiBridge::setWorldGenIndex(int index)
+{
+    if (!m_window || platform() != 0 || running()) return;
+    std::vector<slime::WorldGenType> types;
+    worldGenAllowedTypes(m_window ? m_window->m_mapJavaVersionId : -1, types);
+    if (index < 0 || index >= static_cast<int>(types.size())) return;
+    if (m_window->m_worldGen.type == types[static_cast<size_t>(index)]) return;
+    m_window->m_worldGen.type = types[static_cast<size_t>(index)];
+    normalizeWorldGenForVersion();
+    invalidateWorldGenDependentState();
+    emit worldGenChanged();
+}
+
+bool QmlUiBridge::worldGenAvailable() const
+{
+    return m_window && platform() == 0;
+}
+
+QString QmlUiBridge::worldGenSummary() const
+{
+    if (!m_window) return QString();
+    const auto& wg = m_window->m_worldGen;
+    if (wg.type == slime::WorldGenType::LargeBiomes) return tr("群系巨大化");
+    if (wg.type == slime::WorldGenType::SingleBiome) {
+        const char* n = slime::singleBiomeChoiceName(m_window->m_mapJavaVersionId, wg.singleBiomeId);
+        QString s = tr("单一群系") + QStringLiteral(" · ") +
+                    QString::fromUtf8(n && *n ? n : slime::BiomeMap::nameFor(wg.singleBiomeId));
+        if (singleBiomeZeroWeight()) s += QStringLiteral(" · ") + tr("不刷史莱姆");
+        return s;
+    }
+    return tr("默认 / 巨大化");
+}
+
+QStringList QmlUiBridge::singleBiomeLabels() const
+{
+    QStringList out;
+    if (!m_window) return out;
+    for (const auto& c : slime::singleBiomeChoicesForVersion(m_window->m_mapJavaVersionId))
+        out << QString::fromUtf8(c.label ? c.label : c.name);
+    return out;
+}
+
+int QmlUiBridge::singleBiomeIndex() const
+{
+    if (!m_window) return 0;
+    const auto choices = slime::singleBiomeChoicesForVersion(m_window->m_mapJavaVersionId);
+    for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i].id == m_window->m_worldGen.singleBiomeId) return static_cast<int>(i);
+    return 0;
+}
+
+void QmlUiBridge::setSingleBiomeIndex(int index)
+{
+    if (!m_window || platform() != 0 || running()) return;
+    if (m_window->m_worldGen.type != slime::WorldGenType::SingleBiome) return;
+    const auto choices = slime::singleBiomeChoicesForVersion(m_window->m_mapJavaVersionId);
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (m_window->m_worldGen.singleBiomeId == choices[static_cast<size_t>(index)].id) return;
+    m_window->m_worldGen.singleBiomeId = choices[static_cast<size_t>(index)].id;
+    normalizeWorldGenForVersion();
+    invalidateWorldGenDependentState();
+    emit worldGenChanged();
+}
+
+double QmlUiBridge::singleBiomeWeight() const
+{
+    if (!m_window) return 0.0;
+    return slime::spawnWeight(m_window->m_worldGen.singleBiomeId, slime::Platform::Java);
+}
+
+bool QmlUiBridge::singleBiomeZeroWeight() const
+{
+    return singleBiomeWeight() <= 1e-12;
+}
+
+QString QmlUiBridge::singleBiomeInfo() const
+{
+    if (!m_window || m_window->m_worldGen.type != slime::WorldGenType::SingleBiome)
+        return QString();
+    QString s = tr("史莱姆刷怪权重") + QStringLiteral(" ") +
+                QString::number(singleBiomeWeight(), 'f', 2);
+    if (singleBiomeZeroWeight())
+        s += QStringLiteral(" · ") + tr("该群系不刷史莱姆，可刷怪面积为 0");
+    return s;
 }
 
 QString QmlUiBridge::seed() const
@@ -907,6 +1069,7 @@ void QmlUiBridge::setSetting(const QString& key, const QVariant& value)
     if (m_window->m_settings.language != oldLanguage) {
         ++m_languageRevision;
         emit languageChanged();
+        emit worldGenChanged();
     }
     emit settingsChanged();
 }
@@ -922,6 +1085,7 @@ void QmlUiBridge::resetSettings()
     if (m_window->m_settings.language != oldLanguage) {
         ++m_languageRevision;
         emit languageChanged();
+        emit worldGenChanged();
     }
     emit settingsChanged();
 }
@@ -1212,6 +1376,18 @@ QVariantMap QmlUiBridge::projectionInfo(int index, const QString& architecture,
     out.insert(QStringLiteral("formatVersion"), pv.profile.formatVersion);
     out.insert(QStringLiteral("formatSubVersion"), pv.profile.formatSubVersion);
     out.insert(QStringLiteral("portalAxisResult"), QString::fromStdString(pv.portalAxis));
+    {
+        const slime::WorldGenOptions wg =
+            slime::isWorldGenSupportedForVersion(m_window->m_mapJavaVersionId,
+                                                  m_window->m_worldGen.type)
+                ? m_window->m_worldGen : slime::WorldGenOptions{};
+        out.insert(QStringLiteral("worldGen"), QString::fromUtf8(slime::worldGenTypeId(wg.type)));
+        out.insert(QStringLiteral("worldGenLabel"), worldGenSummary());
+        if (wg.type == slime::WorldGenType::SingleBiome) {
+            out.insert(QStringLiteral("singleBiomeName"),
+                       QString::fromUtf8(slime::BiomeMap::nameFor(wg.singleBiomeId)));
+        }
+    }
     QString fillName = fillBlock.trimmed();
     if (fillName.isEmpty()) fillName = QStringLiteral("minecraft:white_stained_glass");
     out.insert(QStringLiteral("fileName"), QString::fromStdString(slime::slimeFarmProjectionFileName(
@@ -1348,10 +1524,13 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
     }
     slime::FarmProjectionStats st;
     std::string err;
+    slime::WorldGenOptions projectionWorldGen =
+        slime::isWorldGenSupportedForVersion(m_window->m_mapJavaVersionId, m_window->m_worldGen.type)
+            ? m_window->m_worldGen : slime::WorldGenOptions{};
     const bool ok = slime::exportSlimeFarmProjection(
         static_cast<int64_t>(searchSeed), afkX, afkZ, afkY,
         versionLabel.toStdString(), archId.toStdString(), axisId.toStdString(),
-        fill.toStdString(), outPath.toStdString(), &st, &err);
+        fill.toStdString(), outPath.toStdString(), &st, &err, projectionWorldGen);
     if (!ok) {
         setError(QString::fromStdString(err.empty() ? "投影导出失败" : err));
         return false;
