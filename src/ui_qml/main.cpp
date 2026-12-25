@@ -115,6 +115,8 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_PATTERN_EDITOR"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialUpdate"),
         qEnvironmentVariableIntValue("SLIME_QML_UPDATE"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialExportPreview"),
+        qEnvironmentVariableIntValue("SLIME_QML_EXPORT_PREVIEW"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialWidth"),
         qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),

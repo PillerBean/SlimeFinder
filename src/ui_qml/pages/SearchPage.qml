@@ -1657,6 +1657,16 @@ Item {
         function onRingScanModeChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
         function onTargetCountChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
         function onPlatformChanged() { if (timingPopup.visible) timingPopup.timingData = backend.timingPreview() }
+        function onRunningChanged() {
+            if (typeof initialExportPreview !== "undefined" && initialExportPreview > 0 &&
+                    !backend.running && backend.resultCount > 0 && !projectionOverlay.opened)
+                projectionOverlay.openFor(0)
+        }
+        function onResultCountChanged() {
+            if (typeof initialExportPreview !== "undefined" && initialExportPreview > 0 &&
+                    !backend.running && backend.resultCount > 0 && !projectionOverlay.opened)
+                projectionOverlay.openFor(0)
+        }
     }
 
     function activeCells() {

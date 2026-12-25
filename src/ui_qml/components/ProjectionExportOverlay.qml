@@ -14,9 +14,9 @@ Item {
     property var materialIds: ["minecraft:white_stained_glass", "minecraft:glass", "minecraft:bedrock", "custom"]
     property int customMaterialIndex: 3
     property var architectureModel: [
-        { id: "regular_stacked", name: "堆门式", short: "堆门", desc: "6 门/区块 · 门长 15 · 端框共用，门框可外伸 4 格", available: true },
-        { id: "cut", name: "切门式", short: "切门", desc: "无框 · 6 条 15 格门带（t=0..14）· 无兜底", available: true },
-        { id: "checker", name: "稀疏棋盘式", short: "棋盘", desc: "无框 · 棋盘单格门 · 边界 2×2 兜底", available: true }
+        { id: "regular_stacked", name: "堆门式", short: "堆门", available: true },
+        { id: "cut", name: "切门式", short: "切门", available: true },
+        { id: "checker", name: "稀疏棋盘式", short: "棋盘", available: true }
     ]
 
     visible: opened || opacity > 0.001
@@ -104,7 +104,7 @@ Item {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(820, parent.width - 40)
-        height: Math.min(620, parent.height - 24)
+        height: Math.min(parent.height - 24, Math.max(300, contentColumn.implicitHeight + 40))
         radius: 16
         color: Theme.paper
         border.width: 1
@@ -118,7 +118,10 @@ Item {
         }
 
         ColumnLayout {
-            anchors.fill: parent
+            id: contentColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
             anchors.margins: 20
             spacing: 10
 
@@ -219,7 +222,7 @@ Item {
                     model: root.architectureModel
                     delegate: Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 74
+                        Layout.preferredHeight: 46
                         radius: Theme.radiusSmall
                         color: !modelData.available ? Theme.surface2
                              : (root.architectureId === modelData.id ? Theme.brand50 : Theme.surface)
@@ -254,15 +257,6 @@ Item {
                                     font.family: Theme.fontFamily
                                     font.pixelSize: 9
                                 }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: backend.tr(modelData.desc, backend.languageRevision)
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                                lineHeight: 1.15
                             }
                         }
                         MouseArea {
@@ -331,108 +325,6 @@ Item {
                     }
                 }
             }
-            Text {
-                Layout.fillWidth: true
-                text: backend.tr("其余黑曜石、岩浆块、传送门与白色地毯固定；已取消空气填充。朝向只旋转门排列，平台/球壳/材料不变。", backend.languageRevision)
-                color: Theme.faint
-                font.family: Theme.fontFamily
-                font.pixelSize: 10
-                elide: Text.ElideRight
-            }
-
-            // ---- Rule summary card ---------------------------------------
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: ruleColumn.implicitHeight + 20
-                radius: Theme.radiusSmall
-                color: Theme.surface2
-                border.width: 1
-                border.color: Theme.line
-                ColumnLayout {
-                    id: ruleColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 10
-                    spacing: 4
-                    Text {
-                        text: backend.tr("最终排版规则速览", backend.languageRevision)
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 16
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 3
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("刷怪平台：选中史莱姆区块的 24<r≤128 环带；24 内无黑曜石。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("24 内只铺填充或岩浆，无空洞；外圈 = 128 球截面半径 + 8 格。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("堆门：门长 15、端框共用；门框可外伸 4 格，不随平台裁剪。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 3
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("切门：6×15 格门带（t=0..14），基座过滤，无兜底。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("传送门柱必须落在黑曜石或岩浆上；玻璃基座的门删除。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("岩浆只围真正刷怪平台的 8 邻域 1 格；最外圈全部填充。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "• " + backend.tr("1.14+：非史莱姆区块布 1×1 猪人诱杀柱（F 地狱岩 / F+1 玫瑰 / F+2 海龟蛋），覆盖全部平台。", backend.languageRevision)
-                                color: Theme.ink2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                    }
-                }
-            }
-
             // ---- Supported summary ---------------------------------------
             ColumnLayout {
                 visible: root.info.supported === true
@@ -583,8 +475,6 @@ Item {
                     }
                 }
             }
-
-            Item { Layout.fillHeight: true }
 
             // ---- Footer ---------------------------------------------------
             RowLayout {
