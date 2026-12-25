@@ -504,5 +504,7 @@
   "群系巨大化：Large Biomes 群系布局": "Large Biomes: Large Biomes biome layout",
   "默认/巨大化：群系同默认，巨大化只改地形": "Default/Amplified: same biomes; Amplified only changes terrain",
   "地狱岩": "Netherrack",
-  "1.14+：非史莱姆区块布 1×1 猪人诱杀柱（F 地狱岩 / F+1 玫瑰 / F+2 海龟蛋），覆盖全部平台。": "1.14+: 1x1 piglin lure columns in non-slime chunks (F netherrack / F+1 rose / F+2 turtle egg), covering the whole platform."
+  "1.14+：非史莱姆区块布 1×1 猪人诱杀柱（F 地狱岩 / F+1 玫瑰 / F+2 海龟蛋），覆盖全部平台。": "1.14+: 1x1 piglin lure columns in non-slime chunks (F netherrack / F+1 rose / F+2 turtle egg), covering the whole platform.",
+  "缓存命中 · 轻量计算": "Cache hit · light compute",
+  "复用预筛与高度缓存 · 仅做轻量统计": "Reusing prescan & height caches · light statistics only"
 }

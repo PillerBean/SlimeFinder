@@ -1,4 +1,4 @@
-﻿import QtQuick
+import QtQuick
 import QtQuick.Layouts
 import SlimeFinder
 
@@ -11,8 +11,9 @@ Item {
     readonly property bool probing: backend.gpuProbing
     readonly property bool selectedGpu: backend.gpuEnabled
     readonly property bool available: backend.gpuAvailable
-    readonly property bool activeGpu: running ? backend.searchUsesGpu : selectedGpu
-    readonly property bool cpuRunning: running && !backend.searchUsesGpu
+    readonly property bool cacheHit: running && backend.searchPrescanCacheHit
+    readonly property bool activeGpu: running ? (backend.searchUsesGpu || (cacheHit && selectedGpu)) : selectedGpu
+    readonly property bool cpuRunning: running && !backend.searchUsesGpu && !cacheHit
     readonly property bool gpuRunning: running && backend.searchUsesGpu
     readonly property bool unavailable: selectedGpu && !probing && !available
     property bool selfDemo: false
@@ -20,7 +21,7 @@ Item {
     property real fanAngle: 0
     property real heatPhase: 0
     property real heatOpacity: 0
-    property color cpuColor: (cpuRunning || (running && !activeGpu)) ? Theme.amber : Theme.brand500
+    property color cpuColor: (cpuRunning || (running && !activeGpu && !cacheHit)) ? Theme.amber : Theme.brand500
     property color gpuColor: unavailable ? Theme.muted : Theme.brand500
 
     Behavior on cpuColor { ColorAnimation { duration: 2200; easing.type: Easing.InOutQuad } }
@@ -249,11 +250,13 @@ Item {
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: panel.running
-                  ? (panel.backendGpu ? backend.tr("GPU 计算中", backend.languageRevision) : backend.tr("CPU 计算中", backend.languageRevision))
+                  ? (panel.cacheHit ? backend.tr("缓存命中 · 轻量计算", backend.languageRevision)
+                                    : (panel.backendGpu ? backend.tr("GPU 计算中", backend.languageRevision)
+                                                        : backend.tr("CPU 计算中", backend.languageRevision)))
                   : (panel.selectedGpu
                      ? (panel.unavailable ? backend.tr("GPU 不可用", backend.languageRevision) : (panel.probing ? backend.tr("GPU 检测中…", backend.languageRevision) : backend.tr("GPU 模式", backend.languageRevision)))
                      : backend.tr("CPU 模式", backend.languageRevision))
-            color: panel.running && !panel.backendGpu ? "#FFE4C9"
+            color: panel.running && !panel.backendGpu && !panel.cacheHit ? "#FFE4C9"
                    : (panel.selectedGpu ? (panel.unavailable ? Theme.muted : Theme.brand500) : Theme.brand500)
             font.family: Theme.fontFamily
             font.pixelSize: panel.compact ? 10 : 12
@@ -264,7 +267,9 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 2
             text: panel.running
-                  ? (panel.backendGpu ? backend.tr("GPU 风扇全速", backend.languageRevision) : backend.tr("CPU 核心升温 · 正在计算", backend.languageRevision))
+                  ? (panel.cacheHit ? backend.tr("复用预筛与高度缓存 · 仅做轻量统计", backend.languageRevision)
+                                    : (panel.backendGpu ? backend.tr("GPU 风扇全速", backend.languageRevision)
+                                                        : backend.tr("CPU 核心升温 · 正在计算", backend.languageRevision)))
                   : (panel.selectedGpu
                      ? (panel.unavailable ? backend.tr("检测未通过 · 可切回 CPU", backend.languageRevision) : backend.tr("GPU 加速已开启 · 空闲", backend.languageRevision))
                      : backend.tr("使用 CPU 搜索 · 空闲", backend.languageRevision))

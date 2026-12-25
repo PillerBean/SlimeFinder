@@ -3,6 +3,10 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <mutex>
+#include <future>
+#include <fstream>
+#include <filesystem>
+#include <cstring>
 
 // v3.14.5（flow-ring-async）：环形规划的工作线程产物。
 //   * 只在 worker 中写入，完成后由 GUI 线程的 finishRingSearch() 读取；
@@ -168,6 +172,342 @@ std::vector<slime::PrescanSeed> cpuSquarePrescanSeeds(const slime::AfkPlanOption
     out.reserve(ranked.size());
     for (const RankedSeed& r : ranked) out.push_back(slime::PrescanSeed{ r.cx, r.cz, r.count });
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// v3.18.4.x：环形搜索的“重 CPU 派生数据”缓存（权重网格 / 高度种子候选）。
+//
+// 缓存命中（预筛种子缓存）时旧路径会跳过 GPU，随后在 CPU 上重算：
+//   * 916x916 群系权重网格（原在 GUI 线程同步生成，约 2.3 s，直接卡住界面）；
+//   * 4000 个预筛种子的 2D 加权排序 + top48 逐块 HeightRefiner（约 3.8 s，吃满 CPU）。
+// 这两项只依赖 seed/版本/范围/worldgen/目标数等确定性参数，不依赖当次选择结果，
+// 因此按参数缓存到应用缓存目录；同时把权重网格构建移入后台线程（不再阻塞 GUI）。
+// ---------------------------------------------------------------------------
+constexpr uint32_t kRingWeightGridSchema = 1;
+constexpr uint32_t kRingHeightSeedSchema = 1;
+
+std::filesystem::path ringCacheFsPath(const std::string& utf8)
+{
+    const std::u8string u8(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size());
+    return std::filesystem::path(u8);
+}
+
+uint64_t ringCacheFnv1a(const void* data, size_t n)
+{
+    const auto* p = static_cast<const uint8_t*>(data);
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < n; ++i) {
+        h ^= static_cast<uint64_t>(p[i]);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+uint64_t ringCacheStrHash(const std::string& s)
+{
+    return ringCacheFnv1a(s.data(), s.size());
+}
+
+std::string ringCacheHex(uint64_t v)
+{
+    char buf[20] = { 0 };
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
+    return std::string(buf);
+}
+
+struct RingWeightGridData {
+    int gs = 0, x0 = 0, z0 = 0, w = 0, h = 0;
+    std::shared_ptr<std::vector<float>> data;
+    bool valid() const
+    {
+        return data && gs > 0 && w > 0 && h > 0 &&
+               data->size() == static_cast<size_t>(w) * static_cast<size_t>(h);
+    }
+};
+
+#pragma pack(push, 1)
+struct RingWeightGridHeader {
+    char magic[8];
+    uint32_t schema;
+    int32_t versionId;
+    int32_t platform;
+    int32_t worldGenType;
+    int32_t singleBiomeId;
+    int32_t gs, x0, z0, w, h;
+    int64_t seed;
+    uint32_t count;
+    uint32_t reserved;
+    uint64_t keyHash;
+    uint64_t payloadHash;
+};
+struct RingHeightSeedHeader {
+    char magic[8];
+    uint32_t schema;
+    int32_t versionId;
+    int32_t platform;
+    int32_t useBiome;
+    int32_t inner;
+    int32_t outer;
+    int32_t requestedTopN;
+    int64_t seed;
+    uint32_t count;
+    uint32_t reserved;
+    uint64_t keyHash;
+    uint64_t payloadHash;
+};
+struct RingHeightSeedRec {
+    int32_t x, z, chunkX, chunkZ;
+    int32_t bestHeight, bandLo, bandHi, afkBaseY;
+    uint8_t hasHeight;
+    uint8_t reserved[3];
+    double effectiveArea;
+    double coveredWeight;
+    int64_t heightBlocks;
+    int64_t coveredBlocks;
+};
+#pragma pack(pop)
+
+std::mutex g_ringWeightGridMemMu;
+uint64_t g_ringWeightGridMemKey = 0;
+std::shared_ptr<RingWeightGridData> g_ringWeightGridMem;
+
+struct RingWeightGridPrep {
+    RingWeightGridData data;
+    bool cacheHit = false;
+    double elapsedMs = 0.0;
+};
+
+RingWeightGridPrep prepareRingWeightGrid(int versionId, int64_t seed, const slime::WorldGenOptions& wg,
+                                         slime::Platform platform, int gs, int x0, int z0, int w, int h,
+                                         const std::string& cacheRoot, bool allowCache,
+                                         const std::string& appVersion)
+{
+    RingWeightGridPrep out;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::string key = "wg|app=" + appVersion + "|v=" + std::to_string(versionId) +
+                            "|seed=" + std::to_string(seed) + "|wg=" + slime::worldGenKey(wg) +
+                            "|p=" + std::to_string(static_cast<int>(platform)) +
+                            "|gs=" + std::to_string(gs) + "|x0=" + std::to_string(x0) +
+                            "|z0=" + std::to_string(z0) + "|w=" + std::to_string(w) +
+                            "|h=" + std::to_string(h);
+    const uint64_t keyHash = ringCacheStrHash(key);
+    {
+        std::lock_guard<std::mutex> lk(g_ringWeightGridMemMu);
+        if (g_ringWeightGridMem && g_ringWeightGridMemKey == keyHash &&
+            g_ringWeightGridMem->valid()) {
+            out.data = *g_ringWeightGridMem;
+            out.cacheHit = true;
+            out.elapsedMs = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            return out;
+        }
+    }
+    const std::string dir = cacheRoot + "/weightgrid_cache";
+    const std::filesystem::path path = ringCacheFsPath(dir + "/" + ringCacheHex(keyHash) + ".bin");
+    if (allowCache) {
+        std::ifstream f(path, std::ios::binary);
+        if (f) {
+            RingWeightGridHeader hd{};
+            f.read(reinterpret_cast<char*>(&hd), sizeof(hd));
+            const bool headOk = f.good() && std::memcmp(hd.magic, "SFWGRID1", 8) == 0 &&
+                                hd.schema == kRingWeightGridSchema && hd.versionId == versionId &&
+                                hd.platform == static_cast<int>(platform) &&
+                                hd.worldGenType == static_cast<int>(wg.type) &&
+                                hd.singleBiomeId == wg.singleBiomeId && hd.gs == gs &&
+                                hd.x0 == x0 && hd.z0 == z0 && hd.w == w && hd.h == h &&
+                                hd.seed == seed && hd.count == static_cast<uint32_t>(w) * h &&
+                                hd.keyHash == keyHash && hd.count <= 2000000u;
+            if (headOk) {
+                auto data = std::make_shared<std::vector<float>>(static_cast<size_t>(hd.count));
+                f.read(reinterpret_cast<char*>(data->data()),
+                       static_cast<std::streamsize>(data->size() * sizeof(float)));
+                if (f.good() &&
+                    ringCacheFnv1a(data->data(), data->size() * sizeof(float)) == hd.payloadHash) {
+                    out.data.gs = gs;
+                    out.data.x0 = x0;
+                    out.data.z0 = z0;
+                    out.data.w = w;
+                    out.data.h = h;
+                    out.data.data = data;
+                    out.cacheHit = true;
+                    {
+                        std::lock_guard<std::mutex> lk(g_ringWeightGridMemMu);
+                        g_ringWeightGridMem = std::make_shared<RingWeightGridData>(out.data);
+                        g_ringWeightGridMemKey = keyHash;
+                    }
+                    out.elapsedMs = std::chrono::duration<double, std::milli>(
+                                        std::chrono::steady_clock::now() - t0).count();
+                    std::fprintf(stderr, "[环形] 权重网格缓存命中：%dx%d 格（跳过 CPU 群系采样）\n", w, h);
+                    return out;
+                }
+            }
+        }
+    }
+    slime::BiomeMap biome;
+    if (!biome.init(versionId, seed, wg)) {
+        out.elapsedMs = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t0).count();
+        return out;
+    }
+    std::vector<int> ids;
+    if (!biome.genAreaAtY(gs, x0 * gs, 39, z0 * gs, w, h, ids) ||
+        ids.size() != static_cast<size_t>(w) * h) {
+        out.elapsedMs = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t0).count();
+        return out;
+    }
+    auto data = std::make_shared<std::vector<float>>(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i)
+        (*data)[i] = static_cast<float>(slime::spawnWeight(ids[i], platform));
+    out.data.gs = gs;
+    out.data.x0 = x0;
+    out.data.z0 = z0;
+    out.data.w = w;
+    out.data.h = h;
+    out.data.data = data;
+    {
+        std::lock_guard<std::mutex> lk(g_ringWeightGridMemMu);
+        g_ringWeightGridMem = std::make_shared<RingWeightGridData>(out.data);
+        g_ringWeightGridMemKey = keyHash;
+    }
+    std::fprintf(stderr, "[环形] 权重网格 %dx%d 格（1:%d 预取，后台线程）\n", w, h, gs);
+    if (allowCache) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (!ec) {
+            RingWeightGridHeader hd{};
+            std::memcpy(hd.magic, "SFWGRID1", 8);
+            hd.schema = kRingWeightGridSchema;
+            hd.versionId = versionId;
+            hd.platform = static_cast<int>(platform);
+            hd.worldGenType = static_cast<int>(wg.type);
+            hd.singleBiomeId = wg.singleBiomeId;
+            hd.gs = gs; hd.x0 = x0; hd.z0 = z0; hd.w = w; hd.h = h;
+            hd.seed = seed;
+            hd.count = static_cast<uint32_t>(data->size());
+            hd.keyHash = keyHash;
+            hd.payloadHash = ringCacheFnv1a(data->data(), data->size() * sizeof(float));
+            std::filesystem::path tmp = path;
+            tmp += ".tmp";
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (f) {
+                f.write(reinterpret_cast<const char*>(&hd), sizeof(hd));
+                f.write(reinterpret_cast<const char*>(data->data()),
+                        static_cast<std::streamsize>(data->size() * sizeof(float)));
+                f.close();
+                if (f.good()) {
+                    std::filesystem::remove(path, ec);
+                    std::filesystem::rename(tmp, path, ec);
+                    if (ec) std::filesystem::remove(tmp, ec);
+                }
+            }
+        }
+    }
+    out.elapsedMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count();
+    return out;
+}
+
+std::string ringHeightSeedCacheKey(int versionId, int64_t seed, const slime::WorldGenOptions& wg,
+                                   slime::Platform platform, int requestedTopN, int inner, int outer,
+                                   bool useBiome, const std::string& appVersion,
+                                   const std::string& prescanIdentity)
+{
+    return "hs|app=" + appVersion + "|v=" + std::to_string(versionId) +
+           "|seed=" + std::to_string(seed) + "|wg=" + slime::worldGenKey(wg) +
+           "|p=" + std::to_string(static_cast<int>(platform)) +
+           "|top=" + std::to_string(requestedTopN) + "|in=" + std::to_string(inner) +
+           "|out=" + std::to_string(outer) + "|biome=" + (useBiome ? "1" : "0") +
+           "|" + prescanIdentity;
+}
+
+bool loadRingHeightSeedCache(const std::string& cacheRoot, const std::string& key,
+                             std::vector<slime::AfkCandidate>& out)
+{
+    out.clear();
+    if (cacheRoot.empty() || key.empty()) return false;
+    const uint64_t keyHash = ringCacheStrHash(key);
+    const std::filesystem::path path =
+        ringCacheFsPath(cacheRoot + "/heightseed_cache/" + ringCacheHex(keyHash) + ".bin");
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    RingHeightSeedHeader hd{};
+    f.read(reinterpret_cast<char*>(&hd), sizeof(hd));
+    if (!f.good() || std::memcmp(hd.magic, "SFHSEED1", 8) != 0 ||
+        hd.schema != kRingHeightSeedSchema || hd.keyHash != keyHash ||
+        hd.count == 0 || hd.count > 4096u) return false;
+    std::vector<RingHeightSeedRec> recs(hd.count);
+    f.read(reinterpret_cast<char*>(recs.data()),
+           static_cast<std::streamsize>(recs.size() * sizeof(RingHeightSeedRec)));
+    if (!f.good() ||
+        ringCacheFnv1a(recs.data(), recs.size() * sizeof(RingHeightSeedRec)) != hd.payloadHash)
+        return false;
+    out.reserve(recs.size());
+    for (const auto& r : recs) {
+        if (r.hasHeight > 1 || r.bestHeight < 0 || r.bestHeight > 64 ||
+            !std::isfinite(r.effectiveArea) || !std::isfinite(r.coveredWeight))
+            return false;
+        slime::AfkCandidate c;
+        c.x = r.x; c.z = r.z;
+        c.chunkX = r.chunkX; c.chunkZ = r.chunkZ;
+        c.hasHeight = r.hasHeight != 0;
+        c.bestHeight = r.bestHeight;
+        c.heightBandLo = r.bandLo;
+        c.heightBandHi = r.bandHi;
+        c.afkBaseY = r.afkBaseY;
+        c.effectiveArea = r.effectiveArea;
+        c.coveredWeight = r.coveredWeight;
+        c.heightBlocks = r.heightBlocks;
+        c.coveredBlocks = r.coveredBlocks;
+        out.push_back(c);
+    }
+    return true;
+}
+
+void saveRingHeightSeedCache(const std::string& cacheRoot, const std::string& key,
+                             const std::vector<slime::AfkCandidate>& cands)
+{
+    if (cacheRoot.empty() || key.empty() || cands.empty() || cands.size() > 4096u) return;
+    const uint64_t keyHash = ringCacheStrHash(key);
+    const std::filesystem::path path =
+        ringCacheFsPath(cacheRoot + "/heightseed_cache/" + ringCacheHex(keyHash) + ".bin");
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec) return;
+    std::vector<RingHeightSeedRec> recs(cands.size());
+    for (size_t i = 0; i < cands.size(); ++i) {
+        const auto& c = cands[i];
+        RingHeightSeedRec& r = recs[i];
+        r.x = c.x; r.z = c.z;
+        r.chunkX = c.chunkX; r.chunkZ = c.chunkZ;
+        r.bestHeight = c.bestHeight;
+        r.bandLo = c.heightBandLo;
+        r.bandHi = c.heightBandHi;
+        r.afkBaseY = c.afkBaseY;
+        r.hasHeight = c.hasHeight ? 1 : 0;
+        r.effectiveArea = c.effectiveArea;
+        r.coveredWeight = c.coveredWeight;
+        r.heightBlocks = c.heightBlocks;
+        r.coveredBlocks = c.coveredBlocks;
+    }
+    RingHeightSeedHeader hd{};
+    std::memcpy(hd.magic, "SFHSEED1", 8);
+    hd.schema = kRingHeightSeedSchema;
+    hd.count = static_cast<uint32_t>(recs.size());
+    hd.keyHash = keyHash;
+    hd.payloadHash = ringCacheFnv1a(recs.data(), recs.size() * sizeof(RingHeightSeedRec));
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f) return;
+    f.write(reinterpret_cast<const char*>(&hd), sizeof(hd));
+    f.write(reinterpret_cast<const char*>(recs.data()),
+            static_cast<std::streamsize>(recs.size() * sizeof(RingHeightSeedRec)));
+    f.close();
+    if (!f.good()) return;
+    std::filesystem::remove(path, ec);
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) std::filesystem::remove(tmp, ec);
 }
 
 } // namespace
@@ -522,89 +862,9 @@ void MainWindow::runRingSearch()
     if (bedrockLegacy) {
         std::fprintf(stderr, "[环形] Bedrock 1.18 以前群系与 Java 不同：本次回退纯方块数口径\n");
     }
-    // v3.5.7：Java 版把「群系刷怪权重」一并算进去（建农场时效率优先）
-    // v3.5.7：复用同一个 BiomeMap（setupGenerator 一次性 ~0.8s，反复创建会明显拖慢连续搜索）
-    if (useBiomeWeight) {
-        if (!m_ringBiome || m_ringBiomeVersion != m_mapJavaVersionId || m_ringBiomeSeed != seed ||
-            m_ringBiomeWorldGen != ringWorldGen) {
-            m_ringBiome = std::make_unique<slime::BiomeMap>();
-            if (!m_ringBiome->init(m_mapJavaVersionId, seed, ringWorldGen)) m_ringBiome.reset();
-            m_ringBiomeVersion = m_mapJavaVersionId;
-            m_ringBiomeSeed = seed;
-            m_ringBiomeWorldGen = ringWorldGen;
-        }
-    } else {
-        m_ringBiome.reset();
-    }
-    slime::BiomeMap* biome = m_ringBiome.get();
-    if (useBiomeWeight && biome && biome->valid()) {
-        // 一次性预取权重网格：v3.5.14 起按范围自适应 1:64 / 1:128 / 1:256
-        //（只用于候选排序；最终统计仍是 1:4 逐格精确。大范围用 1:256，采样量只有 1:64 的 1/16）
-        int gs = slime::AfkPlanner::rankingGridScale((std::max)(spanX, spanZ));
-        const int pad = (o.radius + 15) / 16 + 2;
-        const int b0x = (minX - pad) * 16, b0z = (minZ - pad) * 16;
-        const int b1x = (maxX + pad) * 16, b1z = (maxZ + pad) * 16;
-        // v3.10.3（用户反馈：启动超大范围搜索界面卡住）：权重网格原先按 1:64~1:256 预取，
-        //   全图级会尝试分配数百 GB ⇒ 假死。这里自动放大格子，直到网格 ≤ 200 万格（≤16MB）。
-        {
-            const int64_t spanBx = static_cast<int64_t>(b1x) - b0x + 1;
-            const int64_t spanBz = static_cast<int64_t>(b1z) - b0z + 1;
-            while (static_cast<int64_t>((spanBx / gs) + 1) * ((spanBz / gs) + 1) > 2000000LL &&
-                   gs < (1 << 20)) {
-                gs <<= 1;
-            }
-        }
-        const int c64x0 = b0x >= 0 ? b0x / gs : -((-b0x + gs - 1) / gs);
-        const int c64z0 = b0z >= 0 ? b0z / gs : -((-b0z + gs - 1) / gs);
-        const int c64x1 = b1x >= 0 ? b1x / gs : -((-b1x + gs - 1) / gs);
-        const int c64z1 = b1z >= 0 ? b1z / gs : -((-b1z + gs - 1) / gs);
-        const int gw = c64x1 - c64x0 + 1, gh = c64z1 - c64z0 + 1;
-        std::vector<int> ids;
-        std::vector<float> wgrid;
-        // v3.5.24：排序权重网格按「版本+种子+范围+网格档位」记忆一格 —— 连续同类搜索可省 2~6 ms
-        struct WGridCache {
-            bool valid = false;
-            int versionId = -1, gs = 0, x0 = 0, z0 = 0, w = 0, h = 0;
-            int platform = 0;   // v3.14.1：Java/Bedrock 权重表不同，缓存键必须分平台
-            int64_t seed = 0;
-            slime::WorldGenOptions worldGen;
-            std::vector<float> data;
-        };
-        static WGridCache s_wgrid;
-        const bool cacheHit = s_wgrid.valid && s_wgrid.versionId == m_mapJavaVersionId && s_wgrid.seed == seed &&
-                              s_wgrid.platform == static_cast<int>(weightPlatform) &&
-                              s_wgrid.worldGen == ringWorldGen &&
-                              s_wgrid.gs == gs && s_wgrid.x0 == c64x0 && s_wgrid.z0 == c64z0 &&
-                              s_wgrid.w == gw && s_wgrid.h == gh;
-        if (cacheHit) {
-            wgrid = s_wgrid.data;
-        } else if (gw > 0 && gh > 0 && biome->genAreaAtY(gs, c64x0 * gs, 39, c64z0 * gs, gw, gh, ids)) {
-            wgrid.resize(ids.size());
-            for (size_t i = 0; i < ids.size(); ++i)
-                wgrid[i] = static_cast<float>(slime::spawnWeight(ids[i], weightPlatform));
-            s_wgrid.valid = true;
-            s_wgrid.versionId = m_mapJavaVersionId;
-            s_wgrid.platform = static_cast<int>(weightPlatform);
-            s_wgrid.seed = seed;
-            s_wgrid.worldGen = ringWorldGen;
-            s_wgrid.gs = gs;
-            s_wgrid.x0 = c64x0;
-            s_wgrid.z0 = c64z0;
-            s_wgrid.w = gw;
-            s_wgrid.h = gh;
-            s_wgrid.data = wgrid;
-        }
-        if (!wgrid.empty()) {
-            o.weightAt = [c64x0, c64z0, gw, gh, wgrid, gs](int bx, int bz) {
-                const int cx = bx >= 0 ? bx / gs : -((-bx + gs - 1) / gs);
-                const int cz = bz >= 0 ? bz / gs : -((-bz + gs - 1) / gs);
-                const int ix = cx - c64x0, iz = cz - c64z0;
-                if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
-                return static_cast<double>(wgrid[static_cast<size_t>(iz) * gw + ix]);
-            };
-            std::fprintf(stderr, "[环形] 权重网格 %dx%d 格（1:%d 预取）\n", gw, gh, gs);
-        }
-    }
+    // v3.18.4.x：权重网格构建移入后台线程（并与 GPU 预筛重叠），不再在 GUI 线程同步执行；
+    //   结果按 seed/版本/范围/worldgen/网格档位缓存（内存 + 磁盘），缓存命中时跳过 CPU 生成。
+    //   具体在 ringRunner 内 prepareRingWeightGrid() 完成并设置 o.weightAt。
     // v3.6.19：环形搜索同样要先清掉上一次的结果（此前只有引擎路径清），
     //   否则「环形搜索无果」时列表/地图仍显示旧内容，切换方式后看起来像没生效。
     clearResultsForNewSearch();
@@ -734,6 +994,47 @@ void MainWindow::runRingSearch()
         };
         if (cancelRequested()) ringCancel->store(true, std::memory_order_relaxed);
         try {
+            // v3.18.4.x：权重网格（916x916 群系采样）原在 GUI 线程同步生成，会冻结界面；
+            //   现在放到后台 async，与 GPU 预筛/种子排序重叠，并在 plan 前 join。
+            //   缓存命中路径直接读磁盘/内存缓存（~毫秒），不再重复 2.3s CPU 采样。
+            std::future<RingWeightGridPrep> weightGridFuture;
+            if (state->useBiomeWeight) {
+                const int wgSpanX = state->spanX;
+                const int wgSpanZ = state->spanZ;
+                const int wgRadius = o.radius;
+                const slime::WorldGenOptions wgOpt = state->worldGen;
+                const std::string wgCacheDir = state->prescanCacheDir;
+                const bool wgAllowCache = state->recordPrescanCache;
+                const std::string wgAppVersion = kAppVersion;
+                weightGridFuture = std::async(
+                    std::launch::async,
+                    [wgSpanX, wgSpanZ, minX, maxX, minZ, maxZ, wgRadius, biomeVersionForStats,
+                     seed, wgOpt, weightPlatform, wgCacheDir, wgAllowCache, wgAppVersion]() {
+                        int gs = slime::AfkPlanner::rankingGridScale(
+                            (std::max)(wgSpanX, wgSpanZ));
+                        const int pad = (wgRadius + 15) / 16 + 2;
+                        const int b0x = (minX - pad) * 16, b0z = (minZ - pad) * 16;
+                        const int b1x = (maxX + pad) * 16, b1z = (maxZ + pad) * 16;
+                        {
+                            const int64_t spanBx = static_cast<int64_t>(b1x) - b0x + 1;
+                            const int64_t spanBz = static_cast<int64_t>(b1z) - b0z + 1;
+                            while (static_cast<int64_t>((spanBx / gs) + 1) *
+                                       ((spanBz / gs) + 1) > 2000000LL &&
+                                   gs < (1 << 20)) {
+                                gs <<= 1;
+                            }
+                        }
+                        const int x0 = b0x >= 0 ? b0x / gs : -((-b0x + gs - 1) / gs);
+                        const int z0 = b0z >= 0 ? b0z / gs : -((-b0z + gs - 1) / gs);
+                        const int x1 = b1x >= 0 ? b1x / gs : -((-b1x + gs - 1) / gs);
+                        const int z1 = b1z >= 0 ? b1z / gs : -((-b1z + gs - 1) / gs);
+                        const int w = x1 - x0 + 1, h = z1 - z0 + 1;
+                        if (w <= 0 || h <= 0) return RingWeightGridPrep{};
+                        return prepareRingWeightGrid(biomeVersionForStats, seed, wgOpt,
+                                                     weightPlatform, gs, x0, z0, w, h,
+                                                     wgCacheDir, wgAllowCache, wgAppVersion);
+                    });
+            }
             if (autoPrescan) {
                 state->phase.store(1, std::memory_order_relaxed);   // 预筛
                 // v3.15.x（flow-k3-cache）：预设参数对两种种子来源完全一致。
@@ -894,6 +1195,31 @@ void MainWindow::runRingSearch()
                     //   按 chunk 级 2D 环带加权近似面积排序，取前 48 个再做块级高度精修（只为建议 Y），
                     //   作为额外候选并入候选池；排序/显示仍以固定高度 2D 加权（社区口径）为准。
                     if (seeds.size() > 8 && !cancelRequested()) {
+                        // v3.18.4.x：预筛种子缓存命中时，2D 加权排序 + top48 高度精修仍是纯 CPU 重活
+                        // （全图实测 ~3.8 s，会吃满 CPU 并拖慢界面）。结果只依赖种子/版本/范围/
+                        // worldgen/目标数等确定性参数，按这些参数缓存；命中则直接复用候选。
+                        std::string heightSeedKey;
+                        if (!state->prescanCacheDir.empty()) {
+                            const std::string prescanIdentity =
+                                bedrock ? slime::prescanSeedCacheKey(pp)
+                                        : slime::javaPrescanSeedCacheKey(pp);
+                            heightSeedKey = ringHeightSeedCacheKey(
+                                biomeVersionForStats, seed, state->worldGen, weightPlatform,
+                                state->requestedTopN, (std::max)(0, o.innerRadius),
+                                (std::max)(1, state->ringOuter), state->useBiomeWeight,
+                                kAppVersion, prescanIdentity);
+                        }
+                        bool heightSeedCacheHit = false;
+                        if (prescanFromSeedCache && !heightSeedKey.empty() &&
+                            loadRingHeightSeedCache(state->prescanCacheDir, heightSeedKey,
+                                                    state->heightSeedCands)) {
+                            heightSeedCacheHit = true;
+                            std::fprintf(stderr,
+                                         "[环形] 高度种子候选缓存命中：%zu 个（跳过 2D 加权排序/高度精修）\n",
+                                         state->heightSeedCands.size());
+                        }
+                        if (!heightSeedCacheHit) {
+                        const auto tSeedRank0 = std::chrono::steady_clock::now();
                         const int inner = (std::max)(0, o.innerRadius);
                         const int outer = (std::max)(1, state->ringOuter);
                         slime::BiomeMap seedBiome;
@@ -971,10 +1297,19 @@ void MainWindow::runRingSearch()
                                 }
                                 std::fprintf(stderr,
                                              "[环形] 2D 加权种子：%zu 个预筛种子 → top%d 高度精修，"
-                                             "得到 %zu 个候选（最优近似折算面积=%.1f）\n",
+                                             "得到 %zu 个候选（最优近似折算面积=%.1f，%.1f ms）\n",
                                              seeds.size(), blockTop, state->heightSeedCands.size(),
-                                             ranked.empty() ? -1.0 : ranked.front().first);
+                                             ranked.empty() ? -1.0 : ranked.front().first,
+                                             std::chrono::duration<double, std::milli>(
+                                                 std::chrono::steady_clock::now() - tSeedRank0).count());
                             }
+                        }
+                        if (!heightSeedKey.empty() && state->recordPrescanCache &&
+                            (prescanFromSeedCache || gpuPrescanOk || cachePrescanOk) &&
+                            !state->heightSeedCands.empty()) {
+                            saveRingHeightSeedCache(state->prescanCacheDir, heightSeedKey,
+                                                    state->heightSeedCands);
+                        }
                         }
                     }
                     if (phaseMode) {
@@ -1029,6 +1364,32 @@ void MainWindow::runRingSearch()
                     }
                 }
             }
+            if (weightGridFuture.valid()) {
+                const auto tWgJoin0 = std::chrono::steady_clock::now();
+                RingWeightGridPrep wgPrep = weightGridFuture.get();
+                if (wgPrep.data.valid()) {
+                    const auto data = wgPrep.data.data;
+                    const int c64x0 = wgPrep.data.x0;
+                    const int c64z0 = wgPrep.data.z0;
+                    const int gw = wgPrep.data.w;
+                    const int gh = wgPrep.data.h;
+                    const int gs = wgPrep.data.gs;
+                    o.weightAt = [c64x0, c64z0, gw, gh, data, gs](int bx, int bz) {
+                        const int cx = bx >= 0 ? bx / gs : -((-bx + gs - 1) / gs);
+                        const int cz = bz >= 0 ? bz / gs : -((-bz + gs - 1) / gs);
+                        const int ix = cx - c64x0, iz = cz - c64z0;
+                        if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
+                        return static_cast<double>((*data)[static_cast<size_t>(iz) * gw + ix]);
+                    };
+                    std::fprintf(stderr,
+                                 "[环形] 权重网格准备完成：%.1f ms（%s），join 等待 %.1f ms\n",
+                                 wgPrep.elapsedMs, wgPrep.cacheHit ? "缓存命中" : "新生成",
+                                 std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - tWgJoin0).count());
+                } else {
+                    std::fprintf(stderr, "[环形] 权重网格准备失败，本次不启用群系权重\n");
+                }
+            }
             if (cancelRequested()) {
                 ringCancelled = true;
             } else {
@@ -1075,10 +1436,14 @@ void MainWindow::runRingSearch()
         //           这一步原本是环形搜索的最大头（8 个候选 × 18ms ≈ 150ms）。
         // v3.5.14：把「候选 × 行带」摊成任务并行走（8 个候选 × 6 条行带 = 48 个任务），
         //           每个线程自带一个 BiomeMap，不必每个候选都重建生成器。实现见 core（基准也复用它）。
+        const auto tStrict0 = std::chrono::steady_clock::now();
         const slime::AfkPlanner::StrictStatsInfo info =
             slime::AfkPlanner::measureStrictForCandidates(cands, o, pred, biomeVersionForStats, seed,
                                                           state->useBiomeWeight,
                                                           ringCancel.get());
+        std::fprintf(stderr, "[环形] 严格统计耗时：%.1f ms\n",
+                     std::chrono::duration<double, std::milli>(
+                         std::chrono::steady_clock::now() - tStrict0).count());
         if (ringCancel->load(std::memory_order_relaxed)) {
             ringCancelled = true;
             cands.clear();

@@ -407,11 +407,18 @@ Window {
         if (typeof initialInfo !== "undefined" && initialInfo > 0) {
             infoOverlay.title = backend.tr("帮助与使用教程", backend.languageRevision)
             infoOverlay.subtitle = backend.tr("面向第一次使用的用户", backend.languageRevision)
-        infoOverlay.body = backend.helpHtml
-        infoOverlay.richText = true
-        infoOverlay.iconName = "help"
-        infoOverlay.showTelemetrySwitch = false
-        infoOverlay.opened = true
+            infoOverlay.body = backend.helpHtml
+            if (initialInfo === 2) {
+                infoOverlay.title = backend.tr("联系与鸣谢", backend.languageRevision)
+                infoOverlay.subtitle = backend.tr("反馈渠道与贡献者", backend.languageRevision)
+                infoOverlay.body = backend.contactHtml + backend.creditsHtml
+                infoOverlay.iconName = "info"
+            } else {
+                infoOverlay.iconName = "help"
+            }
+            infoOverlay.richText = true
+            infoOverlay.showTelemetrySwitch = false
+            infoOverlay.opened = true
         }
         if (typeof initialPage !== "undefined" && initialPage > 0)
             switchPage(initialPage)

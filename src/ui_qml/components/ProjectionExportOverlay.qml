@@ -28,6 +28,15 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
+    // Wheel events over the modal must never leak to the map zoom / result list
+    // behind it. The overlay itself has no scrollable content, so consume all
+    // wheel input while it is open (including over its dark backdrop).
+    WheelHandler {
+        enabled: root.opened
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: function(event) { event.accepted = true }
+    }
+
     function openFor(index) {
         resultIndex = index
         // Ring results carry the architecture that won the build-accurate usable
@@ -85,7 +94,11 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "#00000055"
-        MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.opened = false
+            onWheel: function(wheel) { wheel.accepted = true }
+        }
     }
 
     Rectangle {
@@ -101,6 +114,7 @@ Item {
             anchors.fill: parent
             z: -1
             onClicked: {}
+            onWheel: function(wheel) { wheel.accepted = true }
         }
 
         ColumnLayout {
