@@ -2152,3 +2152,176 @@ __kernel void sample_ring_scores(int version, long worldSeed, __global const int
     }
     out[idx] = score;
 }
+
+// ===================== v3.18.5: multi-farm exhaustive candidate top-K =====================
+// multi_farm_top_candidates:
+//   For each position p (one 32-work-item group; get_group_id(0) == p), pick the
+//   best poolN (1..32) lattice candidates from the inclusive rectangle
+//       bounds[p*4+0] = minNx, bounds[p*4+1] = maxNx,
+//       bounds[p*4+2] = minNz, bounds[p*4+3] = maxNz
+//   using the score table scores[(nz-nzMin)*nxCount + (nx-nxMin)].
+//
+//   Comparator ("betterSingle"): score DESC, then nz ASC, then nx ASC.
+//   For in-table candidates flat = (nz-nzMin)*nxCount + (nx-nxMin) is strictly
+//   increasing in (nz, nx) lexicographic order: every flat index of row nz is
+//   smaller than every flat index of row nz+1. Therefore "nz ASC, nx ASC" is
+//   identical to "flat index ASC", and the tie-break only needs the flat index.
+//   A padding entry (rectangle has fewer than poolN candidates) is marked by
+//   idx = -1, score = -1 and is worse than every real candidate (real flat
+//   indices are >= 0), so a real score of -1 still sorts before the padding.
+//
+//   Layout / algorithm:
+//     global size = positionCount * 32, local size = 32, group id = position.
+//     Work-item tid scans rows nz = clamped(minNz)..clamped(maxNz) and columns
+//       nx = clamped(minNx)+tid, nx += 32 (coalesced 64-bit score loads).
+//     It maintains a private sorted top list pScore[0..poolN-1] / pIdx[...]
+//       by insertion (strict comparator; unused tail stays padding).
+//     The 32 private lists are stored in local memory as lists
+//       lScore[tid*32 + r] / lIdx[tid*32 + r], r = 0..poolN-1 (12 KiB total).
+//     In-place pairwise merge rounds: for stride = 16,8,4,2,1, work-item
+//       t < stride merges list t with list t+stride and writes the strongest
+//       poolN back to list t. Within a round only work-item t reads list t
+//       (the other input t+stride is read by t only and written by nobody), so
+//       one barrier(CLK_LOCAL_MEM_FENCE) after the writes of each round is
+//       sufficient. After stride=1 list 0 is the exact top poolN; work-item 0
+//       writes outScores[p*poolN+r] / outIndices[p*poolN+r], r = 0..poolN-1.
+//   The merge tree is fixed, the comparator is a strict total order over unique
+//   candidate indices, and no atomics are used: the result is deterministic.
+//   outIndices holds the flat score-table index; the caller reconstructs
+//   nx = nxMin + flat % nxCount, nz = nzMin + flat / nxCount.
+static inline int mftk_better(long as, int ai, long bs, int bi)
+{
+    if (ai < 0) return 0;            // padding (or invalid) never beats anything
+    if (bi < 0) return 1;            // real candidate always beats padding
+    if (as != bs) return as > bs;    // score descending
+    return ai < bi;                  // flat index asc == (nz asc, nx asc)
+}
+
+__kernel void multi_farm_top_candidates(
+    __global const long* scores,
+    const int nxMin,
+    const int nzMin,
+    const int nxCount,
+    const int nzCount,
+    __global const int* bounds,
+    const int positionCount,
+    const int poolN,
+    __global long* outScores,
+    __global int* outIndices)
+{
+    __local long lScore[32 * 32];
+    __local int lIdx[32 * 32];
+
+    const int p = (int)get_group_id(0);
+    if (p >= positionCount) return;       // uniform per work-group
+    if (poolN < 1 || poolN > 32) return;  // host validates; defensive
+
+    const int tid = (int)get_local_id(0);
+
+    long pScore[32];
+    int pIdx[32];
+    for (int r = 0; r < 32; ++r) {
+        pScore[r] = -1L;
+        pIdx[r] = -1;
+    }
+    int pCount = 0;
+
+    // Inclusive rectangle, clamped to the score table (defensive; caller guarantees in-table).
+    long loX = (long)bounds[p * 4 + 0];
+    long hiX = (long)bounds[p * 4 + 1];
+    long loZ = (long)bounds[p * 4 + 2];
+    long hiZ = (long)bounds[p * 4 + 3];
+    const long tableXMax = (long)nxMin + (long)nxCount - 1L;
+    const long tableZMax = (long)nzMin + (long)nzCount - 1L;
+    if (loX < (long)nxMin) loX = (long)nxMin;
+    if (hiX > tableXMax) hiX = tableXMax;
+    if (loZ < (long)nzMin) loZ = (long)nzMin;
+    if (hiZ > tableZMax) hiZ = tableZMax;
+
+    if (loX <= hiX && loZ <= hiZ) {
+        for (long nz = loZ; nz <= hiZ; ++nz) {
+            const long rowBase = (nz - (long)nzMin) * (long)nxCount;
+            for (long nx = loX + (long)tid; nx <= hiX; nx += 32L) {
+                const long flat = rowBase + (nx - (long)nxMin);
+                const long s = scores[flat];
+                const int fi = (int)flat;
+                if (pCount < poolN) {
+                    int pos = pCount;
+                    while (pos > 0 && mftk_better(s, fi, pScore[pos - 1], pIdx[pos - 1])) {
+                        pScore[pos] = pScore[pos - 1];
+                        pIdx[pos] = pIdx[pos - 1];
+                        --pos;
+                    }
+                    pScore[pos] = s;
+                    pIdx[pos] = fi;
+                    ++pCount;
+                } else if (mftk_better(s, fi, pScore[poolN - 1], pIdx[poolN - 1])) {
+                    int pos = poolN - 1;
+                    while (pos > 0 && mftk_better(s, fi, pScore[pos - 1], pIdx[pos - 1])) {
+                        pScore[pos] = pScore[pos - 1];
+                        pIdx[pos] = pIdx[pos - 1];
+                        --pos;
+                    }
+                    pScore[pos] = s;
+                    pIdx[pos] = fi;
+                }
+            }
+        }
+    }
+
+    // Publish this work-item's sorted list.
+    for (int r = 0; r < poolN; ++r) {
+        lScore[tid * 32 + r] = pScore[r];
+        lIdx[tid * 32 + r] = pIdx[r];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    // In-place pairwise top-poolN merge over the 32 sorted lists.
+    for (int stride = 16; stride >= 1; stride >>= 1) {
+        if (tid < stride) {
+            int a = 0;
+            int b = 0;
+            for (int k = 0; k < poolN; ++k) {
+                long va = -1L;
+                int ia = -1;
+                long vb = -1L;
+                int ib = -1;
+                const int hasA = (a < poolN);
+                const int hasB = (b < poolN);
+                if (hasA) {
+                    va = lScore[tid * 32 + a];
+                    ia = lIdx[tid * 32 + a];
+                }
+                if (hasB) {
+                    vb = lScore[(tid + stride) * 32 + b];
+                    ib = lIdx[(tid + stride) * 32 + b];
+                }
+                if (hasA && (!hasB || mftk_better(va, ia, vb, ib))) {
+                    pScore[k] = va;
+                    pIdx[k] = ia;
+                    ++a;
+                } else if (hasB) {
+                    pScore[k] = vb;
+                    pIdx[k] = ib;
+                    ++b;
+                } else {
+                    pScore[k] = -1L;
+                    pIdx[k] = -1;
+                }
+            }
+            for (int r = 0; r < poolN; ++r) {
+                lScore[tid * 32 + r] = pScore[r];
+                lIdx[tid * 32 + r] = pIdx[r];
+            }
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+
+    if (tid == 0) {
+        const long base = (long)p * (long)poolN;
+        for (int r = 0; r < poolN; ++r) {
+            outScores[base + r] = lScore[r];
+            outIndices[base + r] = lIdx[r];
+        }
+    }
+}

@@ -2290,20 +2290,30 @@ int MainWindow::runMultiFarmProbe()
         const bool exactTier = !m_lastMultiGpuTierFast;
         std::fprintf(stderr,
                      "[MULTIPROBE] gpu_flags requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
-                     "score_candidates=%lld skip_reason='%s'\n",
+                     "score_candidates=%lld topk=%d topk_pos=%lld topk_pool=%lld skip_reason='%s'\n",
                      m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
                      m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
                      static_cast<long long>(m_lastMultiGpuBitmapCells),
                      static_cast<long long>(m_lastMultiGpuScoreCandidates),
+                     m_lastMultiGpuTopKUsed ? 1 : 0,
+                     static_cast<long long>(m_lastMultiGpuTopKPositions),
+                     static_cast<long long>(m_lastMultiGpuTopKPoolEntries),
                      m_lastMultiGpuSkipReason.toUtf8().constData());
         if (gpuWanted && exactTier && m_gpuAvailable) {
             const bool gpuProbeOk =
                 m_lastMultiGpuRequested && m_lastMultiGpuUsed && m_lastMultiGpuScoreUsed;
             const QString report = m_w->resultView ? m_w->resultView->toPlainText() : QString();
             const bool gpuLineOk = report.contains(QStringLiteral("GPU："));
-            uiOk = uiOk && gpuProbeOk && gpuLineOk;
+            // v3.18.5：候选池 top-K 的 GPU 使用必须如实披露（用了 → 候选池预筛行；
+            // 未用 → 明确写出「候选池预筛未用 GPU」及原因），不能只写「GPU 已用于…」。
+            const bool topKLineOk =
+                m_lastMultiGpuTopKUsed
+                    ? report.contains(QStringLiteral("多人候选池预筛"))
+                    : report.contains(QStringLiteral("候选池预筛未用 GPU"));
+            uiOk = uiOk && gpuProbeOk && gpuLineOk && topKLineOk;
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=%s report_gpu_line=%d\n",
-                         (gpuProbeOk && gpuLineOk) ? "PASS" : "FAIL", gpuLineOk ? 1 : 0);
+                         (gpuProbeOk && gpuLineOk && topKLineOk) ? "PASS" : "FAIL",
+                         gpuLineOk ? 1 : 0);
         } else if (gpuWanted && exactTier) {
             std::fprintf(stderr, "[MULTIPROBE] gpu_assert=SKIP (GPU adapter unavailable)\n");
         } else if (m_lastMultiGpuTierFast && gpuWanted) {

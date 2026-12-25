@@ -3,6 +3,9 @@
 状态：**已按用户确认的 5 项决策落地（P0 + P1）**；未改搜索/评分算法，未改版本号，未发布 Release。
 对应规划：[multi_farm_formalization_plan.md](../planning/multi_farm_formalization_plan.md)
 
+后续 GPU 修复（精确档候选池 top-K 内核 / 窗口表行 RMQ）：见
+[multi_farm_gpu_topk_2026-12-25.md](multi_farm_gpu_topk_2026-12-25.md)。
+
 用户确认的决策：
 
 1. 多人模式 **隐藏** 下方通用“搜索范围”卡。

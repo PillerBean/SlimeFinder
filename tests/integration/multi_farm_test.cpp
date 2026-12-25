@@ -2,6 +2,7 @@
 #include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPlanner.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -170,6 +171,46 @@ public:
                     }
                 }
                 out[static_cast<size_t>(iz) * nxCount + ix] = total;
+            }
+        }
+        return true;
+    }
+    // v3.18.5：模拟 GPU 候选池 top-K（按 score desc / flat index asc = nz asc,nx asc）。
+    // 用于在不依赖真实 OpenCL 设备的情况下覆盖 planner 的 GPU 候选池分支与结果等价性。
+    bool multiFarmTopK(const MultiFarmTopKRequest& req, std::vector<int64_t>& outScores,
+                       std::vector<int32_t>& outIndices, std::string*) const override
+    {
+        if (!req.scores || !req.bounds || req.positionCount <= 0 || req.poolN < 1 ||
+            req.poolN > 32 || req.nxCount <= 0 || req.nzCount <= 0)
+            return false;
+        const size_t total = static_cast<size_t>(req.positionCount) * static_cast<size_t>(req.poolN);
+        outScores.assign(total, -1);
+        outIndices.assign(total, -1);
+        for (int p = 0; p < req.positionCount; ++p) {
+            const int minNx = req.bounds[p * 4 + 0];
+            const int maxNx = req.bounds[p * 4 + 1];
+            const int minNz = req.bounds[p * 4 + 2];
+            const int maxNz = req.bounds[p * 4 + 3];
+            std::vector<std::pair<int64_t, int32_t>> cand;
+            for (int nz = minNz; nz <= maxNz; ++nz) {
+                if (nz < req.nzMin || nz >= req.nzMin + req.nzCount) return false;
+                for (int nx = minNx; nx <= maxNx; ++nx) {
+                    if (nx < req.nxMin || nx >= req.nxMin + req.nxCount) return false;
+                    const int32_t idx = (nz - req.nzMin) * req.nxCount + (nx - req.nxMin);
+                    cand.emplace_back(req.scores[idx], idx);
+                }
+            }
+            if (static_cast<int>(cand.size()) < req.poolN) return false;
+            std::partial_sort(cand.begin(), cand.begin() + req.poolN, cand.end(),
+                              [](const auto& a, const auto& b) {
+                                  if (a.first != b.first) return a.first > b.first;
+                                  return a.second < b.second;
+                              });
+            for (int r = 0; r < req.poolN; ++r) {
+                outScores[static_cast<size_t>(p) * static_cast<size_t>(req.poolN) + r] =
+                    cand[static_cast<size_t>(r)].first;
+                outIndices[static_cast<size_t>(p) * static_cast<size_t>(req.poolN) + r] =
+                    cand[static_cast<size_t>(r)].second;
             }
         }
         return true;
@@ -429,6 +470,9 @@ int main()
         const MultiFarmResult rs = planMultiFarm(serial);
         const MultiFarmResult rp = planMultiFarm(par);
         check(rs.ok && rs.gpuScoreUsed && rp.ok && rp.gpuScoreUsed, "parallel GPU path used");
+        check(rs.gpuTopKUsed && rp.gpuTopKUsed, "parallel GPU candidate top-K used");
+        check(rs.gpuTopKPositions > 0 && rs.gpuTopKPoolEntries == rs.gpuTopKPositions * 10,
+              "parallel GPU top-K positions/pool entries recorded");
         check(rp.complete && samePlanSet(rs, rp), "parallel GPU equals serial GPU");
     }
 

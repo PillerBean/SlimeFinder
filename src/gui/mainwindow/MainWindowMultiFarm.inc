@@ -855,9 +855,12 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     const bool fastTier = finishedMode == slime::MultiFarmSearchMode::FastFullMap;
     // v3.15.3：把本次 GPU 使用诊断镜像到成员（GUI 自检/无界面探针/日志统一读取）。
     m_lastMultiGpuRequested = result.gpuRequested;
-    m_activeSearchUsesGpu = result.gpuUsed || result.gpuScoreUsed;
+    m_activeSearchUsesGpu = result.gpuUsed || result.gpuScoreUsed || result.gpuTopKUsed;
     m_lastMultiGpuUsed = result.gpuUsed;
     m_lastMultiGpuScoreUsed = result.gpuScoreUsed;
+    m_lastMultiGpuTopKUsed = result.gpuTopKUsed;
+    m_lastMultiGpuTopKPositions = result.gpuTopKPositions;
+    m_lastMultiGpuTopKPoolEntries = result.gpuTopKPoolEntries;
     m_lastMultiGpuTierFast = fastTier;
     m_lastMultiGpuBitmapCells = result.gpuBitmapCells;
     m_lastMultiGpuScoreCandidates = result.gpuScoreCandidates;
@@ -912,10 +915,32 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     } else {
         lines << slime::ui::t("ui.multiFarm.result.gpuUnavailableCpu");
     }
+    // v3.18.5：精确档候选池 top-K 的 GPU 使用情况（不掩盖仍由 CPU 做的部分）。
+    if (!fastTier) {
+        if (result.gpuTopKUsed) {
+            if (!result.gpuTopKSkipReason.empty() &&
+                result.gpuTopKPositions < result.gpuTopKTotalPositions) {
+                lines << slime::ui::t("ui.multiFarm.result.gpuTopKPartial")
+                             .arg(static_cast<qlonglong>(result.gpuTopKPositions))
+                             .arg(static_cast<qlonglong>(result.gpuTopKTotalPositions));
+            } else {
+                lines << slime::ui::t("ui.multiFarm.result.gpuTopK")
+                             .arg(static_cast<qlonglong>(result.gpuTopKPositions))
+                             .arg(static_cast<qlonglong>(result.gpuTopKPoolEntries));
+            }
+        } else if (result.gpuRequested && !result.gpuTopKSkipReason.empty()) {
+            lines << slime::ui::t("ui.multiFarm.result.gpuTopKSkip")
+                         .arg(QString::fromStdString(result.gpuTopKSkipReason));
+        }
+    }
     if (result.gpuRequested) {
         Logger::info(std::string("多人农场 GPU 诊断：tier=") + (fastTier ? "fast" : "exhaustive") +
                      " used=" + (result.gpuUsed ? "1" : "0") +
                      " score=" + (result.gpuScoreUsed ? "1" : "0") +
+                     " topK=" + (result.gpuTopKUsed ? "1" : "0") +
+                     " topKPositions=" + std::to_string(result.gpuTopKPositions) +
+                     " topKPoolEntries=" + std::to_string(result.gpuTopKPoolEntries) +
+                     " topKUs=" + std::to_string(result.gpuTopKUs) +
                      " bitmapCells=" + std::to_string(result.gpuBitmapCells) +
                      " scoreCandidates=" + std::to_string(result.gpuScoreCandidates) +
                      " reason=" +

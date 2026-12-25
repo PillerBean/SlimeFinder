@@ -558,6 +558,9 @@ private:
     bool m_lastMultiGpuRequested = false;
     bool m_lastMultiGpuUsed = false;
     bool m_lastMultiGpuScoreUsed = false;
+    bool m_lastMultiGpuTopKUsed = false;        // v3.18.5：精确档候选池 top-K 由 GPU 产出
+    int64_t m_lastMultiGpuTopKPositions = 0;
+    int64_t m_lastMultiGpuTopKPoolEntries = 0;
     bool m_lastMultiGpuTierFast = false;
     int64_t m_lastMultiGpuBitmapCells = 0;
     int64_t m_lastMultiGpuScoreCandidates = 0;

@@ -77,6 +77,18 @@ struct SampleRingRequest {
     const int32_t* kernel = nullptr;  // kk*kk；kernSum 行主序
 };
 
+// v3.18.5: exhaustive multi-farm candidate-pool top-K precomputation (GPU).
+struct MultiFarmTopKRequest {
+    const int64_t* scores = nullptr; // row-major [nzCount][nxCount], scores[iz*nxCount+ix]
+    int nxMin = 0;                   // table x origin in 8-lattice nx units
+    int nzMin = 0;
+    int nxCount = 0;
+    int nzCount = 0;
+    const int32_t* bounds = nullptr; // 4 ints per position: minNx,maxNx,minNz,maxNz inclusive
+    int positionCount = 0;
+    int poolN = 0;                   // 1..32; each position must have >= poolN candidates
+};
+
 class GpuScan {
 public:
     virtual ~GpuScan() = default;
@@ -119,6 +131,18 @@ public:
                               std::string* err) const
     {
         (void)p; (void)out; (void)err;
+        return false;
+    }
+
+    // v3.18.5：多人农场穷举候选池 top-K 预计算（GPU）。
+    // 对每个位置在 bounds 给出的 8 格点阵矩形内按 score 降序、nz 升序、nx 升序
+    // 取前 poolN 个候选；outIndices 为得分表 flat 索引。默认不支持 → 调用方回退 CPU。
+    virtual bool multiFarmTopK(const struct MultiFarmTopKRequest& req,
+                               std::vector<int64_t>& outScores,
+                               std::vector<int32_t>& outIndices,
+                               std::string* err) const
+    {
+        (void)req; (void)outScores; (void)outIndices; (void)err;
         return false;
     }
 

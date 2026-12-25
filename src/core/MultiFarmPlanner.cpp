@@ -259,6 +259,9 @@ struct WaveShared {
     int positionCount = 0;
     std::vector<PositionResult>* results = nullptr;
     PickedCenter* picks = nullptr;
+    // v3.18.5：GPU 预计算的每位置候选池（[gpuPoolN] 个，已按 betterSingle 排序）；nullptr = CPU 扫描。
+    const Candidate* gpuPools = nullptr;
+    int gpuPoolN = 0;
     std::exception_ptr workerException;
     bool hasException = false;
 };
@@ -572,19 +575,37 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     // 只改变速度、不改变任何得分/方案。
     multifarm::WindowScoreFrame cpuScoreFrame;
     bool cpuScoreFrameUsed = false;
-    if (scoreFrameEnabled && !gpuScoreUsed && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
-        multifarm::GridView scoreGridView;
-        scoreGridView.minCX = minCX;
-        scoreGridView.minCZ = minCZ;
-        scoreGridView.w = static_cast<int>(cw);
-        scoreGridView.h = static_cast<int>(ch);
-        scoreGridView.slime = slimeGrid.data();
-        scoreGridView.weight = chunkWeightGrid.data();
-        // 预算：结果表 + 行前缀；表本身约 8B/候选窗口中心。超限自动放弃（回退逐窗口）。
-        constexpr int64_t kScoreFrameBudget = 512LL * 1024 * 1024;
-        cpuScoreFrameUsed = multifarm::buildWindowScoreFrame(
-            scoreGridView, scoreNxMin, scoreNxMax, scoreNzMin, scoreNzMax, kScoreFrameBudget,
-            cpuScoreFrame);
+    if (scoreFrameEnabled && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
+        const int64_t scoreNxCount = static_cast<int64_t>(scoreNxMax) - scoreNxMin + 1;
+        const int64_t scoreNzCount = static_cast<int64_t>(scoreNzMax) - scoreNzMin + 1;
+        if (gpuScoreUsed &&
+            scoreNxCount * scoreNzCount == static_cast<int64_t>(windowScoreCache.size())) {
+            // v3.18.5：GPU 窗口得分表也要装进 WindowScoreFrame。此前 GPU 路径不建 frame，
+            // 导致行 RMQ / 行剪枝完全失效（candidate scan 只能全量逐格扫描）；GPU 表反而
+            // 比 CPU 前缀和慢一个数量级，出现「开了 GPU 主要还在烧 CPU」。
+            // 这里直接复用同一张逐位一致的 GPU 表，只补上 RMQ 所需的数据结构，不改语义。
+            cpuScoreFrame.minNx = scoreNxMin;
+            cpuScoreFrame.maxNx = scoreNxMax;
+            cpuScoreFrame.minNz = scoreNzMin;
+            cpuScoreFrame.maxNz = scoreNzMax;
+            cpuScoreFrame.nxCount = static_cast<int>(scoreNxCount);
+            cpuScoreFrame.nzCount = static_cast<int>(scoreNzCount);
+            cpuScoreFrame.scores = windowScoreCache;
+            cpuScoreFrameUsed = cpuScoreFrame.valid();
+        } else if (!gpuScoreUsed) {
+            multifarm::GridView scoreGridView;
+            scoreGridView.minCX = minCX;
+            scoreGridView.minCZ = minCZ;
+            scoreGridView.w = static_cast<int>(cw);
+            scoreGridView.h = static_cast<int>(ch);
+            scoreGridView.slime = slimeGrid.data();
+            scoreGridView.weight = chunkWeightGrid.data();
+            // 预算：结果表 + 行前缀；表本身约 8B/候选窗口中心。超限自动放弃（回退逐窗口）。
+            constexpr int64_t kScoreFrameBudget = 512LL * 1024 * 1024;
+            cpuScoreFrameUsed = multifarm::buildWindowScoreFrame(
+                scoreGridView, scoreNxMin, scoreNxMax, scoreNzMin, scoreNzMax, kScoreFrameBudget,
+                cpuScoreFrame);
+        }
     }
 
     // v3.15.2（brute）：满覆盖区域上界前缀和（剪枝用）。任意位置的 K 个窗口并集 ⊆ 小方形
@@ -1080,9 +1101,60 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     int64_t lastProgressMs = startMs;
     int64_t tPlanUs = 0;
     int processed = 0;
-    int totalSmallSquares = 0;
-    for (int r = 0; r <= maxRing; r += step)
-        totalSmallSquares += (r == 0) ? 1 : (4 * (2 * r / step));
+    // v3.18.5：GPU top-K 需要一次性批量位置。只在 GPU 就绪且批量在安全上限内时预生成
+    // 全部位置；其它情况（大范围/大 K/GPU 关闭）保持原来的逐圈流式生成，内存有界。
+    const int64_t ringCountEst = maxRing / step;
+    const int64_t totalPosEst = 1 + 4 * ringCountEst * (ringCountEst + 1);
+    int estMinX = 0, estMaxX = 0, estMinZ = 0, estMaxZ = 0;
+    const SmallRect centerEst{ opts.centerX - opts.scatterHalf,
+                               opts.centerZ - opts.scatterHalf,
+                               opts.centerX + opts.scatterHalf,
+                               opts.centerZ + opts.scatterHalf };
+    const bool estBoundsOk =
+        candidateBounds(centerEst, estMinX, estMaxX, estMinZ, estMaxZ);
+    const int64_t estCandCount =
+        estBoundsOk ? (static_cast<int64_t>(estMaxX) - estMinX + 1) *
+                          (static_cast<int64_t>(estMaxZ) - estMinZ + 1)
+                    : 0;
+    const int estPick =
+        estBoundsOk ? (std::min)(opts.portalCount, static_cast<int>(estCandCount)) : 0;
+    const int estPoolN =
+        estBoundsOk ? (std::min)(static_cast<int>(estCandCount),
+                                 (std::max)(estPick + 8, estPick * 4))
+                    : 0;
+    const bool gpuTopKBatchEligible =
+        opts.gpu != nullptr && gpuScoreUsed && std::getenv("SLIME_MULTI_NO_GPU_TOPK") == nullptr &&
+        estBoundsOk && estCandCount > 0 && estCandCount <= kMaxCandidates &&
+        estPoolN >= 1 && estPoolN <= 32 && totalPosEst <= 400000 &&
+        totalPosEst * estPoolN <= 6000000;
+    std::vector<SmallRect> allPositions;
+    std::vector<std::pair<int, int>> ringRanges;
+    if (gpuTopKBatchEligible) {
+        for (int ring = 0; ring <= maxRing; ring += step) {
+            const int ringPositions = (ring == 0) ? 1 : 4 * (2 * ring / step);
+            const int ringBegin = static_cast<int>(allPositions.size());
+            for (int pi = 0; pi < ringPositions; ++pi) {
+                int ox = 0, oz = 0;
+                spiralCenter(ring, pi, step, ox, oz);
+                if (std::abs(ox) > freeHalf || std::abs(oz) > freeHalf) continue;
+                SmallRect small{ opts.centerX + ox - opts.scatterHalf,
+                                 opts.centerZ + oz - opts.scatterHalf,
+                                 opts.centerX + ox + opts.scatterHalf,
+                                 opts.centerZ + oz + opts.scatterHalf };
+                if (small.minX < opts.centerX - opts.searchHalf ||
+                    small.maxX > opts.centerX + opts.searchHalf ||
+                    small.minZ < opts.centerZ - opts.searchHalf ||
+                    small.maxZ > opts.centerZ + opts.searchHalf)
+                    continue;
+                allPositions.push_back(small);
+            }
+            ringRanges.emplace_back(ringBegin, static_cast<int>(allPositions.size()) - ringBegin);
+        }
+    }
+    const int totalSmallSquares =
+        gpuTopKBatchEligible
+            ? static_cast<int>(allPositions.size())
+            : static_cast<int>((std::min)(totalPosEst, int64_t{ INT_MAX }));
 
     // 初始可行解：中心处小方形 + 按与中心距离最近的 K 个点阵中心
     {
@@ -1149,7 +1221,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // 单位置评估：只读取上面的只读数据 + 本线程 workspace；返回结果写入 out/picks。
     auto evaluatePosition = [&](const SmallRect& small, PositionWorkspace& ws, PositionResult& out,
-                                PickedCenter* picks, WorkerStats& stats) -> bool {
+                                const Candidate* gpuPool, PickedCenter* picks,
+                                WorkerStats& stats) -> bool {
         out = PositionResult{};
         out.small = small;
         if (abortState.check()) return false;
@@ -1182,7 +1255,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         };
         int pick = 0;
         int poolN = 0;
-        if (totalCandidates > kMaxCandidates) {
+        if (gpuPool != nullptr) {
+            // v3.18.5：GPU 已按 (score desc, nz asc, nx asc) 产出本位置 top poolN；直接使用，
+            // 不再由 CPU 扫描 score table。poolN 必须与 GPU 预计算时一致。
+            pick = (std::min)(opts.portalCount, static_cast<int>(totalCandidates));
+            poolN = (std::min)(static_cast<int>(totalCandidates),
+                               (std::max)(pick + 8, pick * 4));
+            ws.candidates.assign(gpuPool, gpuPool + poolN);
+        } else if (totalCandidates > kMaxCandidates) {
             // 候选很多时按与搜索中心的距离预筛（与原实现一致），再对窗口分数排序。
             // v3.17.2: totalCandidates > kMaxCandidates. The old path materialized
             // and sorted the whole candidate lattice, then kept the kMax nearest
@@ -1665,6 +1745,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     const int maxWavePositions = static_cast<int>(wavePositionCap);
 
     WaveShared wave;
+    const Candidate* ringGpuPools = nullptr;
+    int ringGpuPoolN = 0;
     auto workerMain = [&](int wid) {
         PositionWorkspace& ws = workspaces[static_cast<size_t>(wid)];
         WorkerStats& stats = workerStats[static_cast<size_t>(wid)];
@@ -1690,8 +1772,13 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     const int i = wave.nextIndex.fetch_add(1, std::memory_order_relaxed);
                     if (i >= waveCount) break;
                     if (abortState.check()) continue;
+                    const Candidate* gpuPool =
+                        (wave.gpuPools && wave.gpuPoolN > 0)
+                            ? wave.gpuPools + static_cast<size_t>(i) * static_cast<size_t>(wave.gpuPoolN)
+                            : nullptr;
                     evaluatePosition(wavePositions[i], ws,
                                      (*waveResults)[static_cast<size_t>(i)],
+                                     gpuPool,
                                      wavePicks + static_cast<size_t>(i) *
                                                      static_cast<size_t>(pickAlloc),
                                      stats);
@@ -1740,7 +1827,6 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             workerThreads.emplace_back([&, w] { workerMain(w); });
     }
 
-    std::vector<SmallRect> positions;
     std::vector<PositionResult> waveResults;
     std::vector<PickedCenter> wavePicks;
     PickedCenter* dispatchPicks = nullptr;
@@ -1753,6 +1839,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             wave.positionCount = waveCount;
             wave.results = &resultsOut;
             wave.picks = dispatchPicks;
+            wave.gpuPools = ringGpuPools;
+            wave.gpuPoolN = ringGpuPoolN;
             wave.nextIndex.store(0, std::memory_order_relaxed);
             wave.pending = workerCount;
             ++wave.generation;
@@ -1788,7 +1876,171 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     bool outOfTime = false;
     int64_t tEvalUs = 0;
 
-    for (int ring = 0; ring <= maxRing; ring += step) {
+    // v3.18.5：精确档候选池 top-K 上 GPU（替代每个位置的 CPU score-table 扫描）。
+    // 一次性批量处理全部位置（避免逐圈上传/同步开销）；输出顺序与 CPU betterSingle 完全一致。
+    // 任何门禁/调用失败都无损回退 CPU（frame/RMQ 已在上方恢复，回退路径同样走行剪枝）。
+    const bool gpuTopKRequested = opts.gpu != nullptr;
+    const bool gpuTopKEnvEnabled = std::getenv("SLIME_MULTI_NO_GPU_TOPK") == nullptr;
+    bool gpuTopKUsedAny = false;
+    bool gpuTopKDisabled = !gpuTopKRequested;
+    int64_t gpuTopKPositions = 0;
+    int64_t gpuTopKPoolEntries = 0;
+    int64_t gpuTopKUs = 0;
+    std::string gpuTopKSkipReason;
+    auto disableGpuTopK = [&](const std::string& why) {
+        if (gpuTopKSkipReason.empty()) gpuTopKSkipReason = why;
+        gpuTopKDisabled = true;
+    };
+    if (gpuTopKRequested) {
+        if (!gpuTopKEnvEnabled) {
+            disableGpuTopK("disabled by SLIME_MULTI_NO_GPU_TOPK");
+        } else if (!gpuScoreUsed || windowScoreCache.empty() ||
+                   windowScoreCache.size() !=
+                       static_cast<size_t>(scoreNxMax - scoreNxMin + 1) *
+                           static_cast<size_t>(scoreNzMax - scoreNzMin + 1)) {
+            disableGpuTopK("GPU window-score table unavailable");
+        } else if (!gpuTopKBatchEligible) {
+            if (!estBoundsOk || estCandCount <= 0) {
+                disableGpuTopK("empty candidate bounds");
+            } else if (estCandCount > kMaxCandidates) {
+                disableGpuTopK("candidate lattice " + std::to_string(estCandCount) +
+                               " exceeds kMaxCandidates " + std::to_string(kMaxCandidates) +
+                               " (distance-prefilter path remains CPU)");
+            } else if (estPoolN <= 0 || estPoolN > 32) {
+                disableGpuTopK("candidate poolN " + std::to_string(estPoolN) +
+                               " exceeds GPU top-K limit 32");
+            } else if (totalPosEst > 400000) {
+                disableGpuTopK("position count " + std::to_string(totalPosEst) +
+                               " exceeds GPU top-K batch limit 400000");
+            } else {
+                disableGpuTopK("GPU top-K batch prerequisites not met");
+            }
+        }
+    }
+
+    std::vector<Candidate> gpuAllPools;
+    int gpuAllPoolN = 0;
+    const Candidate* allGpuPools = nullptr;
+    if (gpuTopKRequested && !gpuTopKDisabled && gpuTopKBatchEligible) {
+        const int64_t posCount = static_cast<int64_t>(allPositions.size());
+        int nMinX = 0, nMaxX = 0, nMinZ = 0, nMaxZ = 0;
+        const bool boundsOk = !allPositions.empty() &&
+                              candidateBounds(allPositions.front(), nMinX, nMaxX, nMinZ, nMaxZ);
+        const int64_t sideX = boundsOk ? (static_cast<int64_t>(nMaxX) - nMinX + 1) : 0;
+        const int64_t sideZ = boundsOk ? (static_cast<int64_t>(nMaxZ) - nMinZ + 1) : 0;
+        const int64_t candidateCount = sideX * sideZ;
+        const int pick = boundsOk ? (std::min)(opts.portalCount,
+                                               static_cast<int>((std::min)(candidateCount,
+                                                                           int64_t{ 20000 })))
+                                  : 0;
+        const int poolN = boundsOk ? (std::min)(static_cast<int>(candidateCount),
+                                                (std::max)(pick + 8, pick * 4))
+                                   : 0;
+        if (!boundsOk || candidateCount <= 0) {
+            disableGpuTopK("empty candidate bounds");
+        } else if (candidateCount != estCandCount) {
+            disableGpuTopK("candidate bounds differ from center estimate");
+        } else if (candidateCount > kMaxCandidates) {
+            disableGpuTopK("candidate lattice " + std::to_string(candidateCount) +
+                           " exceeds kMaxCandidates " + std::to_string(kMaxCandidates) +
+                           " (distance-prefilter path remains CPU)");
+        } else if (pick <= 0 || poolN <= 0 || poolN > 32) {
+            disableGpuTopK("candidate poolN " + std::to_string(poolN) +
+                           " exceeds GPU top-K limit 32");
+        } else if (posCount > 400000) {
+            disableGpuTopK("position count " + std::to_string(posCount) +
+                           " exceeds GPU top-K batch limit 400000");
+        } else if (posCount * poolN > 6000000) {
+            disableGpuTopK("pool entries " + std::to_string(posCount * poolN) +
+                           " exceed GPU top-K batch limit 6000000");
+        } else {
+            std::vector<int32_t> bounds;
+            bounds.reserve(allPositions.size() * 4);
+            bool uniform = true;
+            bool inTable = true;
+            for (const SmallRect& pos : allPositions) {
+                int a = 0, b = 0, c = 0, d = 0;
+                if (!candidateBounds(pos, a, b, c, d)) {
+                    uniform = false;
+                    break;
+                }
+                if (b - a + 1 != sideX || d - c + 1 != sideZ) {
+                    uniform = false;
+                    break;
+                }
+                if (a < scoreNxMin || b > scoreNxMax || c < scoreNzMin || d > scoreNzMax) {
+                    inTable = false;
+                    break;
+                }
+                bounds.push_back(a);
+                bounds.push_back(b);
+                bounds.push_back(c);
+                bounds.push_back(d);
+            }
+            if (!uniform) {
+                disableGpuTopK("candidate bounds are not uniform across positions");
+            } else if (!inTable) {
+                disableGpuTopK("candidate bounds outside GPU score table");
+            } else {
+                MultiFarmTopKRequest req;
+                req.scores = windowScoreCache.data();
+                req.nxMin = scoreNxMin;
+                req.nzMin = scoreNzMin;
+                req.nxCount = scoreNxMax - scoreNxMin + 1;
+                req.nzCount = scoreNzMax - scoreNzMin + 1;
+                req.bounds = bounds.data();
+                req.positionCount = static_cast<int>(allPositions.size());
+                req.poolN = poolN;
+                std::vector<int64_t> outScores;
+                std::vector<int32_t> outIndices;
+                std::string err;
+                const int64_t t0 = nowUs();
+                const bool ok = opts.gpu->multiFarmTopK(req, outScores, outIndices, &err);
+                gpuTopKUs += nowUs() - t0;
+                const size_t expected = allPositions.size() * static_cast<size_t>(poolN);
+                if (ok && outScores.size() == expected && outIndices.size() == expected) {
+                    gpuAllPools.resize(expected);
+                    bool valid = true;
+                    const int64_t nxCountTable = scoreNxMax - scoreNxMin + 1;
+                    for (size_t e = 0; e < expected; ++e) {
+                        const int32_t idx = outIndices[e];
+                        const int64_t sc = outScores[e];
+                        if (idx < 0 ||
+                            static_cast<size_t>(idx) >= windowScoreCache.size() || sc < 0) {
+                            valid = false;
+                            break;
+                        }
+                        const int iz = static_cast<int>(idx / nxCountTable);
+                        const int ix = static_cast<int>(idx % nxCountTable);
+                        const int nx = scoreNxMin + ix;
+                        const int nz = scoreNzMin + iz;
+                        Candidate c;
+                        c.nx = nx;
+                        c.nz = nz;
+                        c.cx = nx * 8;
+                        c.cz = nz * 8;
+                        c.singleScore = sc;
+                        gpuAllPools[e] = c;
+                    }
+                    if (valid) {
+                        gpuAllPoolN = poolN;
+                        allGpuPools = gpuAllPools.data();
+                        gpuTopKUsedAny = true;
+                        gpuTopKPositions = posCount;
+                        gpuTopKPoolEntries = static_cast<int64_t>(expected);
+                    } else {
+                        disableGpuTopK("GPU candidate pool output invalid");
+                    }
+                } else {
+                    disableGpuTopK(err.empty() ? "GPU candidate pool extraction failed" : err);
+                }
+            }
+        }
+    }
+
+    std::vector<SmallRect> streamPositions;
+    int ringIndex = 0;
+    for (int ring = 0; ring <= maxRing; ring += step, ++ringIndex) {
         if (cancelled(opts)) {
             cancelledByUser = true;
             break;
@@ -1797,28 +2049,47 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             outOfTime = true;
             break;
         }
-        const int ringPositions = (ring == 0) ? 1 : 4 * (2 * ring / step);
-        positions.clear();
-        for (int pi = 0; pi < ringPositions; ++pi) {
-            int ox = 0, oz = 0;
-            spiralCenter(ring, pi, step, ox, oz);
-            if (std::abs(ox) > freeHalf || std::abs(oz) > freeHalf) continue;
-            SmallRect small{ opts.centerX + ox - opts.scatterHalf,
-                             opts.centerZ + oz - opts.scatterHalf,
-                             opts.centerX + ox + opts.scatterHalf,
-                             opts.centerZ + oz + opts.scatterHalf };
-            if (small.minX < opts.centerX - opts.searchHalf ||
-                small.maxX > opts.centerX + opts.searchHalf ||
-                small.minZ < opts.centerZ - opts.searchHalf ||
-                small.maxZ > opts.centerZ + opts.searchHalf)
-                continue;
-            positions.push_back(small);
+        const SmallRect* positions = nullptr;
+        int positionCount = 0;
+        if (gpuTopKBatchEligible) {
+            if (ringIndex < 0 || ringIndex >= static_cast<int>(ringRanges.size())) break;
+            const int ringBegin = ringRanges[static_cast<size_t>(ringIndex)].first;
+            positionCount = ringRanges[static_cast<size_t>(ringIndex)].second;
+            if (positionCount <= 0) continue;
+            positions = allPositions.data() + ringBegin;
+            ringGpuPools = allGpuPools
+                               ? allGpuPools + static_cast<size_t>(ringBegin) *
+                                                    static_cast<size_t>(gpuAllPoolN)
+                               : nullptr;
+            ringGpuPoolN = allGpuPools ? gpuAllPoolN : 0;
+        } else {
+            // 流式回退：不一次性物化全部位置，内存与旧实现一致。
+            ringGpuPools = nullptr;
+            ringGpuPoolN = 0;
+            const int ringPositions = (ring == 0) ? 1 : 4 * (2 * ring / step);
+            streamPositions.clear();
+            for (int pi = 0; pi < ringPositions; ++pi) {
+                int ox = 0, oz = 0;
+                spiralCenter(ring, pi, step, ox, oz);
+                if (std::abs(ox) > freeHalf || std::abs(oz) > freeHalf) continue;
+                SmallRect small{ opts.centerX + ox - opts.scatterHalf,
+                                 opts.centerZ + oz - opts.scatterHalf,
+                                 opts.centerX + ox + opts.scatterHalf,
+                                 opts.centerZ + oz + opts.scatterHalf };
+                if (small.minX < opts.centerX - opts.searchHalf ||
+                    small.maxX > opts.centerX + opts.searchHalf ||
+                    small.minZ < opts.centerZ - opts.searchHalf ||
+                    small.maxZ > opts.centerZ + opts.searchHalf)
+                    continue;
+                streamPositions.push_back(small);
+            }
+            if (streamPositions.empty()) continue;
+            positions = streamPositions.data();
+            positionCount = static_cast<int>(streamPositions.size());
         }
-        if (positions.empty()) continue;
-        const int positionCount = static_cast<int>(positions.size());
         for (int base = 0; base < positionCount; base += maxWavePositions) {
             const int cnt = (std::min)(maxWavePositions, positionCount - base);
-            const SmallRect* wavePos = positions.data() + base;
+            const SmallRect* wavePos = positions + base;
             waveResults.assign(static_cast<size_t>(cnt), PositionResult{});
             wavePicks.resize(static_cast<size_t>(cnt) * static_cast<size_t>(pickAlloc));
             dispatchPicks = wavePicks.data();
@@ -1829,7 +2100,12 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                     PositionWorkspace& ws = workspaces[0];
                     ws.serialPicks.resize(static_cast<size_t>(pickAlloc));
                     const int64_t tEval0 = profile ? nowUs() : 0;
-                    evaluatePosition(wavePos[i], ws, waveResults[i], ws.serialPicks.data(),
+                    const Candidate* gpuPool =
+                        (ringGpuPools && ringGpuPoolN > 0)
+                            ? ringGpuPools + static_cast<size_t>(i) * static_cast<size_t>(ringGpuPoolN)
+                            : nullptr;
+                    evaluatePosition(wavePos[i], ws, waveResults[i], gpuPool,
+                                     ws.serialPicks.data(),
                                      workerStats[0]);
                     if (profile) tEvalUs += nowUs() - tEval0;
                     if (!waveResults[i].valid) {
@@ -1892,6 +2168,12 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && anySmall;
     result.prunedPositions = prunedPositions.load(std::memory_order_relaxed);
+    result.gpuTopKUsed = gpuTopKUsedAny;
+    result.gpuTopKPositions = gpuTopKPositions;
+    result.gpuTopKTotalPositions = totalSmallSquares;
+    result.gpuTopKPoolEntries = gpuTopKPoolEntries;
+    result.gpuTopKUs = gpuTopKUs;
+    result.gpuTopKSkipReason = gpuTopKSkipReason;
     result.scoreStats = scoreStats;   // v3.15.2（sim-upper）：最终逐位置得分统计
     if (result.best.empty()) return fail("no feasible plan");
     for (MultiFarmPlan& plan : result.best) {
@@ -1915,7 +2197,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         std::fprintf(stderr,
                      "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms "
                      "eval=%lldms tools=%lldms accepted=%d small=%d threads=%d "
-                     "pruned=%lld prune_mode=%d frame=%d micro=%d\n",
+                     "pruned=%lld prune_mode=%d frame=%d micro=%d gpu_topk=%d "
+                     "gpu_topk_pos=%lld gpu_topk_us=%lld\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(tCandidateUs / 1000),
                      static_cast<long long>(tMasksUs / 1000),
@@ -1924,7 +2207,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                      static_cast<long long>(tEvalUs / 1000),
                      static_cast<long long>(toolBuildUs / 1000), acceptedPlans, processed,
                      workerCount, static_cast<long long>(prunedPositions.load(std::memory_order_relaxed)),
-                     pruneMode, cpuScoreFrameUsed ? 1 : 0, microScoreUsed ? 1 : 0);
+                     pruneMode, cpuScoreFrameUsed ? 1 : 0, microScoreUsed ? 1 : 0,
+                     gpuTopKUsedAny ? 1 : 0, static_cast<long long>(gpuTopKPositions),
+                     static_cast<long long>(gpuTopKUs));
     }
     return result;
 }

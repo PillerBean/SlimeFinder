@@ -104,6 +104,19 @@ public:
                                        p.nxMin, p.nxMax, p.nzMin, p.nzMax, p.windowHalf, out, err);
     }
 
+    // v3.18.5：多人农场穷举候选池 top-K 预计算（GPU）。
+    bool multiFarmTopK(const slime::MultiFarmTopKRequest& req, std::vector<int64_t>& outScores,
+                       std::vector<int32_t>& outIndices, std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->multiFarmTopK(req.scores, req.nxMin, req.nzMin, req.nxCount, req.nzCount,
+                                        req.bounds, req.positionCount, req.poolN,
+                                        outScores, outIndices, err);
+    }
+
     bool prescanSeeds(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
                              std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {

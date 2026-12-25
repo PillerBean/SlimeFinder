@@ -172,6 +172,16 @@ public:
                       int nxMin, int nxMax, int nzMin, int nzMax, int windowHalf,
                       std::vector<int64_t>& out, std::string* err);
 
+    // v3.18.5：多人农场穷举候选池 top-K 预计算。
+    // scores 为行主序得分表（nxCount x nzCount，原点 nxMin/nzMin）；bounds 每个位置
+    // 4 个 int：minNx,maxNx,minNz,maxNz（含端点）。每个位置输出 poolN 个候选：
+    // 按 score 降序、nz 升序、nx 升序；outIndices 为得分表 flat 索引。
+    // 候选不足 poolN 时以 score=-1、index=-1 补齐。
+    bool multiFarmTopK(const int64_t* scores, int nxMin, int nzMin, int nxCount, int nzCount,
+                       const int32_t* bounds, int positionCount, int poolN,
+                       std::vector<int64_t>& outScores, std::vector<int32_t>& outIndices,
+                       std::string* err);
+
     // v3.7.6：环形覆盖（占用图逐行前缀和 → 每个候选中心的环带格数）
     bool annulusCoverage(const int* pref2d, int w, int h, int originX, int originZ, int step, int nx,
                          int nz, int firstX, int firstZ, int innerRadius, int outerRadius,

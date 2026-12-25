@@ -145,6 +145,13 @@ struct MultiFarmResult {
     bool gpuScoreUsed = false;   // GPU 窗口加权评分成功
     int64_t gpuBitmapCells = 0;      // 本轮计划预取的区块格数（cw*ch）
     int64_t gpuScoreCandidates = 0;  // 本轮计划计算的窗口得分候选数
+    // v3.18.5：精确档 GPU 候选池 top-K 预筛（把逐位置候选扫描从 CPU 移到 GPU）。
+    bool gpuTopKUsed = false;
+    int64_t gpuTopKPositions = 0;    // 实际由 GPU 产出候选池的位置数
+    int64_t gpuTopKTotalPositions = 0; // 本轮精确档的小方形位置总数
+    int64_t gpuTopKPoolEntries = 0;  // 位置数 × poolN
+    int64_t gpuTopKUs = 0;           // GPU top-K 调用累计墙钟（微秒）
+    std::string gpuTopKSkipReason;   // 未走 GPU 候选池的原因（空 = 全部由 GPU 产出）
     std::string gpuBitmapSkipReason; // 空 = 已用位图或未请求 GPU；否则为跳过原因（英文，供日志/诊断）
     std::string gpuScoreSkipReason;  // 空 = 已用 GPU 评分或未请求 GPU；否则为跳过原因
     int64_t elapsedMs = 0;

@@ -199,6 +199,7 @@ struct GpuSession::Impl {
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kSampleRing = nullptr;    // v3.16.x
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
+    cl_kernel kMultiFarmTopK = nullptr; // v3.18.5 多人农场穷举候选池 top-K
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
     size_t outCap = 0;
@@ -229,6 +230,7 @@ GpuSession::~GpuSession()
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
+    if (m_impl->kMultiFarmTopK) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmTopK);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
     if (m_impl->program) m_impl->api.pfnReleaseProgram(m_impl->program);
@@ -520,6 +522,8 @@ bool GpuSession::buildProgram(std::string* err)
     if (rc != CL_SUCCESS) m_impl->kSampleRing = nullptr;
     m_impl->kWindowScores = m_impl->api.pfnCreateKernel(m_impl->program, "window_scores", &rc);
     if (rc != CL_SUCCESS) m_impl->kWindowScores = nullptr;
+    m_impl->kMultiFarmTopK = m_impl->api.pfnCreateKernel(m_impl->program, "multi_farm_top_candidates", &rc);
+    if (rc != CL_SUCCESS) m_impl->kMultiFarmTopK = nullptr;
 
     m_impl->kBedrock = m_impl->api.pfnCreateKernel(m_impl->program, "scan_bedrock_slime", &rc);
     if (!m_impl->kBedrock || rc != CL_SUCCESS) {
@@ -2708,6 +2712,131 @@ bool GpuSession::windowScores(const uint64_t* slimeWords, int wpr, const int64_t
     if (!ok) {
         out.clear();
         if (err) *err = "GPU 窗口得分执行失败";
+        return false;
+    }
+    return true;
+}
+
+bool GpuSession::multiFarmTopK(const int64_t* scores, int nxMin, int nzMin, int nxCount, int nzCount,
+                               const int32_t* bounds, int positionCount, int poolN,
+                               std::vector<int64_t>& outScores, std::vector<int32_t>& outIndices,
+                               std::string* err)
+{
+    outScores.clear();
+    outIndices.clear();
+    if (!m_ready || !m_impl || !m_impl->kMultiFarmTopK) {
+        if (err) *err = "GPU 多人农场 top-K 内核不可用";
+        return false;
+    }
+    if (!scores || !bounds) {
+        if (err) *err = "GPU 多人农场 top-K 参数非法：scores/bounds 为空";
+        return false;
+    }
+    if (nxCount <= 0 || nzCount <= 0) {
+        if (err) *err = "GPU 多人农场 top-K 参数非法：得分表尺寸必须为正";
+        return false;
+    }
+    if (positionCount <= 0) {
+        if (err) *err = "GPU 多人农场 top-K 参数非法：positionCount 必须为正";
+        return false;
+    }
+    if (poolN < 1 || poolN > 32) {
+        if (err) *err = "GPU 多人农场 top-K 参数非法：poolN 必须在 1..32";
+        return false;
+    }
+    // outIndices 是 int32 的得分表 flat 索引：整张表必须能用 int32 表示。
+    const int64_t tableCount = static_cast<int64_t>(nxCount) * static_cast<int64_t>(nzCount);
+    if (tableCount > static_cast<int64_t>(INT32_MAX)) {
+        if (err) *err = "GPU 多人农场 top-K 得分表过大：flat index 超出 int32 范围";
+        return false;
+    }
+    const int64_t total = static_cast<int64_t>(positionCount) * static_cast<int64_t>(poolN);
+    if (total <= 0 || static_cast<uint64_t>(total) > static_cast<uint64_t>(SIZE_MAX) / sizeof(int64_t)) {
+        if (err) *err = "GPU 多人农场 top-K 输出规模溢出";
+        return false;
+    }
+    const size_t scoreTableBytes = static_cast<size_t>(tableCount) * sizeof(int64_t);
+    const size_t boundsBytes = static_cast<size_t>(positionCount) * 4 * sizeof(int32_t);
+    const size_t scoreBytes = static_cast<size_t>(total) * sizeof(int64_t);
+    const size_t indexBytes = static_cast<size_t>(total) * sizeof(int32_t);
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    cl_mem dScores = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                 scoreTableBytes, const_cast<int64_t*>(scores), &rc);
+    if (!dScores || rc != CL_SUCCESS) {
+        if (dScores) m_impl->api.pfnReleaseMemObject(dScores);
+        if (err) *err = std::string("GPU 多人农场 top-K 创建得分表缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+    cl_mem dBounds = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                 boundsBytes, const_cast<int32_t*>(bounds), &rc);
+    if (!dBounds || rc != CL_SUCCESS) {
+        m_impl->api.pfnReleaseMemObject(dScores);
+        if (dBounds) m_impl->api.pfnReleaseMemObject(dBounds);
+        if (err) *err = std::string("GPU 多人农场 top-K 创建边界缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+    cl_mem dOutScores = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, scoreBytes, nullptr, &rc);
+    if (!dOutScores || rc != CL_SUCCESS) {
+        m_impl->api.pfnReleaseMemObject(dScores);
+        m_impl->api.pfnReleaseMemObject(dBounds);
+        if (dOutScores) m_impl->api.pfnReleaseMemObject(dOutScores);
+        if (err) *err = std::string("GPU 多人农场 top-K 创建得分输出缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+    cl_mem dOutIndices = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, indexBytes, nullptr, &rc);
+    if (!dOutIndices || rc != CL_SUCCESS) {
+        m_impl->api.pfnReleaseMemObject(dScores);
+        m_impl->api.pfnReleaseMemObject(dBounds);
+        m_impl->api.pfnReleaseMemObject(dOutScores);
+        if (dOutIndices) m_impl->api.pfnReleaseMemObject(dOutIndices);
+        if (err) *err = std::string("GPU 多人农场 top-K 创建索引输出缓冲失败: ") + clErrorText(rc);
+        return false;
+    }
+
+    cl_kernel k = m_impl->kMultiFarmTopK;
+    const auto setArg = [&](cl_uint idx, size_t sz, const void* v) {
+        rc = m_impl->api.pfnSetKernelArg(k, idx, sz, v);
+        return rc == CL_SUCCESS;
+    };
+    bool ok = setArg(0, sizeof(cl_mem), &dScores) &&
+              setArg(1, sizeof(int), &nxMin) &&
+              setArg(2, sizeof(int), &nzMin) &&
+              setArg(3, sizeof(int), &nxCount) &&
+              setArg(4, sizeof(int), &nzCount) &&
+              setArg(5, sizeof(cl_mem), &dBounds) &&
+              setArg(6, sizeof(int), &positionCount) &&
+              setArg(7, sizeof(int), &poolN) &&
+              setArg(8, sizeof(cl_mem), &dOutScores) &&
+              setArg(9, sizeof(cl_mem), &dOutIndices);
+    if (ok) {
+        const size_t local = 32;
+        const size_t global = static_cast<size_t>(positionCount) * local;
+        rc = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, &local, 0,
+                                                 nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    if (ok) {
+        outScores.resize(static_cast<size_t>(total));
+        outIndices.resize(static_cast<size_t>(total));
+        rc = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutScores, CL_TRUE, 0, scoreBytes,
+                                              outScores.data(), 0, nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    if (ok) {
+        rc = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutIndices, CL_TRUE, 0, indexBytes,
+                                              outIndices.data(), 0, nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    m_impl->api.pfnReleaseMemObject(dScores);
+    m_impl->api.pfnReleaseMemObject(dBounds);
+    m_impl->api.pfnReleaseMemObject(dOutScores);
+    m_impl->api.pfnReleaseMemObject(dOutIndices);
+    if (!ok) {
+        outScores.clear();
+        outIndices.clear();
+        if (err) *err = std::string("GPU 多人农场 top-K 执行失败: ") + clErrorText(rc);
         return false;
     }
     return true;
