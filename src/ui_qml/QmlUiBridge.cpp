@@ -681,7 +681,11 @@ void QmlUiBridge::syncSearchSession()
         } else if (!m_lastError.isEmpty()) {
             m_session.finish(false, false, m_lastError.toStdString());
         } else {
-            m_session.finish(true, resultCount() == 0);
+            // 多人农场结果不写入 m_results（结构化方案在 m_multiPlans / resultReport）；
+            // 仅按 resultCount 判断会把有方案的多人完成误报成 Empty。
+            const bool multiHasOutput = searchMode() == 2 && m_window &&
+                                        !m_window->m_multiPlans.empty();
+            m_session.finish(true, resultCount() == 0 && !multiHasOutput);
         }
     }
     const auto& after = m_session.snapshot();
@@ -935,7 +939,10 @@ QString QmlUiBridge::multiSimGap() const
 }
 QString QmlUiBridge::multiSimWarning() const
 {
-    return m_window && m_window->m_w && m_window->m_w->multiSimWarning
+    // QML 用字符串长度决定是否显示警告条；旧标签初始文本就是「模拟口径超出…」，
+    // 必须尊重 updateMultiFarmSimulationLabels() 设置的隐藏状态，否则空闲时也会误显示警告。
+    return m_window && m_window->m_w && m_window->m_w->multiSimWarning &&
+                   !m_window->m_w->multiSimWarning->isHidden()
                ? m_window->m_w->multiSimWarning->text() : QString();
 }
 QString QmlUiBridge::multiSimModel() const
@@ -965,6 +972,178 @@ QVariantList QmlUiBridge::results() const
 int QmlUiBridge::resultCount() const
 {
     return m_results.size();
+}
+
+// v3.18.5：多人农场结果卡片的数据模型。
+// 直接把 m_multiPlans 转成 QML 可读的 QVariantList/QVariantMap；只读展示数据，
+// 不改规划器语义。显示文案使用 ui.* 语言包（随当前语言实时生成）。
+QVariantList QmlUiBridge::multiPlans() const
+{
+    QVariantList out;
+    if (!m_window) return out;
+    const auto& plans = m_window->m_multiPlans;
+    out.reserve(static_cast<int>(plans.size()));
+    for (size_t i = 0; i < plans.size(); ++i) {
+        const MultiFarmPlan& p = plans[i];
+        QVariantMap m;
+        m.insert(QStringLiteral("index"), static_cast<int>(i));
+        m.insert(QStringLiteral("score"), p.score);
+        m.insert(QStringLiteral("scoreText"), QString::number(p.score, 'f', 6));
+        m.insert(QStringLiteral("smallRectText"),
+                 slime::ui::t("ui.multiFarm.result.smallRect")
+                     .arg(p.smallMinX).arg(p.smallMaxX)
+                     .arg(p.smallMinZ).arg(p.smallMaxZ));
+        m.insert(QStringLiteral("smallMinX"), p.smallMinX);
+        m.insert(QStringLiteral("smallMaxX"), p.smallMaxX);
+        m.insert(QStringLiteral("smallMinZ"), p.smallMinZ);
+        m.insert(QStringLiteral("smallMaxZ"), p.smallMaxZ);
+
+        QVariantList portals;
+        portals.reserve(static_cast<int>(p.portals.size()));
+        for (const MultiFarmPortal& portal : p.portals) {
+            QVariantMap pm;
+            pm.insert(QStringLiteral("netherX"), portal.netherX);
+            pm.insert(QStringLiteral("netherZ"), portal.netherZ);
+            pm.insert(QStringLiteral("overX"), portal.overX);
+            pm.insert(QStringLiteral("overZ"), portal.overZ);
+            // 复制到游戏时保留当前 Y（传送门报告未给出可靠的 Y，不能编造固定高度）。
+            pm.insert(QStringLiteral("netherCommand"),
+                      QStringLiteral("/tp @s %1 ~ %2").arg(portal.netherX).arg(portal.netherZ));
+            pm.insert(QStringLiteral("overCommand"),
+                      QStringLiteral("/tp @s %1 ~ %2").arg(portal.overX).arg(portal.overZ));
+            portals << pm;
+        }
+        m.insert(QStringLiteral("portalCount"), portals.size());
+        m.insert(QStringLiteral("portals"), portals);
+
+        QVariantList tools;
+        tools.reserve(static_cast<int>(p.tools.size()));
+        for (const MultiFarmTool& tool : p.tools) {
+            QVariantMap tm;
+            tm.insert(QStringLiteral("x"), tool.x);
+            tm.insert(QStringLiteral("y"), tool.y);
+            tm.insert(QStringLiteral("z"), tool.z);
+            tm.insert(QStringLiteral("command"),
+                      QStringLiteral("/tp @s %1 %2 %3").arg(tool.x).arg(tool.y).arg(tool.z));
+            tools << tm;
+        }
+        m.insert(QStringLiteral("toolCount"), tools.size());
+        m.insert(QStringLiteral("tools"), tools);
+
+        const MultiFarmToolCoverage& cov = p.coverage;
+        const QString yes = slime::ui::t("ui.multiFarm.result.yes");
+        const QString no = slime::ui::t("ui.multiFarm.result.no");
+        m.insert(QStringLiteral("coverageText"),
+                 slime::ui::t("ui.multiFarm.result.coverage")
+                     .arg(cov.complete ? yes : no)
+                     .arg(static_cast<qlonglong>(cov.effectiveBlocks))
+                     .arg(static_cast<qlonglong>(cov.rawBlocks))
+                     .arg(static_cast<qlonglong>(cov.uncoveredBlocks))
+                     .arg(static_cast<qlonglong>(cov.suppressedBlocks)));
+        m.insert(QStringLiteral("coverageToolsText"),
+                 slime::ui::t("ui.multiFarm.result.coverageTools")
+                     .arg(cov.toolCount)
+                     .arg(cov.diskRadius, 0, 'f', 3)
+                     .arg(cov.exact ? yes : no));
+        m.insert(QStringLiteral("coverageComplete"), cov.complete);
+        m.insert(QStringLiteral("coverageExact"), cov.exact);
+        m.insert(QStringLiteral("coverageIncomplete"),
+                 !cov.complete ? slime::ui::t("ui.multiFarm.result.coverageIncomplete")
+                               : QString());
+        m.insert(QStringLiteral("platformY"), cov.platformY);
+        m.insert(QStringLiteral("toolY"), cov.toolY);
+        m.insert(QStringLiteral("diskRadius"), cov.diskRadius);
+        m.insert(QStringLiteral("portalsHeaderText"),
+                 slime::ui::t("ui.multiFarm.result.portalsHeader"));
+        m.insert(QStringLiteral("toolsHeaderText"),
+                 slime::ui::t("ui.multiFarm.result.toolsHeader").arg(tools.size()));
+        out << m;
+    }
+    return out;
+}
+
+QVariantMap QmlUiBridge::multiResultMeta() const
+{
+    QVariantMap meta;
+    if (!m_window) {
+        meta.insert(QStringLiteral("state"), QStringLiteral("idle"));
+        return meta;
+    }
+    const QString state = m_window->m_multiResultState;
+    meta.insert(QStringLiteral("state"), state);
+    meta.insert(QStringLiteral("planCount"), static_cast<int>(m_window->m_multiPlans.size()));
+    meta.insert(QStringLiteral("elapsedMs"), m_window->m_multiResultElapsedMs);
+    meta.insert(QStringLiteral("elapsedText"),
+                QString::number(static_cast<double>(m_window->m_multiResultElapsedMs) / 1000.0,
+                                'f', 1));
+    meta.insert(QStringLiteral("centerChunkX"),
+                m_window->m_multiResultCenterX / 16);
+    meta.insert(QStringLiteral("centerChunkZ"),
+                m_window->m_multiResultCenterZ / 16);
+    meta.insert(QStringLiteral("centerBlockX"), m_window->m_multiResultCenterX);
+    meta.insert(QStringLiteral("centerBlockZ"), m_window->m_multiResultCenterZ);
+    meta.insert(QStringLiteral("searchHalfChunks"), m_window->m_multiResultSearchHalf / 16);
+    meta.insert(QStringLiteral("searchHalfBlocks"), m_window->m_multiResultSearchHalf);
+    meta.insert(QStringLiteral("scatterHalfNether"),
+                m_window->m_multiResultScatterHalf / 8);
+    meta.insert(QStringLiteral("scatterHalfBlocks"), m_window->m_multiResultScatterHalf);
+    meta.insert(QStringLiteral("portalCount"), m_window->m_multiResultPortalCount);
+    meta.insert(QStringLiteral("searchMode"), m_window->m_multiResultSearchMode);
+    meta.insert(QStringLiteral("seedText"), m_multiStartSeed);
+    meta.insert(QStringLiteral("versionText"), m_multiStartVersion);
+    meta.insert(QStringLiteral("worldGenText"), m_multiStartWorldGen);
+    meta.insert(QStringLiteral("modeText"),
+                m_window->m_multiResultSearchMode == 1
+                    ? slime::ui::t("ui.multiFarm.mode.fast")
+                    : slime::ui::t("ui.multiFarm.mode.exhaustive"));
+    if (state == QLatin1String("idle")) return meta;
+    // 结果对应的是搜索开始时的快照；之后若用户修改了表单，明确标记「当前展示仍是旧结果」，
+    // 而不是让新参数与旧卡片看起来像同一组条件。
+    bool stale = false;
+    if (m_window->m_w) {
+        auto* w = m_window->m_w;
+        auto spinValue = [](QSpinBox* box, int fallback) { return box ? box->value() : fallback; };
+        stale = platform() != 0 || seed().trimmed() != m_multiStartSeed ||
+                javaVersion() != m_multiStartVersion ||
+                spinValue(w->multiCenterX, 0) * 16 != m_window->m_multiResultCenterX ||
+                spinValue(w->multiCenterZ, 0) * 16 != m_window->m_multiResultCenterZ ||
+                spinValue(w->multiSearchHalf, 0) * 16 != m_window->m_multiResultSearchHalf ||
+                spinValue(w->multiScatterHalf, 0) * 8 != m_window->m_multiResultScatterHalf ||
+                spinValue(w->multiPortalCount, 0) != m_window->m_multiResultPortalCount ||
+                (w->multiMode ? w->multiMode->currentData().toInt() : 0) !=
+                    m_window->m_multiResultSearchMode ||
+                (w->multiTimeHours ? w->multiTimeHours->value() : 0.5) != m_multiStartBudgetHours ||
+                (w->multiInfiniteTime && w->multiInfiniteTime->isChecked()) != m_multiStartInfinite ||
+                static_cast<int>(m_window->m_worldGen.type) != m_window->m_multiResultWorldGenType ||
+                m_window->m_worldGen.singleBiomeId != m_window->m_multiResultSingleBiomeId;
+    }
+    meta.insert(QStringLiteral("stale"), stale);
+    const int bestY = m_window->m_multiPlans.empty()
+                          ? 0 : m_window->m_multiPlans.front().coverage.platformY;
+    const int toolY = m_window->m_multiPlans.empty()
+                          ? 0 : m_window->m_multiPlans.front().coverage.toolY;
+    QStringList cond;
+    cond << slime::ui::t("ui.multiFarm.result.searchCenter")
+                .arg(m_window->m_multiResultCenterX)
+                .arg(m_window->m_multiResultCenterZ)
+                .arg(m_window->m_multiResultSearchHalf);
+    cond << slime::ui::t("ui.multiFarm.result.scatterRange")
+                .arg(m_window->m_multiResultScatterHalf / 8)
+                .arg(m_window->m_multiResultScatterHalf);
+    cond << slime::ui::t("ui.multiFarm.result.portalCount")
+                .arg(m_window->m_multiResultPortalCount);
+    cond << meta.value(QStringLiteral("modeText")).toString();
+    meta.insert(QStringLiteral("conditionsText"), cond.join(QStringLiteral(" · ")));
+    if (!m_window->m_multiPlans.empty()) {
+        meta.insert(QStringLiteral("bestScore"), m_window->m_multiPlans.front().score);
+        meta.insert(QStringLiteral("bestScoreText"),
+                    QString::number(m_window->m_multiPlans.front().score, 'f', 6));
+        meta.insert(QStringLiteral("spawnYText"),
+                    slime::ui::t("ui.multiFarm.result.spawnY").arg(bestY));
+        meta.insert(QStringLiteral("toolYText"),
+                    slime::ui::t("ui.multiFarm.result.toolY").arg(toolY));
+    }
+    return meta;
 }
 
 QString QmlUiBridge::lastError() const
@@ -1117,8 +1296,25 @@ void QmlUiBridge::start()
         m_searchWasCancelled = false;
         emit searchWasCancelledChanged();
     }
+    if (searchMode() == 2) {
+        // 结果卡顶部展示/「参数已修改」判断使用；搜索开始后字段被锁定，不会漂移。
+        m_multiStartSeed = seed().trimmed();
+        m_multiStartVersion = javaVersion();
+        m_multiStartWorldGen = worldGenSummary();
+        m_multiStartCenterX = multiCenterX();
+        m_multiStartCenterZ = multiCenterZ();
+        m_multiStartSearchHalf = multiSearchHalf();
+        m_multiStartScatterHalf = multiScatterHalf();
+        m_multiStartPortalCount = multiPortalCount();
+        m_multiStartMode = multiMode();
+        m_multiStartBudgetHours = multiTimeHours();
+        m_multiStartInfinite = multiInfiniteTime();
+    }
     m_window->startSearch();
-    m_running = m_window->m_running;
+    // 环形/多人搜索不一定设置旧引擎的 m_running；以统一的 running() 为基线，
+    // 否则启动时 emit 的 runningChanged 只让 QML 看到 true，结束轮询又因基线= false
+    // 而不再发 runningChanged，硬件面板/操作栏会永久停在「搜索中」。
+    m_running = running();
     {
         const bool gpuPattern = (searchMode() == 0) && m_window->m_lastSearchGpuInjected;
         if (gpuPattern != m_patternGpuActive) {
@@ -1127,7 +1323,10 @@ void QmlUiBridge::start()
         }
     }
     emit runningChanged();
-    emit canStartChanged();
+    // 与 poll() 共用 m_last 缓存：start() 先于下一次 poll 把 canStart 变为 false；
+    // 若这里只 emit 不写缓存，结束时 poll 会因「缓存仍为 true」而漏发 true，
+    // 操作栏就会一直显示「缺少必要信息」。
+    emitIfChangedBool("canStart", canStart(), "canStartChanged");
 }
 
 bool QmlUiBridge::shutdown()
@@ -1266,6 +1465,16 @@ void QmlUiBridge::copyResultCommand(int index)
 {
     const QString cmd = resultCommand(index);
     if (!cmd.isEmpty()) QApplication::clipboard()->setText(cmd);
+}
+
+void QmlUiBridge::copyText(const QString& text)
+{
+    if (!text.isEmpty()) QApplication::clipboard()->setText(text);
+}
+
+void QmlUiBridge::focusMultiPlan(int index)
+{
+    if (m_window) m_window->focusMultiPlan(index);
 }
 
 qlonglong QmlUiBridge::projectionSeedForIndex(int index) const
@@ -2170,8 +2379,9 @@ void QmlUiBridge::startCacheBuild()
         m_window->m_w->bRadius->setValue(cacheBuildRadius());
     m_window->setBuildModeActive(true);
     m_window->startSearch();
-    m_running = m_window->m_running;
+    m_running = running();
     emit runningChanged();
+    emitIfChangedBool("canStart", canStart(), "canStartChanged");
 }
 
 void QmlUiBridge::removeCachePack(const QString& file)
@@ -2280,6 +2490,21 @@ void QmlUiBridge::poll()
     emitIfChanged("eta", eta(), "etaChanged");
     emitIfChanged("resultSummary", resultSummary(), "resultSummaryChanged");
     emitIfChanged("resultReport", resultReport(), "resultReportChanged");
+    // v3.18.5：结构化多人结果 + 搜索快照 meta 的变更通知。
+    // 签名同时覆盖状态、用时、方案数和原始报告（onBest 的实时更新也会触发）。
+    {
+        const QString multiSig = m_window->m_multiResultState + QLatin1Char('|') +
+                                 QString::number(m_window->m_multiResultElapsedMs) + QLatin1Char('|') +
+                                 QString::number(static_cast<int>(m_window->m_multiPlans.size())) +
+                                 QLatin1Char('|') + resultReport() +
+                                 (multiResultMeta().value(QStringLiteral("stale")).toBool()
+                                      ? QStringLiteral("|stale")
+                                      : QStringLiteral("|fresh"));
+        if (multiSig != m_lastMultiResultSig) {
+            m_lastMultiResultSig = multiSig;
+            emit multiResultChanged();
+        }
+    }
     emitIfChangedInt("ringScanMode", ringScanMode(), "ringScanModeChanged");
     emitIfChangedBool("minCoverageEnabled", minCoverageEnabled(), "coverageChanged");
     emitIfChanged("minCoverage", minCoverage(), "coverageChanged");

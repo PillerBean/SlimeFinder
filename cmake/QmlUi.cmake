@@ -1,4 +1,4 @@
-﻿# QmlUi.cmake - v3.18.0 UI rebuild foundation target.
+# QmlUi.cmake - v3.18.0 UI rebuild foundation target.
 # The old Widgets executable remains the shipped UI during migration.
 set_source_files_properties(src/ui_qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
@@ -37,6 +37,8 @@ qt_add_qml_module(SlimeFinderQml
         src/ui_qml/components/UpdateOverlay.qml
         src/ui_qml/components/AppSwitch.qml
         src/ui_qml/components/HardwareActivityPanel.qml
+        src/ui_qml/components/MultiFarmPlanCard.qml
+        src/ui_qml/components/MultiFarmResultView.qml
         src/ui_qml/components/SettingsRow.qml
         src/ui_qml/components/Field.qml
         src/ui_qml/components/SegmentedControl.qml

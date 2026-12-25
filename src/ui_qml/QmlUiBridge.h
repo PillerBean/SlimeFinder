@@ -110,6 +110,9 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString resultSummary READ resultSummary NOTIFY resultSummaryChanged)
     Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
     Q_PROPERTY(int resultCount READ resultCount NOTIFY resultsChanged)
+    // v3.18.5：多人农场结构化结果（卡片）与搜索时参数快照。
+    Q_PROPERTY(QVariantList multiPlans READ multiPlans NOTIFY multiResultChanged)
+    Q_PROPERTY(QVariantMap multiResultMeta READ multiResultMeta NOTIFY multiResultChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(int languageRevision READ languageRevision NOTIFY languageChanged)
@@ -218,32 +221,32 @@ public:
     int ringScanMode() const;
     void setRingScanMode(int value);
     bool minCoverageEnabled() const;
-    void setMinCoverageEnabled(bool value);
+    Q_INVOKABLE void setMinCoverageEnabled(bool value);
     double minCoverage() const;
-    void setMinCoverage(double value);
+    Q_INVOKABLE void setMinCoverage(double value);
     int bedrockSimDistance() const;
-    void setBedrockSimDistance(int value);
+    Q_INVOKABLE void setBedrockSimDistance(int value);
     int multiCenterX() const;
-    void setMultiCenterX(int value);
+    Q_INVOKABLE void setMultiCenterX(int value);
     int multiCenterZ() const;
-    void setMultiCenterZ(int value);
+    Q_INVOKABLE void setMultiCenterZ(int value);
     int multiSearchHalf() const;
-    void setMultiSearchHalf(int value);
+    Q_INVOKABLE void setMultiSearchHalf(int value);
     int multiScatterHalf() const;
-    void setMultiScatterHalf(int value);
+    Q_INVOKABLE void setMultiScatterHalf(int value);
     int multiPortalCount() const;
-    void setMultiPortalCount(int value);
+    Q_INVOKABLE void setMultiPortalCount(int value);
     double multiTimeHours() const;
-    void setMultiTimeHours(double value);
+    Q_INVOKABLE void setMultiTimeHours(double value);
     bool multiInfiniteTime() const;
-    void setMultiInfiniteTime(bool value);
+    Q_INVOKABLE void setMultiInfiniteTime(bool value);
     int multiMode() const;
-    void setMultiMode(int value);
+    Q_INVOKABLE void setMultiMode(int value);
 
     QString multiEstimate() const;
     QString multiHint() const;
     double multiSimQ() const;
-    void setMultiSimQ(double value);
+    Q_INVOKABLE void setMultiSimQ(double value);
     QString multiSimUpper() const;
     QString multiSimRatio() const;
     QString multiSimPrevious() const;
@@ -254,6 +257,8 @@ public:
     QString resultSummary() const;
     QVariantList results() const;
     int resultCount() const;
+    QVariantList multiPlans() const;
+    QVariantMap multiResultMeta() const;
     QString lastError() const;
     QVariantMap settings() const;
     QVariantList cachePacks() const;
@@ -294,6 +299,9 @@ public:
     Q_INVOKABLE void applyPreset(int preset);
     Q_INVOKABLE void copyResultCommand(int index);
     Q_INVOKABLE void focusResult(int index);
+    // v3.18.5：多人结果行/全文复制、方案地图联动（不改搜索逻辑）。
+    Q_INVOKABLE void copyText(const QString& text);
+    Q_INVOKABLE void focusMultiPlan(int index);
     Q_INVOKABLE QVariantMap projectionInfo(int index, const QString& architecture,
                                                const QString& portalAxis, const QString& fillBlock) const;
     Q_INVOKABLE QString projectionDefaultPath(int index, const QString& architecture,
@@ -385,6 +393,7 @@ signals:
     void resultReportChanged();
     void resultSummaryChanged();
     void resultsChanged();
+    void multiResultChanged();
     void lastErrorChanged();
     void settingsChanged();
     void languageChanged();
@@ -430,6 +439,19 @@ private:
     bool m_downloadActive = false;
 
     QVariantList m_results;
+    QString m_lastMultiResultSig;
+    // v3.18.5：多人搜索开始时的展示快照（用于结果卡「当时参数」与修改后的过期提示）。
+    QString m_multiStartSeed;
+    QString m_multiStartVersion;
+    QString m_multiStartWorldGen;
+    int m_multiStartCenterX = 0;
+    int m_multiStartCenterZ = 0;
+    int m_multiStartSearchHalf = 0;
+    int m_multiStartScatterHalf = 0;
+    int m_multiStartPortalCount = 0;
+    int m_multiStartMode = 0;
+    double m_multiStartBudgetHours = 0.5;
+    bool m_multiStartInfinite = false;
     QString m_lastResultText;
     QString m_lastError;
     QHash<QString, QVariant> m_last;

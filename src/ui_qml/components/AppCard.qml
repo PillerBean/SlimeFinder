@@ -59,20 +59,21 @@ Rectangle {
                     font.pixelSize: 9
                 }
             }
-            Item { Layout.fillWidth: true }
             Text {
                 visible: root.hint.length > 0
                 text: root.hint
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: 10
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
             }
         }
 
         ColumnLayout {
             id: contentColumn
             Layout.fillWidth: true
-            Layout.fillHeight: true
             Layout.alignment: Qt.AlignTop
             spacing: 8
         }

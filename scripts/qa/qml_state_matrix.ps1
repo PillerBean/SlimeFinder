@@ -49,7 +49,7 @@ function Run-Scenario([string]$name, [int]$waitMs, [hashtable]$envMap) {
     if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep -Milliseconds 500 }
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
     $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
-    $lines = @($text -split "`r?`n" | Where-Object { $_ -match 'QML_SESSION' })
+    $lines = @($text -split "`r?`n" | Where-Object { $_ -match 'QML_SESSION|QML_MULTI' })
     Write-Host ("== " + $name + " ==")
     $lines | ForEach-Object { Write-Host ("  " + $_) }
     return ,$lines
@@ -60,6 +60,14 @@ function Assert-Phase([string[]]$lines, [string]$phase, [string]$scenario) {
         $script:failed++
     } else {
         Write-Host ("  [PASS] " + $scenario + " phase " + $phase) -ForegroundColor Green
+    }
+}
+function Assert-Multi([string[]]$lines, [string]$pattern, [string]$scenario) {
+    if (-not ($lines | Where-Object { $_ -match $pattern })) {
+        Write-Host ("  [FAIL] " + $scenario + " missing " + $pattern) -ForegroundColor Red
+        $script:failed++
+    } else {
+        Write-Host ("  [PASS] " + $scenario + " has " + $pattern) -ForegroundColor Green
     }
 }
 
@@ -86,6 +94,21 @@ try {
         Write-Host "  [FAIL] cancel unexpectedly produced Empty" -ForegroundColor Red
         $script:failed++
     }
+
+    # v3.18.5：多传送门农场正式化后的取消/完成状态（与单人共用同一运行状态机）。
+    $multiCancel = Run-Scenario "multi_cancel" 7000 @{
+        SLIME_QML_AUTOSTART = "1"; SLIME_QML_MODE = "2"; SLIME_QML_SEED = "52";
+        SLIME_QML_MULTI_HALF = "256"; SLIME_QML_CANCEL_AFTER = "2500"; SLIME_QML_GPU_ENABLED = "0"
+    }
+    Assert-Multi $multiCancel 'QML_MULTI\s+running' "multi_cancel"
+    Assert-Multi $multiCancel 'QML_MULTI\s+cancelled' "multi_cancel"
+
+    $multiComplete = Run-Scenario "multi_complete" 18000 @{
+        SLIME_QML_AUTOSTART = "1"; SLIME_QML_MODE = "2"; SLIME_QML_SEED = "52";
+        SLIME_QML_MULTI_HALF = "8"; SLIME_QML_GPU_ENABLED = "0"
+    }
+    Assert-Multi $multiComplete 'QML_MULTI\s+running' "multi_complete"
+    Assert-Multi $multiComplete 'QML_MULTI\s+complete' "multi_complete"
 
     # Empty-by-search is covered by the C++ state-machine unit test; a live
     # empty run depends on search duration and is intentionally not asserted here.

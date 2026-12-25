@@ -1396,5 +1396,8 @@
   "ui.start_point": "Start point",
   "ui.start_point_block_hint": "Enter block coordinates; chunk coordinates are derived automatically.",
   "ui.block_unit": "blocks",
-  "ui.bedrock_checker_arch_note": "Bedrock 1.18+: Checker Layered (16 floors -64..-4, portals -63..-3; no portal above Y0; AFK point recomputed from final efficiency)."
+  "ui.bedrock_checker_arch_note": "Bedrock 1.18+: Checker Layered (16 floors -64..-4, portals -63..-3; no portal above Y0; AFK point recomputed from final efficiency).",
+  "ui.multiFarm.result.noPlan": "No plan was found: check the seed, search range and time budget.",
+  "ui.multiFarm.result.noPlanCancelled": "Cancelled before any plan was found.",
+  "ui.multiFarm.result.noPlanBudget": "Time budget expired before any plan was found; try a larger budget or search range."
 }

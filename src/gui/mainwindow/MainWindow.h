@@ -265,6 +265,9 @@ private:
     void runMultiFarmSearch();
     void updateMultiFarmEstimate();
     void onMultiFarmFinished(const MultiFarmResult& result);
+    // v3.18.5：多人结果卡片的地图联动（只切换已得方案的地图 overlay，不重新搜索）。
+    void focusMultiPlan(int index);
+    void applyMultiFarmPlanMapView(const MultiFarmPlan& plan);
     void stopMultiFarmForShutdown();
     // v3.15.2（UI 需求 3）：多人农场 → 底部「过程 · 进度」流水（GUI 线程调用；按墙钟限速）。
     // force=true 用于开始/结束/取消等关键节点（不受 500ms 节流限制）。
@@ -539,6 +542,18 @@ private:
     std::thread m_multiThread;
     std::thread m_gpuBenchThread;
     std::vector<MultiFarmPlan> m_multiPlans;
+    // v3.18.5：多人农场结果的「搜索时快照」与结果状态（供结构化结果卡/地图联动/摘要使用）；
+    //   结果卡上的中心/半径/模式等必须来自发起搜索时的值，不能在完成时读取当前表单。
+    QString m_multiResultState = QStringLiteral("idle"); // idle/running/complete/cancelled/budget/failed
+    int m_multiResultCenterX = 0;      // 主世界方块（搜索时快照）
+    int m_multiResultCenterZ = 0;
+    int m_multiResultSearchHalf = 0;   // 主世界方块
+    int m_multiResultScatterHalf = 0;  // 主世界方块
+    int m_multiResultPortalCount = 0;
+    int m_multiResultSearchMode = 0;   // 0=全量精确 1=快速全图
+    int m_multiResultWorldGenType = 0;
+    int m_multiResultSingleBiomeId = 0;
+    qint64 m_multiResultElapsedMs = 0;
     // v3.15.3：最近一次多人农场计算的 GPU 使用诊断（GUI 自检/探针/日志用；镜像 result 字段）。
     bool m_lastMultiGpuRequested = false;
     bool m_lastMultiGpuUsed = false;

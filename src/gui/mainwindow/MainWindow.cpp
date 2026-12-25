@@ -810,9 +810,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                                .trimmed()
                                .toStdString()
                          : cfgString(langCfg, "settings.language", "zh");
-        slime::ui::setLanguage(lang == "en" ? slime::ui::Language::English
-                                  : (lang == "zh-TW" || lang == "tw") ? slime::ui::Language::Traditional
-                                  : slime::ui::Language::Chinese);
+        // 与设置页切换时的判定保持一致：设置里持久化的是 en-US / zh-TW / zh-CN，
+        // 不能只认 "en" / "zh-TW"，否则重启后 QML 已是英文、C++ ui.* 文案却仍是中文。
+        std::string langLower = lang;
+        std::transform(langLower.begin(), langLower.end(), langLower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool enLang = (langLower == "en" || langLower == "en-us" || langLower == "en_us" ||
+                             langLower == "english");
+        const bool twLang = (langLower == "zh-tw" || langLower == "zh_tw" || langLower == "tw" ||
+                             langLower == "zh-hant");
+        slime::ui::setLanguage(enLang ? slime::ui::Language::English
+                                      : (twLang ? slime::ui::Language::Traditional
+                                                : slime::ui::Language::Chinese));
     }
     buildUi();
     // v3.14.1：无配置时默认使用当前最新正式版地图/群系（Java 26.3）。
@@ -1341,7 +1350,6 @@ static bool selftestArea(const char* area)
 #include "MainWindowSelfTest315.inc"
 
 } // namespace slime
-
 
 
 

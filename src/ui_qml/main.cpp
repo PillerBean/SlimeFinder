@@ -117,6 +117,10 @@ int main(int argc, char** argv)
         qEnvironmentVariableIntValue("SLIME_QML_UPDATE"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialExportPreview"),
         qEnvironmentVariableIntValue("SLIME_QML_EXPORT_PREVIEW"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialConfigScroll"),
+        qEnvironmentVariableIntValue("SLIME_QML_CONFIG_SCROLL"));
+    engine.rootContext()->setContextProperty(QStringLiteral("initialMultiQa"),
+        qEnvironmentVariableIntValue("SLIME_QML_MULTI_QA"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialWidth"),
         qEnvironmentVariableIntValue("SLIME_QML_WIDTH"));
     engine.rootContext()->setContextProperty(QStringLiteral("initialHeight"),

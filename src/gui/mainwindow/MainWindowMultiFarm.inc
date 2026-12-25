@@ -517,6 +517,18 @@ void MainWindow::runMultiFarmSearch()
     m_multiStreamLastMs = 0;
     clearResultsForNewSearch();
     setRunningUi(true);
+    // v3.18.5：结果卡/报告/地图联动使用发起搜索时的参数快照，而不是完成时的表单值。
+    // 注意 setRunningUi(true) 内部还会调用一次 clearResultsForNewSearch()，所以快照必须在其后写。
+    m_multiResultState = QStringLiteral("running");
+    m_multiResultCenterX = centerX;
+    m_multiResultCenterZ = centerZ;
+    m_multiResultSearchHalf = searchHalf;
+    m_multiResultScatterHalf = scatterHalf;
+    m_multiResultPortalCount = portalCount;
+    m_multiResultSearchMode = static_cast<int>(searchMode);
+    m_multiResultWorldGenType = static_cast<int>(m_worldGen.type);
+    m_multiResultSingleBiomeId = m_worldGen.singleBiomeId;
+    m_multiResultElapsedMs = 0;
     // v3.15.2（sim-upper）：搜索开始快照 q；候选数用核心同口径公式（全区域原始位置数）。
     // 注意必须在 setRunningUi(true) 之后：它会再次 clearResultsForNewSearch()（含失效旧模拟）。
     // q 控件随其它输入在下面 setInputsEnabled(false) 一起锁定，搜索中不再变化。
@@ -636,6 +648,7 @@ void MainWindow::runMultiFarmSearch()
                 if (!m_multiFarmSearching) return;
                 m_multiPlans.clear();
                 m_multiPlans.push_back(plan);
+                m_multiResultElapsedMs = elapsedMs;
                 if (m_w->resultView) {
                     m_w->resultView->setPlainText(
                         multiFarmInterimText(plan, centerX, centerZ, searchHalf, elapsedMs));
@@ -693,6 +706,9 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     m_w->progress->setValue(result.ok ? 1000 : 0);
 
     if (!result.ok) {
+        m_multiPlans.clear();
+        m_multiResultState = QStringLiteral("failed");
+        m_multiResultElapsedMs = result.elapsedMs;
         QString msg = QString::fromStdString(result.error);
         // v3.15.5：核心兜底拒绝（Java <1.18）在 GUI 侧给出本地化提示，而不是裸英文诊断。
         if (result.error.find("requires Java 1.18+") != std::string::npos) {
@@ -714,19 +730,46 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     }
 
     m_multiPlans = result.best;
+    if (m_multiPlans.empty()) {
+        // 取消/预算到期时核心可能尚未产生任何方案：不是失败，必须保留真实的取消/到期语义。
+        m_multiResultState = result.cancelled
+                                 ? QStringLiteral("cancelled")
+                                 : (!result.complete ? QStringLiteral("budget")
+                                                     : QStringLiteral("complete"));
+        m_multiResultElapsedMs = result.elapsedMs;
+        const QString statusText =
+            result.cancelled
+                ? slime::ui::t("ui.multiFarm.result.noPlanCancelled")
+                : (!result.complete ? slime::ui::t("ui.multiFarm.result.noPlanBudget")
+                                    : slime::ui::t("ui.multiFarm.result.noPlan"));
+        if (m_w->resultView) {
+            m_w->resultView->show();
+            m_w->resultView->setPlainText(statusText);
+        }
+        addFeedback(result.cancelled ? 0 : 1, statusText);
+        setStatus(statusText);
+        if (m_w->progressInfo) m_w->progressInfo->setText(statusText);
+        updateStartEnabled();
+        return;
+    }
+    m_multiResultState = result.cancelled
+                             ? QStringLiteral("cancelled")
+                             : (result.complete ? QStringLiteral("complete")
+                                                : QStringLiteral("budget"));
+    m_multiResultElapsedMs = result.elapsedMs;
     const MultiFarmPlan& plan = m_multiPlans.front();
     // v3.15.2（sim-upper）：收尾补算（若搜索太短没冻结）并更新最终「较上次最优」状态，
     // 之后左侧面板与右侧结果文本都读取同一份最终状态。
     finishMultiFarmSimulation(result, plan.scoreScaled);
-    // v3.15.2：完成时按控件当前（新单位）值换算内部方块，供报告/覆盖层使用。
-    const int centerChunkX = m_w->multiCenterX ? m_w->multiCenterX->value() : 0;
-    const int centerChunkZ = m_w->multiCenterZ ? m_w->multiCenterZ->value() : 0;
-    const int searchHalfChunks = m_w->multiSearchHalf ? m_w->multiSearchHalf->value() : 0;
-    const int scatterHalfNether = m_w->multiScatterHalf ? m_w->multiScatterHalf->value() : 0;
-    const int centerX = multiFarmCenterXBlocks(centerChunkX);
-    const int centerZ = multiFarmCenterZBlocks(centerChunkZ);
-    const int searchHalfBlocks = multiFarmSearchHalfBlocks(searchHalfChunks);
-    const int scatterHalfBlocks = multiFarmScatterHalfBlocks(scatterHalfNether);
+    // v3.18.5：报告/覆盖层使用搜索开始时的快照（此前读取完成时表单，存在被改值后语义错位风险）。
+    const int centerChunkX = m_multiResultCenterX / kMultiBlocksPerOverworldChunk;
+    const int centerChunkZ = m_multiResultCenterZ / kMultiBlocksPerOverworldChunk;
+    const int searchHalfChunks = m_multiResultSearchHalf / kMultiBlocksPerOverworldChunk;
+    const int scatterHalfNether = m_multiResultScatterHalf / kMultiOverworldBlocksPerNetherBlock;
+    const int centerX = m_multiResultCenterX;
+    const int centerZ = m_multiResultCenterZ;
+    const int searchHalfBlocks = m_multiResultSearchHalf;
+    const int scatterHalfBlocks = m_multiResultScatterHalf;
     // v3.15.4（i18n）：结果正文全部来自语言包（此前硬编码中文，英文/繁体界面会混排）。
     QStringList lines;
     lines << slime::ui::t("ui.multiFarm.result.title");
@@ -899,32 +942,7 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                                         .arg(m_multiPlans.size()));
     }
 
-    if (m_map) {
-        applyMultiFarmOverlay(m_map, plan, centerX, centerZ, searchHalfBlocks);
-        m_map->setResults({});
-        m_map->setAfkCandidates({});
-        const int searchHalf = searchHalfBlocks;
-        if (!plan.windows.empty()) {
-            QRect unionRect = QRect(plan.windows.front().minX, plan.windows.front().minZ,
-                                    plan.windows.front().maxX - plan.windows.front().minX + 1,
-                                    plan.windows.front().maxZ - plan.windows.front().minZ + 1);
-            for (const auto& w : plan.windows) {
-                unionRect = unionRect.united(QRect(w.minX, w.minZ, w.maxX - w.minX + 1,
-                                                   w.maxZ - w.minZ + 1));
-            }
-            const int vw = (std::max)(200, m_map->width());
-            const int vh = (std::max)(200, m_map->height());
-            const double sx = static_cast<double>(vw) / (std::max)(1, unionRect.width()) * 0.82;
-            const double sz = static_cast<double>(vh) / (std::max)(1, unionRect.height()) * 0.82;
-            m_map->setView(unionRect.center().x() + 0.5, unionRect.center().y() + 0.5,
-                           (std::max)(0.02, (std::min)(sx, sz)));
-        } else {
-            m_map->setView(centerX, centerZ,
-                           (std::max)(0.02, static_cast<double>(m_map->width()) /
-                                                (2.0 * (searchHalf + 128.0))));
-        }
-        m_map->refreshNow();
-    }
+    applyMultiFarmPlanMapView(plan);
     if (m_w->progressInfo) {
         m_w->progressInfo->setText(slime::ui::t("ui.multiFarm.finished").arg(plan.score, 0, 'f', 6));
     }
@@ -961,6 +979,46 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                        .arg(result.cancelled ? slime::ui::t("ui.multiFarm.cancelSuffix")
                                              : QString()));
     updateStartEnabled();
+}
+
+// v3.18.5：把指定并列方案显示到地图（窗口/传送门/假人 overlay 与视野）。
+// 结果卡点击「在地图查看」时调用；只切换地图显示，不改变结果/不重新搜索。
+void MainWindow::applyMultiFarmPlanMapView(const MultiFarmPlan& plan)
+{
+    if (!m_map) return;
+    const int centerX = m_multiResultCenterX;
+    const int centerZ = m_multiResultCenterZ;
+    const int searchHalf = m_multiResultSearchHalf;
+    applyMultiFarmOverlay(m_map, plan, centerX, centerZ, searchHalf);
+    m_map->setResults({});
+    m_map->setAfkCandidates({});
+    if (!plan.windows.empty()) {
+        QRect unionRect = QRect(plan.windows.front().minX, plan.windows.front().minZ,
+                                plan.windows.front().maxX - plan.windows.front().minX + 1,
+                                plan.windows.front().maxZ - plan.windows.front().minZ + 1);
+        for (const auto& w : plan.windows) {
+            unionRect = unionRect.united(QRect(w.minX, w.minZ, w.maxX - w.minX + 1,
+                                               w.maxZ - w.minZ + 1));
+        }
+        const int vw = (std::max)(200, m_map->width());
+        const int vh = (std::max)(200, m_map->height());
+        const double sx = static_cast<double>(vw) / (std::max)(1, unionRect.width()) * 0.82;
+        const double sz = static_cast<double>(vh) / (std::max)(1, unionRect.height()) * 0.82;
+        m_map->setView(unionRect.center().x() + 0.5, unionRect.center().y() + 0.5,
+                       (std::max)(0.02, (std::min)(sx, sz)));
+    } else {
+        m_map->setView(centerX, centerZ,
+                       (std::max)(0.02, static_cast<double>(m_map->width()) /
+                                            (2.0 * (searchHalf + 128.0))));
+    }
+    m_map->refreshNow();
+}
+
+void MainWindow::focusMultiPlan(int index)
+{
+    if (m_multiFarmSearching || !m_map) return;
+    if (index < 0 || index >= static_cast<int>(m_multiPlans.size())) return;
+    applyMultiFarmPlanMapView(m_multiPlans[static_cast<size_t>(index)]);
 }
 
 void MainWindow::stopMultiFarmForShutdown()
