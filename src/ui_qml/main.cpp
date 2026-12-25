@@ -35,7 +35,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("SlimeFinder"));
     QCoreApplication::setApplicationName(QStringLiteral("SlimeFinder QML"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.3.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.18.4.0"));
     app.setQuitOnLastWindowClosed(true);
 
     slime::ui::initTextCatalog();

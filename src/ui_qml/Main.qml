@@ -12,7 +12,7 @@ Window {
     minimumWidth: 1000
     minimumHeight: 650
     visible: true
-    title: "SlimeFinder v3.18.3.0"
+    title: "SlimeFinder v3.18.4.0"
     color: Theme.paper
 
     property string fsMode: backend.settings.fullscreenMode
