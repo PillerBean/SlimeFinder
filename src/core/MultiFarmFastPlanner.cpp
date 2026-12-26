@@ -430,6 +430,13 @@ struct FastGpuRuntime {
     bool weightUsed = false;
     int64_t weightCells = 0;
     std::string weightSkipReason;
+    // v3.19.x（strict-fast-eval）：快速档逐位置 GPU 评估（候选池 + 局域交换 + 并集评分）诊断
+    bool fastEvalUsed = false;
+    int64_t fastEvalPositions = 0;
+    int64_t fastEvalCalls = 0;
+    int64_t fastEvalUs = 0;
+    int64_t fastEvalCpuPositions = 0;  // 因 K/poolN 超限或局部模式未接入而沿用 CPU eval 的位置数
+    std::string fastEvalSkipReason;
     bool tileDisabled = false;   // 瓦片路径失败后本轮禁用（避免重复失败开销）
     std::string bitmapSkipReason;
     std::string scoreSkipReason;
@@ -1552,6 +1559,76 @@ bool candidateBounds(const SmallRect& small, int& nMinX, int& nMaxX, int& nMinZ,
     return nMaxX >= nMinX && nMaxZ >= nMinZ;
 }
 
+// v3.19.x（strict-fast-eval）：候选抽样几何。CPU evaluateFastPosition 与 GPU 描述符
+// （FastEvalMeta）共用本函数，保证 stride / pick / poolN 公式只保留一份、逐位一致。
+struct FastEvalGeom {
+    int nMinX = 0, nMaxX = 0, nMinZ = 0, nMaxZ = 0;
+    int nxCount = 0, nzCount = 0;
+    int stride = 1;
+    int pick = 0;
+    int poolN = 0;
+    bool valid = false;
+};
+
+FastEvalGeom fastEvalGeom(const SmallRect& small, int portalCount, int candidateCap)
+{
+    FastEvalGeom g;
+    if (!candidateBounds(small, g.nMinX, g.nMaxX, g.nMinZ, g.nMaxZ)) return g;
+    g.nxCount = g.nMaxX - g.nMinX + 1;
+    g.nzCount = g.nMaxZ - g.nMinZ + 1;
+    const int64_t totalCandidates = static_cast<int64_t>(g.nxCount) * g.nzCount;
+    if (totalCandidates < portalCount) return g;
+    int stride = 1;
+    if (candidateCap > 0 && totalCandidates > candidateCap) {
+        stride = static_cast<int>(std::floor(std::sqrt(static_cast<double>(totalCandidates) /
+                                                       static_cast<double>(candidateCap))));
+        if (stride < 1) stride = 1;
+        auto sampleCount = [&](int s) {
+            return static_cast<int64_t>((g.nxCount - 1) / s + 1) *
+                   static_cast<int64_t>((g.nzCount - 1) / s + 1);
+        };
+        while (stride > 1 && sampleCount(stride) < portalCount) --stride;
+        if (sampleCount(stride) < portalCount) stride = 1;
+    }
+    const int64_t sampledCount = static_cast<int64_t>((g.nxCount - 1) / stride + 1) *
+                                 static_cast<int64_t>((g.nzCount - 1) / stride + 1);
+    if (sampledCount < portalCount) return g;
+    g.stride = stride;
+    g.pick = (std::min)(portalCount, static_cast<int>(sampledCount));
+    g.poolN = (std::min)(static_cast<int>(sampledCount), (std::max)(g.pick + 8, g.pick * 4));
+    g.valid = true;
+    return g;
+}
+
+// v3.19.x（strict-fast-eval）：宿主构建 8 方块子格加权前缀和（GPU 并集评分输入）。
+//   weights: chunk 权重网格（z 行主序，w*h；已按 slime 清零，1e9 定点）。
+//   子格 (sx,sz) 权重 = 64 * weights[(sz>>1)*w + (sx>>1)]（8×8 方块 = 64 方块，单 chunk）。
+//   out: (2h+1)*(2w+1) 个 int64，P[z*(2w+1)+x] = Σ_{zz<z, xx<x} 子格权重。
+// 与 slime_kernel.cl 的 fev_union_score 读取口径逐位一致；一次性数据准备，不是搜索判定。
+void buildFastEvalSubcellPrefix(const int64_t* weights, int w, int h, std::vector<int64_t>& out)
+{
+    const int pw = 2 * w;
+    const int ph = 2 * h;
+    const int stride = pw + 1;
+    out.assign(static_cast<size_t>(ph + 1) * static_cast<size_t>(stride), 0);
+    // 行前缀写入第 z+1 行（第 0 行保持全 0），随后按列累加 → P[z][x] = Σ_{zz<z, xx<x}。
+    for (int z = 0; z < ph; ++z) {
+        const int cz = z >> 1;
+        const int64_t* wrow = weights + static_cast<size_t>(cz) * static_cast<size_t>(w);
+        int64_t* row = out.data() + static_cast<size_t>(z + 1) * static_cast<size_t>(stride);
+        int64_t acc = 0;
+        for (int x = 0; x < pw; ++x) {
+            acc += 64LL * wrow[x >> 1];
+            row[x + 1] = acc;
+        }
+    }
+    for (int z = 0; z < ph; ++z) {
+        int64_t* cur = out.data() + static_cast<size_t>(z + 1) * static_cast<size_t>(stride);
+        const int64_t* prev = out.data() + static_cast<size_t>(z) * static_cast<size_t>(stride);
+        for (int x = 0; x <= pw; ++x) cur[x] += prev[x];
+    }
+}
+
 // v3.19.0（strict-backend）：严格模式局部路径的逐位置 GPU 窗口得分表。
 // 用覆盖该位置的 GPU 瓦片（tile.words / tile.weight，几何为 [小方形 ± 窗口] 或更大簇瓦片）
 // 作为 window_scores 输入，按候选矩形分块计算全部候选的单窗口得分。调用方随后仍按与 CPU
@@ -1707,32 +1784,14 @@ bool evaluateFastPosition(const MultiFarmOptions& opts,
     out.small = small;
     if (abort.check()) return false;
     const int64_t tStage0 = profile ? nowUs() : 0;
-    int nMinX = 0, nMaxX = 0, nMinZ = 0, nMaxZ = 0;
-    if (!candidateBounds(small, nMinX, nMaxX, nMinZ, nMaxZ)) return false;
-    const int64_t totalCandidates = static_cast<int64_t>(nMaxX - nMinX + 1) *
-                                    static_cast<int64_t>(nMaxZ - nMinZ + 1);
-    if (totalCandidates < opts.portalCount) return false;
-
-    // 候选抽样：控制单位置 CPU 窗口评分成本（粗算时 step>1，细化后 step=1）。
-    int stride = 1;
-    if (candidateCap > 0 && totalCandidates > candidateCap) {
-        stride = static_cast<int>(std::floor(std::sqrt(static_cast<double>(totalCandidates) /
-                                                       static_cast<double>(candidateCap))));
-        if (stride < 1) stride = 1;
-        auto sampleCount = [&](int s) {
-            const int64_t sx = (nMaxX - nMinX) / s + 1;
-            const int64_t sz = (nMaxZ - nMinZ) / s + 1;
-            return sx * sz;
-        };
-        while (stride > 1 && sampleCount(stride) < opts.portalCount) --stride;
-        if (sampleCount(stride) < opts.portalCount) stride = 1;
-    }
-    const int64_t sampledCount = static_cast<int64_t>((nMaxX - nMinX) / stride + 1) *
-                                 static_cast<int64_t>((nMaxZ - nMinZ) / stride + 1);
-    if (sampledCount < opts.portalCount) return false;
-    const int pick = (std::min)(opts.portalCount, static_cast<int>(sampledCount));
-    const int poolN = (std::min)(static_cast<int>(sampledCount),
-                                 (std::max)(pick + 8, pick * 4));
+    // v3.19.x（strict-fast-eval）：候选抽样几何抽到 fastEvalGeom()，CPU 与 GPU 描述符共用。
+    const FastEvalGeom geom = fastEvalGeom(small, opts.portalCount, candidateCap);
+    if (!geom.valid) return false;
+    const int nMinX = geom.nMinX, nMaxX = geom.nMaxX;
+    const int nMinZ = geom.nMinZ, nMaxZ = geom.nMaxZ;
+    const int stride = geom.stride;
+    const int pick = geom.pick;
+    const int poolN = geom.poolN;
     const auto betterSingle = [](const Candidate& a, const Candidate& b) {
         if (a.singleScore != b.singleScore) return a.singleScore > b.singleScore;
         if (a.nz != b.nz) return a.nz < b.nz;
@@ -2147,6 +2206,10 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
         result.gpuScoreCandidates = gpuRt.scoreUsed ? gpuRt.scoreCandidates : 0;
         result.gpuWeightUsed = gpuRt.weightUsed;
         result.gpuWeightCells = gpuRt.weightCells;
+        result.gpuFastEvalUsed = gpuRt.fastEvalUsed;
+        result.gpuFastEvalPositions = gpuRt.fastEvalPositions;
+        result.gpuFastEvalUs = gpuRt.fastEvalUs;
+        result.gpuFastEvalSkipReason = gpuRt.fastEvalSkipReason;
         if (!gpuRt.bitmapUsed && gpuRt.bitmapSkipReason.empty())
             gpuRt.bitmapSkipReason = "strict GPU mode: " + why;
         if (!gpuRt.scoreUsed && gpuRt.scoreSkipReason.empty())
@@ -2501,6 +2564,21 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             }
         }
     }
+    // v3.19.x（strict-fast-eval）：严格全局模式：用 GPU 生成的权重网格（已按 slime 清零）
+    // 构建一次 8 方块子格加权前缀和（所有位置共享），供 GPU 候选池/局域交换/并集评分内核使用。
+    // 前缀是权重网格的确定性数据准备（O(cells)），不是搜索判定；候选/交换/并集均在 GPU。
+    std::vector<int64_t> fastEvalSharedPrefix;
+    bool fastEvalGlobalReady = false;
+    if (gpuRt.strict && useGlobal) {
+        if (gpuRt.scoreUsed && gpuRt.weightUsed && grid.w > 0 && grid.h > 0 &&
+            gridGpu.weights.size() == static_cast<size_t>(grid.w) * static_cast<size_t>(grid.h)) {
+            buildFastEvalSubcellPrefix(gridGpu.weights.data(), grid.w, grid.h,
+                                       fastEvalSharedPrefix);
+            fastEvalGlobalReady = true;
+        } else {
+            return failStrict("fast GPU evaluation prefix unavailable (missing GPU weights)");
+        }
+    }
     // 表已算完：释放 GPU 评分输入权重数组（不参与后续任何计算）。
     std::vector<int64_t>().swap(gridGpu.weights);
     std::vector<uint64_t>().swap(gridGpu.words);
@@ -2578,6 +2656,108 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                 results.assign(static_cast<size_t>(cnt), FastResult{});
                 picks.resize(static_cast<size_t>(cnt) * static_cast<size_t>(pickAlloc));
                 const int64_t tEval0 = profile ? nowUs() : 0;
+                bool gpuEvaluated = false;
+                if (gpuRt.strict && fastEvalGlobalReady && opts.gpu &&
+                    !abortState.stop.load(std::memory_order_relaxed)) {
+                    // v3.19.x（strict-fast-eval）：整批 GPU 评估（候选池 top-poolN + 2 轮局域交换
+                    // + 并集评分）。采样顺序/步长/pick/poolN 与 CPU evaluateFastPosition 完全相同；
+                    // 任一位置 pick/poolN 超出内核约束（K>8 等）则本批沿用既有 CPU eval。
+                    std::vector<FastEvalMeta> metas(static_cast<size_t>(cnt));
+                    bool eligible = true;
+                    for (int i = 0; i < cnt; ++i) {
+                        const FastEvalGeom g = fastEvalGeom(tasks[static_cast<size_t>(base + i)],
+                                                             opts.portalCount, candidateCap);
+                        FastEvalMeta& m = metas[static_cast<size_t>(i)];
+                        m = FastEvalMeta{};
+                        if (!g.valid) {
+                            m.pick = 0;
+                            m.stride = 1;
+                            continue;
+                        }
+                        if (g.pick > kFastEvalMaxPick || g.poolN > kFastEvalMaxPool) {
+                            eligible = false;
+                            break;
+                        }
+                        m.nMinX = g.nMinX;
+                        m.nMaxX = g.nMaxX;
+                        m.nMinZ = g.nMinZ;
+                        m.nMaxZ = g.nMaxZ;
+                        m.stride = g.stride;
+                        m.pick = g.pick;
+                        m.poolN = g.poolN;
+                        m.scoreOff = 0;
+                        m.scoreNxMin = scoreNxMin;
+                        m.scoreNzMin = scoreNzMin;
+                        m.scoreNxCount = static_cast<int>(gpuScoreTable.nxMax - gpuScoreTable.nxMin + 1);
+                        m.prefOff = 0;
+                        m.prefBaseX = 2 * grid.minCX;
+                        m.prefBaseZ = 2 * grid.minCZ;
+                        m.prefW = 2 * grid.w;
+                        m.prefH = 2 * grid.h;
+                    }
+                    if (eligible) {
+                        FastEvalRequest req;
+                        req.meta = metas.data();
+                        req.positionCount = cnt;
+                        req.pickStride = pickAlloc;
+                        req.scores = gpuScoreTableStorage.data();
+                        req.scoreCount = static_cast<int64_t>(gpuScoreTableStorage.size());
+                        req.prefix = fastEvalSharedPrefix.data();
+                        req.prefixCount = static_cast<int64_t>(fastEvalSharedPrefix.size());
+                        req.sharedPrefix = true;
+                        std::vector<int64_t> outScores;
+                        std::vector<int32_t> outPicks;
+                        std::vector<int32_t> outValid;
+                        std::string evalErr;
+                        const int64_t tGpu0 = nowUs();
+                        const bool okEval =
+                            opts.gpu->fastEvalPositions(req, outScores, outPicks, outValid, &evalErr);
+                        const int64_t evalUs = nowUs() - tGpu0;
+                        gpuRt.fastEvalUs += evalUs;
+                        gpuRt.gpuWaitUs += evalUs;
+                        ++gpuRt.fastEvalCalls;
+                        if (!okEval || outScores.size() != static_cast<size_t>(cnt) ||
+                            outValid.size() != static_cast<size_t>(cnt) ||
+                            outPicks.size() != static_cast<size_t>(cnt) *
+                                                   static_cast<size_t>(pickAlloc) * 2) {
+                            abortState.fail(
+                                "fast GPU evaluation failed: " +
+                                (okEval ? std::string("output size mismatch")
+                                        : (evalErr.empty() ? std::string("unknown GPU error")
+                                                           : evalErr)));
+                            return false;
+                        }
+                        gpuRt.fastEvalUsed = true;
+                        gpuRt.fastEvalPositions += cnt;
+                        for (int i = 0; i < cnt; ++i) {
+                            const size_t at = static_cast<size_t>(i);
+                            results[at] = FastResult{};
+                            results[at].small = tasks[static_cast<size_t>(base + i)];
+                            if (!outValid[at]) continue;
+                            const FastEvalGeom g = fastEvalGeom(
+                                results[at].small, opts.portalCount, candidateCap);
+                            results[at].valid = true;
+                            results[at].score = outScores[at];
+                            results[at].pickCount = static_cast<int32_t>(g.pick);
+                            PickedCenter* dst =
+                                picks.data() + at * static_cast<size_t>(pickAlloc);
+                            for (int j = 0; j < g.pick; ++j) {
+                                const size_t po = (at * static_cast<size_t>(pickAlloc) +
+                                                   static_cast<size_t>(j)) * 2;
+                                dst[j].nx = outPicks[po];
+                                dst[j].nz = outPicks[po + 1];
+                            }
+                        }
+                        gpuEvaluated = true;
+                    } else {
+                        gpuRt.fastEvalSkipReason =
+                            "portalCount/poolN exceed GPU fast-eval limits (K<=8, poolN<=32)";
+                    }
+                }
+                if (gpuEvaluated) {
+                    if (profile) evalWallUs += nowUs() - tEval0;
+                } else {
+                gpuRt.fastEvalCpuPositions += cnt;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
 #endif
@@ -2597,6 +2777,7 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                                          workerStats[static_cast<size_t>(slot)], candidateCap);
                 }
                 if (profile) evalWallUs += nowUs() - tEval0;
+                }
             } else {
                 const int64_t tBuild0 = profile ? nowUs() : 0;
                 storages.resize(static_cast<size_t>(cnt));
@@ -2753,6 +2934,14 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                 results.assign(static_cast<size_t>(cnt), FastResult{});
                 picks.resize(static_cast<size_t>(cnt) * static_cast<size_t>(pickAlloc));
                 const int64_t tEval1 = profile ? nowUs() : 0;
+                // v3.19.x（strict-fast-eval）：局部（全图）严格分支本轮仍沿用既有 CPU
+                // evaluateFastPosition（GPU 位图/权重/窗口得分表不变）；如所示记录，不谎称 GPU。
+                if (gpuRt.strict) {
+                    gpuRt.fastEvalCpuPositions += cnt;
+                    if (gpuRt.fastEvalSkipReason.empty())
+                        gpuRt.fastEvalSkipReason =
+                            "local (full-map) mode: GPU fast-eval not wired in this iteration";
+                }
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
 #endif
@@ -3166,6 +3355,10 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     result.gpuWeightUsed = gpuRt.weightUsed;
     result.gpuWeightCells = gpuRt.weightCells;
     result.gpuWeightSkipReason = gpuRt.weightSkipReason;
+    result.gpuFastEvalUsed = gpuRt.fastEvalUsed;
+    result.gpuFastEvalPositions = gpuRt.fastEvalPositions;
+    result.gpuFastEvalUs = gpuRt.fastEvalUs;
+    result.gpuFastEvalSkipReason = gpuRt.fastEvalSkipReason;
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && converged && anySmall;
     result.scoreStats = merger.stats();   // v3.15.2（sim-upper）：最终逐采样位置得分统计
@@ -3195,7 +3388,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      "pred=%lld pred_s=%.1f main_score=%lld final_score=%lld tail_regions=%d "
                      "tail_spread=%lld gpu_nonempty=%d gpu=%d gpu_score=%d gpu_wait_us=%lld "
                      "gpu_table_us=%lld gpu_cands=%lld gpu_cells=%lld gpu_tile_batches=%lld "
-                     "gpu_tile_pos=%lld gpu_score_calls=%lld strict=%d\n",
+                     "gpu_tile_pos=%lld gpu_score_calls=%lld strict=%d fast_eval=%d "
+                     "fast_eval_pos=%lld fast_eval_us=%lld fast_eval_cpu_pos=%lld "
+                     "fast_eval_skip=%s\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(globalBuildUs / 1000),
                      static_cast<long long>(rasterBuildUs / 1000),
@@ -3219,7 +3414,12 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                      static_cast<long long>(gpuRt.bitmapCells),
                      static_cast<long long>(gpuRt.tileBatches),
                      static_cast<long long>(gpuRt.tilePositions),
-                     static_cast<long long>(gpuRt.scoreCalls), gpuRt.strict ? 1 : 0);
+                     static_cast<long long>(gpuRt.scoreCalls), gpuRt.strict ? 1 : 0,
+                     gpuRt.fastEvalUsed ? 1 : 0,
+                     static_cast<long long>(gpuRt.fastEvalPositions),
+                     static_cast<long long>(gpuRt.fastEvalUs),
+                     static_cast<long long>(gpuRt.fastEvalCpuPositions),
+                     gpuRt.fastEvalSkipReason.empty() ? "-" : gpuRt.fastEvalSkipReason.c_str());
     }
     return result;
 }

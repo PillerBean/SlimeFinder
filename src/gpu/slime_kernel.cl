@@ -2383,3 +2383,338 @@ __kernel void multi_farm_top_candidates(
         }
     }
 }
+
+// ===================== v3.19.x (strict-fast-eval): fast-tier per-position evaluation =====================
+// fast_eval_positions: 快速全图档的「候选池 + 2 轮局域交换 + 并集评分」整体 GPU 化。
+// 设计/契约见 docs/planning/strict_fast_eval_gpu_notes.md；描述符见 core/FastEvalGpu.h。
+//
+// 每个 work-group（local size = FEV_WG = 32）处理一个位置 p（get_group_id(0) == p）：
+//   1) 按抽样步长 stride 扫描候选矩形，维护每线程私有 (score DESC, 抽样 flat ASC)
+//      top-poolN，随后与 multi_farm_top_candidates 相同的 32 路确定性归并树得到全组
+//      top-poolN（= CPU betterSingle：score DESC, nz ASC, nx ASC，因 flat 单调）。
+//   2) 局域交换：全部 pick*(poolN-pick) 个 trial 按 (si 主序, ci 次序) 编号 t，
+//      由 32 线程并行计算；每线程记录自己负责的「最小且 score>best 的 t」，barrier 后
+//      tid0 取全局最小 t 接受（= CPU 的「第一个改进 trial」）。最多 2 轮（CPU for pass<2）。
+//   3) 并集评分用容斥：候选窗口在 8 方块子格坐标下是 [nx-16,nx+16)×[nz-16,nz+16) 的
+//      32×32 方块；子格权重 = 64*chunkWeight（每子格 64 方块、完全落在一个 chunk 内），
+//      子格二维前缀和 P[z*(prefW+1)+x] 给任意子格矩形加权面积 O(1)。
+//      score(S) = Σ_{∅≠T⊆S} (-1)^{|T|+1} area(∩_{i∈T} window_i)，与 CPU 掩码 OR 的
+//      popcount*weight 逐位相等（pick ≤ 8 → 至多 255 个子集）。
+// 全部整数、无原子、确定性；输入输出布局见 GpuSession::fastEvalPositions / FastEvalRequest。
+#define FEV_WG 32
+#define FEV_MAX_POOL 32
+#define FEV_MAX_PICK 8
+
+static inline int fev_better(long as, int ai, long bs, int bi)
+{
+    if (ai < 0) return 0;            // padding never beats anything
+    if (bi < 0) return 1;            // real candidate beats padding
+    if (as != bs) return as > bs;    // score DESC
+    return ai < bi;                  // sampled flat ASC == (nz ASC, nx ASC)
+}
+
+// 容斥并集分：x0s/x1s/z0s/z1s 为 pick 个候选窗口的绝对子格包围盒（[x0,x1)×[z0,z1)）。
+// P 指向该位置前缀表（已含 prefOff），pstride = prefW+1。
+static inline long fev_union_score(__private const int* x0s, __private const int* x1s,
+                                   __private const int* z0s, __private const int* z1s,
+                                   const int pick, __global const long* P, const int pstride,
+                                   const int baseX, const int baseZ, const int prefW,
+                                   const int prefH)
+{
+    const int total = 1 << pick;
+    long score = 0;
+    for (int mask = 1; mask < total; ++mask) {
+        int x0 = -0x40000000;
+        int x1 = 0x40000000;
+        int z0 = -0x40000000;
+        int z1 = 0x40000000;
+        int bits = 0;
+        for (int i = 0; i < pick; ++i) {
+            if (mask & (1 << i)) {
+                if (x0s[i] > x0) x0 = x0s[i];
+                if (x1s[i] < x1) x1 = x1s[i];
+                if (z0s[i] > z0) z0 = z0s[i];
+                if (z1s[i] < z1) z1 = z1s[i];
+                ++bits;
+            }
+        }
+        if (x0 >= x1 || z0 >= z1) continue;
+        int lx0 = x0 - baseX;
+        int lx1 = x1 - baseX;
+        int lz0 = z0 - baseZ;
+        int lz1 = z1 - baseZ;
+        // 几何上恒在 [0,prefW]×[0,prefH] 内；防御性夹取（越界说明调用方几何有误）。
+        if (lx0 < 0) lx0 = 0;
+        if (lz0 < 0) lz0 = 0;
+        if (lx1 > prefW) lx1 = prefW;
+        if (lz1 > prefH) lz1 = prefH;
+        if (lx0 >= lx1 || lz0 >= lz1) continue;
+        const long s = P[(size_t)lz1 * (size_t)pstride + (size_t)lx1] -
+                       P[(size_t)lz0 * (size_t)pstride + (size_t)lx1] -
+                       P[(size_t)lz1 * (size_t)pstride + (size_t)lx0] +
+                       P[(size_t)lz0 * (size_t)pstride + (size_t)lx0];
+        if (bits & 1) score += s;
+        else score -= s;
+    }
+    return score;
+}
+
+__kernel void fast_eval_positions(__global const long* scores,
+                                  __global const long* prefix,
+                                  __global const int* meta,
+                                  const int positionCount,
+                                  const int pickStride,
+                                  __global long* outScores,
+                                  __global int* outPicks,
+                                  __global int* outValid)
+{
+    __local long lScore[FEV_WG * FEV_MAX_POOL];
+    __local int lIdx[FEV_WG * FEV_MAX_POOL];
+    __local long poolScore[FEV_MAX_POOL];
+    __local int candNx[FEV_MAX_POOL];
+    __local int candNz[FEV_MAX_POOL];
+    __local int sel[FEV_MAX_PICK];
+    __local int nonSel[FEV_MAX_POOL];
+    __local int trialBestIdx[FEV_WG];
+    __local long trialBestScore[FEV_WG];
+    __local long bestLocal;
+    __local int selChanged;
+    __local int validFlag;
+
+    const int p = (int)get_group_id(0);
+    if (p >= positionCount) return;   // uniform per work-group
+    const int tid = (int)get_local_id(0);
+    __global const int* m = meta + (size_t)p * 17;
+
+    const int nMinX = m[0];
+    const int nMaxX = m[1];
+    const int nMinZ = m[2];
+    const int nMaxZ = m[3];
+    const int stride = m[4];
+    const int pick = m[5];
+    const int poolN = m[6];
+    const int scoreOff = m[7];
+    const int scoreNxMin = m[8];
+    const int scoreNzMin = m[9];
+    const int scoreNxCount = m[10];
+    const int prefOff = m[11];
+    const int prefBaseX = m[12];
+    const int prefBaseZ = m[13];
+    const int prefW = m[14];
+    const int prefH = m[15];
+
+    if (pick <= 0 || pick > FEV_MAX_PICK || poolN <= 0 || poolN > FEV_MAX_POOL || stride <= 0) {
+        if (tid == 0) {
+            outValid[p] = 0;
+            outScores[p] = 0;
+        }
+        return;
+    }
+
+    const int nxCount = nMaxX - nMinX + 1;
+    const int nzCount = nMaxZ - nMinZ + 1;
+    const int snx = (nxCount - 1) / stride + 1;
+    const int snz = (nzCount - 1) / stride + 1;
+
+    // ---- 1) 抽样候选 top-poolN（每线程私有有序表 + 32 路归并） ----
+    long pScore[FEV_MAX_POOL];
+    int pIdx[FEV_MAX_POOL];
+    for (int r = 0; r < FEV_MAX_POOL; ++r) {
+        pScore[r] = -1L;
+        pIdx[r] = -1;
+    }
+    int pn = 0;
+    for (int iz = 0; iz < snz; ++iz) {
+        const int nz = nMinZ + iz * stride;
+        const int rowBase = (nz - scoreNzMin) * scoreNxCount;
+        for (int ix = tid; ix < snx; ix += FEV_WG) {
+            const int nx = nMinX + ix * stride;
+            const long s = scores[(size_t)scoreOff + (size_t)(rowBase + (nx - scoreNxMin))];
+            const int fi = iz * snx + ix;
+            if (pn < poolN) {
+                int pos = pn;
+                while (pos > 0 && fev_better(s, fi, pScore[pos - 1], pIdx[pos - 1])) {
+                    pScore[pos] = pScore[pos - 1];
+                    pIdx[pos] = pIdx[pos - 1];
+                    --pos;
+                }
+                pScore[pos] = s;
+                pIdx[pos] = fi;
+                ++pn;
+            } else if (fev_better(s, fi, pScore[poolN - 1], pIdx[poolN - 1])) {
+                int pos = poolN - 1;
+                while (pos > 0 && fev_better(s, fi, pScore[pos - 1], pIdx[pos - 1])) {
+                    pScore[pos] = pScore[pos - 1];
+                    pIdx[pos] = pIdx[pos - 1];
+                    --pos;
+                }
+                pScore[pos] = s;
+                pIdx[pos] = fi;
+            }
+        }
+    }
+    for (int r = 0; r < poolN; ++r) {
+        lScore[tid * FEV_MAX_POOL + r] = pScore[r];
+        lIdx[tid * FEV_MAX_POOL + r] = pIdx[r];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (int st = FEV_WG / 2; st >= 1; st >>= 1) {
+        if (tid < st) {
+            int a = 0;
+            int b = 0;
+            for (int k = 0; k < poolN; ++k) {
+                long va = -1L;
+                int ia = -1;
+                long vb = -1L;
+                int ib = -1;
+                if (a < poolN) {
+                    va = lScore[tid * FEV_MAX_POOL + a];
+                    ia = lIdx[tid * FEV_MAX_POOL + a];
+                }
+                if (b < poolN) {
+                    vb = lScore[(tid + st) * FEV_MAX_POOL + b];
+                    ib = lIdx[(tid + st) * FEV_MAX_POOL + b];
+                }
+                if (a < poolN && (b >= poolN || fev_better(va, ia, vb, ib))) {
+                    pScore[k] = va;
+                    pIdx[k] = ia;
+                    ++a;
+                } else if (b < poolN) {
+                    pScore[k] = vb;
+                    pIdx[k] = ib;
+                    ++b;
+                } else {
+                    pScore[k] = -1L;
+                    pIdx[k] = -1;
+                }
+            }
+            for (int r = 0; r < poolN; ++r) {
+                lScore[tid * FEV_MAX_POOL + r] = pScore[r];
+                lIdx[tid * FEV_MAX_POOL + r] = pIdx[r];
+            }
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+
+    if (tid == 0) {
+        validFlag = 1;
+        for (int r = 0; r < poolN; ++r) {
+            const int fi = lIdx[r];
+            poolScore[r] = lScore[r];
+            if (fi < 0) {
+                validFlag = 0;
+                candNx[r] = 0;
+                candNz[r] = 0;
+                continue;
+            }
+            const int ix = fi % snx;
+            const int iz = fi / snx;
+            candNx[r] = nMinX + ix * stride;
+            candNz[r] = nMinZ + iz * stride;
+        }
+        for (int r = 0; r < pick; ++r) sel[r] = r;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (!validFlag) {
+        if (tid == 0) {
+            outValid[p] = 0;
+            outScores[p] = 0;
+        }
+        return;
+    }
+
+    __global const long* P = prefix + prefOff;
+    const int pstride = prefW + 1;
+
+    // 初始 selection = [0..pick-1] 的并集分。
+    if (tid == 0) {
+        int rx0[FEV_MAX_PICK], rx1[FEV_MAX_PICK], rz0[FEV_MAX_PICK], rz1[FEV_MAX_PICK];
+        for (int i = 0; i < pick; ++i) {
+            const int c = sel[i];
+            rx0[i] = candNx[c] - 16;
+            rx1[i] = candNx[c] + 16;
+            rz0[i] = candNz[c] - 16;
+            rz1[i] = candNz[c] + 16;
+        }
+        bestLocal = fev_union_score(rx0, rx1, rz0, rz1, pick, P, pstride, prefBaseX, prefBaseZ,
+                                    prefW, prefH);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    // ---- 2) 最多两轮局域交换（每轮并行评估全部 trial，取 (si,ci) 序第一个改进） ----
+    const int nonCount = poolN - pick;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (nonCount <= 0) break;
+        if (tid == 0) {
+            int nn = 0;
+            for (int ci = 0; ci < poolN; ++ci) {
+                int in = 0;
+                for (int i = 0; i < pick; ++i) {
+                    if (sel[i] == ci) {
+                        in = 1;
+                        break;
+                    }
+                }
+                if (!in) nonSel[nn++] = ci;
+            }
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        const int numTrials = pick * nonCount;
+        int myBestT = -1;
+        long myBestScore = 0;
+        for (int t = tid; t < numTrials; t += FEV_WG) {
+            const int si = t / nonCount;
+            const int k = t - si * nonCount;
+            const int ci = nonSel[k];
+            int rx0[FEV_MAX_PICK], rx1[FEV_MAX_PICK], rz0[FEV_MAX_PICK], rz1[FEV_MAX_PICK];
+            for (int i = 0; i < pick; ++i) {
+                const int c = (i == si) ? ci : sel[i];
+                rx0[i] = candNx[c] - 16;
+                rx1[i] = candNx[c] + 16;
+                rz0[i] = candNz[c] - 16;
+                rz1[i] = candNz[c] + 16;
+            }
+            const long v = fev_union_score(rx0, rx1, rz0, rz1, pick, P, pstride, prefBaseX,
+                                           prefBaseZ, prefW, prefH);
+            if (v > bestLocal && (myBestT < 0 || t < myBestT)) {
+                myBestT = t;
+                myBestScore = v;
+            }
+        }
+        trialBestIdx[tid] = myBestT;
+        trialBestScore[tid] = myBestScore;
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (tid == 0) {
+            int winT = -1;
+            long winScore = 0;
+            for (int th = 0; th < FEV_WG; ++th) {
+                const int t = trialBestIdx[th];
+                if (t >= 0 && (winT < 0 || t < winT)) {
+                    winT = t;
+                    winScore = trialBestScore[th];
+                }
+            }
+            selChanged = 0;
+            if (winT >= 0) {
+                const int si = winT / nonCount;
+                const int k = winT - si * nonCount;
+                sel[si] = nonSel[k];
+                bestLocal = winScore;
+                selChanged = 1;
+            }
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (!selChanged) break;
+    }
+
+    if (tid == 0) {
+        for (int i = 0; i < pick; ++i) {
+            const int c = sel[i];
+            outPicks[((size_t)p * (size_t)pickStride + (size_t)i) * 2] = candNx[c];
+            outPicks[((size_t)p * (size_t)pickStride + (size_t)i) * 2 + 1] = candNz[c];
+        }
+        outScores[p] = bestLocal;
+        outValid[p] = 1;
+    }
+}

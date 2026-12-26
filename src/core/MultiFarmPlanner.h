@@ -189,6 +189,13 @@ struct MultiFarmResult {
     bool gpuWeightUsed = false;
     int64_t gpuWeightCells = 0;
     std::string gpuWeightSkipReason; // 空 = 已用 GPU 权重；非空 = 原因（非严格/失败诊断）
+    // v3.19.x（strict-fast-eval）：快速全图档逐位置 GPU 评估（候选池 + 2 轮局域交换 + 并集评分）。
+    // 严格快速档（K<=8、poolN<=32）成功时 gpuFastEvalPositions > 0；K>8 等超限位置沿用既有
+    // CPU evaluateFastPosition（gpuFastEvalSkipReason 记为超限原因），不是 GPU 阶段回退。
+    bool gpuFastEvalUsed = false;
+    int64_t gpuFastEvalPositions = 0;  // 由 GPU 评估的位置数
+    int64_t gpuFastEvalUs = 0;         // 调用累计墙钟（微秒，含上传/回读）
+    std::string gpuFastEvalSkipReason;
     int64_t elapsedMs = 0;
     // v3.15.2（brute）：被可证明上界剪枝的位置数（只做统计/研究，不参与任何判定）。
     int64_t prunedPositions = 0;
