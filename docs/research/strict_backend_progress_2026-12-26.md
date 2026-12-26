@@ -149,3 +149,22 @@
   `feat/strict-merge`；未合并：`feat/strict-ring-height`。worktrees 位于 `C:\Temp\sf_wt_*`。
 - 未发布任何 Release、未改 `version.json/version-beta.json`；仅刷新本地 `dist\SlimeFinderQML` 并保留
   用户配置。
+
+## 5. v3.19.1 追加修复（2026-12-26 晚）
+
+- **QML 模拟上界卡片**：修绿色进度条不显示（`simPercent` 之前 parseFloat 了带标签整句 → NaN→0）、
+  `上界`/`当前/上界` 文案重复与挤压重叠；bridge 改为输出原始数值/百分比 + `multiSimPercent`；
+  卡片各数据独占一行。前后截图见 [ui_metrics_fixes_2026-12-26.md](ui_metrics_fixes_2026-12-26.md)。
+- **资源占用率口径**：CPU 改为**本进程**（`GetProcessTimes`/`GetSystemTimes`，对齐任务管理器进程列 %CPU），
+  GPU 只统计 `pid_<当前进程>_` 的 GPU Engine（不再混入 AMD Software/其它进程/其它引擎）；RAM 仍系统。
+  顶栏显示「本程序 CPU … · GPU … · RAM …」，tooltip 解释口径。旧 GPU=全进程全引擎求和、旧 CPU=全系统。
+- **动画卡顿缓解**：多农场 topK 默认批 1<<20 → 1<<18（约16k位置/批、默认约9批，单内核几十ms；
+  `SLIME_MULTI_GPU_TOPK_BATCH` 可调）；worker 线程 Windows `THREAD_PRIORITY_BELOW_NORMAL`；
+  模拟卡片布局稳定；QML matrix multi_cancel 用 half512 在 7s 内成功取消。
+- **快速档 local/full-map GPU eval 接线**（`feat/strict-fast-local-wire` → `9ead936`）：
+  strict local 批次使用 `fast_eval_positions` 逐位置前缀模式（K≤8/poolN≤32），CPU eval 位置=0；
+  真机 probe 4096/128/K2 budget300ms：`gpuFastEvalPositions=232`、`gpuFastEvalUs≈5–7ms`、
+  `fast_eval_cpu_pos=0`、同预算样本 +36%、`fastGpuStrictLocalParity PASS`；K>8/poolN>32 仍 legacy CPU
+  （truthful skip），merge/buildTools/host prefix 仍 CPU。
+- 验证：UI315 真机 ALL PASS（含新「本程序」/范围断言，sample_us≈0.73ms）；QML matrix ALL PASS；
+  unit/gpu_selftest/kernel/fast/multi/biome probe 全部 PASS；audit CLEAN；reference 91/91。
