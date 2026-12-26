@@ -350,6 +350,9 @@ int main(int argc, char** argv)
                     rg.gpuWeightSkipReason.c_str());
         check(rg.gpuStrict && rg.gpuUsed && rg.gpuScoreUsed, "strict GPU fast: bitmap+score used");
         check(rg.gpuWeightUsed, "strict GPU fast: gpuWeightUsed==true");
+        check(rg.gpuFastEvalUsed && rg.gpuFastEvalPositions > 0,
+              "strict GPU fast: fast_eval_positions (candidate pool + local swap + union) used");
+        check(rg.gpuFastEvalSkipReason.empty(), "strict GPU fast: no fast-eval skip reason");
         check(gpuCounts.weight.load() == 0,
               "strict GPU fast: zero CPU chunkWeight callbacks (count=" +
                   std::to_string(gpuCounts.weight.load()) + ")");
@@ -357,9 +360,51 @@ int main(int argc, char** argv)
         check(cpuCounts.weight.load() > 0, "fast CPU baseline actually invoked chunkWeight");
         check(samePlanSet(rc, rg), "strict GPU fast: plans bit-identical to CPU baseline");
         std::printf("  fast: CPU %.1f ms | GPU(strict) %.1f ms | weightCalls cpu=%lld gpu=%lld | "
-                    "weightGridCells=%lld\n",
+                    "weightGridCells=%lld | gpuFastEvalPositions=%lld gpuFastEvalUs=%lld\n",
                     cpuMs, gpuMs, (long long)cpuCounts.weight.load(),
-                    (long long)gpuCounts.weight.load(), (long long)rg.gpuWeightCells);
+                    (long long)gpuCounts.weight.load(), (long long)rg.gpuWeightCells,
+                    (long long)rg.gpuFastEvalPositions, (long long)rg.gpuFastEvalUs);
+    }
+
+    // ---- 4b) strict fast profile config: half128 chunks / scatter64 nether / K4 ----
+    // 与 GUI profile（[multi-fast-profile] half=2048 scatter=512 K=4 threads=12）同配置：
+    // 记录 GPU fast-eval 接管 candidate/masks/score 后的墙钟与逐位一致性。
+    {
+        std::printf("\n--- strict multi-farm fast/global PROFILE config (2048/512/K4, budget 0) ---\n");
+        const int v = versionId("1.21.3");
+        auto map = std::make_shared<BiomeMap>();
+        check(map->init(v, 42, WorldGenOptions{}), "profile: CPU reference BiomeMap init (1.21.3 seed 42)");
+        Counts cpuCounts;
+        MultiFarmOptions cpu = makeBiomeOptions(v, 42, 4, 2048, 512,
+                                                MultiFarmSearchMode::FastFullMap, 0, map, &cpuCounts);
+        cpu.threads = 12;
+        const double tc0 = nowMs();
+        const MultiFarmResult rc = planMultiFarm(cpu);
+        const double cpuMs = nowMs() - tc0;
+        Counts gpuCounts;
+        MultiFarmOptions go = makeBiomeOptions(v, 42, 4, 2048, 512,
+                                               MultiFarmSearchMode::FastFullMap, 0, map, &gpuCounts);
+        go.threads = 12;
+        go.gpu = gpu.get();
+        go.gpuRequired = true;
+        const double tg0 = nowMs();
+        const MultiFarmResult rg = planMultiFarm(go);
+        const double gpuMs = nowMs() - tg0;
+        check(rc.ok && rc.complete && !rc.best.empty(), "profile: CPU baseline ok/complete");
+        check(rg.ok && rg.complete && !rg.best.empty(),
+              "profile: strict GPU ok/complete" + (rg.ok ? std::string() : " err=" + rg.error));
+        check(rg.gpuStrict && rg.gpuUsed && rg.gpuScoreUsed && rg.gpuWeightUsed,
+              "profile: GPU bitmap+score+weights used");
+        check(rg.gpuFastEvalUsed && rg.gpuFastEvalPositions > 0,
+              "profile: GPU fast-eval used");
+        check(gpuCounts.weight.load() == 0 && gpuCounts.slime.load() == 0,
+              "profile: zero CPU weight/slime callbacks");
+        check(samePlanSet(rc, rg), "profile: strict GPU plan bit-identical to CPU baseline");
+        std::printf("  profile: CPU %.1f ms | GPU(strict) %.1f ms | gpuFastEvalPositions=%lld "
+                    "gpuFastEvalUs=%lld gpuScoreCandidates=%lld gpuBitmapCells=%lld\n",
+                    cpuMs, gpuMs, (long long)rg.gpuFastEvalPositions,
+                    (long long)rg.gpuFastEvalUs, (long long)rg.gpuScoreCandidates,
+                    (long long)rg.gpuBitmapCells);
     }
 
     // ---- 5) strict exact with large biomes / single biome --------------------
@@ -414,6 +459,8 @@ int main(int argc, char** argv)
               "strict GPU fast/local ok" + (rg.ok ? std::string() : " err=" + rg.error));
         check(rg.gpuStrict && rg.gpuUsed && rg.gpuWeightUsed && rg.gpuWeightCells > 0,
               "strict GPU fast/local: bitmap + GPU weights used");
+        check(!rg.gpuFastEvalUsed && !rg.gpuFastEvalSkipReason.empty(),
+              "strict GPU fast/local: legacy CPU fast-eval (not yet wired), skip reason recorded");
         check(gpuCounts.weight.load() == 0 && gpuCounts.slime.load() == 0,
               "strict GPU fast/local: zero CPU weight/slime callbacks (weights=" +
                   std::to_string(gpuCounts.weight.load()) + ")");

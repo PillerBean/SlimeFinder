@@ -2,7 +2,8 @@
 
 分支：`feat/strict-fast-local`（基于 integrated `feat/strict-backend` `3bd0956`）。
 范围：`MultiFarmSearchMode::FastFullMap` 的严格 GPU 路径（`gpuRequired=true`）。
-状态：**设计与 kernel 契约（实现见同分支后续提交）**。
+状态：**已实现并验证**（提交 `2a639df`；严格 **全局栅格模式** 已接入并整段 GPU 化；
+局部/全图模式本轮仍沿用既有 CPU `evaluateFastPosition`，见 §6 残余清单）。
 
 ## 1. 背景：4.1s 的 profile 里 CPU 还在做什么
 
@@ -107,7 +108,8 @@ __kernel void fast_eval_positions(
 
 - **前缀**：全局栅格模式在窗口得分表建好后一次构建，覆盖整个全局 chunk 栅格
   `[grid.minCX..][grid.minCZ..]`（`prefW=2*grid.w`, `prefH=2*grid.h`），所有位置共享；
-  用 `gridGpu.weights`（GPU 生成、已按史莱姆区清零）计算。局部模式按位置构建。
+用 `gridGpu.weights`（GPU 生成、已按史莱姆区清零）在宿主一次性构建（O(cells) 数据准备）。
+局部（全图）模式按位置构建的路径内核/API/selfCheck 已支持，但 planner 本轮未接线。
 - **得分表**：全局模式直接复用 `gpuScoreTableStorage`（`scoreNxMin/NzMin/Count`=
   整表几何），`scoreOff=0`；局部模式拼接 `localScoreData[i]`。
 - **权重**：全局模式 `gridGpu.weights`；局部模式拼接各位置 `RasterStorage.weight`
@@ -147,8 +149,11 @@ __kernel void fast_eval_positions(
 - 初始可行解（中心小方形、一次 `buildScoreMap`/`buildTools`）。
 - 采样调度、区域 keepTop/归并、进度/取消、结果格式化。
 - `K>8` / `poolN>32` 批次的候选+局域交换（旧 CPU `evaluateFastPosition`，逐位不变）。
-- 局部模式的 `RasterStorage` 前缀和与 mask 路径（若未走 GPU eval 的批次；本轮若只接
-  全局模式，则全图局部模式整段仍为既有 CPU `evaluateFastPosition`）。
+- 局部（全图）模式的逐位置候选+局域交换+并集：本轮**未接线**（kernel/API 的 per-position
+  前缀模式已实现并通过 selfCheck，`RasterStorage` 尚未保留 `weight` 网格、planner 未填
+  per-position meta）；全图局部模式整段仍为既有 CPU `evaluateFastPosition`（GPU 位图/权重/
+  窗口得分表不变；`fastEvalSkipReason` 写明原因）。
+- 前缀和构建仍在宿主（O(cells) 一次性；后续可加 `fast_weight_prefix` GPU 内核）。
 
 ## 5. 验收
 
@@ -161,3 +166,73 @@ __kernel void fast_eval_positions(
   `gpuFastEvalUsed`；strict 计划与 CPU 基线逐位一致。
 - profile 对比（half128/scatter64/K4）：cand/masks/score 从 CPU 线程累计移出，
   `fast_eval` GPU 墙钟与总耗时记录在交付说明。
+
+## 6. 实现与实测结果（2026-12-26，AMD RX 6750 GRE / OpenCL 2.0）
+
+提交：`2a639df`（内核/API/planner/selfCheck/tests）；本文档提交 `a3bca38`。
+
+新增文件/接口：
+
+- `src/core/FastEvalGpu.h`：`FastEvalMeta`（17×int32，与内核 meta 布局 static_assert）、
+  `FastEvalRequest`、`kFastEvalMaxPick=8`、`kFastEvalMaxPool=32`。
+- `src/gpu/slime_kernel.cl`：`fast_eval_positions`（+ `fev_better` / `fev_union_score`）。
+- `src/gpu/GpuSession.{h,cpp}`：`fastEvalPositions`、内核创建/释放、selfCheck
+  `scCheckFastEval`（真实 GPU 对拍：共享/逐位置前缀 × 10 组位置，K=1/2/4/8、
+  stride=1/2/4、poolN=16/25/32、并列分/负原点/invalid；18 个有效位置逐项一致）。
+- `src/gpu/GpuScanAdapter.cpp`：转发。
+- `src/core/SlimeEngine.h`：`GpuScan::fastEvalPositions`（默认 false）。
+- `src/core/MultiFarmFastPlanner.cpp`：`FastEvalGeom fastEvalGeom()`（CPU/GPU 共用，
+  采样步长/pick/poolN 单公式）、`buildFastEvalSubcellPrefix()`（宿主、z 前缀约定
+  `P[z][x]=Σ_{zz<z,xx<x}`）、严格全局分支整批 GPU eval；`gpuRt.fastEval*` / profile。
+- `src/core/MultiFarmPlanner.h`：`gpuFastEvalUsed/Positions/Us/SkipReason`。
+- 测试：`multi_farm_fast_test.cpp`（SynthMockGpu 增加 CPU 参考 `fastEvalPositions`；
+  strict global/low-vram 断言 `gpuFastEvalUsed` 与位置计数；fast-eval 失败注入 →
+  `ok=false` + error 点名 `fast GPU evaluation`；K=9/poolN>32 退回既有 CPU eval 且
+  plan 与 CPU 基线逐位一致）；`gpu_selftest_test.cpp` / `kernel_selftest.cpp`（25 个必需
+  内核、23 个可选）。
+
+### 验证
+
+- `slime_gpu_selftest --require-gpu`：**83 项检查 0 失败**（含 `fast_eval_positions` parity）。
+- `slime_kernel_tests --require-gpu --correct-only`：**21 项 0 失败**（嵌入源码与磁盘一致）。
+- `slime_multi_farm_fast_tests`：**OK**（strict global 与 CPU 基线逐位一致；low-vram 分块
+  score table + GPU fast-eval 仍逐位一致；失败注入/K>8 边界/全图 strict 现有断言全过）。
+- 真 GPU 探针 `slime_multi_farm_biome_gpu_probe`：**PASS 0 failures**（含 512/128/K2
+  strict fast/global：CPU 337.5 ms → GPU 237.4 ms，`gpuFastEvalPositions=9556`，
+  `gpuFastEvalUs=85870`；local 300ms 预算路径仍 306ms、CPU eval、无 CPU 回调）。
+
+### profile 配置：half=128 chunks / scatter=64 nether / K=4 / threads=12 / budget 0（1.21.3 seed42）
+
+同一配置 CPU 基线 vs strict GPU（`SLIME_MULTI_PROFILE=1`）：
+
+| 指标 | CPU 基线 | strict GPU（本轮） | 历史 GPU（`3bd0956` 记录） |
+|---|---:|---:|---:|
+| total | 18,772 ms | **1,560 ms** | 4,129 ms |
+| cand（线程累计） | 113,967 ms | **0** | 22,092 ms |
+| masks（线程累计） | — | **0** | 4,887 ms |
+| score（线程累计） | — | **0** | 17,602 ms |
+| merge | — | 323 ms | 177 ms |
+| gpu_wait | — | 1,170 ms | 43 ms |
+| `gpuFastEvalPositions` | — | 149,055 | — |
+| `gpuFastEvalUs` | — | 1,166,915 µs | — |
+| plan | — | **与 CPU 基线逐位一致** | — |
+
+行（GPU）：`fast_eval=1 fast_eval_pos=149055 fast_eval_us=1166915 fast_eval_cpu_pos=0
+fast_eval_skip=-`，`gpu_score_calls=1 gpu_table_us=2507`，`strict=1`。
+
+结论：candidate 抽样/排序、mask 权重网格、2 轮局域交换、并集评分从 CPU 移除；
+GPU 墙钟 1.17s 占 1.56s 的 75%，总耗时较历史 profile 4.1s → 1.56s（约 2.6×），
+较同配置 CPU 基线约 12×。剩余 CPU 主要在 `merge`（0.32s：新最优/同分方案的
+`buildScoreMap`+`buildTools` 工具人覆盖）与调度/归并。
+
+### 已知残余 / 下一步
+
+1. 局部（全图）严格路径仍为 CPU `evaluateFastPosition`（profile 中该路径 `eval_wall=1ms`
+   是在 300ms 预算/小样本下；全图大预算时仍会吃 CPU）。接线所需：`RasterStorage` 保留
+   `weight` 网格（8B/chunk）、按位置拼 `FastEvalMeta`（`prefOff` 累积）、host 逐位置
+   `buildFastEvalSubcellPrefix`；内核/API/selfCheck 已就绪（per-position 前缀模式自检通过）。
+2. 前缀和构建在宿主（全局一次 ~几 ms；局部逐位置）；可加 `fast_weight_prefix` 内核。
+3. `merge` 的 `buildScoreMap`/`buildTools`（仅新最优/同分）仍 CPU；`gpu_fast_eval` 的
+   每批分数表/前缀上传可做会话级缓存（当前每批上传 2.1MB scores + 2.6MB prefix，
+   已计入 1.17s GPU 墙钟）。
+4. K>8 / poolN>32 批次仍沿用既有 CPU eval（在诊断中写明；未改变旧行为）。
