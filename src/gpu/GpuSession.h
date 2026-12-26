@@ -22,6 +22,14 @@
 
 #include "core/GpuBiomeWeight.h"
 
+namespace slime {
+struct RingStrictStatsRequest;
+struct RingStrictStatsResult;
+struct RingHeightGpuRequest;
+struct RingHeightGpuResult;
+struct RingHeightBatchRequest;
+} // namespace slime
+
 namespace slimegpu {
 
 // 设备信息（用于展示/选优，均为普通类型，便于跨模块使用）
@@ -236,6 +244,25 @@ public:
                                   std::vector<int32_t>& outBlocks, std::vector<int32_t>& outWsum,
                                   std::string* err);
 
+    // v3.19.x（strict-ring-gpu）：单玩家环形严格 1 格统计（GPU ring_strict_stats）。
+    //   逐候选按 CPU 同口径构建 1:4 群系权重窗口（chunkWeights；Java 1.18+ 或 single-biome），
+    //   再由 kernel 逐格累加 blocks / weight 并统计环带相交的史莱姆区块数。
+    //   与 AfkPlanner::measureStrictForCandidates 同口径（见 core/SlimeEngine.h 请求说明）。
+    //   失败返回 false 并写 err（严格模式调用方不得回退 CPU）。
+    bool ringStrictStats(const slime::RingStrictStatsRequest& req,
+                         slime::RingStrictStatsResult& out, std::string* err);
+
+    // v3.19.x（strict-ring-gpu）：GPU 高度精修（单候选；HeightRefiner::refine 同口径）。
+    //   粗步长 4 → ±4 细步长 1；H=0..24；返回 bestHeight/等高带/effectiveArea/coveredBlocks。
+    //   1:4 群系权重由 chunkWeights 生成（Java 1.18+ 或 single-biome；useBiome=false 时纯格数）。
+    bool refineRingHeight(const slime::RingHeightGpuRequest& req,
+                          slime::RingHeightGpuResult& out, std::string* err);
+
+    // v3.19.x（strict-ring-gpu）：批量高度精修（同几何/邻域/fixedHeight；sampleY 可按候选）。
+    //   N 个候选一次提交：权重窗口/区块表/紧凑块表/评估/最终 profile 各一次 launch。
+    bool refineRingHeights(const slime::RingHeightBatchRequest& req,
+                           std::vector<slime::RingHeightGpuResult>& out, std::string* err);
+
     bool scanBedrock(int minX, int minZ, int w, int h,
                      std::vector<uint8_t>& out, std::string* err = nullptr);
 
@@ -253,6 +280,11 @@ private:
 
     bool buildProgram(std::string* err);
     bool buildBiomeProgram(std::string* err);
+    // v3.19.x（strict-ring-gpu）：批量生成 per-candidate 群系权重窗口（ring_biome_weight_windows）。
+    bool ringWeightWindows(int javaVersionId, int64_t seed, int worldGenType, int singleBiomeId,
+                           int weightPlatform, int scale, const int* originX, const int* originZ,
+                           const int* yBlocks, int count, int cellsPer, int cellsW, int cellsH,
+                           int stepX, int stepZ, std::vector<int64_t>& out, std::string* err);
     bool ensureOutBuffer(size_t bytes, std::string* err);
     bool runScan(int version, int64_t seed, int minX, int minZ, int w, int h,
                  std::vector<uint8_t>& out, std::string* err);

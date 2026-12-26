@@ -79,3 +79,67 @@ outBlocks = Σ kern；outWsum = Σ kern × weightMilli（int32 累加，与 CPU 
   （CPU 模式 range 1000 的 CPU 正方形预筛会找到 4000 个种子，与 GPU prescan 的 3 个不同；
   预筛来源差异属既有行为，不是本次加权/精修改动。）
 - `slime_tests --unit` 全量、ring synthetic、afk cancel、i18n、`SlimeFinder` 构建通过。
+
+## 4. 2026-12-26 续：严格统计 / 高度精修 / 环形权重网格 GPU 化
+
+分支 `feat/strict-ring-height`（基于 `3bd0956`）。
+
+### 4.1 新增 API / 内核（fp64 biome program；必需内核 24 → 30）
+
+- `GpuScan::ringStrictStats(RingStrictStatsRequest, RingStrictStatsResult, err)`：
+  严格 1 格统计。逐候选 1:4 群系权重窗口由 `ring_biome_weight_windows` 一次批量生成
+  （同 `BiomeWeightGrid::weightAt` 坐标），`ring_strict_stats` 按 CPU 完全相同的
+  dz 升序 / 两段 x 升序、且复刻 `measureStrictForCandidates` 的分带 double 求和顺序
+  累加 blocks / coveredWeight，并按 `countChunksInAnnulus` 同口径统计 coveredChunks。
+  支持 Java 1.18+（或 single-biome）加权、unweighted、Bedrock；旧版 Java 加权仍为 CPU 残差。
+- `GpuScan::refineRingHeights(RingHeightBatchRequest, vector<RingHeightGpuResult>, err)`：
+  批量高度精修（同 `HeightRefiner::refine` 语义，含粗4→±4 细1、tie 规则、等高带）。
+  流水线：`ring_biome_weight_windows`（N 个 1:4 窗口，sampleY 可按候选：farmLayer=baseY+H）
+  → `ring_slime_chunks_batch` → `ring_blocks_batch`（每候选按 CPU 块序生成紧凑块表）
+  → `ring_height_eval_batch`（粗扫 / ±4 细扫 / `fixedHeight>=0` 时 `refineFixedHeightWeighted`
+  精确 2D 环带）→ `ring_height_profile_batch`（H=0..24 profile + counts）。
+  `refineRingHeight`（单候选）为批量 N=1 的包装。
+- `GpuScan::chunkWeights` 允许 scale ∈ {1,4,16,64}；`ringWeightWindows` 复用其 per-seed
+  表/缓存（首次调 1×1 预热；同一 fp64 program）。
+- 环形粗权重网格（`prepareRingWeightGrid`）在 GUI 严格 GPU 下由 `chunkWeights` 生成
+  （复刻 `BiomeMap::genAreaAtY` 的 gs clamp：gs=64/16 真粗采样；gs>64 按 scale=4/step=4）；
+  其它版本/非严格保持 CPU；严格失败即中止（不写 cache、不回退）。
+- `AfkGpuActivity` 新增 `statsCalls / heightCalls / weightGridCalls`（真实成功调用计数）；
+  `finishRingSearch` 打印 `ringStrictStats / ringHeightRefine / ringWeightGrid` 实际阶段。
+
+### 4.2 自检 parity（`slime_gpu_selftest --require-gpu`：83 项全过）
+
+- `环形权重网格（genAreaAtY 口径）`：5 组 × 88 格（gs=16/64 粗采样、gs=256→scale4、
+  large、single）与 CPU `genAreaAtY` 逐 int64 一致。
+- `ring_strict_stats`：4 组 × 12 候选（Java 1.21.3 加权 R128、26.3 single R64、1.21.5
+  unweighted、Bedrock R48）与 `measureStrictForCandidates`：blocks/chunks 逐项一致，
+  weight 容差 1e-5（分带求和；量化为 1e9 float→double）。
+- `ring_height_*`：6 组（rad0/rad16/farmLayer Y=-39/远坐标 rad16/unweighted/固定高度 2D）
+  与 `HeightRefiner::refine` / `refineFixedHeightWeighted`：中心、H、等高带、coveredBlocks
+  逐项一致；面积容差 1e-3（1e9 权重定点量化）。
+
+### 4.3 真实 GPU probe（AMD RX 6750 GRE；`SLIME_RING_PROBE`，strict）
+
+- range 20：严格统计 58.8ms（CPU 114ms）；高度精修 140.8ms（CPU 5823.8ms，同机负载波动大；
+  首轮基线 468ms）；总耗时 1.056s（CPU 模式 8.307s，该次 CPU 高度异常慢）。
+  blocks/权重/H/hBlocks 与 CPU 一致（`7303 / 7232.779014 / H=24 / 7533`）；
+  **最终 x 相差 1 格**（GPU `(-136,44)` vs CPU `(-135,44)`，effArea 7511.471 vs 7511.712）——
+  高度阶段排序/tie 顺序的已知残差（候选 coveredWeight 极近时 joint top12 顺序可能不同），
+  待做权重 double 化或排序容差。
+- range 200：严格统计 22.2ms；高度精修 4 个 batch 合计 176.4ms（CPU 1230.1ms，约 7×）；
+  结果与 CPU 逐字段一致：`(-1610,-831) 9965 / 9251.455231 / H=24 / effArea=9830.518 /
+  hBlocks=10119`。
+- 首轮缓存未命中 + 进程冷启动时严格统计含 GPU 群系表构建（~250ms），之后稳定 <60ms；
+  环形粗权重网格缓存命中时不会构建 per-seed 表，故首次严格统计里才付这笔一次成本。
+
+### 4.4 仍为 CPU 的残差
+
+- `previewSlimeFarmProjection`（可刷怪面积投影，~500ms）：740 行顺序布局模拟（平台裁剪/
+  门/棋盘/陷阱/2.08³ 碰撞）+ 每候选 ≤5 高度 ×3 架构；GPU 化需整套几何构建 kernel（未做）。
+- `BedrockFarmAnalyzer`（基岩多层农场，仅 Bedrock）与 AFK 联合精修的候选排序/归并。
+- `approximateAnnulusWeight` 4000 种子 2D 加权排序 + `refineFixedHeightWeighted` 前的 CPU 排序
+  （GPU 已覆盖固定高度 2D 精修本体；种子排序里的逐种子 1:4 群系采样仍是 CPU）。
+- 严格统计/高度精修的旧版 Java（1.0–1.17.1）加权：GPU 群系 multi-noise 只覆盖 1.18+。
+- `measureStrictForCandidates` 的 coveredWeight 与 CPU 仍有 ≤1e-9 级差（1e9 定点→float），
+  可能在 coveredWeight 极近的候选上造成排序/tie 顺序漂移（见 range20 x 差 1 格）。
+- k3 `w` 表构建、GPU refine/polish 的 chunks/centroid 元数据、最终排序/去重/截断仍 CPU。

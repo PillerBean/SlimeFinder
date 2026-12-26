@@ -79,6 +79,10 @@ struct AfkGpuActivity {
     std::atomic<bool> sampleUsed{ false };     // sampleRingScores 至少成功一次
     std::atomic<int> coverageCalls{ 0 };       // 成功的 annulusCoverage 调用次数
     std::atomic<int> sampleCalls{ 0 };         // 成功的 sampleRingScores 调用次数
+    // v3.19.x（strict-ring-gpu）：严格阶段 GPU 实际调用计数（非请求标记）。
+    std::atomic<int> statsCalls{ 0 };          // 成功的 ring_strict_stats 调用次数
+    std::atomic<int> heightCalls{ 0 };         // 成功的 ring_height_* 高度精修调用次数
+    std::atomic<int> weightGridCalls{ 0 };     // 成功的环形粗粒度权重网格 chunkWeights 调用次数
     std::atomic<int> failures{ 0 };            // GPU 调用失败次数（严格模式下即中止原因）
 
     void enterBusy() noexcept
@@ -100,6 +104,9 @@ struct AfkGpuActivity {
         sampleUsed.store(true, std::memory_order_relaxed);
         sampleCalls.fetch_add(1, std::memory_order_relaxed);
     }
+    void recordStatsOk() noexcept { statsCalls.fetch_add(1, std::memory_order_relaxed); }
+    void recordHeightOk() noexcept { heightCalls.fetch_add(1, std::memory_order_relaxed); }
+    void recordWeightGridOk() noexcept { weightGridCalls.fetch_add(1, std::memory_order_relaxed); }
 };
 
 // v3.19.0（strict-ring-weighted）：可选的结构化群系权重网格（GUI 的 rankingGridScale 网格）。
@@ -216,6 +223,7 @@ public:
     struct StrictStatsInfo {
         size_t samples = 0;   // 实际采样的 1:4 格子数
         size_t cells = 0;     // 窗口总格子数
+        bool gpuUsed = false; // v3.19.x：本次严格统计由 GPU ring_strict_stats 完成（无 CPU 回退）
     };
     static StrictStatsInfo measureStrictForCandidates(std::vector<AfkCandidate>& cands, const AfkPlanOptions& opt,
                                                       const SlimeChunkPredicate& isSlime, int javaVersionId,

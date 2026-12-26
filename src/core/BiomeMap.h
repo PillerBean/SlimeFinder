@@ -24,6 +24,9 @@ struct JavaVersionOption {
 // 可用的 Java 版本列表（从新到旧）
 const std::vector<JavaVersionOption>& javaVersionOptions();
 int defaultJavaVersionId();
+// v3.19.x（strict-ring-gpu）：该 Java 版本能否用 GPU 群系权重（GpuScan::chunkWeights）。
+//   GPU 群系权重只实现了 Java 1.18+ 的 multi-noise；1.0–1.17.1 的 layer 链仍是 CPU 残差。
+bool gpuBiomeWeightSupportedForVersion(int versionId) noexcept;
 
 // Java 专属世界生成类型（决定群系布局；不影响 slime chunk / 投影几何）。
 //   DefaultOrAmplified: 默认 + 巨大化（Amplified 只改地形高度，群系与默认相同）

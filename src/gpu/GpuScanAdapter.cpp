@@ -148,6 +148,36 @@ public:
         return m_session->chunkWeights(req, out, err);
     }
 
+    // v3.19.x（strict-ring-gpu）：单玩家环形严格 1 格统计 / 高度精修转发。
+    bool ringStrictStats(const slime::RingStrictStatsRequest& req,
+                         slime::RingStrictStatsResult& out, std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->ringStrictStats(req, out, err);
+    }
+    bool refineRingHeight(const slime::RingHeightGpuRequest& req,
+                          slime::RingHeightGpuResult& out, std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->refineRingHeight(req, out, err);
+    }
+    bool refineRingHeights(const slime::RingHeightBatchRequest& req,
+                           std::vector<slime::RingHeightGpuResult>& out,
+                           std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->refineRingHeights(req, out, err);
+    }
+
     bool prescanSeeds(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
                              std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {

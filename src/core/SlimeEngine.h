@@ -104,6 +104,79 @@ struct WeightedSampleRingRequest {
     int defaultWeightMilli = 1000;
 };
 
+// v3.19.x（strict-ring-gpu）：单玩家环形严格 1 格统计（GPU ring_strict_stats）。
+//   与 AfkPlanner::measureStrictForCandidates 的逐格口径一致：
+//     coveredBlocks = 环带 [inner, outer] 内史莱姆区块覆盖的整格数
+//                     （整数格点：inner² <= dx²+dz² <= R²，含边界）；
+//     coveredWeight = 同格点逐格权重之和（useBiome=false 时等于格数）；
+//     coveredChunks = 区块矩形与环带相交的史莱姆区块数（含 coveredChunks 的质心不计入此接口）。
+//   逐格权重 = 1:4 群系网格 weightAt(cell=(floorDiv(bx,4), floorDiv(bz,4)))，采样点
+//   (cell*4, biomeSampleY, cell*4, scale=4)；GpuSession 按候选窗口调用 chunkWeights 生成
+//   int64 1e9 定点网格，kernel 内按与 CPU 完全相同的 dz 升序 / dx 升序以 double 累加
+//   （CPU 权重先转 float 再累加 double，kernel 同样先量化到 1e9 再转 float→double）。
+struct RingStrictStatsRequest {
+    Version version = Version::Java;
+    int64_t worldSeed = 0;
+    const int32_t* centers = nullptr; // x,z 交错（方块坐标），count*2 个 int
+    int count = 0;
+    int innerRadius = 0;
+    int outerRadius = 128;
+    bool useBiome = false;
+    int javaVersionId = -1;   // GPU 群系权重仅 Java 1.18+（chunkWeights）
+    int worldGenType = 0;     // 0=default/amplified, 1=large, 2=single
+    int singleBiomeId = 1;
+    int weightPlatform = 0;   // 0=Java, 1=Bedrock
+    int biomeSampleY = 39;
+    int statBands = 4;        // CPU measureStrictForCandidates 的行带数（复刻分带 double 求和顺序）
+};
+struct RingStrictStatsResult {
+    std::vector<int64_t> coveredBlocks;
+    std::vector<double> coveredWeight;
+    std::vector<int32_t> coveredChunks;
+};
+
+// v3.19.x（strict-ring-gpu）：GPU 高度精修（单候选，HeightRefiner::refine 同口径）。
+//   窗口 = [blockX ± (outer+neighborhood)], H=0..24；粗步长 4 → ±4 细步长 1（相邻整数格），
+//   输出 bestHeight / 等高带 bandLo..bandHi / effectiveArea / coveredBlocks（与 CPU 相同 tie 规则）。
+//   权重为 1:4 群系网格（biomeSampleY 可为主层 39 或 farmLayer 的 baseY+bestHeight）。
+struct RingHeightGpuRequest {
+    Version version = Version::Java;
+    int64_t worldSeed = 0;
+    int blockX = 0, blockZ = 0;
+    int innerRadius = 0, outerRadius = 128, neighborhoodRadius = 0;
+    bool useBiome = false;
+    int javaVersionId = -1;
+    int worldGenType = 0;
+    int singleBiomeId = 1;
+    int weightPlatform = 0;
+    int biomeSampleY = 39;
+    int fixedHeight = -1;   // >=0: 只在该固定高度求 2D 环带最优（= refineFixedHeightWeighted）
+};
+struct RingHeightGpuResult {
+    bool valid = false;
+    int x = 0, z = 0, bestHeight = 0, bandLo = 0, bandHi = 0;
+    double effectiveArea = 0.0;
+    int64_t coveredBlocks = 0;
+};
+// v3.19.x（strict-ring-gpu）：高度精修批处理（同一几何/邻域/固定高度；群系采样 Y 可按候选不同，
+//   例如 farmLayer 的 baseY+bestHeight）。一次提交 N 个候选，权重窗口/区块/紧凑块表/评估
+//   各一次 GPU launch（批量消除单候选调用的 launch 延迟）。
+struct RingHeightBatchRequest {
+    Version version = Version::Java;
+    int64_t worldSeed = 0;
+    const int32_t* centers = nullptr; // x,z 交错（方块坐标），count*2
+    int count = 0;
+    int innerRadius = 0, outerRadius = 128, neighborhoodRadius = 0;
+    bool useBiome = false;
+    int javaVersionId = -1;
+    int worldGenType = 0;
+    int singleBiomeId = 1;
+    int weightPlatform = 0;
+    int biomeSampleY = 39;                // 默认群系采样 Y
+    const int* biomeSampleYByIndex = nullptr; // 可选：每候选覆盖 biomeSampleY
+    int fixedHeight = -1;                 // >=0: 固定高度 2D 环带最优（refineFixedHeightWeighted）
+};
+
 // v3.18.5: exhaustive multi-farm candidate-pool top-K precomputation (GPU).
 struct MultiFarmTopKRequest {
     const int64_t* scores = nullptr; // row-major [nzCount][nxCount], scores[iz*nxCount+ix]
@@ -147,6 +220,29 @@ public:
                                           std::vector<int32_t>& outWsum, std::string* err) const
     {
         (void)req; (void)outBlocks; (void)outWsum; (void)err;
+        return false;
+    }
+
+    // v3.19.x（strict-ring-gpu）：严格 1 格统计 / 高度精修（GPU，无 CPU 回退；严格模式失败即中止）。
+    // 默认不支持（返回 false）⇒ 非严格模式下调用方保持 CPU 路径；严格模式必须报错。
+    virtual bool ringStrictStats(const struct RingStrictStatsRequest& req,
+                                 struct RingStrictStatsResult& out, std::string* err) const
+    {
+        (void)req; (void)out; (void)err;
+        return false;
+    }
+    virtual bool refineRingHeight(const struct RingHeightGpuRequest& req,
+                                  struct RingHeightGpuResult& out, std::string* err) const
+    {
+        (void)req; (void)out; (void)err;
+        return false;
+    }
+    // 批量高度精修（同一几何/邻域/fixedHeight；per-candidate sampleY 可选）。默认不支持。
+    virtual bool refineRingHeights(const struct RingHeightBatchRequest& req,
+                                   std::vector<struct RingHeightGpuResult>& out,
+                                   std::string* err) const
+    {
+        (void)req; (void)out; (void)err;
         return false;
     }
 

@@ -223,6 +223,13 @@ int defaultJavaVersionId()
     return kVersions[0].id; // 26.3
 }
 
+// v3.19.x（strict-ring-gpu）：GPU 群系权重只支持 Java 1.18+ multi-noise（cubiomes MC_1_18 起）。
+bool gpuBiomeWeightSupportedForVersion(int versionId) noexcept
+{
+    const VersionRow* row = rowForId(versionId);
+    return row != nullptr && row->mc >= MC_1_18;
+}
+
 const char* worldGenTypeId(WorldGenType type)
 {
     switch (type) {

@@ -8,7 +8,10 @@
 #include "biome_kernel_embed.h" // v3.19.x: kBiomeKernelSource（源自 biome_kernel.cl）
 
 #include "core/BiomeMap.h"     // v3.19.x: selfCheck CPU reference for biome weights
+#include "core/AfkPlanner.h"   // v3.19.x（strict-ring-gpu）：selfCheck CPU 参考（严格统计 / 固定高度 2D）
+#include "core/HeightRefiner.h" // v3.19.x（strict-ring-gpu）：selfCheck CPU 参考（高度精修）
 #include "core/GpuBiomeWeight.h"
+#include "core/SlimeEngine.h"  // v3.19.x（strict-ring-gpu）：RingStrictStatsRequest / RingHeightGpuRequest
 #include "core/SpawnWeights.h"
 #include "gpu/GpuBiome.h"
 
@@ -255,6 +258,13 @@ struct GpuSession::Impl {
     // v3.19.x（strict-biome）：Java 1.18+ 群系权重（独立 OpenCL program，需 cl_khr_fp64）。
     cl_program biomeProgram = nullptr;
     cl_kernel kBiomeWeights = nullptr;
+    // v3.19.x（strict-ring-gpu）：单玩家环形严格阶段（同一 fp64 program）。
+    cl_kernel kRingStrictStats = nullptr;
+    cl_kernel kRingWeightWindows = nullptr;
+    cl_kernel kRingSlimeChunksBatch = nullptr;
+    cl_kernel kRingBlocksBatch = nullptr;
+    cl_kernel kRingHeightEvalBatch = nullptr;
+    cl_kernel kRingHeightProfileBatch = nullptr;
     std::string biomeBuildError; // 若构建失败：原因（用于 selfCheck / chunkWeights 报错）
     // 最近一次 chunkWeights 的 per-seed 表缓存（同一 seed/version/worldgen/platform 复用）。
     bool biomeCacheValid = false;
@@ -311,6 +321,12 @@ GpuSession::~GpuSession()
         if (m) m_impl->api.pfnReleaseMemObject(m);
     if (m_impl->biomeOutBuf) m_impl->api.pfnReleaseMemObject(m_impl->biomeOutBuf);
     if (m_impl->kBiomeWeights) m_impl->api.pfnReleaseKernel(m_impl->kBiomeWeights);
+    if (m_impl->kRingStrictStats) m_impl->api.pfnReleaseKernel(m_impl->kRingStrictStats);
+    if (m_impl->kRingWeightWindows) m_impl->api.pfnReleaseKernel(m_impl->kRingWeightWindows);
+    if (m_impl->kRingSlimeChunksBatch) m_impl->api.pfnReleaseKernel(m_impl->kRingSlimeChunksBatch);
+    if (m_impl->kRingBlocksBatch) m_impl->api.pfnReleaseKernel(m_impl->kRingBlocksBatch);
+    if (m_impl->kRingHeightEvalBatch) m_impl->api.pfnReleaseKernel(m_impl->kRingHeightEvalBatch);
+    if (m_impl->kRingHeightProfileBatch) m_impl->api.pfnReleaseKernel(m_impl->kRingHeightProfileBatch);
     if (m_impl->biomeProgram) m_impl->api.pfnReleaseProgram(m_impl->biomeProgram);
     if (m_impl->program) m_impl->api.pfnReleaseProgram(m_impl->program);
     if (m_impl->outBuf) m_impl->api.pfnReleaseMemObject(m_impl->outBuf);
@@ -714,6 +730,24 @@ bool GpuSession::buildBiomeProgram(std::string* err)
     }
     m_impl->biomeProgram = prog;
     m_impl->kBiomeWeights = k;
+    // v3.19.x（strict-ring-gpu）：环形严格阶段内核也在同一 fp64 program 中创建。
+    //   SLIME_GPU_DISABLE_KERNELS 命中时跳过创建（init 仍成功，由 selfCheck 点名缺失）。
+    const auto makeBiomeKernel = [&](const char* name) -> cl_kernel {
+        if (envDisablesKernel(name)) return nullptr;
+        cl_int krc = CL_SUCCESS;
+        cl_kernel kk = m_impl->api.pfnCreateKernel(prog, name, &krc);
+        if (!kk || krc != CL_SUCCESS) {
+            if (kk) m_impl->api.pfnReleaseKernel(kk);
+            return nullptr;
+        }
+        return kk;
+    };
+    m_impl->kRingStrictStats = makeBiomeKernel("ring_strict_stats");
+    m_impl->kRingWeightWindows = makeBiomeKernel("ring_biome_weight_windows");
+    m_impl->kRingSlimeChunksBatch = makeBiomeKernel("ring_slime_chunks_batch");
+    m_impl->kRingBlocksBatch = makeBiomeKernel("ring_blocks_batch");
+    m_impl->kRingHeightEvalBatch = makeBiomeKernel("ring_height_eval_batch");
+    m_impl->kRingHeightProfileBatch = makeBiomeKernel("ring_height_profile_batch");
     m_impl->biomeBuildError.clear();
     if (err) err->clear();
     return true;
@@ -3050,8 +3084,12 @@ bool GpuSession::chunkWeights(const slime::ChunkWeightRequest& req, std::vector<
                                                      : ": " + m_impl->biomeBuildError));
     }
     if (req.w <= 0 || req.h <= 0) return fail("GPU 群系权重网格尺寸非法");
-    if (req.scale != 1 && req.scale != 4)
-        return fail("GPU 群系权重只支持 scale 1 或 4（收到 " + std::to_string(req.scale) + "）");
+    // v3.19.x（strict-ring-gpu）：环形粗粒度权重网格的 rankingGridScale 为 64/128/…，
+    //   与 BiomeMap::genAreaAtY 的可用 scale {1,4,16,64} 一致（>64 由 CPU 归一到 4，
+    //   调用方按同一口径构造请求）。GPU kernel 的 scale>4 分支复刻 cubiomes
+    //   genBiomeNoise3D（y=floorDiv(weightY,scale)）。
+    if (req.scale != 1 && req.scale != 4 && req.scale != 16 && req.scale != 64)
+        return fail("GPU 群系权重只支持 scale 1/4/16/64（收到 " + std::to_string(req.scale) + "）");
     if (req.worldGenType < 0 || req.worldGenType > 2)
         return fail("GPU 群系权重 worldGenType 非法");
     if (req.worldGenType == 2 && (req.singleBiomeId < 0 || req.singleBiomeId > 255))
@@ -3216,6 +3254,657 @@ bool GpuSession::chunkWeights(const slime::ChunkWeightRequest& req, std::vector<
         return fail(std::string("GPU 群系权重回读失败: ") + clErrorText(rc));
     }
     if (err) err->clear();
+    return true;
+}
+
+// =====================================================================================
+// v3.19.x（strict-ring-gpu）：单玩家环形严格阶段（ring_strict_stats / ring_biome_weight_windows / ring_height_*_batch）
+// =====================================================================================
+
+static inline int gpuFloorDivPow2(int v, int shift)
+{
+    const int s = 1 << shift;
+    return v >= 0 ? (v >> shift) : -(((-v) + s - 1) >> shift);
+}
+
+// -------------------------------------------------------------------------------------
+// ringWeightWindows：批量 per-candidate 群系权重窗口（ring_biome_weight_windows）。
+//   与 chunkWeights 同一套 per-seed 表（首次调用时用 1×1 chunkWeights 预热缓存），
+//   一次 launch 生成 count×cellsPer 个 1e9 定点权重（每候选窗口的 origin/Y 可不同）。
+// -------------------------------------------------------------------------------------
+bool GpuSession::ringWeightWindows(int javaVersionId, int64_t seed, int worldGenType, int singleBiomeId,
+                                   int weightPlatform, int scale, const int* originX, const int* originZ,
+                                   const int* yBlocks, int count, int cellsPer, int cellsW, int cellsH,
+                                   int stepX, int stepZ, std::vector<int64_t>& out, std::string* err)
+{
+    out.clear();
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
+    if (!m_impl->kRingWeightWindows || !m_impl->biomeProgram)
+        return fail("GPU 环形权重窗口内核不可用（ring_biome_weight_windows；需要 cl_khr_fp64 设备）" +
+                    (m_impl->biomeBuildError.empty() ? std::string() : ": " + m_impl->biomeBuildError));
+    if (count <= 0 || cellsW <= 0 || cellsH <= 0 || cellsPer != cellsW * cellsH || !originX || !originZ ||
+        !yBlocks)
+        return fail("GPU 环形权重窗口参数非法");
+    if (stepX <= 0 || stepZ <= 0) return fail("GPU 环形权重窗口步长非法");
+    const int64_t total = static_cast<int64_t>(count) * cellsPer;
+    if (total <= 0 || total > 200000000LL) return fail("GPU 环形权重窗口过大");
+
+    // 预热 per-seed 群系表缓存（与 chunkWeights 完全同一套表/缓存键）。
+    const bool cacheHit = m_impl->biomeCacheValid && m_impl->biomeJavaVersionId == javaVersionId &&
+                          m_impl->biomeSeed == seed && m_impl->biomeWorldGenType == worldGenType &&
+                          m_impl->biomeSingleBiomeId == singleBiomeId &&
+                          m_impl->biomeWeightPlatform == weightPlatform;
+    if (!cacheHit) {
+        slime::ChunkWeightRequest prime;
+        prime.javaVersionId = javaVersionId;
+        prime.seed = seed;
+        prime.worldGenType = worldGenType;
+        prime.singleBiomeId = singleBiomeId;
+        prime.weightY = yBlocks[0];
+        prime.scale = scale;
+        prime.originBlockX = originX[0];
+        prime.originBlockZ = originZ[0];
+        prime.w = 1;
+        prime.h = 1;
+        prime.stepX = stepX;
+        prime.stepZ = stepZ;
+        prime.weightPlatform = weightPlatform;
+        std::vector<int64_t> dummy;
+        std::string perr;
+        if (!chunkWeights(prime, dummy, &perr))
+            return fail("GPU 环形权重窗口：群系表初始化失败：" +
+                        (perr.empty() ? std::string("未知错误") : perr));
+    }
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    const auto& api = m_impl->api;
+    struct BufGuard {
+        const ClApi* api;
+        std::vector<cl_mem> bufs;
+        ~BufGuard()
+        {
+            for (cl_mem m : bufs)
+                if (m) api->pfnReleaseMemObject(m);
+        }
+        cl_mem add(cl_mem m)
+        {
+            bufs.push_back(m);
+            return m;
+        }
+    } guard{ &api, {} };
+    cl_int rc = CL_SUCCESS;
+    auto mkHost = [&](size_t bytes, const void* host) -> cl_mem {
+        return guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes,
+                                             const_cast<void*>(host), &rc));
+    };
+    cl_mem dOut = guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                                static_cast<size_t>(total) * sizeof(cl_long), nullptr, &rc));
+    cl_mem dOX = mkHost(static_cast<size_t>(count) * sizeof(cl_int), originX);
+    cl_mem dOZ = mkHost(static_cast<size_t>(count) * sizeof(cl_int), originZ);
+    cl_mem dYB = mkHost(static_cast<size_t>(count) * sizeof(cl_int), yBlocks);
+    if (!dOut || !dOX || !dOZ || !dYB) return fail("GPU 环形权重窗口缓冲分配失败");
+
+    cl_kernel k = m_impl->kRingWeightWindows;
+    cl_uint ai = 0;
+    cl_int ok = CL_SUCCESS;
+    auto argM = [&](cl_mem m) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_mem), &m); };
+    auto argI = [&](cl_int v) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_int), &v); };
+    auto argU = [&](cl_ulong v) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_ulong), &v); };
+    argM(dOut);
+    argM(m_impl->biomeBuf[12]);
+    argM(m_impl->biomeBuf[0]);
+    argM(m_impl->biomeBuf[1]);
+    argM(m_impl->biomeBuf[2]);
+    argM(m_impl->biomeBuf[3]);
+    argM(m_impl->biomeBuf[4]);
+    argM(m_impl->biomeBuf[5]);
+    argM(m_impl->biomeBuf[6]);
+    argM(m_impl->biomeBuf[7]);
+    argM(m_impl->biomeBuf[8]);
+    argM(m_impl->biomeBuf[9]);
+    argM(m_impl->biomeBuf[10]);
+    argM(m_impl->biomeBuf[11]);
+    argI(static_cast<cl_int>(m_impl->biomeBtLen));
+    argI(static_cast<cl_int>(m_impl->biomeBtOrder));
+    argI(static_cast<cl_int>(m_impl->biomeBtPlus1));
+    argI(static_cast<cl_int>(m_impl->biomeSplRoot));
+    argU(static_cast<cl_ulong>(m_impl->biomeVoronoiSha));
+    argM(dOX);
+    argM(dOZ);
+    argM(dYB);
+    argI(count);
+    argI(cellsPer);
+    argI(cellsW);
+    argI(cellsH);
+    argI(stepX);
+    argI(stepZ);
+    argI(scale);
+    argI(static_cast<cl_int>(m_impl->biomeSingleIdArg));
+    if (ok != CL_SUCCESS)
+        return fail(std::string("ring_biome_weight_windows clSetKernelArg 失败: ") + clErrorText(ok));
+    const size_t local = (std::min<size_t>)(64, m_device.maxWorkGroupSize ? m_device.maxWorkGroupSize : 64);
+    const size_t localSafe = local ? local : 1;
+    const size_t totalS = static_cast<size_t>(total);
+    const size_t global = ((totalS + localSafe - 1) / localSafe) * localSafe;
+    ok = api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, &localSafe, 0, nullptr, nullptr);
+    if (ok == CL_SUCCESS) ok = api.pfnFinish(m_impl->queue);
+    if (ok != CL_SUCCESS)
+        return fail(std::string("ring_biome_weight_windows kernel 执行失败: ") + clErrorText(ok));
+    out.resize(totalS);
+    ok = api.pfnEnqueueReadBuffer(m_impl->queue, dOut, CL_TRUE, 0, totalS * sizeof(cl_long), out.data(), 0,
+                                  nullptr, nullptr);
+    if (ok == CL_SUCCESS) ok = api.pfnFinish(m_impl->queue);
+    if (ok != CL_SUCCESS) {
+        out.clear();
+        return fail(std::string("ring_biome_weight_windows 回读失败: ") + clErrorText(ok));
+    }
+    if (err) err->clear();
+    return true;
+}
+
+bool GpuSession::ringStrictStats(const slime::RingStrictStatsRequest& req,
+                                 slime::RingStrictStatsResult& out, std::string* err)
+{
+    out.coveredBlocks.clear();
+    out.coveredWeight.clear();
+    out.coveredChunks.clear();
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
+    if (!m_impl->kRingStrictStats || !m_impl->kRingWeightWindows || !m_impl->biomeProgram)
+        return fail("GPU 环形严格统计内核不可用（ring_strict_stats；需要 cl_khr_fp64 设备）" +
+                    (m_impl->biomeBuildError.empty() ? std::string() : ": " + m_impl->biomeBuildError));
+    if (!req.centers || req.count <= 0) return fail("GPU 环形严格统计参数非法（centers/count）");
+    if (req.outerRadius <= 0 || req.innerRadius < 0 || req.innerRadius > req.outerRadius)
+        return fail("GPU 环形严格统计半径非法");
+    if (req.useBiome && req.javaVersionId < 0)
+        return fail("GPU 环形严格统计：useBiome 时需要 javaVersionId");
+    const int n = req.count;
+    const int winR = req.outerRadius + 8;              // CPU measureStrictForCandidates 窗口半径
+    const int gw = (2 * winR) / 4 + 3;                 // CPU BiomeWeightGrid::init 的 gw2
+    const int cellsPer = gw * gw;
+
+    // 1) 逐候选 1:4 群系权重窗口：一次批量 launch（ring_biome_weight_windows）。
+    std::vector<int64_t> weightGrid;
+    if (req.useBiome) {
+        std::vector<int> originX(static_cast<size_t>(n)), originZ(static_cast<size_t>(n)),
+            yBlocks(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            const int bx = req.centers[i * 2];
+            const int bz = req.centers[i * 2 + 1];
+            originX[static_cast<size_t>(i)] = gpuFloorDivPow2(bx - winR, 2) * 4;
+            originZ[static_cast<size_t>(i)] = gpuFloorDivPow2(bz - winR, 2) * 4;
+            yBlocks[static_cast<size_t>(i)] = req.biomeSampleY;
+        }
+        std::string werr;
+        if (!ringWeightWindows(req.javaVersionId, req.worldSeed, req.worldGenType, req.singleBiomeId,
+                               req.weightPlatform, 4, originX.data(), originZ.data(), yBlocks.data(), n,
+                               cellsPer, gw, gw, 4, 4, weightGrid, &werr))
+            return fail("GPU 环形严格统计：1:4 群系权重窗口生成失败：" +
+                        (werr.empty() ? std::string("未知错误") : werr));
+        if (weightGrid.size() != static_cast<size_t>(n) * static_cast<size_t>(cellsPer))
+            return fail("GPU 环形严格统计：群系权重窗口数量不符");
+    } else {
+        weightGrid.assign(1, 1000000000LL); // kernel 在 useBiome==0 时不读取
+    }
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    const auto& api = m_impl->api;
+    struct BufGuard {
+        const ClApi* api;
+        std::vector<cl_mem> bufs;
+        ~BufGuard()
+        {
+            for (cl_mem m : bufs)
+                if (m) api->pfnReleaseMemObject(m);
+        }
+        cl_mem add(cl_mem m)
+        {
+            bufs.push_back(m);
+            return m;
+        }
+    } guard{ &api, {} };
+    cl_int rc = CL_SUCCESS;
+    auto mk = [&](cl_mem_flags flags, size_t bytes, const void* host) -> cl_mem {
+        return guard.add(api.pfnCreateBuffer(m_impl->ctx, flags, bytes, const_cast<void*>(host), &rc));
+    };
+    const int version = (req.version == slime::Version::Bedrock) ? 1 : 0;
+    const cl_long seed64 = static_cast<cl_long>(req.worldSeed);
+    const size_t centerBytes = static_cast<size_t>(n) * 2 * sizeof(cl_int);
+    const size_t weightBytes = weightGrid.size() * sizeof(cl_long);
+    const size_t outBytes = static_cast<size_t>(n) * sizeof(cl_long);
+    const size_t weightOutBytes = static_cast<size_t>(n) * sizeof(cl_double);
+    const size_t chunkOutBytes = static_cast<size_t>(n) * sizeof(cl_int);
+    cl_mem dCenters = mk(CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, centerBytes, req.centers);
+    cl_mem dWeights = mk(CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, weightBytes, weightGrid.data());
+    cl_mem dOutBlocks = guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outBytes, nullptr, &rc));
+    cl_mem dOutWeight = guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, weightOutBytes, nullptr, &rc));
+    cl_mem dOutChunks = guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, chunkOutBytes, nullptr, &rc));
+    if (!dCenters || !dWeights || !dOutBlocks || !dOutWeight || !dOutChunks)
+        return fail("GPU 环形严格统计缓冲分配失败");
+    cl_kernel k = m_impl->kRingStrictStats;
+    cl_uint ai = 0;
+    cl_int ok = CL_SUCCESS;
+    auto argI = [&](cl_int v) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_int), &v); };
+    auto argL = [&](cl_long v) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_long), &v); };
+    auto argM = [&](cl_mem v) { ok |= api.pfnSetKernelArg(k, ai++, sizeof(cl_mem), &v); };
+    const cl_int inner = req.innerRadius;
+    const cl_int outer = req.outerRadius;
+    const cl_int winRi = winR;
+    const cl_int useBiomeI = req.useBiome ? 1 : 0;
+    const cl_int statBandsI = (std::max)(1, (std::min)(16, req.statBands));
+    argI(version);
+    argL(seed64);
+    argM(dCenters);
+    argI(n);
+    argI(inner);
+    argI(outer);
+    argM(dWeights);
+    argI(winRi);
+    argI(useBiomeI);
+    argI(statBandsI);
+    argM(dOutBlocks);
+    argM(dOutWeight);
+    argM(dOutChunks);
+    if (ok != CL_SUCCESS) return fail(std::string("ring_strict_stats clSetKernelArg 失败: ") + clErrorText(ok));
+    const size_t global = static_cast<size_t>(n);
+    ok = api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, nullptr, 0, nullptr, nullptr);
+    if (ok == CL_SUCCESS) ok = api.pfnFinish(m_impl->queue);
+    if (ok != CL_SUCCESS)
+        return fail(std::string("ring_strict_stats kernel 执行失败: ") + clErrorText(ok));
+
+    std::vector<cl_long> blocks(n);
+    std::vector<cl_double> weight(n);
+    std::vector<cl_int> chunks(n);
+    ok = api.pfnEnqueueReadBuffer(m_impl->queue, dOutBlocks, CL_TRUE, 0, outBytes, blocks.data(), 0, nullptr, nullptr);
+    if (ok == CL_SUCCESS)
+        ok = api.pfnEnqueueReadBuffer(m_impl->queue, dOutWeight, CL_TRUE, 0, weightOutBytes, weight.data(), 0,
+                                      nullptr, nullptr);
+    if (ok == CL_SUCCESS)
+        ok = api.pfnEnqueueReadBuffer(m_impl->queue, dOutChunks, CL_TRUE, 0, chunkOutBytes, chunks.data(), 0,
+                                      nullptr, nullptr);
+    if (ok != CL_SUCCESS) return fail(std::string("ring_strict_stats 回读失败: ") + clErrorText(ok));
+    out.coveredBlocks.resize(n);
+    out.coveredWeight.resize(n);
+    out.coveredChunks.resize(n);
+    for (int i = 0; i < n; ++i) {
+        out.coveredBlocks[static_cast<size_t>(i)] = static_cast<int64_t>(blocks[static_cast<size_t>(i)]);
+        out.coveredWeight[static_cast<size_t>(i)] = static_cast<double>(weight[static_cast<size_t>(i)]);
+        out.coveredChunks[static_cast<size_t>(i)] = static_cast<int32_t>(chunks[static_cast<size_t>(i)]);
+    }
+    if (err) err->clear();
+    return true;
+}
+
+// =====================================================================================
+// v3.19.x（strict-ring-gpu）：批量高度精修 refineRingHeights
+//
+// 一个 batch 内所有候选共享同一 (inner, outer, neighborhoodRadius, fixedHeight)；群系采样 Y
+// 可按候选给出（farmLayer = baseY + 上一轮 bestHeight）。流程：
+//   1) ring_biome_weight_windows  一次生成 N 个 1:4 权重窗口；
+//   2) ring_slime_chunks_batch    一次生成 N 个 slime 区块位图；
+//   3) ring_blocks_batch          每候选一个 work-item，按 CPU 顺序生成紧凑块表；
+//   4) ring_height_eval_batch     粗扫（或固定高度全扫）；rad>0 时再细扫（±4，step 1）；
+//   5) ring_height_profile_batch  每候选最终 H=0..24 profile + block counts。
+// 语义与 HeightRefiner::refine / refineFixedHeightWeighted 相同（tie 规则：先到先得）。
+// =====================================================================================
+bool GpuSession::refineRingHeights(const slime::RingHeightBatchRequest& req,
+                                   std::vector<slime::RingHeightGpuResult>& out, std::string* err)
+{
+    out.assign(static_cast<size_t>((std::max)(0, req.count)), slime::RingHeightGpuResult{});
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        out.clear();
+        return false;
+    };
+    if (!m_ready || !m_impl) return fail("GPU 会话未就绪");
+    if (!m_impl->kRingSlimeChunksBatch || !m_impl->kRingBlocksBatch || !m_impl->kRingHeightEvalBatch ||
+        !m_impl->kRingHeightProfileBatch || !m_impl->kRingWeightWindows || !m_impl->biomeProgram)
+        return fail("GPU 高度精修批处理内核不可用（ring_*_batch；需要 cl_khr_fp64 设备）" +
+                    (m_impl->biomeBuildError.empty() ? std::string() : ": " + m_impl->biomeBuildError));
+    const int n = req.count;
+    if (!req.centers || n <= 0) return fail("GPU 高度精修批处理参数非法（centers/count）");
+    const int R = req.outerRadius;
+    const int inner = req.innerRadius;
+    const int rad = req.neighborhoodRadius;
+    if (R <= 0 || inner < 0 || R <= inner || rad < 0)
+        return fail("GPU 高度精修批处理参数非法（radius/neighborhood）");
+    if (req.useBiome && req.javaVersionId < 0)
+        return fail("GPU 高度精修批处理：useBiome 时需要 javaVersionId");
+    const int win = R + rad;
+    const long long sideLL = 2LL * win + 1;
+    if (sideLL * sideLL > 4000000LL) return fail("GPU 高度精修窗口过大（side > 2000）");
+    const int side = static_cast<int>(sideLL);
+    const int maxBlocks = side * side;
+    const int chunkW = (2 * win) / 16 + 2;
+    const int chunkH = chunkW;
+    const int cellW = (2 * win) / 4 + 3;
+    const int cellH = cellW;
+    const int cellsPer = cellW * cellH;
+    const bool hTiming = std::getenv("SLIME_RING_HEIGHT_TIMING") != nullptr;
+    const auto ht0 = std::chrono::steady_clock::now();
+    auto htMs = [&]() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ht0).count();
+    };
+
+    // 1) per-candidate biome weight windows (one launch; per-candidate sample Y).
+    std::vector<int> originX(static_cast<size_t>(n)), originZ(static_cast<size_t>(n)),
+        yBlocks(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const int bx = req.centers[i * 2];
+        const int bz = req.centers[i * 2 + 1];
+        originX[static_cast<size_t>(i)] = gpuFloorDivPow2(bx - win, 2) * 4;
+        originZ[static_cast<size_t>(i)] = gpuFloorDivPow2(bz - win, 2) * 4;
+        yBlocks[static_cast<size_t>(i)] =
+            req.biomeSampleYByIndex ? req.biomeSampleYByIndex[i] : req.biomeSampleY;
+    }
+    std::vector<int64_t> weightGrid;
+    if (req.useBiome) {
+        std::string werr;
+        if (!ringWeightWindows(req.javaVersionId, req.worldSeed, req.worldGenType, req.singleBiomeId,
+                               req.weightPlatform, 4, originX.data(), originZ.data(), yBlocks.data(), n,
+                               cellsPer, cellW, cellH, 4, 4, weightGrid, &werr))
+            return fail("GPU 高度精修：1:4 群系权重窗口生成失败：" +
+                        (werr.empty() ? std::string("未知错误") : werr));
+        if (weightGrid.size() != static_cast<size_t>(n) * static_cast<size_t>(cellsPer))
+            return fail("GPU 高度精修：群系权重窗口数量不符");
+    } else {
+        weightGrid.assign(1, 1000000000LL);
+    }
+    const double htWeights = htMs();
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    const auto& api = m_impl->api;
+    struct BufGuard {
+        const ClApi* api;
+        std::vector<cl_mem> bufs;
+        ~BufGuard()
+        {
+            for (cl_mem m : bufs)
+                if (m) api->pfnReleaseMemObject(m);
+        }
+        cl_mem add(cl_mem m)
+        {
+            bufs.push_back(m);
+            return m;
+        }
+    } guard{ &api, {} };
+    cl_int rc = CL_SUCCESS;
+    auto mkHost = [&](size_t bytes, const void* host) -> cl_mem {
+        return guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes,
+                                             const_cast<void*>(host), &rc));
+    };
+    auto mkWrite = [&](size_t bytes) -> cl_mem {
+        return guard.add(api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, bytes, nullptr, &rc));
+    };
+    auto setArgs = [&](cl_kernel k, const std::vector<std::pair<int, void*>>& args) -> cl_int {
+        cl_int r = CL_SUCCESS;
+        for (size_t i = 0; i < args.size(); ++i) {
+            const int kind = args[i].first; // 0=int,1=long,2=mem,3=ulong
+            if (kind == 0) r |= api.pfnSetKernelArg(k, static_cast<cl_uint>(i), sizeof(cl_int), args[i].second);
+            else if (kind == 1) r |= api.pfnSetKernelArg(k, static_cast<cl_uint>(i), sizeof(cl_long), args[i].second);
+            else if (kind == 3) r |= api.pfnSetKernelArg(k, static_cast<cl_uint>(i), sizeof(cl_ulong), args[i].second);
+            else r |= api.pfnSetKernelArg(k, static_cast<cl_uint>(i), sizeof(cl_mem), args[i].second);
+        }
+        return r;
+    };
+    auto launch = [&](cl_kernel k, size_t global) -> cl_int {
+        cl_int r = api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, nullptr, 0, nullptr,
+                                               nullptr);
+        if (r == CL_SUCCESS) r = api.pfnFinish(m_impl->queue);
+        return r;
+    };
+
+    const int version = (req.version == slime::Version::Bedrock) ? 1 : 0;
+    const cl_long seed64 = static_cast<cl_long>(req.worldSeed);
+    cl_mem dCenters = mkHost(static_cast<size_t>(n) * 2 * sizeof(cl_int), req.centers);
+    cl_mem dSlime = mkWrite(static_cast<size_t>(n) * static_cast<size_t>(chunkW) * static_cast<size_t>(chunkH));
+    cl_mem dWeights = mkHost(weightGrid.size() * sizeof(cl_long), weightGrid.data());
+    cl_mem dBlockDx = mkWrite(static_cast<size_t>(n) * static_cast<size_t>(maxBlocks) * sizeof(cl_int));
+    cl_mem dBlockDz = mkWrite(static_cast<size_t>(n) * static_cast<size_t>(maxBlocks) * sizeof(cl_int));
+    cl_mem dBlockW = mkWrite(static_cast<size_t>(n) * static_cast<size_t>(maxBlocks) * sizeof(cl_double));
+    cl_mem dCounts = mkWrite(static_cast<size_t>(n) * sizeof(cl_int));
+    if (!dCenters || !dSlime || !dWeights || !dBlockDx || !dBlockDz || !dBlockW || !dCounts)
+        return fail("GPU 高度精修批处理缓冲分配失败");
+
+    // 2) slime chunk maps (one launch).
+    {
+        cl_int ver = version, cw = chunkW, ch = chunkH, winI = win, cnt = n;
+        cl_long sd = seed64;
+        std::vector<std::pair<int, void*>> a = {
+            { 0, &ver }, { 1, &sd }, { 2, &dCenters }, { 0, &cnt }, { 0, &winI },
+            { 0, &cw }, { 0, &ch }, { 2, &dSlime },
+        };
+        cl_int r = setArgs(m_impl->kRingSlimeChunksBatch, a);
+        if (r == CL_SUCCESS)
+            r = launch(m_impl->kRingSlimeChunksBatch,
+                       static_cast<size_t>(n) * static_cast<size_t>(chunkW) * static_cast<size_t>(chunkH));
+        if (r != CL_SUCCESS) return fail(std::string("ring_slime_chunks_batch 执行失败: ") + clErrorText(r));
+    }
+    // 3) compact block lists (one work-item per candidate, CPU block order).
+    {
+        cl_int cw = chunkW, ch = chunkH, ww = cellW, wh = cellH, winI = win, sideI = side,
+              cnt = n, maxB = maxBlocks, useB = req.useBiome ? 1 : 0;
+        std::vector<std::pair<int, void*>> a = {
+            { 2, &dSlime }, { 0, &cw }, { 0, &ch }, { 2, &dWeights }, { 0, &ww }, { 0, &wh },
+            { 2, &dCenters }, { 0, &cnt }, { 0, &winI }, { 0, &sideI }, { 0, &useB },
+            { 2, &dBlockDx }, { 2, &dBlockDz }, { 2, &dBlockW }, { 2, &dCounts },
+        };
+        cl_int r = setArgs(m_impl->kRingBlocksBatch, a);
+        if (r == CL_SUCCESS) r = launch(m_impl->kRingBlocksBatch, static_cast<size_t>(n));
+        if (r != CL_SUCCESS) return fail(std::string("ring_blocks_batch 执行失败: ") + clErrorText(r));
+    }
+    std::vector<cl_int> counts(static_cast<size_t>(n), 0);
+    {
+        cl_int r = api.pfnEnqueueReadBuffer(m_impl->queue, dCounts, CL_TRUE, 0,
+                                            static_cast<size_t>(n) * sizeof(cl_int), counts.data(), 0, nullptr,
+                                            nullptr);
+        if (r != CL_SUCCESS) return fail("ring_blocks_batch counts 回读失败");
+    }
+
+    std::vector<int> bestOx(static_cast<size_t>(n), 0), bestOz(static_cast<size_t>(n), 0);
+    std::vector<double> bestArea(static_cast<size_t>(n), -1.0);
+
+    // 4) eval phases: fixedHeight -> single full scan; else coarse (step 4) + optional fine (±4, step 1).
+    auto evalRun = [&](const std::vector<int>& offX, const std::vector<int>& offZ, int nOff) -> bool {
+        if (nOff <= 0) return true;
+        const size_t total = static_cast<size_t>(n) * static_cast<size_t>(nOff);
+        cl_mem dOffX = mkHost(total * sizeof(cl_int), offX.data());
+        cl_mem dOffZ = mkHost(total * sizeof(cl_int), offZ.data());
+        cl_mem dArea = mkWrite(total * sizeof(cl_double));
+        if (!dOffX || !dOffZ || !dArea) return false;
+        cl_int maxB = maxBlocks, nOffI = nOff, cnt = n, inI = inner, outI = R, fixedI = req.fixedHeight;
+        std::vector<std::pair<int, void*>> a = {
+            { 2, &dBlockDx }, { 2, &dBlockDz }, { 2, &dBlockW }, { 2, &dCounts }, { 0, &maxB },
+            { 2, &dOffX }, { 2, &dOffZ }, { 0, &nOffI }, { 0, &cnt }, { 0, &inI }, { 0, &outI },
+            { 0, &fixedI }, { 2, &dArea },
+        };
+        cl_int r = setArgs(m_impl->kRingHeightEvalBatch, a);
+        if (r == CL_SUCCESS) r = launch(m_impl->kRingHeightEvalBatch, total);
+        if (r != CL_SUCCESS) return false;
+        std::vector<cl_double> area(total, 0.0);
+        r = api.pfnEnqueueReadBuffer(m_impl->queue, dArea, CL_TRUE, 0, total * sizeof(cl_double), area.data(), 0,
+                                     nullptr, nullptr);
+        if (r != CL_SUCCESS) return false;
+        for (int ci = 0; ci < n; ++ci) {
+            for (int t = 0; t < nOff; ++t) {
+                const double v = static_cast<double>(area[static_cast<size_t>(ci) * nOff + t]);
+                if (v > bestArea[static_cast<size_t>(ci)]) {
+                    bestArea[static_cast<size_t>(ci)] = v;
+                    bestOx[static_cast<size_t>(ci)] = offX[static_cast<size_t>(ci) * nOff + t];
+                    bestOz[static_cast<size_t>(ci)] = offZ[static_cast<size_t>(ci) * nOff + t];
+                }
+            }
+        }
+        return true;
+    };
+
+    if (req.fixedHeight >= 0) {
+        // refineFixedHeightWeighted: oz outer / ox inner ascending over ±rad (step 1).
+        const int nOff = (2 * rad + 1) * (2 * rad + 1);
+        std::vector<int> offX(static_cast<size_t>(n) * nOff), offZ(static_cast<size_t>(n) * nOff);
+        for (int ci = 0; ci < n; ++ci) {
+            int t = 0;
+            for (int oz = -rad; oz <= rad; ++oz)
+                for (int ox = -rad; ox <= rad; ++ox) {
+                    offX[static_cast<size_t>(ci) * nOff + t] = ox;
+                    offZ[static_cast<size_t>(ci) * nOff + t] = oz;
+                    ++t;
+                }
+        }
+        if (!evalRun(offX, offZ, nOff)) return fail("ring_height_eval_batch（固定高度）执行失败");
+    } else {
+        // Coarse: same order as CPU (oz outer, ox inner, step 4; rad=0 -> single (0,0)).
+        const int coarseSide = (rad / 4) * 2 + 1;
+        const int nCoarse = coarseSide * coarseSide;
+        std::vector<int> offX(static_cast<size_t>(n) * nCoarse), offZ(static_cast<size_t>(n) * nCoarse);
+        for (int ci = 0; ci < n; ++ci) {
+            int t = 0;
+            for (int oz = -rad; oz <= rad; oz += 4)
+                for (int ox = -rad; ox <= rad; ox += 4) {
+                    offX[static_cast<size_t>(ci) * nCoarse + t] = ox;
+                    offZ[static_cast<size_t>(ci) * nCoarse + t] = oz;
+                    ++t;
+                }
+        }
+        if (!evalRun(offX, offZ, nCoarse)) return fail("ring_height_eval_batch（粗扫）执行失败");
+        if (rad > 0) {
+            // Fine: ±4 around each candidate's coarse best, step 1; pads to 81 with duplicates.
+            const int fineMax = 81;
+            std::vector<int> fX(static_cast<size_t>(n) * fineMax, 0),
+                fZ(static_cast<size_t>(n) * fineMax, 0);
+            for (int ci = 0; ci < n; ++ci) {
+                const int bo = bestOx[static_cast<size_t>(ci)], bz = bestOz[static_cast<size_t>(ci)];
+                const int ox0 = (std::max)(-rad, bo - 4), ox1 = (std::min)(rad, bo + 4);
+                const int oz0 = (std::max)(-rad, bz - 4), oz1 = (std::min)(rad, bz + 4);
+                int t = 0;
+                for (int oz = oz0; oz <= oz1; ++oz)
+                    for (int ox = ox0; ox <= ox1; ++ox) {
+                        fX[static_cast<size_t>(ci) * fineMax + t] = ox;
+                        fZ[static_cast<size_t>(ci) * fineMax + t] = oz;
+                        ++t;
+                    }
+                const int padX = t > 0 ? fX[static_cast<size_t>(ci) * fineMax] : 0;
+                const int padZ = t > 0 ? fZ[static_cast<size_t>(ci) * fineMax] : 0;
+                for (; t < fineMax; ++t) {
+                    fX[static_cast<size_t>(ci) * fineMax + t] = padX;
+                    fZ[static_cast<size_t>(ci) * fineMax + t] = padZ;
+                }
+            }
+            // Keep coarse bestArea as starting point (ties keep coarse result, like CPU).
+            if (!evalRun(fX, fZ, fineMax)) return fail("ring_height_eval_batch（细扫）执行失败");
+        }
+    }
+    const double htEval = htMs();
+
+    // 5) final profile + counts at selected center (one work item per candidate).
+    std::vector<cl_double> prof(static_cast<size_t>(n) * 25, 0.0);
+    std::vector<cl_long> cnts(static_cast<size_t>(n) * 25, 0);
+    {
+        cl_mem dOX = mkHost(static_cast<size_t>(n) * sizeof(cl_int), bestOx.data());
+        cl_mem dOZ = mkHost(static_cast<size_t>(n) * sizeof(cl_int), bestOz.data());
+        cl_mem dProf = mkWrite(static_cast<size_t>(n) * 25 * sizeof(cl_double));
+        cl_mem dCnts = mkWrite(static_cast<size_t>(n) * 25 * sizeof(cl_long));
+        if (!dOX || !dOZ || !dProf || !dCnts) return fail("GPU 高度精修 profile 缓冲分配失败");
+        cl_int maxB = maxBlocks, cnt = n, inI = inner, outI = R;
+        std::vector<std::pair<int, void*>> a = {
+            { 2, &dBlockDx }, { 2, &dBlockDz }, { 2, &dBlockW }, { 2, &dCounts }, { 0, &maxB },
+            { 2, &dOX }, { 2, &dOZ }, { 0, &cnt }, { 0, &inI }, { 0, &outI }, { 2, &dProf }, { 2, &dCnts },
+        };
+        cl_int r = setArgs(m_impl->kRingHeightProfileBatch, a);
+        if (r == CL_SUCCESS) r = launch(m_impl->kRingHeightProfileBatch, static_cast<size_t>(n));
+        if (r == CL_SUCCESS)
+            r = api.pfnEnqueueReadBuffer(m_impl->queue, dProf, CL_TRUE, 0,
+                                         static_cast<size_t>(n) * 25 * sizeof(cl_double), prof.data(), 0, nullptr,
+                                         nullptr);
+        if (r == CL_SUCCESS)
+            r = api.pfnEnqueueReadBuffer(m_impl->queue, dCnts, CL_TRUE, 0,
+                                         static_cast<size_t>(n) * 25 * sizeof(cl_long), cnts.data(), 0, nullptr,
+                                         nullptr);
+        if (r != CL_SUCCESS) return fail(std::string("ring_height_profile_batch 执行失败: ") + clErrorText(r));
+    }
+    for (int ci = 0; ci < n; ++ci) {
+        const size_t base = static_cast<size_t>(ci) * 25;
+        double finalBest = 0.0;
+        int finalH = 0;
+        for (int h = 0; h <= 24; ++h) {
+            const double cur = static_cast<double>(prof[base + static_cast<size_t>(h)]);
+            if (cur > finalBest) {
+                finalBest = cur;
+                finalH = h;
+            }
+        }
+        int bandLo = finalH, bandHi = finalH;
+        while (bandLo > 0 &&
+               std::abs(static_cast<double>(prof[base + static_cast<size_t>(bandLo - 1)]) - finalBest) <= 1e-9)
+            --bandLo;
+        while (bandHi < 24 &&
+               std::abs(static_cast<double>(prof[base + static_cast<size_t>(bandHi + 1)]) - finalBest) <= 1e-9)
+            ++bandHi;
+        slime::RingHeightGpuResult& o = out[static_cast<size_t>(ci)];
+        o.valid = true;
+        o.x = req.centers[ci * 2] + bestOx[static_cast<size_t>(ci)];
+        o.z = req.centers[ci * 2 + 1] + bestOz[static_cast<size_t>(ci)];
+        o.bestHeight = finalH;
+        o.bandLo = bandLo;
+        o.bandHi = bandHi;
+        if (req.fixedHeight >= 0) {
+            o.effectiveArea = bestArea[static_cast<size_t>(ci)];
+            const int fh = req.fixedHeight > 24 ? 24 : req.fixedHeight;
+            o.coveredBlocks = static_cast<int64_t>(cnts[base + static_cast<size_t>(fh)]);
+        } else {
+            o.effectiveArea = finalBest;
+            o.coveredBlocks = static_cast<int64_t>(cnts[base + static_cast<size_t>(finalH)]);
+        }
+    }
+    if (hTiming) {
+        std::fprintf(stderr,
+                     "[ring-height-batch] n=%d win=%d side=%d rad=%d fixed=%d weights=%.2fms eval=%.2fms "
+                     "profile=%.2fms total=%.2fms\n",
+                     n, win, side, rad, req.fixedHeight, htWeights, htEval - htWeights, htMs() - htEval, htMs());
+    }
+    if (err) err->clear();
+    return true;
+}
+
+bool GpuSession::refineRingHeight(const slime::RingHeightGpuRequest& req,
+                                  slime::RingHeightGpuResult& out, std::string* err)
+{
+    out = slime::RingHeightGpuResult{};
+    slime::RingHeightBatchRequest br;
+    br.version = req.version;
+    br.worldSeed = req.worldSeed;
+    br.centers = nullptr;
+    int32_t center[2] = { req.blockX, req.blockZ };
+    br.centers = center;
+    br.count = 1;
+    br.innerRadius = req.innerRadius;
+    br.outerRadius = req.outerRadius;
+    br.neighborhoodRadius = req.neighborhoodRadius;
+    br.useBiome = req.useBiome;
+    br.javaVersionId = req.javaVersionId;
+    br.worldGenType = req.worldGenType;
+    br.singleBiomeId = req.singleBiomeId;
+    br.weightPlatform = req.weightPlatform;
+    br.biomeSampleY = req.biomeSampleY;
+    br.biomeSampleYByIndex = nullptr;
+    br.fixedHeight = req.fixedHeight;
+    std::vector<slime::RingHeightGpuResult> one;
+    if (!refineRingHeights(br, one, err)) return false;
+    if (one.size() != 1) {
+        if (err) *err = "GPU 高度精修：批处理输出数量不符";
+        return false;
+    }
+    out = one[0];
     return true;
 }
 
@@ -3439,8 +4128,9 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
 //   * 扫描/图案/topK 的参考实现仍用独立的教科书式 Java LCG / 完整 MT19937（不复用 GPU 内核
 //     的批量/捷径代码）；仅 v3.19.x 的 biome_weights_grid 校验复用 core 的真实
 //     BiomeMap::biomeAtY + spawnWeight（独立 CPU cubiomes 路径，同样不复用 GPU kernel 代码）；
-//   * 全部 24 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名
-//     （含 v3.19.x 的 biome_weights_grid；它还需要 cl_khr_fp64，缺失同样自检失败）；
+//   * 全部 30 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名
+//     （含 v3.19.x 的 biome_weights_grid 与 6 个环形严格阶段内核；它们还需要 cl_khr_fp64，
+//      缺失同样自检失败）；
 //   * 失败后 available() 仍可为 true（诊断用），但 selfCheckPassed()==false，GUI 不注入；
 //   * 只读 GPU 输出 + CPU 参考，不读写任何搜索范围相关状态；额外分配探针大小有界（≤64MiB）
 //     且按 CL_DEVICE_MAX_MEM_ALLOC_SIZE 收缩，与搜索范围无关。
@@ -4610,6 +5300,292 @@ bool scCheckBiomeWeights(SelfCheckLog& log, GpuSession& gpu)
     return true;
 }
 
+// ---------- v3.19.x（strict-ring-gpu）：环形粗权重网格 genAreaAtY 口径 parity ----------
+// CPU prepareRingWeightGrid 调 BiomeMap::genAreaAtY(gs, x0*gs, 39, z0*gs, w, h)：
+//   gs∈{1,4,16,64} 为真正粗采样（SAMPLE_NO_SHIFT）；其它 gs 被 BiomeMap 静默归一为 scale 4
+//   （r.x=floorDiv(x0*gs,4)、覆盖 w*4 方块）。这里的夹具覆盖两种路径 + large / single。
+bool scCheckRingWeightGrid(SelfCheckLog& log, GpuSession& gpu)
+{
+    struct Fx {
+        const char* tag;
+        const char* ver;
+        int64_t seed;
+        int wgType;
+        int singleId;
+        int gs, x0, z0, w, h;
+        int scale, step;
+    };
+    const Fx fixtures[] = {
+        {"1.21.3 default gs=64", "1.21.3", 42, 0, 1, 64, -3, 2, 6, 5, 64, 64},
+        {"1.21.3 default gs=256->scale4", "1.21.3", 42, 0, 1, 256, -2, 1, 5, 4, 4, 4},
+        {"1.21.5 large gs=64", "1.21.5", -987654321098765LL, 1, 1, 64, 2, -3, 4, 3, 64, 64},
+        {"26.3 single swamp gs=256->scale4", "26.3", 42, 2, 6, 256, 0, 0, 3, 2, 4, 4},
+        {"1.18.2 default gs=16", "1.18.2", 12345, 0, 1, 16, -2, -1, 5, 4, 16, 16},
+    };
+    size_t checked = 0;
+    for (const Fx& f : fixtures) {
+        int versionId = -1;
+        for (const auto& v : slime::javaVersionOptions())
+            if (std::strcmp(v.label, f.ver) == 0) versionId = v.id;
+        if (versionId < 0) return log.fail(std::string("环形权重网格自检：未知版本 ") + f.ver);
+        slime::WorldGenOptions wg;
+        wg.type = static_cast<slime::WorldGenType>(f.wgType);
+        wg.singleBiomeId = f.singleId;
+        slime::BiomeMap map;
+        if (!map.init(versionId, f.seed, wg))
+            return log.fail(std::string("环形权重网格自检：CPU BiomeMap.init 失败 (") + f.tag + ")");
+        std::vector<int> ids;
+        if (!map.genAreaAtY(f.gs, f.x0 * f.gs, 39, f.z0 * f.gs, f.w, f.h, ids) ||
+            ids.size() != static_cast<size_t>(f.w) * static_cast<size_t>(f.h))
+            return log.fail(std::string("环形权重网格自检：CPU genAreaAtY 失败 (") + f.tag + ")");
+        const size_t n = ids.size();
+        std::vector<int64_t> want(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            double w = ids[i] < 0 ? 0.0 : slime::spawnWeight(ids[i], slime::Platform::Java);
+            if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
+            want[i] = static_cast<int64_t>(std::llround(w * 1000000000.0));
+        }
+        slime::ChunkWeightRequest rq;
+        rq.javaVersionId = versionId;
+        rq.seed = f.seed;
+        rq.worldGenType = f.wgType;
+        rq.singleBiomeId = f.singleId;
+        rq.weightY = 39;
+        rq.scale = f.scale;
+        rq.originBlockX = f.x0 * f.gs;
+        rq.originBlockZ = f.z0 * f.gs;
+        rq.w = f.w;
+        rq.h = f.h;
+        rq.stepX = f.step;
+        rq.stepZ = f.step;
+        rq.weightPlatform = 0;
+        std::vector<int64_t> got;
+        std::string e;
+        if (!gpu.chunkWeights(rq, got, &e))
+            return log.fail(std::string("环形权重网格 chunkWeights 失败 [") + f.tag + "]: " + e);
+        if (got.size() != n)
+            return log.fail(std::string("环形权重网格输出数量不符 [") + f.tag + "]");
+        size_t mism = 0, first = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (got[i] != want[i]) {
+                if (mism == 0) first = i;
+                ++mism;
+            }
+        if (mism != 0)
+            return log.fail(std::string("环形权重网格与 CPU genAreaAtY 不一致 [") + f.tag + "]: " +
+                            std::to_string(mism) + "/" + std::to_string(n) + "，首个 @ix=" +
+                            std::to_string(first % f.w) + ",iz=" + std::to_string(first / f.w) +
+                            " cpu=" + std::to_string(want[first]) + " gpu=" + std::to_string(got[first]));
+        checked += n;
+    }
+    log.pass("环形权重网格（genAreaAtY 口径）：gs=16/64 粗采样 + gs=256→scale4 clamp + large/single "
+             "与 CPU chunkWeights 逐 int64 一致（5 组 × " + std::to_string(checked) + " 格）");
+    return true;
+}
+
+// ---------- v3.19.x（strict-ring-gpu）：严格 1 格统计 parity ----------
+// CPU 参考 = AfkPlanner::measureStrictForCandidates（真实 BiomeMap + 1:4 按需采样 + 逐格统计）。
+bool scCheckRingStrictStats(SelfCheckLog& log, GpuSession& gpu)
+{
+    struct Fx {
+        const char* tag;
+        slime::Version version;
+        const char* ver;
+        int64_t seed;
+        int inner, outer;
+        bool useBiome;
+        int wgType, singleId;
+        int n;
+        int cx[4], cz[4];
+    };
+    const Fx fixtures[] = {
+        {"Java 1.21.3 weighted R128/in24", slime::Version::Java, "1.21.3", 42, 24, 128, true, 0, 1, 4,
+         {-135, -228, 0, 300}, {44, -34, 0, -200}},
+        {"Java 26.3 single swamp weighted R64/in16", slime::Version::Java, "26.3", 12345, 16, 64, true, 2, 6, 3,
+         {0, 40, -33}, {0, -25, 71}},
+        {"Java 1.21.5 unweighted R64/in0", slime::Version::Java, "1.21.5", 12345, 0, 64, false, 0, 1, 3,
+         {0, 16, -48}, {0, 32, 96}},
+        {"Bedrock unweighted R48/in8", slime::Version::Bedrock, "1.21.3", 0, 8, 48, false, 0, 1, 2,
+         {0, 33}, {0, -17}},
+    };
+    size_t checked = 0;
+    for (const Fx& f : fixtures) {
+        int versionId = -1;
+        for (const auto& v : slime::javaVersionOptions())
+            if (std::strcmp(v.label, f.ver) == 0) versionId = v.id;
+        if (versionId < 0) return log.fail(std::string("严格统计自检：未知版本 ") + f.ver);
+        slime::WorldGenOptions wg;
+        wg.type = static_cast<slime::WorldGenType>(f.wgType);
+        wg.singleBiomeId = f.singleId;
+        const auto pred = [&](int cx, int cz) {
+            return slime::SlimeEngine::isSlimeChunk(f.version, f.seed, cx, cz);
+        };
+        slime::AfkPlanOptions o;
+        o.version = f.version;
+        o.worldSeed = f.seed;
+        o.radius = f.outer;
+        o.innerRadius = f.inner;
+        o.platform = slime::Platform::Java;
+        o.worldGen = wg;
+        o.statBands = 4;
+        std::vector<slime::AfkCandidate> cands;
+        for (int i = 0; i < f.n; ++i) {
+            slime::AfkCandidate c;
+            c.x = f.cx[i];
+            c.z = f.cz[i];
+            cands.push_back(c);
+        }
+        slime::AfkPlanner::measureStrictForCandidates(cands, o, pred, versionId, f.seed, f.useBiome, nullptr);
+
+        std::vector<int32_t> flat(static_cast<size_t>(f.n) * 2);
+        for (int i = 0; i < f.n; ++i) {
+            flat[static_cast<size_t>(i) * 2] = f.cx[i];
+            flat[static_cast<size_t>(i) * 2 + 1] = f.cz[i];
+        }
+        slime::RingStrictStatsRequest rq;
+        rq.version = f.version;
+        rq.worldSeed = f.seed;
+        rq.centers = flat.data();
+        rq.count = f.n;
+        rq.innerRadius = f.inner;
+        rq.outerRadius = f.outer;
+        rq.useBiome = f.useBiome;
+        rq.javaVersionId = versionId;
+        rq.worldGenType = f.wgType;
+        rq.singleBiomeId = f.singleId;
+        rq.weightPlatform = 0;
+        rq.biomeSampleY = 39;
+        slime::RingStrictStatsResult res;
+        std::string e;
+        if (!gpu.ringStrictStats(rq, res, &e))
+            return log.fail(std::string("ring_strict_stats 失败 [") + f.tag + "]: " + e);
+        if (res.coveredBlocks.size() != static_cast<size_t>(f.n))
+            return log.fail(std::string("ring_strict_stats 输出数量不符 [") + f.tag + "]");
+        for (int i = 0; i < f.n; ++i) {
+            const auto& cd = cands[static_cast<size_t>(i)];
+            if (res.coveredBlocks[static_cast<size_t>(i)] != cd.coveredBlocks)
+                return log.fail(std::string("ring_strict_stats blocks 不一致 [") + f.tag + "] #" +
+                                std::to_string(i) + ": cpu=" + std::to_string(cd.coveredBlocks) +
+                                " gpu=" + std::to_string(res.coveredBlocks[static_cast<size_t>(i)]));
+            if (res.coveredChunks[static_cast<size_t>(i)] != cd.coveredChunks)
+                return log.fail(std::string("ring_strict_stats chunks 不一致 [") + f.tag + "] #" +
+                                std::to_string(i) + ": cpu=" + std::to_string(cd.coveredChunks) +
+                                " gpu=" + std::to_string(res.coveredChunks[static_cast<size_t>(i)]));
+            const double d = std::abs(res.coveredWeight[static_cast<size_t>(i)] - cd.coveredWeight);
+            if (d > 1e-5 + 1e-9 * std::abs(cd.coveredWeight))
+                return log.fail(std::string("ring_strict_stats weight 不一致 [") + f.tag + "] #" +
+                                std::to_string(i) + ": cpu=" + std::to_string(cd.coveredWeight) +
+                                " gpu=" + std::to_string(res.coveredWeight[static_cast<size_t>(i)]));
+        }
+        checked += static_cast<size_t>(f.n);
+    }
+    log.pass("ring_strict_stats：严格 1 格统计（blocks/权重/环带相交区块）与 CPU "
+             "measureStrictForCandidates 一致（4 组 × " + std::to_string(checked) +
+             " 候选；Java 加权/single/unweighted + Bedrock；R64/128，负坐标）");
+    return true;
+}
+
+// ---------- v3.19.x（strict-ring-gpu）：GPU 高度精修 parity ----------
+// CPU 参考 = HeightRefiner::refine（以及固定高度 2D 的 refineFixedHeightWeighted）。
+bool scCheckRingHeight(SelfCheckLog& log, GpuSession& gpu)
+{
+    struct Fx {
+        const char* tag;
+        const char* ver;
+        int64_t seed;
+        int bx, bz;
+        int inner, outer, rad;
+        bool useBiome;
+        int sampleY;
+        int fixedH;
+    };
+    const Fx fixtures[] = {
+        {"1.21.3 weighted rad0", "1.21.3", 42, -135, 44, 24, 128, 0, true, 39, -1},
+        {"1.21.3 weighted rad16", "1.21.3", 42, -135, 44, 24, 128, 16, true, 39, -1},
+        {"1.21.3 farmLayer Y=-39", "1.21.3", 42, -135, 44, 24, 128, 0, true, -39, -1},
+        {"26.3 weighted rad16 far", "26.3", 12345, 5000, -7000, 24, 128, 16, true, 39, -1},
+        {"1.21.3 unweighted rad16", "1.21.3", 42, -135, 44, 24, 128, 16, false, 39, -1},
+        {"1.21.3 fixedHeight=0 2D rad8", "1.21.3", 42, -135, 44, 24, 128, 8, true, 39, 0},
+    };
+    size_t checked = 0;
+    for (const Fx& f : fixtures) {
+        int versionId = -1;
+        for (const auto& v : slime::javaVersionOptions())
+            if (std::strcmp(v.label, f.ver) == 0) versionId = v.id;
+        if (versionId < 0) return log.fail(std::string("高度精修自检：未知版本 ") + f.ver);
+        slime::RingHeightGpuRequest rq;
+        rq.version = slime::Version::Java;
+        rq.worldSeed = f.seed;
+        rq.blockX = f.bx;
+        rq.blockZ = f.bz;
+        rq.innerRadius = f.inner;
+        rq.outerRadius = f.outer;
+        rq.neighborhoodRadius = f.rad;
+        rq.useBiome = f.useBiome;
+        rq.javaVersionId = versionId;
+        rq.worldGenType = 0;
+        rq.singleBiomeId = 1;
+        rq.weightPlatform = 0;
+        rq.biomeSampleY = f.sampleY;
+        rq.fixedHeight = f.fixedH;
+        slime::RingHeightGpuResult gr;
+        std::string e;
+        if (!gpu.refineRingHeight(rq, gr, &e))
+            return log.fail(std::string("refineRingHeight 失败 [") + f.tag + "]: " + e);
+        if (!gr.valid) return log.fail(std::string("refineRingHeight 无效输出 [") + f.tag + "]");
+        if (f.fixedH >= 0) {
+            slime::BiomeMap map;
+            if (!map.init(versionId, f.seed, slime::WorldGenOptions{}))
+                return log.fail(std::string("固定高度自检：CPU BiomeMap.init 失败 [") + f.tag + "]");
+            const auto pred = [&](int cx, int cz) {
+                return slime::SlimeEngine::isSlimeChunk(slime::Version::Java, f.seed, cx, cz);
+            };
+            const auto weightAt = [&](int bx, int bz) -> double {
+                return slime::spawnWeight(map.biomeAtY(bx, 39, bz, 4), slime::Platform::Java);
+            };
+            const auto c = slime::AfkPlanner::refineFixedHeightWeighted(
+                f.bx, f.bz, f.rad, f.inner, f.outer, pred, weightAt, f.fixedH);
+            if (!c.valid) return log.fail(std::string("固定高度自检：CPU 参考无效 [") + f.tag + "]");
+            if (gr.x != c.x || gr.z != c.z)
+                return log.fail(std::string("固定高度 2D 最优中心不一致 [") + f.tag + "]: cpu=(" +
+                                std::to_string(c.x) + "," + std::to_string(c.z) + ") gpu=(" +
+                                std::to_string(gr.x) + "," + std::to_string(gr.z) + ")");
+            if (std::abs(gr.effectiveArea - c.area) > 1e-4 + 1e-8 * std::abs(c.area))
+                return log.fail(std::string("固定高度 2D 面积不一致 [") + f.tag + "]: cpu=" +
+                                std::to_string(c.area) + " gpu=" + std::to_string(gr.effectiveArea));
+        } else {
+            slime::HeightRefiner refiner(slime::Version::Java, f.seed, versionId, slime::Platform::Java,
+                                         f.useBiome, f.sampleY, slime::WorldGenOptions{});
+            if (!refiner.valid())
+                return log.fail(std::string("高度精修自检：CPU HeightRefiner 无效 [") + f.tag + "]");
+            const auto c = refiner.refine(f.bx, f.bz, f.inner, f.outer, f.rad);
+            if (!c.valid) return log.fail(std::string("高度精修自检：CPU 参考无效 [") + f.tag + "]");
+            if (gr.x != c.x || gr.z != c.z)
+                return log.fail(std::string("高度精修最优中心不一致 [") + f.tag + "]: cpu=(" +
+                                std::to_string(c.x) + "," + std::to_string(c.z) + ") gpu=(" +
+                                std::to_string(gr.x) + "," + std::to_string(gr.z) + ")");
+            if (gr.bestHeight != c.bestHeight || gr.bandLo != c.bandLo || gr.bandHi != c.bandHi)
+                return log.fail(std::string("高度精修 H/等高带不一致 [") + f.tag + "]: cpu H=" +
+                                std::to_string(c.bestHeight) + " band=" + std::to_string(c.bandLo) + ".." +
+                                std::to_string(c.bandHi) + " gpu H=" + std::to_string(gr.bestHeight) +
+                                " band=" + std::to_string(gr.bandLo) + ".." + std::to_string(gr.bandHi));
+            if (gr.coveredBlocks != c.coveredBlocks)
+                return log.fail(std::string("高度精修 coveredBlocks 不一致 [") + f.tag + "]: cpu=" +
+                                std::to_string(c.coveredBlocks) + " gpu=" +
+                                std::to_string(gr.coveredBlocks));
+            if (std::abs(gr.effectiveArea - c.effectiveArea) > 1e-3 + 1e-8 * std::abs(c.effectiveArea))
+                return log.fail(std::string("高度精修 effectiveArea 不一致 [") + f.tag + "]: cpu=" +
+                                std::to_string(c.effectiveArea) + " gpu=" +
+                                std::to_string(gr.effectiveArea));
+        }
+        ++checked;
+    }
+    log.pass("ring_height_*：GPU 高度精修（rad0/rad16/farmLayer/unweighted/固定高度 2D）与 CPU "
+             "HeightRefiner / refineFixedHeightWeighted 一致（6 组；中心/H/等高带/方块数逐项，"
+             "面积容差 1e-3 含 1e9 权重定点量化）");
+    return true;
+}
+
 bool GpuSession::selfCheck(std::string* report, std::string* err)
 {
     m_selfCheckPassed.store(false, std::memory_order_relaxed);
@@ -4664,8 +5640,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         } else {
             log.pass("设备能力校验：支持 cl_khr_fp64（GPU 群系权重必需）");
         }
-        // ---- 必需内核清单：全部 24 个；缺任一即失败并列出缺失内核名 ----
-        // （v3.19.x：含 sample_ring_scores_weighted 与 biome_weights_grid）
+        // ---- 必需内核清单：全部 30 个；缺任一即失败并列出缺失内核名 ----
+        // （v3.19.x：含 sample_ring_scores_weighted、biome_weights_grid 与 6 个环形严格阶段内核）
         struct KernelReq {
             const char* name;
             cl_kernel handle;
@@ -4695,6 +5671,12 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
             {"window_scores", m_impl->kWindowScores},
             {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
             {"biome_weights_grid", m_impl->kBiomeWeights},
+            {"ring_strict_stats", m_impl->kRingStrictStats},
+            {"ring_biome_weight_windows", m_impl->kRingWeightWindows},
+            {"ring_slime_chunks_batch", m_impl->kRingSlimeChunksBatch},
+            {"ring_blocks_batch", m_impl->kRingBlocksBatch},
+            {"ring_height_eval_batch", m_impl->kRingHeightEvalBatch},
+            {"ring_height_profile_batch", m_impl->kRingHeightProfileBatch},
         };
         const int kernelCount = static_cast<int>(sizeof(kernels) / sizeof(kernels[0]));
         std::string missing, presentList;
@@ -4758,6 +5740,10 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         scCheckMultiFarmTopK(log, *this);
         // ---- (c2) v3.19.x：biome_weights_grid（Java 1.18+ 群系权重）----
         scCheckBiomeWeights(log, *this);
+        // ---- (c3) v3.19.x（strict-ring-gpu）：环形粗权重网格 / 严格统计 / 高度精修 ----
+        scCheckRingWeightGrid(log, *this);
+        scCheckRingStrictStats(log, *this);
+        scCheckRingHeight(log, *this);
         // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----
         scCheckSampleRing(log, *this, javaSeed);
         scCheckSampleRingWeighted(log, *this, javaSeed);

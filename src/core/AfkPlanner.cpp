@@ -2567,6 +2567,81 @@ AfkPlanner::StrictStatsInfo AfkPlanner::measureStrictForCandidates(std::vector<A
     StrictStatsInfo info;
     const int nCands = static_cast<int>(cands.size());
     if (nCands <= 0) return info;
+    // v3.19.x（strict-ring-gpu）：严格 GPU 模式下，严格 1 格统计改走 GPU ring_strict_stats
+    //   （逐格 blocks / 逐格 1:4 群系权重 / 环带相交史莱姆区块数；权重网格由 chunkWeights 生成）。
+    //   * 支持条件：unweighted，或所选版本为 Java 1.18+（GPU 群系权重 multi-noise）。
+    //   * 严格模式失败 ⇒ strictGpuFail 写 gpuError，不写回 cands、不回退 CPU；
+    //   * 旧版加权（Java 1.0–1.17.1）的 GPU 群系权重尚未实现（cubiomes layer 链），保留原 CPU
+    //     路径并打印明确残差（不伪装成 GPU）。
+    if (opt.gpuRequired) {
+        if (opt.gpuScan == nullptr || !opt.gpuScan->available() || !opt.gpuScan->isGpuDevice()) {
+            strictGpuFail(opt, "环形严格 1 格统计需要可用 GPU 会话（ringStrictStats）");
+            return info;
+        }
+        const bool biomeGpu = !useBiome || gpuBiomeWeightSupportedForVersion(javaVersionId);
+        if (biomeGpu) {
+            std::vector<int32_t> flat(static_cast<size_t>(nCands) * 2);
+            for (int i = 0; i < nCands; ++i) {
+                flat[static_cast<size_t>(i) * 2] = cands[static_cast<size_t>(i)].x;
+                flat[static_cast<size_t>(i) * 2 + 1] = cands[static_cast<size_t>(i)].z;
+            }
+            slime::RingStrictStatsRequest req;
+            req.version = opt.version;
+            req.worldSeed = opt.worldSeed;
+            req.centers = flat.data();
+            req.count = nCands;
+            req.outerRadius = opt.radius;
+            req.innerRadius = (std::max)(0, opt.innerRadius);
+            req.useBiome = useBiome;
+            req.javaVersionId = javaVersionId;
+            req.worldGenType = static_cast<int>(opt.worldGen.type);
+            req.singleBiomeId = opt.worldGen.singleBiomeId;
+            req.weightPlatform = (opt.platform == Platform::Bedrock) ? 1 : 0;
+            req.biomeSampleY = 39;
+            req.statBands = (std::max)(1, (std::min)(16, opt.statBands));
+            slime::RingStrictStatsResult res;
+            std::string gerr;
+            bool ok = false;
+            {
+                GpuBusyScope busy(opt);
+                ok = opt.gpuScan->ringStrictStats(req, res, &gerr);
+            }
+            if (ok && (res.coveredBlocks.size() != static_cast<size_t>(nCands) ||
+                       res.coveredWeight.size() != static_cast<size_t>(nCands) ||
+                       res.coveredChunks.size() != static_cast<size_t>(nCands))) {
+                ok = false;
+                gerr = "GPU 严格统计输出数量不符（期望 " + std::to_string(nCands) + "，实际 blocks=" +
+                       std::to_string(res.coveredBlocks.size()) + " weight=" +
+                       std::to_string(res.coveredWeight.size()) + " chunks=" +
+                       std::to_string(res.coveredChunks.size()) + "）";
+            }
+            if (!ok) {
+                strictGpuFail(opt, "环形严格 1 格统计 GPU ring_strict_stats 失败：" +
+                                       (gerr.empty() ? std::string("内核返回失败") : gerr));
+                return info;
+            }
+            if (opt.gpuActivity) opt.gpuActivity->recordStatsOk();
+            const double annulusArea =
+                3.14159265358979323846 *
+                (static_cast<double>(opt.radius) * opt.radius -
+                 static_cast<double>(req.innerRadius) * req.innerRadius);
+            for (int i = 0; i < nCands; ++i) {
+                auto& cd = cands[static_cast<size_t>(i)];
+                cd.coveredBlocks = res.coveredBlocks[static_cast<size_t>(i)];
+                cd.coveredWeight = res.coveredWeight[static_cast<size_t>(i)];
+                cd.coveredChunks = res.coveredChunks[static_cast<size_t>(i)];
+                cd.coveragePercent =
+                    annulusArea > 0.0 ? (static_cast<double>(cd.coveredBlocks) / annulusArea) * 100.0 : 0.0;
+                cd.avgWeight = cd.coveredBlocks > 0 ? cd.coveredWeight / static_cast<double>(cd.coveredBlocks) : 0.0;
+            }
+            info.gpuUsed = true;
+            std::fprintf(stderr, "[环形] GPU 严格统计（ring_strict_stats）：%d 个候选\n", nCands);
+            return info;
+        }
+        std::fprintf(stderr,
+                     "[环形] 严格 GPU：版本 %d 的群系权重尚无 GPU 实现（仅 Java 1.18+），严格 1 格统计仍为 CPU 残差\n",
+                     javaVersionId);
+    }
     const int bands = (std::max)(1, (std::min)(16, opt.statBands));
     const int rAll = opt.radius;
     const int rows = 2 * rAll + 1;

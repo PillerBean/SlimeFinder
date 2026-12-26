@@ -280,13 +280,17 @@ std::shared_ptr<RingWeightGridData> g_ringWeightGridMem;
 struct RingWeightGridPrep {
     RingWeightGridData data;
     bool cacheHit = false;
+    bool gpuUsed = false;      // v3.19.x（strict-ring-gpu）：本次新生成由 GPU chunkWeights 完成
+    bool gpuFailed = false;    // 严格 GPU：权重网格生成失败（不写 cache、不回退 CPU）
+    std::string gpuError;
     double elapsedMs = 0.0;
 };
 
 RingWeightGridPrep prepareRingWeightGrid(int versionId, int64_t seed, const slime::WorldGenOptions& wg,
                                          slime::Platform platform, int gs, int x0, int z0, int w, int h,
                                          const std::string& cacheRoot, bool allowCache,
-                                         const std::string& appVersion)
+                                         const std::string& appVersion, const slime::GpuScan* gpu,
+                                         bool gpuStrict)
 {
     RingWeightGridPrep out;
     const auto t0 = std::chrono::steady_clock::now();
@@ -349,22 +353,70 @@ RingWeightGridPrep prepareRingWeightGrid(int versionId, int64_t seed, const slim
             }
         }
     }
-    slime::BiomeMap biome;
-    if (!biome.init(versionId, seed, wg)) {
-        out.elapsedMs = std::chrono::duration<double, std::milli>(
-                            std::chrono::steady_clock::now() - t0).count();
-        return out;
+    // v3.19.x（strict-ring-gpu）：权重网格生成优先走 GPU chunkWeights（BiomeMap::genAreaAtY
+    //   同口径）。注意 CPU genAreaAtY 对非 {1,4,16,64} 的 gs 会归一到 scale 4（r.x=floorDiv(x0*gs,4)，
+    //   覆盖 w*4 方块）——GPU 请求按同一口径构造（scale=4、step=4、origin=x0*gs），逐值一致。
+    std::vector<float> values;
+    bool gpuUsed = false;
+    const bool gpuEligible = gpu != nullptr && slime::gpuBiomeWeightSupportedForVersion(versionId);
+    if (gpuEligible) {
+        const int gpuScale = (gs == 1 || gs == 4 || gs == 16 || gs == 64) ? gs : 4;
+        const int gpuStep = (gpuScale == gs) ? gs : 4;
+        slime::ChunkWeightRequest rq;
+        rq.javaVersionId = versionId;
+        rq.seed = seed;
+        rq.worldGenType = static_cast<int>(wg.type);
+        rq.singleBiomeId = wg.singleBiomeId;
+        rq.weightY = 39;
+        rq.scale = gpuScale;
+        rq.originBlockX = x0 * gs;
+        rq.originBlockZ = z0 * gs;
+        rq.w = w;
+        rq.h = h;
+        rq.stepX = gpuStep;
+        rq.stepZ = gpuStep;
+        rq.weightPlatform = static_cast<int>(platform);
+        std::vector<int64_t> w64;
+        std::string gerr;
+        if (gpu->chunkWeights(rq, w64, &gerr) && w64.size() == static_cast<size_t>(w) * h) {
+            values.resize(static_cast<size_t>(w) * h);
+            for (size_t i = 0; i < values.size(); ++i)
+                values[i] = static_cast<float>(static_cast<double>(w64[i]) * 1.0e-9);
+            gpuUsed = true;
+        } else if (gpuStrict) {
+            out.gpuFailed = true;
+            out.gpuError = "环形权重网格 GPU chunkWeights 失败：" +
+                           (gerr.empty() ? std::string("内核返回失败") : gerr);
+            out.elapsedMs = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            return out;
+        } else {
+            std::fprintf(stderr, "[环形] 权重网格 GPU 生成失败，回退 CPU（非严格）：%s\n",
+                         gerr.empty() ? "内核返回失败" : gerr.c_str());
+        }
     }
-    std::vector<int> ids;
-    if (!biome.genAreaAtY(gs, x0 * gs, 39, z0 * gs, w, h, ids) ||
-        ids.size() != static_cast<size_t>(w) * h) {
-        out.elapsedMs = std::chrono::duration<double, std::milli>(
-                            std::chrono::steady_clock::now() - t0).count();
-        return out;
+    if (!gpuUsed) {
+        slime::BiomeMap biome;
+        if (!biome.init(versionId, seed, wg)) {
+            out.elapsedMs = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            return out;
+        }
+        std::vector<int> ids;
+        if (!biome.genAreaAtY(gs, x0 * gs, 39, z0 * gs, w, h, ids) ||
+            ids.size() != static_cast<size_t>(w) * h) {
+            out.elapsedMs = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            return out;
+        }
+        values.resize(ids.size());
+        for (size_t i = 0; i < ids.size(); ++i)
+            values[i] = static_cast<float>(slime::spawnWeight(ids[i], platform));
+        if (gpuStrict)
+            std::fprintf(stderr, "[环形] 严格 GPU：版本 %d 的群系权重尚无 GPU 实现（仅 Java 1.18+），"
+                                 "权重网格仍为 CPU 残差\n", versionId);
     }
-    auto data = std::make_shared<std::vector<float>>(ids.size());
-    for (size_t i = 0; i < ids.size(); ++i)
-        (*data)[i] = static_cast<float>(slime::spawnWeight(ids[i], platform));
+    auto data = std::make_shared<std::vector<float>>(std::move(values));
     out.data.gs = gs;
     out.data.x0 = x0;
     out.data.z0 = z0;
@@ -376,7 +428,9 @@ RingWeightGridPrep prepareRingWeightGrid(int versionId, int64_t seed, const slim
         g_ringWeightGridMem = std::make_shared<RingWeightGridData>(out.data);
         g_ringWeightGridMemKey = keyHash;
     }
-    std::fprintf(stderr, "[环形] 权重网格 %dx%d 格（1:%d 预取，后台线程）\n", w, h, gs);
+    out.gpuUsed = gpuUsed;
+    std::fprintf(stderr, "[环形] 权重网格 %dx%d 格（1:%d 预取，%s，后台线程）\n", w, h, gs,
+                 gpuUsed ? "GPU chunkWeights" : "CPU");
     if (allowCache) {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -1013,6 +1067,61 @@ void MainWindow::runRingSearch()
                    ringCancel->load(std::memory_order_relaxed);
         };
         if (cancelRequested()) ringCancel->store(true, std::memory_order_relaxed);
+        // v3.19.x（strict-ring-gpu）：严格 GPU 模式下的高度精修（主阶段 + AFK 联合精修 +
+        //   高度种子候选）统一走 GpuScan::refineRingHeights 批处理（ring_*_batch：一次提交
+        //   N 个候选，权重窗口/区块/紧凑块表/评估/profile 各一次 launch）。
+        //   Java 1.18+（或 unweighted）才支持 GPU 群系权重；旧版加权保留 CPU 残差并在下方打印。
+        const bool ringHeightBiomeGpu =
+            !state->useBiomeWeight || slime::gpuBiomeWeightSupportedForVersion(biomeVersionForStats);
+        const bool ringHeightGpu = gpuStrict && o.gpuScan && ringHeightBiomeGpu;
+        const auto gpuRefineHeightBatch = [&](const std::vector<int>& xs, const std::vector<int>& zs,
+                                              const std::vector<int>& ys, int rad, int fixedHeight,
+                                              std::vector<slime::RingHeightGpuResult>& out) -> bool {
+            const int n = static_cast<int>(xs.size());
+            out.assign(static_cast<size_t>(n), slime::RingHeightGpuResult{});
+            if (n <= 0) return true;
+            std::vector<int32_t> centers(static_cast<size_t>(n) * 2);
+            for (int i = 0; i < n; ++i) {
+                centers[static_cast<size_t>(i) * 2] = xs[static_cast<size_t>(i)];
+                centers[static_cast<size_t>(i) * 2 + 1] = zs[static_cast<size_t>(i)];
+            }
+            slime::RingHeightBatchRequest rq;
+            rq.version = v;
+            rq.worldSeed = seed;
+            rq.centers = centers.data();
+            rq.count = n;
+            rq.innerRadius = (std::max)(0, o.innerRadius);
+            rq.outerRadius = (std::max)(1, state->ringOuter);
+            rq.neighborhoodRadius = rad;
+            rq.useBiome = state->useBiomeWeight;
+            rq.javaVersionId = biomeVersionForStats;
+            rq.worldGenType = static_cast<int>(state->worldGen.type);
+            rq.singleBiomeId = state->worldGen.singleBiomeId;
+            rq.weightPlatform = bedrock ? 1 : 0;
+            rq.biomeSampleY = 39;
+            rq.biomeSampleYByIndex = ys.empty() ? nullptr : ys.data();
+            rq.fixedHeight = fixedHeight;
+            std::string gerr;
+            bool ok = false;
+            state->gpuActivity.enterBusy();
+            ok = o.gpuScan->refineRingHeights(rq, out, &gerr);
+            state->gpuActivity.leaveBusy();
+            if (ok && out.size() != static_cast<size_t>(n)) {
+                ok = false;
+                gerr = "GPU 高度精修批处理输出数量不符（期望 " + std::to_string(n) + "，实际 " +
+                       std::to_string(out.size()) + "）";
+            }
+            if (ok) {
+                state->gpuActivity.recordHeightOk();
+                return true;
+            }
+            state->gpuActivity.failures.fetch_add(1, std::memory_order_relaxed);
+            state->gpuError = "严格 GPU 模式：已中止（未回退 CPU）：环形高度精修 GPU refineRingHeights 失败：" +
+                              (gerr.empty() ? std::string("内核返回失败") : gerr);
+            state->gpuFailed = true;
+            std::fprintf(stderr, "[环形] %s\n", state->gpuError.c_str());
+            return false;
+        };
         try {
             // v3.18.4.x：权重网格（916x916 群系采样）原在 GUI 线程同步生成，会冻结界面；
             //   现在放到后台 async，与 GPU 预筛/种子排序重叠，并在 plan 前 join。
@@ -1029,7 +1138,8 @@ void MainWindow::runRingSearch()
                 weightGridFuture = std::async(
                     std::launch::async,
                     [wgSpanX, wgSpanZ, minX, maxX, minZ, maxZ, wgRadius, biomeVersionForStats,
-                     seed, wgOpt, weightPlatform, wgCacheDir, wgAllowCache, wgAppVersion]() {
+                     seed, wgOpt, weightPlatform, wgCacheDir, wgAllowCache, wgAppVersion,
+                     wgGpu = o.gpuScan, wgGpuStrict = gpuStrict]() {
                         int gs = slime::AfkPlanner::rankingGridScale(
                             (std::max)(wgSpanX, wgSpanZ));
                         const int pad = (wgRadius + 15) / 16 + 2;
@@ -1052,7 +1162,8 @@ void MainWindow::runRingSearch()
                         if (w <= 0 || h <= 0) return RingWeightGridPrep{};
                         return prepareRingWeightGrid(biomeVersionForStats, seed, wgOpt,
                                                      weightPlatform, gs, x0, z0, w, h,
-                                                     wgCacheDir, wgAllowCache, wgAppVersion);
+                                                     wgCacheDir, wgAllowCache, wgAppVersion,
+                                                     wgGpu, wgGpuStrict);
                     });
             }
             if (autoPrescan) {
@@ -1305,9 +1416,13 @@ void MainWindow::runRingSearch()
                             const bool useBiome = state->useBiomeWeight;
                             slime::HeightRefiner seedRefiner(v, seed, biomeVersionForStats, platform, useBiome, 39,
                                                              state->worldGen);
-                            if (seedRefiner.valid()) {
+                            // v3.19.x（strict-ring-gpu）：严格 GPU 模式下，高度种子候选的
+                            //   固定高度 2D 精修（= refineFixedHeightWeighted，rad=8）与建议 Y
+                            //   精修（= HeightRefiner::refine，rad=0）都由 GPU 完成。
+                            if (ringHeightGpu || seedRefiner.valid()) {
                                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                                 state->heightSeedCands.reserve(static_cast<size_t>(blockTop));
+                                bool seedHeightAborted = false;
                                 // 基岩版 CPU 判定昂贵：同一候选邻域内按 chunk 记忆化，避免每个方块重复跑 MT。
                                 std::unordered_map<int64_t, bool> refineSlimeMemo;
                                 auto refinePred = [&pred, &refineSlimeMemo, bedrock](int cx, int cz) -> bool {
@@ -1320,38 +1435,96 @@ void MainWindow::runRingSearch()
                                     refineSlimeMemo.emplace(key, slime);
                                     return slime;
                                 };
-                                for (int i = 0; i < blockTop && !cancelRequested(); ++i) {
-                                    const int cx = ranked[static_cast<size_t>(i)].second.first;
-                                    const int cz = ranked[static_cast<size_t>(i)].second.second;
-                                    // 中心保持预筛中心（社区口径按该中心算 2D 加权），只求建议 Y。
-                                    const auto best2d = slime::AfkPlanner::refineFixedHeightWeighted(
-                                        cx * 16 + 8, cz * 16 + 8, 8, inner, outer, refinePred,
-                                        seedWeight, 0);
-                                    if (!best2d.valid) continue;
-                                    const auto r =
-                                        seedRefiner.refine(best2d.x, best2d.z, inner, outer, 0);
-                                    slime::AfkCandidate c;
-                                    c.x = best2d.x;
-                                    c.z = best2d.z;
-                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
-                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
-                                    if (r.valid) {
-                                        c.hasHeight = true;
-                                        c.bestHeight = r.bestHeight;
-                                        c.heightBandLo = r.bandLo;
-                                        c.heightBandHi = r.bandHi;
-                                        c.effectiveArea = r.effectiveArea;
-                                        c.heightBlocks = r.coveredBlocks;
-                                        c.afkBaseY = baseY;
+                                if (ringHeightGpu) {
+                                    // v3.19.x（strict-ring-gpu）：两段批处理（每段一次提交）：
+                                    //   (1) 固定高度 2D 精修（rad=8, h=0, sampleY=39）→ best2d
+                                    //   (2) 建议 Y 精修（rad=0, sampleY=39）→ bestHeight / 折算面积
+                                    std::vector<int> sx(static_cast<size_t>(blockTop)),
+                                        sz(static_cast<size_t>(blockTop));
+                                    for (int i = 0; i < blockTop; ++i) {
+                                        sx[static_cast<size_t>(i)] =
+                                            ranked[static_cast<size_t>(i)].second.first * 16 + 8;
+                                        sz[static_cast<size_t>(i)] =
+                                            ranked[static_cast<size_t>(i)].second.second * 16 + 8;
                                     }
-                                    // 2D 覆盖字段先给近似值（后面严格统计会逐候选重算）。
-                                    c.coveredWeight = best2d.area;
-                                    c.coveredBlocks = static_cast<int64_t>(best2d.area);
-                                    state->heightSeedCands.push_back(c);
+                                    std::vector<slime::RingHeightGpuResult> b2s, grs;
+                                    if (blockTop > 0 && !cancelRequested()) {
+                                        if (!gpuRefineHeightBatch(sx, sz, {}, 8, 0, b2s)) {
+                                            seedHeightAborted = true;
+                                        } else {
+                                            std::vector<int> rx(static_cast<size_t>(blockTop)),
+                                                rz(static_cast<size_t>(blockTop));
+                                            for (int i = 0; i < blockTop; ++i) {
+                                                rx[static_cast<size_t>(i)] =
+                                                    b2s[static_cast<size_t>(i)].x;
+                                                rz[static_cast<size_t>(i)] =
+                                                    b2s[static_cast<size_t>(i)].z;
+                                            }
+                                            if (!gpuRefineHeightBatch(rx, rz, {}, 0, -1, grs))
+                                                seedHeightAborted = true;
+                                            if (!seedHeightAborted) {
+                                                for (int i = 0; i < blockTop; ++i) {
+                                                    const auto& b2 = b2s[static_cast<size_t>(i)];
+                                                    const auto& gr = grs[static_cast<size_t>(i)];
+                                                    if (!b2.valid) continue;
+                                                    slime::AfkCandidate c;
+                                                    c.x = b2.x;
+                                                    c.z = b2.z;
+                                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                                                    if (gr.valid) {
+                                                        c.hasHeight = true;
+                                                        c.bestHeight = gr.bestHeight;
+                                                        c.heightBandLo = gr.bandLo;
+                                                        c.heightBandHi = gr.bandHi;
+                                                        c.effectiveArea = gr.effectiveArea;
+                                                        c.heightBlocks = gr.coveredBlocks;
+                                                        c.afkBaseY = baseY;
+                                                    }
+                                                    c.coveredWeight = b2.effectiveArea;
+                                                    c.coveredBlocks =
+                                                        static_cast<int64_t>(b2.effectiveArea);
+                                                    state->heightSeedCands.push_back(c);
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    for (int i = 0; i < blockTop && !cancelRequested(); ++i) {
+                                        const int cx = ranked[static_cast<size_t>(i)].second.first;
+                                        const int cz = ranked[static_cast<size_t>(i)].second.second;
+                                        // 中心保持预筛中心（社区口径按该中心算 2D 加权），只求建议 Y。
+                                        const auto best2d = slime::AfkPlanner::refineFixedHeightWeighted(
+                                            cx * 16 + 8, cz * 16 + 8, 8, inner, outer, refinePred,
+                                            seedWeight, 0);
+                                        if (!best2d.valid) continue;
+                                        const auto r =
+                                            seedRefiner.refine(best2d.x, best2d.z, inner, outer, 0);
+                                        slime::AfkCandidate c;
+                                        c.x = best2d.x;
+                                        c.z = best2d.z;
+                                        c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                                        c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                                        if (r.valid) {
+                                            c.hasHeight = true;
+                                            c.bestHeight = r.bestHeight;
+                                            c.heightBandLo = r.bandLo;
+                                            c.heightBandHi = r.bandHi;
+                                            c.effectiveArea = r.effectiveArea;
+                                            c.heightBlocks = r.coveredBlocks;
+                                            c.afkBaseY = baseY;
+                                        }
+                                        // 2D 覆盖字段先给近似值（后面严格统计会逐候选重算）。
+                                        c.coveredWeight = best2d.area;
+                                        c.coveredBlocks = static_cast<int64_t>(best2d.area);
+                                        state->heightSeedCands.push_back(c);
+                                    }
                                 }
+                                if (seedHeightAborted) state->heightSeedCands.clear();
                                 std::fprintf(stderr,
-                                             "[环形] 2D 加权种子：%zu 个预筛种子 → top%d 高度精修，"
+                                             "[环形] 2D 加权种子%s：%zu 个预筛种子 → top%d 高度精修，"
                                              "得到 %zu 个候选（最优近似折算面积=%.1f，%.1f ms）\n",
+                                             ringHeightGpu ? "（GPU ring_height_*）" : "",
                                              seeds.size(), blockTop, state->heightSeedCands.size(),
                                              ranked.empty() ? -1.0 : ranked.front().first,
                                              std::chrono::duration<double, std::milli>(
@@ -1366,7 +1539,11 @@ void MainWindow::runRingSearch()
                         }
                         }
                     }
-                    if (phaseMode) {
+                    if (state->gpuFailed) {
+                        // v3.19.x（strict-ring-gpu）：高度种子 GPU 阶段失败 ⇒ 跳过 k3/基线规划（已中止）。
+                        std::fprintf(stderr, "[环形] 高度种子 GPU 阶段失败，跳过 k3/基线规划：%s\n",
+                                     state->gpuError.c_str());
+                    } else if (phaseMode) {
                         std::fprintf(stderr, "[环形] 相位加速：保留全部 %zu 个预筛候选并精修（不做 k3 上界过滤）\n",
                                      o.seedCandidates.size());
                     } else if (k3Mode && bedrock) {
@@ -1443,7 +1620,14 @@ void MainWindow::runRingSearch()
             if (weightGridFuture.valid()) {
                 const auto tWgJoin0 = std::chrono::steady_clock::now();
                 RingWeightGridPrep wgPrep = weightGridFuture.get();
-                if (wgPrep.data.valid()) {
+                if (wgPrep.gpuUsed) state->gpuActivity.recordWeightGridOk();
+                if (wgPrep.gpuFailed) {
+                    // v3.19.x（strict-ring-gpu）：严格 GPU 权重网格失败 ⇒ 中止（不回退 CPU 权重、不写 cache）。
+                    state->gpuFailed = true;
+                    state->gpuError = "严格 GPU 模式：已中止（未回退 CPU）：" + wgPrep.gpuError;
+                    state->gpuActivity.failures.fetch_add(1, std::memory_order_relaxed);
+                    std::fprintf(stderr, "[环形] %s\n", state->gpuError.c_str());
+                } else if (wgPrep.data.valid()) {
                     const auto data = wgPrep.data.data;
                     const int c64x0 = wgPrep.data.x0;
                     const int c64z0 = wgPrep.data.z0;
@@ -1542,9 +1726,18 @@ void MainWindow::runRingSearch()
             slime::AfkPlanner::measureStrictForCandidates(cands, o, pred, biomeVersionForStats, seed,
                                                           state->useBiomeWeight,
                                                           ringCancel.get());
-        std::fprintf(stderr, "[环形] 严格统计耗时：%.1f ms\n",
-                     std::chrono::duration<double, std::milli>(
-                         std::chrono::steady_clock::now() - tStrict0).count());
+        const double strictMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStrict0).count();
+        if (gpuStrict && !state->gpuError.empty()) {
+            // v3.19.x（strict-ring-gpu）：GPU 严格统计失败 ⇒ 中止（不回退 CPU、不写回半截统计）。
+            state->gpuFailed = true;
+            cands.clear();
+            std::fprintf(stderr, "[环形] 严格 GPU 统计失败，已停止：%s\n", state->gpuError.c_str());
+        } else if (info.gpuUsed) {
+            std::fprintf(stderr, "[环形] 严格 1 格统计（GPU ring_strict_stats）：%.1f ms\n", strictMs);
+        } else {
+            std::fprintf(stderr, "[环形] 严格统计耗时：%.1f ms\n", strictMs);
+        }
         if (ringCancel->load(std::memory_order_relaxed)) {
             ringCancelled = true;
             cands.clear();
@@ -1568,62 +1761,133 @@ void MainWindow::runRingSearch()
             const auto th = std::chrono::steady_clock::now();
             const slime::Platform platform = bedrock ? slime::Platform::Bedrock : slime::Platform::Java;
             const bool useBiome = state->useBiomeWeight;
+            // v3.19.x（strict-ring-gpu）：严格 GPU 模式下，建议挂机高度整段走 GPU
+            //   （ring_height_*）；AFK 联合精修、farmLayer 复核同样由 GPU 完成。
+            const bool heightGpu = ringHeightGpu;
             slime::HeightRefiner refiner(v, seed, biomeVersionForStats, platform, useBiome, 39,
                                           state->worldGen);
-            if (refiner.valid()) {
+            if (heightGpu || refiner.valid()) {
                 const int baseY = slime::afkBaseYForVersion(biomeVersionForStats, bedrock);
                 const int inner = (std::max)(0, o.innerRadius);
                 const int outer = (std::max)(1, state->ringOuter);
                 const size_t cap = 128;
                 int done = 0;
-                for (size_t i = 0; i < cands.size() && i < cap; ++i) {
-                    if (cancelRequested()) break;
-                    auto& c = cands[i];
-                    if (c.hasHeight) {   // Q2 种子候选已算过建议 Y，直接复用
-                        ++done;
-                        continue;
+                bool heightAborted = false;
+                // v3.19.x（strict-ring-gpu）：高度精修整段走批量 GPU（ring_*_batch）。
+                if (ringHeightGpu) {
+                    std::vector<size_t> need;
+                    for (size_t i = 0; i < cands.size() && i < cap; ++i) {
+                        if (cancelRequested()) break;
+                        if (cands[i].hasHeight) {   // Q2 种子候选已算过建议 Y，直接复用
+                            ++done;
+                            continue;
+                        }
+                        need.push_back(i);
                     }
-                    // v3.15.x（社区口径）：质量指标是“固定高度 2D 加权”，因此高度精修
-                    //   只在该 2D 中心上求最佳 H（邻域=0，不移动中心，避免改变 2D 口径数值）。
-                    auto r = refiner.refine(c.x, c.z, inner, outer, 0);
-                    if (!r.valid) continue;
-                    if (!bedrock) {
-                        slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
-                                                              useBiome, baseY + r.bestHeight,
-                                                              state->worldGen);
-                        const auto r2 = farmLayerRefiner.refine(c.x, c.z, inner, outer, 0);
-                        if (r2.valid) r = r2;
+                    std::vector<int> xs, zs;
+                    for (size_t idx : need) {
+                        xs.push_back(cands[idx].x);
+                        zs.push_back(cands[idx].z);
                     }
-                    c.hasHeight = true;
-                    c.bestHeight = r.bestHeight;
-                    c.heightBandLo = r.bandLo;
-                    c.heightBandHi = r.bandHi;
-                    c.effectiveArea = r.effectiveArea;
-                    c.heightBlocks = r.coveredBlocks;
-                    c.afkBaseY = baseY;
-                    c.x = r.x;
-                    c.z = r.z;
-                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
-                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
-                    ++done;
-                }
-                // v3.18.2.x（用户反馈：AFK 参考点要按三维实际价值选）：
-                //   前一轮只固定 2D 中心调 H。这里对前列候选把 AFK 的 (x,z,H)
-                //   一起做 ±16 邻域联合精修（粗4→细1），仍以原始三维折算面积
-                //   为目标；最终可刷怪面积会由下面的投影实际布局再裁决。
-                if (!bedrock && !cancelRequested()) {
-                    const size_t jointCap = (std::min)(static_cast<size_t>(12), cands.size());
-                    int jointDone = 0;
-                    for (size_t i = 0; i < jointCap; ++i) {
+                    std::vector<slime::RingHeightGpuResult> g1s;
+                    if (!gpuRefineHeightBatch(xs, zs, {}, 0, -1, g1s)) {
+                        heightAborted = true;
+                    } else if (!bedrock && !xs.empty()) {
+                        // CPU 同序：主层求 H → 以 baseY+H 为群系采样层再求一次（不移动中心）。
+                        std::vector<int> fy(xs.size());
+                        for (size_t j = 0; j < xs.size(); ++j) fy[j] = baseY + g1s[j].bestHeight;
+                        std::vector<slime::RingHeightGpuResult> g2s;
+                        if (!gpuRefineHeightBatch(xs, zs, fy, 0, -1, g2s)) {
+                            heightAborted = true;
+                        } else {
+                            for (size_t j = 0; j < xs.size(); ++j)
+                                if (g2s[j].valid) g1s[j] = g2s[j];
+                        }
+                    }
+                    if (!heightAborted) {
+                        for (size_t j = 0; j < need.size(); ++j) {
+                            const auto& g = g1s[j];
+                            if (!g.valid) continue;
+                            auto& c = cands[need[j]];
+                            c.hasHeight = true;
+                            c.bestHeight = g.bestHeight;
+                            c.heightBandLo = g.bandLo;
+                            c.heightBandHi = g.bandHi;
+                            c.effectiveArea = g.effectiveArea;
+                            c.heightBlocks = g.coveredBlocks;
+                            c.afkBaseY = baseY;
+                            c.x = g.x;
+                            c.z = g.z;
+                            c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                            c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                            ++done;
+                        }
+                    }
+                    // AFK 联合精修 ±16（前 12 名）：主层 ±16 → 以 (x,z, baseY+H) rad0 复核。
+                    if (!heightAborted && !bedrock && !cancelRequested()) {
+                        const size_t jointCap = (std::min)(static_cast<size_t>(12), cands.size());
+                        std::vector<int> jx(jointCap), jz(jointCap);
+                        for (size_t i = 0; i < jointCap; ++i) {
+                            jx[i] = cands[i].x;
+                            jz[i] = cands[i].z;
+                        }
+                        std::vector<slime::RingHeightGpuResult> j1s;
+                        if (!gpuRefineHeightBatch(jx, jz, {}, 16, -1, j1s)) {
+                            heightAborted = true;
+                        } else {
+                            std::vector<int> fx(jointCap), fz(jointCap), fy(jointCap);
+                            for (size_t i = 0; i < jointCap; ++i) {
+                                fx[i] = j1s[i].x;
+                                fz[i] = j1s[i].z;
+                                fy[i] = baseY + j1s[i].bestHeight;
+                            }
+                            std::vector<slime::RingHeightGpuResult> j2s;
+                            if (!gpuRefineHeightBatch(fx, fz, fy, 0, -1, j2s)) {
+                                heightAborted = true;
+                            } else {
+                                int jointDone = 0;
+                                for (size_t i = 0; i < jointCap; ++i) {
+                                    if (!j1s[i].valid) continue;
+                                    auto& c = cands[i];
+                                    slime::RingHeightGpuResult g = j1s[i];
+                                    if (j2s[i].valid) g = j2s[i];
+                                    c.hasHeight = true;
+                                    c.bestHeight = g.bestHeight;
+                                    c.heightBandLo = g.bandLo;
+                                    c.heightBandHi = g.bandHi;
+                                    c.effectiveArea = g.effectiveArea;
+                                    c.heightBlocks = g.coveredBlocks;
+                                    c.afkBaseY = baseY;
+                                    c.x = g.x;
+                                    c.z = g.z;
+                                    c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                                    c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                                    ++jointDone;
+                                }
+                                std::fprintf(stderr, "[环形] AFK 联合精修 (x,z,H ±16)：%d/%zu 个候选\n",
+                                             jointDone, jointCap);
+                            }
+                        }
+                    }
+                } else {
+                    for (size_t i = 0; i < cands.size() && i < cap; ++i) {
                         if (cancelRequested()) break;
                         auto& c = cands[i];
-                        auto r = refiner.refine(c.x, c.z, inner, outer, 16);
+                        if (c.hasHeight) {   // Q2 种子候选已算过建议 Y，直接复用
+                            ++done;
+                            continue;
+                        }
+                        // v3.15.x（社区口径）：质量指标是“固定高度 2D 加权”，因此高度精修
+                        //   只在该 2D 中心上求最佳 H（邻域=0，不移动中心，避免改变 2D 口径数值）。
+                        auto r = refiner.refine(c.x, c.z, inner, outer, 0);
                         if (!r.valid) continue;
-                        slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
-                                                              useBiome, baseY + r.bestHeight,
-                                                              state->worldGen);
-                        const auto r2 = farmLayerRefiner.refine(r.x, r.z, inner, outer, 0);
-                        if (r2.valid) r = r2;
+                        if (!bedrock) {
+                            slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
+                                                                  useBiome, baseY + r.bestHeight,
+                                                                  state->worldGen);
+                            const auto r2 = farmLayerRefiner.refine(c.x, c.z, inner, outer, 0);
+                            if (r2.valid) r = r2;
+                        }
                         c.hasHeight = true;
                         c.bestHeight = r.bestHeight;
                         c.heightBandLo = r.bandLo;
@@ -1635,11 +1899,46 @@ void MainWindow::runRingSearch()
                         c.z = r.z;
                         c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
                         c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
-                        ++jointDone;
+                        ++done;
                     }
-                    std::fprintf(stderr, "[环形] AFK 联合精修 (x,z,H ±16)：%d/%zu 个候选\n",
-                                 jointDone, jointCap);
+                    // v3.18.2.x（用户反馈：AFK 参考点要按三维实际价值选）：
+                    //   前一轮只固定 2D 中心调 H。这里对前列候选把 AFK 的 (x,z,H)
+                    //   一起做 ±16 邻域联合精修（粗4→细1），仍以原始三维折算面积
+                    //   为目标；最终可刷怪面积会由下面的投影实际布局再裁决。
+                    if (!bedrock && !cancelRequested()) {
+                        const size_t jointCap = (std::min)(static_cast<size_t>(12), cands.size());
+                        int jointDone = 0;
+                        for (size_t i = 0; i < jointCap; ++i) {
+                            if (cancelRequested()) break;
+                            auto& c = cands[i];
+                            auto r = refiner.refine(c.x, c.z, inner, outer, 16);
+                            if (!r.valid) continue;
+                            slime::HeightRefiner farmLayerRefiner(v, seed, biomeVersionForStats, platform,
+                                                                  useBiome, baseY + r.bestHeight,
+                                                                  state->worldGen);
+                            const auto r2 = farmLayerRefiner.refine(r.x, r.z, inner, outer, 0);
+                            if (r2.valid) r = r2;
+                            c.hasHeight = true;
+                            c.bestHeight = r.bestHeight;
+                            c.heightBandLo = r.bandLo;
+                            c.heightBandHi = r.bandHi;
+                            c.effectiveArea = r.effectiveArea;
+                            c.heightBlocks = r.coveredBlocks;
+                            c.afkBaseY = baseY;
+                            c.x = r.x;
+                            c.z = r.z;
+                            c.chunkX = c.x >= 0 ? c.x / 16 : -((-c.x + 15) / 16);
+                            c.chunkZ = c.z >= 0 ? c.z / 16 : -((-c.z + 15) / 16);
+                            ++jointDone;
+                        }
+                        std::fprintf(stderr, "[环形] AFK 联合精修 (x,z,H ±16)：%d/%zu 个候选\n",
+                                     jointDone, jointCap);
+                    }
                 }
+                if (heightAborted) {
+                    // 严格 GPU 高度精修失败：清空候选，绝不拿半截高度/旧结果继续（gpuError 已写）。
+                    cands.clear();
+                } else {
                 // v3.15.x（社区口径）：按“固定高度 2D 加权折算面积”（coveredWeight）重排，
                 //   与社区工具一致；高度信息只作为建议 Y/参考，不参与质量排序。
                 const bool weightedOut = static_cast<bool>(o.weightAt);
@@ -1654,12 +1953,14 @@ void MainWindow::runRingSearch()
                                             std::chrono::steady_clock::now() - th)
                                             .count();
                 std::fprintf(stderr,
-                             "[环形] 建议挂机高度：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）；"
+                             "[环形] 建议挂机高度%s：%d/%zu 个候选，%.1f ms（内=%d 外=%d 基准Y=%d）；"
                              "最优折算面积=%.1f（固定高度 2D 加权）\n",
+                             heightGpu ? "（GPU ring_height_*）" : "",
                              done, cands.size(), state->heightRefineMs, inner, outer, baseY,
                              cands.empty() ? -1.0
                                            : (weightedOut ? cands.front().coveredWeight
                                                           : static_cast<double>(cands.front().coveredBlocks)));
+                }
             }
         }
 
@@ -1954,7 +2255,12 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     const bool gpuPrescanUsed = result->gpuActivity.prescanUsed.load(std::memory_order_relaxed);
     const bool gpuCoverageUsed = result->gpuActivity.coverageUsed.load(std::memory_order_relaxed);
     const bool gpuSampleUsed = result->gpuActivity.sampleUsed.load(std::memory_order_relaxed);
-    const bool gpuAnyUsed = gpuPrescanUsed || gpuCoverageUsed || gpuSampleUsed;
+    // v3.19.x（strict-ring-gpu）：严格 1 格统计 / 高度精修 / 权重网格 实际 GPU 调用。
+    const bool gpuStatsUsed = result->gpuActivity.statsCalls.load(std::memory_order_relaxed) > 0;
+    const bool gpuHeightUsed = result->gpuActivity.heightCalls.load(std::memory_order_relaxed) > 0;
+    const bool gpuWeightGridUsed = result->gpuActivity.weightGridCalls.load(std::memory_order_relaxed) > 0;
+    const bool gpuAnyUsed = gpuPrescanUsed || gpuCoverageUsed || gpuSampleUsed || gpuStatsUsed ||
+                            gpuHeightUsed || gpuWeightGridUsed;
     if (result->cancelled) {
         setStatus(slime::ui::tr(slime::ui::t("ui.397b1272aec8")));
     } else if (result->gpuFailed) {
@@ -1989,13 +2295,21 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                      result->prescanCacheHit ? "true" : "false",
                      result->cpuPrescanUsed ? "true" : "false", gpuPrescanUsed ? "true" : "false");
     }
-    if (gpuCoverageUsed || gpuSampleUsed) {
+    if (gpuCoverageUsed || gpuSampleUsed || gpuStatsUsed || gpuHeightUsed || gpuWeightGridUsed) {
         std::fprintf(stderr,
-                     "[环形] GPU 规划阶段：annulusCoverage=%s（%d 次成功），sampleRingScores=%s（%d 次成功）\n",
+                     "[环形] GPU 规划阶段：annulusCoverage=%s（%d 次成功），sampleRingScores=%s（%d 次成功），"
+                     "ringStrictStats=%s（%d 次成功），ringHeightRefine=%s（%d 次成功），"
+                     "ringWeightGrid=%s（%d 次成功）\n",
                      gpuCoverageUsed ? "true" : "false",
                      result->gpuActivity.coverageCalls.load(std::memory_order_relaxed),
                      gpuSampleUsed ? "true" : "false",
-                     result->gpuActivity.sampleCalls.load(std::memory_order_relaxed));
+                     result->gpuActivity.sampleCalls.load(std::memory_order_relaxed),
+                     gpuStatsUsed ? "true" : "false",
+                     result->gpuActivity.statsCalls.load(std::memory_order_relaxed),
+                     gpuHeightUsed ? "true" : "false",
+                     result->gpuActivity.heightCalls.load(std::memory_order_relaxed),
+                     gpuWeightGridUsed ? "true" : "false",
+                     result->gpuActivity.weightGridCalls.load(std::memory_order_relaxed));
     }
     if (m_resultsNotice) {
         const int got = static_cast<int>(cands.size());
@@ -2069,7 +2383,8 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                         source = slime::ui::t("ui.ring_source_cache");
                     else if (gpuPrescanUsed)
                         source = slime::ui::t("ui.ring_source_gpu");
-                } else if (gpuCoverageUsed || gpuSampleUsed) {
+                } else if (gpuCoverageUsed || gpuSampleUsed || gpuStatsUsed || gpuHeightUsed ||
+                           gpuWeightGridUsed) {
                     // 快速/精确档没有预筛：GPU 覆盖/采样阶段也必须在来源里算作 GPU。
                     source = slime::ui::t("ui.ring_source_gpu_plan");
                 }
@@ -2226,6 +2541,12 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         st.insert(QStringLiteral("gpu_sample"), gpuSampleUsed);
         st.insert(QStringLiteral("gpu_sample_calls"),
                   result->gpuActivity.sampleCalls.load(std::memory_order_relaxed));
+        st.insert(QStringLiteral("gpu_stats_calls"),
+                  result->gpuActivity.statsCalls.load(std::memory_order_relaxed));
+        st.insert(QStringLiteral("gpu_height_calls"),
+                  result->gpuActivity.heightCalls.load(std::memory_order_relaxed));
+        st.insert(QStringLiteral("gpu_weight_grid_calls"),
+                  result->gpuActivity.weightGridCalls.load(std::memory_order_relaxed));
         st.insert(QStringLiteral("cpu_prescan"), result->cpuPrescanUsed);
         st.insert(QStringLiteral("cache_prescan"), result->cachePrescanUsed);
         st.insert(QStringLiteral("seed_cache_hit"),
