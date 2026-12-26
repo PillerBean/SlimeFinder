@@ -1,6 +1,8 @@
 # strict multi-farm local search on GPU (v3.19.y, strict-mf-local)
 
 Branch `feat/strict-mf-local` (worktree `C:\Temp\sf_wt_mf2`), commit `4e81739` (+ probe/bench follow-up).
+Merged with fast2's `fast_eval_positions` onto `feat/strict-merge` (base `b1d6632`): required
+kernels are now **28** = 24 base + `fast_eval_positions` + 3 mf-local; optional = 26.
 No Release / no package publication.
 
 ## What moved to the GPU
@@ -20,8 +22,8 @@ New stage `local-search` (strict only, `gpuRequired=true`):
 Top-K kernel widened from poolN<=32 to poolN<=64 (local arrays `[32*64]`, private lists `[64]`),
 so strict now accepts K<=16 (poolN=max(K+8,4K)<=64); K>16 remains an explicit
 `candidate-pool ... poolN` error. `multi_farm_micro_prefix_rows/_cols` + `multi_farm_local_search`
-are required kernels (selfCheck list 24 -> 27; `multi_farm_top_candidates` parity now also covers
-poolN=64).
+are required kernels (selfCheck list 24 -> 27 pre-merge, **28** after merging fast2's
+`fast_eval_positions`; `multi_farm_top_candidates` parity now also covers poolN=64).
 
 API (`core/SlimeEngine.h`, `GpuSession`, `GpuScanAdapter`):
 - `slime::MultiFarmLocalSearchRequest { slimeWords, wpr, chunkWeights, regionMinCX/CZ, regionW/H,

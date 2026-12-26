@@ -161,7 +161,7 @@ __kernel void fast_eval_positions(
   且位置数 > 0；注入 `fastEvalPositions` 失败 → 严格计划失败（error 点名 fast eval，
   无 CPU eval）。
 - `slime_gpu_selftest --require-gpu` / `slime_kernel_tests --require-gpu --correct-only`
-  更新必需内核数（24→25）并通过。
+  更新必需内核数（24→25；与 strict-mf-local 合并后为 28）并通过。
 - 真 GPU 探针 `slime_multi_farm_biome_gpu_probe`：strict fast global/local 通过、
   `gpuFastEvalUsed`；strict 计划与 CPU 基线逐位一致。
 - profile 对比（half128/scatter64/K4）：cand/masks/score 从 CPU 线程累计移出，
@@ -188,8 +188,8 @@ __kernel void fast_eval_positions(
 - 测试：`multi_farm_fast_test.cpp`（SynthMockGpu 增加 CPU 参考 `fastEvalPositions`；
   strict global/low-vram 断言 `gpuFastEvalUsed` 与位置计数；fast-eval 失败注入 →
   `ok=false` + error 点名 `fast GPU evaluation`；K=9/poolN>32 退回既有 CPU eval 且
-  plan 与 CPU 基线逐位一致）；`gpu_selftest_test.cpp` / `kernel_selftest.cpp`（25 个必需
-  内核、23 个可选）。
+  plan 与 CPU 基线逐位一致）；`gpu_selftest_test.cpp` / `kernel_selftest.cpp`（fast2 单独为
+  25 个必需内核、23 个可选；与 strict-mf-local 合并后为 28 个必需、26 个可选）。
 
 ### 验证
 
