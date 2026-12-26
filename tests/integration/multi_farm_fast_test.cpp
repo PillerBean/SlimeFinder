@@ -812,10 +812,10 @@ int main()
         SynthMockGpu gpuFailScore(world);
         gpuFailScore.failScores = true;
         CpuCallbackCounts c2;
-        MultiFarmOptions o2 = countedSynthOptions(world, 1024, 128, 2, 500, c2);
-        o2.gpu = &gpuFailScore;
-        o2.gpuRequired = true;
-        const MultiFarmResult r2 = planMultiFarm(o2);
+        MultiFarmOptions optScoreStrict = countedSynthOptions(world, 1024, 128, 2, 500, c2);
+        optScoreStrict.gpu = &gpuFailScore;
+        optScoreStrict.gpuRequired = true;
+        const MultiFarmResult r2 = planMultiFarm(optScoreStrict);
         check(!r2.ok && r2.best.empty(), "strict score fail: plan fails (no CPU score fallback)");
         check(r2.error.find("strict GPU mode") != std::string::npos &&
                   r2.error.find("window-score") != std::string::npos,
@@ -829,10 +829,10 @@ int main()
         SynthMockGpu gpuLooseFail(world);
         gpuLooseFail.failScores = true;
         CpuCallbackCounts c3;
-        MultiFarmOptions o3 = countedSynthOptions(world, 1024, 128, 2, 500, c3);
-        o3.gpu = &gpuLooseFail;
-        o3.gpuRequired = false;
-        const MultiFarmResult r3 = planMultiFarm(o3);
+        MultiFarmOptions optScoreLoose = countedSynthOptions(world, 1024, 128, 2, 500, c3);
+        optScoreLoose.gpu = &gpuLooseFail;
+        optScoreLoose.gpuRequired = false;
+        const MultiFarmResult r3 = planMultiFarm(optScoreLoose);
         check(r3.ok && !r3.best.empty(), "non-strict score fail: CPU prefix fallback plan ok");
         check(r3.gpuUsed && !r3.gpuScoreUsed && !r3.gpuScoreSkipReason.empty(),
               "non-strict score fail: fallback recorded truthfully");

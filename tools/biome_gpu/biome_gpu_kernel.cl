@@ -6,7 +6,7 @@
 //     weirdness/shift double-perlin noises), the 1.18+ continentalness spline,
 //     the climate->biome tree, and the 1.18+ 1:1 3D voronoi jitter.
 //   * Outputs cubiomes biome ids and (optionally) spawnWeight(biomeId, Java)
-//     looked up from a 256-entry double table, exactly like
+//     read from a 256-entry double table, exactly like
 //     `chunkWeight(cx,cz)` in MainWindowMultiFarm.inc.
 //
 // The host passes pre-initialized noise octave tables (initialized by cubiomes'
