@@ -37,8 +37,8 @@ Item {
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
     function simPercent() {
-        const n = parseFloat(backend.multiSimRatio)
-        return isNaN(n) ? 0 : Math.max(0, Math.min(100, n))
+        const n = Number(backend.multiSimPercent)
+        return isFinite(n) ? Math.max(0, Math.min(100, n)) : 0
     }
 
     ColumnLayout {
@@ -652,39 +652,43 @@ Item {
                                 }
                             }
                             Rectangle {
+                                id: multiSimBar
                                 Layout.fillWidth: true
                                 height: 5
                                 radius: 3
                                 color: Theme.line
                                 Rectangle {
-                                    width: parent.width * page.simPercent() / 100
+                                    width: multiSimBar.width * page.simPercent() / 100
                                     height: parent.height
                                     radius: 3
                                     color: Theme.brand500
-                                }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    text: backend.tr("当前 / 上界 ", backend.languageRevision) + (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
-                                    color: Theme.muted
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 9
-                                    Layout.fillWidth: true
-                                }
-                                Text {
-                                    text: backend.multiSimGap
-                                    color: Theme.muted
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: 9
+                                    visible: page.simPercent() > 0
                                 }
                             }
                             Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: backend.tr("当前 / 上界 ", backend.languageRevision) +
+                                      (backend.multiSimRatio.length > 0 ? backend.multiSimRatio : "—")
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: backend.multiSimGap
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 9
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: backend.multiSimPrevious
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 9
-                                Layout.fillWidth: true
                             }
                             Text {
                                 visible: backend.multiSimWarning.length > 0

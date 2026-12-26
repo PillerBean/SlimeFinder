@@ -1355,7 +1355,7 @@
   "ui.cache.clearFailed": "清空 v3 缓存失败",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU：未启用，本次使用 CPU。",
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU：已启用但本次不可用（未完成检测或驱动不可用），本次使用 CPU。",
-  "ui.resourceMonitor.tip": "实时占用率：CPU / GPU / RAM，每秒刷新；GPU 无计数器或不可用时显示 --。",
+  "ui.resourceMonitor.tip": "本程序 CPU / GPU 占用率 + 系统 RAM，每秒刷新。CPU/GPU 对齐任务管理器「进程」列（GPU 只统计本进程的 GPU Engine，不含 AMD Software 等其它进程）；GPU 无计数器或不可用时显示 --。",
   "ui.result_bedrock_area_header": "平均效率",
   "ui.result_bedrock_area_tip": "Bedrock 多层农场：平均有效面积 %1；层数 %2（有效 %3 / 活跃 %4，硫黄层 %5）。仅用于排序，不含 cap/掉落/收集。",
   "ui.ring_scan_phase": "相位加速",

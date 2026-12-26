@@ -1355,7 +1355,7 @@
   "ui.cache.clearFailed": "Failed to clear the v3 cache",
   "ui.multiFarm.result.gpuDisabledCpu": "GPU: disabled; this run uses CPU.",
   "ui.multiFarm.result.gpuUnavailableCpu": "GPU: enabled but unavailable (probe incomplete or driver unavailable); this run uses CPU.",
-  "ui.resourceMonitor.tip": "Live utilization: CPU / GPU / RAM, refreshed every second; GPU shows -- when unavailable.",
+  "ui.resourceMonitor.tip": "This app's CPU / GPU usage plus system RAM, refreshed every second. CPU/GPU match Task Manager's process column (GPU counts only this process's GPU Engine, excluding AMD Software and other processes); GPU shows -- when unavailable.",
   "ui.result_bedrock_area_header": "Avg efficiency",
   "ui.result_bedrock_area_tip": "Bedrock layered farm: average active area %1; layers %2 (valid %3 / active %4, sulfur layers %5). Ranking only; excludes caps/drops/collection.",
   "ui.ring_scan_phase": "Phase acceleration",

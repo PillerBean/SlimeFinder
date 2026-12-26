@@ -2141,16 +2141,22 @@ int MainWindow::runSelfTest315()
             check(rm.contains(QStringLiteral("CPU")) && rm.contains(QStringLiteral("GPU")) &&
                       rm.contains(QStringLiteral("RAM")),
                   "resource monitor topbar shows CPU/GPU/RAM");
+            check(rm.contains(QStringLiteral("本程序")),
+                  "resource monitor labels CPU/GPU as this process (not system-wide)");
             check(m_resourceTimer && m_resourceTimer->isActive(), "resource monitor timer active");
             double sampleUs = -1.0;
+            slime::ResourceUsage lastUsage;
             if (m_systemMetrics) {
                 QElapsedTimer rt;
                 rt.start();
                 constexpr int kSamples = 5;
-                for (int i = 0; i < kSamples; ++i) (void)m_systemMetrics->sample();
+                for (int i = 0; i < kSamples; ++i) lastUsage = m_systemMetrics->sample();
                 sampleUs = static_cast<double>(rt.nsecsElapsed()) / 1000.0 / kSamples;
             }
             check(sampleUs >= 0.0, "resource monitor sample is callable");
+            check(lastUsage.cpuPercent <= 100.0 && lastUsage.gpuPercent <= 100.0 &&
+                      lastUsage.ramPercent >= 0.0 && lastUsage.ramPercent <= 100.0,
+                  "resource monitor process CPU/GPU and system RAM are in 0..100 range");
             std::printf("[UI315] resource-monitor: text='%s' timer_active=%d sample_us=%.2f\n",
                         rm.toUtf8().constData(), (m_resourceTimer && m_resourceTimer->isActive()) ? 1 : 0,
                         sampleUs);

@@ -60,7 +60,7 @@
 //   一个矩形 bounds，无法表达圆盘候选集）与 poolN > 64（K>16）。需要 per-position candidate
 //   mask / 距离阈值内核才能让大 scatter 也全 GPU。
 // - 测试/调优钩子：SLIME_MULTI_GPU_TOPK_BATCH = 单次 multiFarmTopK 调用的池条目上限
-//   （默认 1<<20；只影响分批，不改变后端/语义）。
+//   （默认 1<<18；只影响分批，不改变后端/语义）。
 
 #include "core/MultiFarmPlanner.h"
 
@@ -89,6 +89,17 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// windows.h 传统上把 small 定义成 char；本文件的 SmallRect 等标识符会因此被宏破坏。
+#ifdef small
+#undef small
+#endif
+#endif
 
 namespace slime {
 
@@ -2082,6 +2093,11 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     WaveShared wave;
     auto workerMain = [&](int wid) {
+#ifdef _WIN32
+        // v3.19.1（UI 流畅度）：搜索工作线程略低于普通优先级，满载时让 GUI/动画渲染线程
+        // 优先获得 CPU；只影响调度顺序，不改变 worker 数、结果或后端。
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         PositionWorkspace& ws = workspaces[static_cast<size_t>(wid)];
         WorkerStats& stats = workerStats[static_cast<size_t>(wid)];
         uint64_t seenGeneration = 0;
@@ -2225,7 +2241,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     int64_t tEvalUs = 0;
 
     // v3.19.0（strict-backend）：GPU 候选池 top-K 按批调用（chunking）。批条目数由
-    // SLIME_MULTI_GPU_TOPK_BATCH 控制（默认 1<<20，诊断/测试/显存调优用；不改变后端）；
+    // SLIME_MULTI_GPU_TOPK_BATCH 控制（默认 1<<18 = 262144 池条目，约 16k 位置/批；单次内核约几十 ms，
+    // 避免默认 1<<20 时一次 270ms 长内核造成 QML 动画卡顿/取消响应变慢；诊断/测试/显存调优用；不改变后端）；
     // 位置数、池条目数不再是门禁 —— 旧实现的一次性 400000 位置 / 6000000 条目上限已删除。
     // 每批位置边界必须同尺寸（同一小方形大小平移，几何保证）；运行时仍校验，失败按调用失败处理。
     // 批可跨多个连续环（见下方主循环）：GpuSession::multiFarmTopK 每次调用都会重传整张
@@ -2233,8 +2250,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     // 保证单环不拆批；上限 1<<20 个位置避免宿主内存失控。
     const int64_t gpuTopKBatchEntries = [] {
         const char* e = std::getenv("SLIME_MULTI_GPU_TOPK_BATCH");
-        const int64_t v = (e && *e) ? std::atoll(e) : (int64_t{ 1 } << 20);
-        return v > 0 ? v : (int64_t{ 1 } << 20);
+        const int64_t v = (e && *e) ? std::atoll(e) : (int64_t{ 1 } << 18);
+        return v > 0 ? v : (int64_t{ 1 } << 18);
     }();
     const int gpuTopKPosCap = static_cast<int>((std::max)(
         (std::min)(gpuTopKBatchEntries /

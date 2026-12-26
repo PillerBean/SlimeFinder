@@ -101,6 +101,7 @@ class QmlUiBridge : public QObject {
     Q_PROPERTY(QString multiHint READ multiHint NOTIFY multiChanged)
     Q_PROPERTY(double multiSimQ READ multiSimQ WRITE setMultiSimQ NOTIFY multiSimChanged)
     Q_PROPERTY(QString multiSimUpper READ multiSimUpper NOTIFY multiSimChanged)
+    Q_PROPERTY(double multiSimPercent READ multiSimPercent NOTIFY multiSimChanged)
     Q_PROPERTY(QString multiSimRatio READ multiSimRatio NOTIFY multiSimChanged)
     Q_PROPERTY(QString multiSimPrevious READ multiSimPrevious NOTIFY multiSimChanged)
     Q_PROPERTY(QString multiSimGap READ multiSimGap NOTIFY multiSimChanged)
@@ -248,6 +249,7 @@ public:
     double multiSimQ() const;
     Q_INVOKABLE void setMultiSimQ(double value);
     QString multiSimUpper() const;
+    double multiSimPercent() const;
     QString multiSimRatio() const;
     QString multiSimPrevious() const;
     QString multiSimGap() const;

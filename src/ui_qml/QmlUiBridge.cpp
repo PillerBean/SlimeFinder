@@ -919,13 +919,32 @@ void QmlUiBridge::setMultiSimQ(double value)
 }
 QString QmlUiBridge::multiSimUpper() const
 {
-    return m_window && m_window->m_w && m_window->m_w->multiSimUpper
-               ? m_window->m_w->multiSimUpper->text() : QString();
+    // QML 直接使用原始数值（左侧已有「模拟上界」标签）；经典 QLabel 仍保留完整句子。
+    if (!m_window) return QString();
+    const auto& s = m_window->m_multiSim;
+    if (!(s.has && s.upperScore > 0.0 && std::isfinite(s.upperScore))) return QStringLiteral("—");
+    return QString::number(s.upperScore, 'f', 2);
+}
+double QmlUiBridge::multiSimPercent() const
+{
+    // 0..100（未生成模拟上界时为 0）；进度条使用它，不再从带标签的经典文案里 parseFloat。
+    if (!m_window) return 0.0;
+    const auto& s = m_window->m_multiSim;
+    if (!(s.has && s.upperScore > 0.0 && std::isfinite(s.upperScore) && s.hasBest)) return 0.0;
+    const double best = static_cast<double>(s.currentBestScaled) / 1e9;
+    if (!(best >= 0.0)) return 0.0;
+    return std::clamp(best / s.upperScore * 100.0, 0.0, 100.0);
 }
 QString QmlUiBridge::multiSimRatio() const
 {
-    return m_window && m_window->m_w && m_window->m_w->multiSimRatio
-               ? m_window->m_w->multiSimRatio->text() : QString();
+    // 只返回百分比/破折号（例如 "21.09%"）；QML 自己拼「当前 / 上界」标签，避免标签套标签重叠。
+    if (!m_window) return QString();
+    const auto& s = m_window->m_multiSim;
+    if (!(s.has && s.upperScore > 0.0 && std::isfinite(s.upperScore) && s.hasBest))
+        return QStringLiteral("—");
+    const double best = static_cast<double>(s.currentBestScaled) / 1e9;
+    if (!(best >= 0.0)) return QStringLiteral("—");
+    return QString::number(best / s.upperScore * 100.0, 'f', 2) + QLatin1Char('%');
 }
 QString QmlUiBridge::multiSimPrevious() const
 {
@@ -2519,9 +2538,10 @@ void QmlUiBridge::poll()
     emitIfChangedInt("multiMode", multiMode(), "multiChanged");
     emitIfChanged("multiEstimate", multiEstimate(), "multiChanged");
     emitIfChanged("multiHint", multiHint(), "multiChanged");
-    emitIfChanged("multiSimQ", multiSimQ(), "multiSimChanged");
-    emitIfChanged("multiSimUpper", multiSimUpper(), "multiSimChanged");
-    emitIfChanged("multiSimRatio", multiSimRatio(), "multiSimChanged");
+        emitIfChanged("multiSimQ", multiSimQ(), "multiSimChanged");
+        emitIfChanged("multiSimUpper", multiSimUpper(), "multiSimChanged");
+        emitIfChanged("multiSimPercent", multiSimPercent(), "multiSimChanged");
+        emitIfChanged("multiSimRatio", multiSimRatio(), "multiSimChanged");
     emitIfChanged("multiSimPrevious", multiSimPrevious(), "multiSimChanged");
     emitIfChanged("multiSimGap", multiSimGap(), "multiSimChanged");
     emitIfChanged("multiSimWarning", multiSimWarning(), "multiSimChanged");

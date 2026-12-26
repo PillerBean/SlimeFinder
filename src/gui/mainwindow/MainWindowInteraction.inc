@@ -174,8 +174,8 @@ void MainWindow::updateResourceMonitor()
         return v >= 0.0 ? QStringLiteral("%1%").arg(QString::number(v, 'f', 0)) : QStringLiteral("--");
     };
     m_w->resourceMonitor->setText(
-        QStringLiteral("CPU %1 · GPU %2 · RAM %3").arg(pct(usage.cpuPercent), pct(usage.gpuPercent),
-                                                       pct(usage.ramPercent)));
+        QStringLiteral("本程序 CPU %1 · GPU %2 · RAM %3")
+            .arg(pct(usage.cpuPercent), pct(usage.gpuPercent), pct(usage.ramPercent)));
 }
 
 void MainWindow::updateElapsedUi()
@@ -1282,6 +1282,5 @@ int64_t MainWindow::displayTotalChunks() const
 // v3.5.27（用户反馈：英文覆盖面不够）：把主界面所有可见文本按翻译表改写一遍。
 //   做法：首次记录中文原文（存到 dynamicProperty "zhText"），之后按语言在「原文/译文」之间切换，
 //   这样来回切换不会丢失原文，也不需要把上千处 QStringLiteral 逐个改写。
-
 
 

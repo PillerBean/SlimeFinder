@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cwchar>
+#include <string>
 #include <vector>
 #endif
 
@@ -62,26 +64,43 @@ ResourceUsage SystemMetrics::sample()
     ResourceUsage out;
 
 #ifdef _WIN32
-    // ---- CPU：全系统占用率（GetSystemTimes；kernel 含 idle） ----
+    // ---- CPU：本进程占用率（对齐任务管理器进程列的 % CPU） ----
+    // GetSystemTimes 给出整机 CPU 容量（kernel 含 idle）；GetProcessTimes 给出本进程 kernel+user
+    // 实际消耗。本进程 busy / 整机 total * 100 即任务管理器进程列口径；不再显示全系统占用
+    // （全系统会把其它程序/AMD Software 的 CPU 一起算进「SlimeFinder 的 CPU」）。
     FILETIME idleFt{}, kernelFt{}, userFt{};
+    FILETIME procCreationFt{}, procExitFt{}, procKernelFt{}, procUserFt{};
     if (GetSystemTimes(&idleFt, &kernelFt, &userFt)) {
         const std::uint64_t idle = fileTimeToU64(idleFt);
         const std::uint64_t kernel = fileTimeToU64(kernelFt);
         const std::uint64_t user = fileTimeToU64(userFt);
-        if (m_cpuValid && kernel >= m_prevKernel && user >= m_prevUser && idle >= m_prevIdle) {
+        const bool processTimesOk = GetProcessTimes(GetCurrentProcess(), &procCreationFt, &procExitFt,
+                                                    &procKernelFt, &procUserFt) != 0;
+        const std::uint64_t procKernel = processTimesOk ? fileTimeToU64(procKernelFt) : 0;
+        const std::uint64_t procUser = processTimesOk ? fileTimeToU64(procUserFt) : 0;
+        if (m_cpuValid && m_procCpuValid && processTimesOk && kernel >= m_prevKernel &&
+            user >= m_prevUser && idle >= m_prevIdle && procKernel >= m_prevProcKernel &&
+            procUser >= m_prevProcUser) {
             const std::uint64_t dKernel = kernel - m_prevKernel;
             const std::uint64_t dUser = user - m_prevUser;
-            const std::uint64_t dIdle = idle - m_prevIdle;
             const std::uint64_t total = dKernel + dUser;
             if (total > 0) {
-                const double busy = static_cast<double>(total > dIdle ? total - dIdle : 0);
-                out.cpuPercent = std::clamp(busy * 100.0 / static_cast<double>(total), 0.0, 100.0);
+                const std::uint64_t procBusy = (procKernel - m_prevProcKernel) +
+                                               (procUser - m_prevProcUser);
+                out.cpuPercent =
+                    std::clamp(static_cast<double>(procBusy) * 100.0 / static_cast<double>(total),
+                               0.0, 100.0);
             }
         }
         m_prevIdle = idle;
         m_prevKernel = kernel;
         m_prevUser = user;
         m_cpuValid = true;
+        if (processTimesOk) {
+            m_prevProcKernel = procKernel;
+            m_prevProcUser = procUser;
+            m_procCpuValid = true;
+        }
     }
 
     // ---- RAM：物理内存占用率 ----
@@ -93,7 +112,12 @@ ResourceUsage SystemMetrics::sample()
         out.ramUsedMB = static_cast<double>(mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0);
     }
 
-    // ---- GPU：汇总所有 GPU Engine 的 Utilization Percentage ----
+    // ---- GPU：仅汇总本进程（pid_<当前进程>_）的 GPU Engine Utilization ----
+    // 旧实现把 \GPU Engine(*)\Utilization Percentage 的所有实例相加，等于「全系统所有进程、
+    // 所有引擎」的占用：AMD Software / 视频编解码 / 其它应用的 GPU 占用都会算进 SlimeFinder，
+    // 导致显示值比任务管理器里 SlimeFinder 进程的 GPU 列高（任务管理器进程的 GPU 只看该 pid）。
+    // 这里按实例名前缀 pid_<GetCurrentProcessId()>_ 精确过滤，与任务管理器进程列同口径；
+    // 本进程没有 GPU 引擎实例时显示 0%（不再显示其它进程的占用）。
     if (m_gpuValid && m_gpuQuery && m_gpuCounter) {
         PDH_HQUERY query = static_cast<PDH_HQUERY>(m_gpuQuery);
         PDH_HCOUNTER counter = static_cast<PDH_HCOUNTER>(m_gpuCounter);
@@ -108,10 +132,16 @@ ResourceUsage SystemMetrics::sample()
                 st = PdhGetFormattedCounterArrayW(
                     counter, PDH_FMT_DOUBLE, &size, &count, items);
                 if (st == ERROR_SUCCESS && count > 0) {
+                    const std::wstring pidPrefix =
+                        L"pid_" + std::to_wstring(GetCurrentProcessId()) + L"_";
                     double total = 0.0;
                     for (DWORD i = 0; i < count; ++i) {
                         const DWORD status = items[i].FmtValue.CStatus;
                         if (status == PDH_CSTATUS_VALID_DATA || status == PDH_CSTATUS_NEW_DATA) {
+                            const wchar_t* name = items[i].szName;
+                            if (!name ||
+                                std::wcsncmp(name, pidPrefix.c_str(), pidPrefix.size()) != 0)
+                                continue;
                             const double v = items[i].FmtValue.doubleValue;
                             if (v > 0.0) total += v;
                         }
