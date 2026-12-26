@@ -1,6 +1,6 @@
 # 严格 GPU / CPU 单后端：实施进展记录（2026-12-26）
 
-状态：**实现中**（分支 `feat/strict-backend`，基线 tag `checkpoint/strict-backend-base` = `4190d02`）。
+状态：**已实现并随 v3.19.0.0 正式版发布（2026-12-26）**（开发分支 `feat/strict-backend` 已合并进 `main`；基线 tag `checkpoint/strict-backend-base` = `4190d02`）。发布说明见 [v3.19.0.0.md](../release_notes/v3.19.0.0.md)。
 方案与用户确认：[strict_gpu_cpu_backend_plan.md](../planning/strict_gpu_cpu_backend_plan.md)。
 不发布 Release；本地构建/测试与本地包刷新另行执行。
 

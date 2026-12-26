@@ -24,7 +24,7 @@ SlimeFinder 当前是 **x64 Windows** 构建，基于 Qt 6.11：
 - **VC++ 运行库**：3.14.1 起安装包自带 MSVC 2015–2022 x64 运行库。
   旧版本若在干净 Windows 10 上无法启动，需安装
   **Microsoft Visual C++ 2015–2022 Redistributable x64**。
-- **显卡**：OpenCL 是可选加速；没有 OpenCL 驱动时自动回退 CPU，不影响结果。
+- **显卡**：OpenCL 是可选的严格 GPU 后端；没有真实 GPU / 可用 OpenCL 驱动，或 GPU 自检失败时整次使用 CPU；自检通过后严格使用 GPU（运行期失败中止报错，不自动回退）。
 - **CPU**：x64 + SSE2 即可；AVX2 存在时自动启用，不存在则走 SSE2。
 - **显示**：Qt 6 使用 Windows 10 的 DPI/图形 API；建议保持 Windows Update 与显卡驱动更新。
 

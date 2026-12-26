@@ -102,7 +102,7 @@ Only public **optimization ideas** are referenced; implementations are independe
 
 - Map preview, biome coloring, ring/result overlays;
 - Reusable historical caches for repeated large searches;
-- Live CPU/GPU/RAM monitor in the top bar;
+- This app's CPU/GPU and system RAM monitor in the top bar;
 - Simplified Chinese / Traditional Chinese / English;
 - Optional anonymous telemetry (off by default).
 
@@ -113,13 +113,13 @@ Only public **optimization ideas** are referenced; implementations are independe
 | **Stable (Latest)** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **Test / historical versions** | <https://github.com/PillerBean/SlimeFinder/releases> (`Pre-release` marks a test build; historical versions are binary archives) |
 
-- Full release notes: [docs/release_notes/v3.18.1.5.md](docs/release_notes/v3.18.1.5.md);
-- Latest test release notes: [docs/release_notes/v3.18.4.0.md](docs/release_notes/v3.18.4.0.md) (Pre-release test build, not Latest);
+- Full release notes: [docs/release_notes/v3.19.0.0.md](docs/release_notes/v3.19.0.0.md);
+- Previous test release notes: [docs/release_notes/v3.18.4.0.md](docs/release_notes/v3.18.4.0.md) (v3.18.4.0 remains a historical Pre-release);
 - Platform: Windows 10 1809+ / 11 x64;
 - **Installer only**: `SlimeFinder-*-Setup.exe` (installs to Program Files by default; administrator permission required). Portable zip is discontinued; old zips remain in historical Releases;
 - Updates: since v3.12.3 the app only notifies about new versions — no automatic download or installation. Download the Setup manually and verify SHA256;
-- Current stable: **v3.18.1.5**; latest test: **v3.18.4.0** (Java world generation types / 1x1 piglin trap columns / full-map slowdown fix test build). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 had their stable status withdrawn; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
-- Current test build: **v3.18.4.0** (Pre-release, released); current source build matches.
+- Current stable: **v3.19.0.0** (Latest; strict GPU/CPU single-backend release); latest test: **v3.18.4.0** (historical Pre-release). **v3.18.0.0 / v3.18.1.0 / v3.18.1.1 had their stable status withdrawn; stable status of v3.12.3 / v3.14.0 was also withdrawn**; always use Releases as the source of truth.
+- Current source build: **v3.19.0.0** (matches the released stable build).
 - Release policy: **any package upload / GitHub Release requires explicit user approval, including test builds and hotfixes**; local builds do not count as publishing. See [AGENTS.md](AGENTS.md).
 
 ## Quick start
@@ -127,13 +127,13 @@ Only public **optimization ideas** are referenced; implementations are independe
 1. Get `SlimeFinder-*-Setup.exe` from Releases and follow the installer (administrator permission required);
 2. Launch `SlimeFinder.exe` from the Start menu or desktop;
 3. Choose Java/Bedrock, the world seed, search range, and pattern or farm search (single/multi), then click **Start search**;
-4. GPU acceleration is optional (Settings → Performance); enable it for newer GPUs.
+4. GPU acceleration is optional (Settings → Performance). Enabling it runs a real GPU self-check; once it passes, searches use GPU strictly (may be slower than CPU), and only a failed self-check makes the whole run use CPU.
 
 ## System requirements
 
 - Windows 10 1809+ / 11 x64;
 - No separate Qt/runtime installation needed (the release package bundles required runtimes);
-- GPU acceleration requires a working OpenCL driver (AMD / NVIDIA / Intel; falls back to CPU automatically on failure).
+- GPU acceleration requires a real GPU and a working OpenCL driver (AMD / NVIDIA / Intel). A failed GPU self-check makes the whole run use CPU; a runtime GPU failure stops with an error instead of falling back to CPU.
 
 ## Privacy & anonymous telemetry
 
@@ -147,7 +147,7 @@ See [docs/privacy.md](docs/privacy.md) for details.
 
 - **Antivirus false positive**: the binary is not code-signed; some antivirus products may flag it.
   Download only from this repository's Releases and verify `SHA256SUMS`; add an exclusion if needed.
-- **GPU does not help / force GPU**: update your GPU driver. Once GPU acceleration is enabled and the GPU is available, the app uses GPU even when a small range would be slower; it only falls back to CPU when the GPU is unavailable or the kernel fails. Disable GPU manually if you prefer speed.
+- **GPU does not help / force GPU**: update your GPU driver and click "Detect once" again. After enabling GPU a real self-check runs; once it passes, every search runs strictly on GPU (even if slower) and only a failed self-check makes the whole run use CPU. A runtime GPU failure after a passing self-check stops with an error instead of falling back. Disable GPU manually if you prefer speed.
 - **Update check fails**: automatic mode tries speed-tested mirrors; if it still fails, use
   "Open the cloud download page (fallback)".
 - **Old versions**: Releases keeps historical binary archives; source code for old versions is not kept.
@@ -160,7 +160,7 @@ More in the [Wiki / FAQ](https://github.com/PillerBean/SlimeFinder/wiki) or [Iss
 - **The installer is not code-signed**; SmartScreen or some antivirus tools may warn or misreport it. Download only from this repository's Releases and verify `SHA256SUMS`.
 - **Internal diagnostics are Simplified Chinese by design**: logs and detailed error information do not follow the UI language (the UI itself supports Simplified/Traditional Chinese and English).
 - **Uninstalling removes the install directory contents**: user config, cache and logs live there; back up any `config.json` or cache you need before uninstalling.
-- **GPU acceleration is optional**: without a working OpenCL driver the app falls back to CPU with identical results; very large searches may still take a long time or need a built cache.
+- **GPU acceleration is an optional strict backend**: without a working OpenCL driver or when GPU self-check fails, the whole run uses CPU; when GPU self-check passes, compute stays on GPU even if slower; runtime GPU failures do not fall back silently. Very large searches may still take a long time or need a built cache.
 
 ## Building from source
 
@@ -174,7 +174,7 @@ For details (packaging, installer, self-test), see [docs/build_instructions.md](
 
 ## Versioning & release rules
 
-- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable `v3.18.1.5`; this source tree builds test version `v3.18.4.0`); see [docs/versioning.md](docs/versioning.md);
+- The version comes from `APP_VERSION` in `src/platform/windows/app.rc` and uses four segments `a.b.c.d` (current stable `v3.19.0.0`; this source tree builds stable version `v3.19.0.0`); see [docs/versioning.md](docs/versioning.md);
   run `scripts/release/verify_package_content.ps1` before a release to verify every version literal matches;
 - **Stable release**: don't tick `Pre-release` ⇒ becomes Latest (manual download entry; no auto-update);
 - **Test release**: tick `Pre-release` ⇒ never becomes Latest;

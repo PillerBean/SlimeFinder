@@ -5,7 +5,7 @@
 **兼容最广前提下的最强跨厂商查找器。**
 
 - Windows 10/11 x64，单安装包；
-- 同一套 OpenCL 路径覆盖 AMD / Intel / NVIDIA，CPU 自动回退；
+- 同一套 OpenCL 路径覆盖 AMD / Intel / NVIDIA；严格 GPU 自检通过后使用 GPU，自检失败才整次使用 CPU（不再按范围/性能自动回退）；
 - 不依赖 CUDA；GPU/CPU 结果逐位一致；
 - NVIDIA 专用 CUDA 工具在部分全图原始扫描基准上仍可能更快；本项目优先保证跨厂商可用性，并持续缩小差距。
 

@@ -14,7 +14,7 @@ Minecraft Java / 基岩版**史莱姆区块查找工具**，原生 **C++20 + Qt 
 
 - 输入种子和范围，快速找出史莱姆区块（密度、图案、环形覆盖）
 - 支持 Java 版与基岩版；Java 可搜到世界边界；基岩搜索缩至 ±131,072 区块（float32 0.25 精度边界）
-- GPU（OpenCL）加速，失败自动回退 CPU
+- GPU（OpenCL）严格单后端：真实 GPU 自检通过后搜索严格在 GPU 执行，只有自检失败时才整次使用 CPU
 - Windows 10/11 x64；**只提供 Setup 安装包**（更新需手动下载安装）
 
 ## 快速导航
@@ -36,8 +36,8 @@ Minecraft Java / 基岩版**史莱姆区块查找工具**，原生 **C++20 + Qt 
 - 稳定版（Latest）：<https://github.com/PillerBean/SlimeFinder/releases/latest>
 - 测试版 / 历史版本：<https://github.com/PillerBean/SlimeFinder/releases>
   （带 `Pre-release` 标记的是测试版；历史版本为二进制归档）
-- **当前正式版：v3.18.1.5** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.5)
-- **最新测试版：v3.18.1.4** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.1.4)
+- **当前正式版：v3.19.0.0** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.19.0.0)
+- **上一测试版：v3.18.4.0** → [直接打开 Release](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.4.0)
 - 本版默认使用全新 QML 界面；经典界面可用 `SlimeFinder.exe --classic` 回退。
 - **v3.12.3 / v3.14.0 已撤回正式版资格**：缓存并发/保存缺陷，请升级并重新构建缓存。
 
@@ -54,7 +54,7 @@ Minecraft Java / 基岩版**史莱姆区块查找工具**，原生 **C++20 + Qt 
 - **密度模式**：阈值匹配、最优 N 个、提前停止、智能范围、分层/采样
 - **图案模式**：2×2、边框、单格、自定义图案与旋转匹配
 - **环形模式**：AFK 环形覆盖规划
-- **GPU 加速**：密度/图案流式匹配、自动探测、失败回退 CPU
+- **GPU 加速**：真实 GPU 自检；自检通过后搜索严格使用 GPU（可能更慢也不回退），自检失败才整次使用 CPU
 - **大范围搜索**：整图分块、有界内存、历史缓存复用
 - **检查更新**：GitHub Releases 官方；官方不可达时自动测速镜像；蓝奏云网盘手动备用
 

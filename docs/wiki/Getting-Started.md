@@ -2,14 +2,14 @@
 
 ## 1. 下载
 
-- 稳定版（Latest）：<https://github.com/PillerBean/SlimeFinder/releases/latest>（当前 v3.13.18）
+- 稳定版（Latest）：<https://github.com/PillerBean/SlimeFinder/releases/latest>（当前 v3.19.0.0）
 - 测试版：Releases 页面里带 `Pre-release` 标记的版本
 - 安装包：在对应 Release 的 **Assets** 里下载 `SlimeFinder-<版本>-Setup.exe`
   （默认安装到 Program Files，需要管理员权限；更新需手动下载安装、核对 SHA256）
 - 校验：同页下载 `SHA256SUMS-<版本>.txt`，按需核对安装包
 - 便携 zip 已停发；旧版本 zip 仍可从历史 Release 的 Assets 获取
 
-系统要求：Windows 10/11 x64。GPU 加速为可选项（需要可用的 OpenCL 驱动）。
+系统要求：Windows 10/11 x64。GPU 加速为可选项（需要真实 GPU 与可用 OpenCL 驱动；开启后先做真实自检，通过后严格使用 GPU）。
 
 ## 2. 首次搜索
 
@@ -30,8 +30,7 @@
 
 ## 4. GPU 加速（可选）
 
-打开「设置 → 性能」勾选「启用 GPU 加速」；现代独立显卡通常明显快于 CPU，
-若驱动异常或显卡很弱可以关闭，搜索会自动回退 CPU。详见 [GPU 与性能](GPU-Performance)。
+打开「设置 → 性能」勾选「启用 GPU 加速」；首次启用会做真实 GPU 自检。自检通过后搜索严格在 GPU 上执行（即使比 CPU 慢也不回退），只有自检失败才整次使用 CPU；运行期 GPU 失败会中止报错，不会静默切回 CPU。若驱动异常或显卡很弱，可手动关闭 GPU 使用 CPU 模式。详见 [GPU 与性能](GPU-Performance)。
 
 ## 5. 搜索太慢？
 

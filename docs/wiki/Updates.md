@@ -2,14 +2,15 @@
 
 ## 版本号
 
-版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前开发版 3.16.2.2）；正式版 / 测试版不靠版本号区分。规则见 [版本号规则](https://github.com/PillerBean/SlimeFinder/blob/main/docs/versioning.md)。
+版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 3.19.0.0；上一测试版 3.18.4.0）；正式版 / 测试版不靠版本号区分。规则见 [版本号规则](https://github.com/PillerBean/SlimeFinder/blob/main/docs/versioning.md)。
 
-## GPU 策略（v3.16.x 起）
+## GPU / CPU 后端策略（v3.19.0.0 起）
 
-- 勾选「启用 GPU 加速」且 GPU 可用时，引擎不再按范围大小或预期速度自动切 CPU；
-- 即使小范围/命中很少时 GPU 更慢，也会强制走 GPU；
-- 只有 GPU 不可用、驱动/内核失败、缓存复用或构建模式等无法使用 GPU 的场景才回退 CPU；
-- 想优先速度时，请手动关闭 GPU。
+- 启用 GPU 后先做一次真实 GPU 自检（物理 GPU、全部必需内核、CPU/GPU parity、分配契约；加权/群系权重需 `cl_khr_fp64`）；
+- 自检通过后，扫描/图案/环形/多人农场全部走 GPU 计算，不因范围、K、显存估算、性能或环境开关自动切回 CPU；即使比 CPU 慢；
+- **只有自检失败**（无真实 GPU、驱动/内核/正确性/显存不满足等）才允许整次使用 CPU；运行期 GPU 失败会中止报错并撤销自检，不自动回退；
+- CPU 模式不自动探测/不注入 GPU（显式「检测一次」是手动工具）；想优先速度可手动关闭 GPU；
+- 仍存在少量明确披露的 CPU host 阶段（快速档合并/工具人、环形高度/投影等）与 K>16/scatter>20000 等显式限制，详见 `docs/research/strict_backend_progress_2026-12-26.md`。
 
 ## 更新方式（v3.12.3 起）
 

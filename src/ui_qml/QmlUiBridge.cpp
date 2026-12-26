@@ -2180,7 +2180,7 @@ QString QmlUiBridge::gpuSummary() const
     if (!m_window) return QString();
     QString out;
     if (m_window->m_gpuScan) {
-        out += tr(QStringLiteral("状态：可用 · OpenCL 就绪\n"));
+        out += tr(QStringLiteral("状态：可用 · 真实 GPU 自检通过\n"));
         out += tr(QStringLiteral("设备：%1\n")).arg(QString::fromStdString(m_window->m_gpuScan->deviceName()));
         const uint64_t vram = m_window->m_gpuScan->globalMemBytes();
         if (vram > 0)
@@ -2340,12 +2340,13 @@ void QmlUiBridge::probeGpu()
 
 QString QmlUiBridge::aboutSummary() const
 {
-    return QStringLiteral("SlimeFinder v3.18.1.3\n\n"
+    return QStringLiteral("SlimeFinder v3.19.0.0\n\n"
                           "史莱姆区块查找器\n"
                           "Java / 基岩版 · C++20 · Qt 6\n\n"
                           "许可：PolyForm Noncommercial 1.0.0\n"
                           "发布页：GitHub Releases\n\n"
-                          "本版本为 UI 重构测试版；旧 Widgets 界面仍可通过 --classic 使用。");
+                          "严格 GPU / CPU 单后端正式版：真实 GPU 自检通过后严格使用 GPU；自检失败才整次改用 CPU。\n"
+                          "经典 Widgets 界面仍可通过 --classic 使用（经典界面沿用旧行为）。");
 }
 
 QString QmlUiBridge::resourceText() const

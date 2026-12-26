@@ -8,7 +8,7 @@
 # installer, but the payload is the QML build). The installer icon comes from
 # assets\appicon.ico and is written explicitly with the NSIS Icon directive.
 param(
-    [string]$Version = "3.18.4.0",
+    [string]$Version = "3.19.0.0",
     [string]$Repo = "",
     [string]$NsisDir = ""
 )
@@ -28,7 +28,14 @@ if (-not (Test-Path (Join-Path $src "SlimeFinderQml.exe"))) {
 
 if (Test-Path $payload) { Remove-Item $payload -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $payload | Out-Null
-robocopy $src $payload /E /NFL /NDL /NJH /NJS /XD cache logs /XF config.json config.json.legacy gpu_session.flag slime_cache.migrated | Out-Null
+# Never ship user config/cache/logs/timing/state files in the installer payload:
+# /UPDATE=1 must keep existing settings, and verify_package_content.ps1 treats these as
+# runtime leftovers. (The portable dist\SlimeFinderQML folder itself keeps the user's files.)
+robocopy $src $payload /E /NFL /NDL /NJH /NJS `
+    /XD cache logs crashes prescan_cache selftest_logs `
+    /XF config.json config.json.legacy gpu_session.flag slime_cache.migrated `
+        timing_samples.tsv timing_calibration.tsv timing_predictions.tsv `
+        *.slimecache *.cache *.legacy *.log *.dmp | Out-Null
 if ($LASTEXITCODE -gt 7) { throw ("robocopy failed: " + $LASTEXITCODE) }
 
 $makensis = $null

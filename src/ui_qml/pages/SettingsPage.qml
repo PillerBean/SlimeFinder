@@ -290,7 +290,7 @@ SettingsRow {
 
                         SettingsRow {
                             title: backend.tr("显示 GPU 提醒", backend.languageRevision)
-                            hint: backend.tr("GPU 不一定比 CPU 快", backend.languageRevision)
+            hint: backend.tr("GPU 模式严格使用 GPU（可能比 CPU 慢）", backend.languageRevision)
                             AppSwitch {
                                 checked: backend.settings.showGpuReminder
                                 onToggled: backend.setSetting("showGpuReminder", nextChecked)

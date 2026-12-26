@@ -99,7 +99,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 
 - 地圖預覽、群系上色、環帶/結果覆蓋層；
 - 歷史判定快取重用，大範圍重複搜尋更快；
-- 頂欄 CPU/GPU/RAM 即時佔用；
+- 頂欄本程式 CPU/GPU 與系統 RAM 即時佔用；
 - 簡體中文 / 繁體中文 / English；
 - 可選匿名統計（預設關閉）。
 
@@ -110,14 +110,13 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **測試版 / 歷史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（帶 `Pre-release` 標記的是測試版；歷史版本為二進位封存） |
 
-- 本版完整更新說明：[docs/release_notes/v3.18.1.5.md](docs/release_notes/v3.18.1.5.md)；
-- 最新測試版更新說明：[docs/release_notes/v3.18.4.0.md](docs/release_notes/v3.18.4.0.md)（Pre-release 測試版，不是 Latest）；
+- 本版完整更新說明：[docs/release_notes/v3.19.0.0.md](docs/release_notes/v3.19.0.0.md)；
+- 上一測試版更新說明：[docs/release_notes/v3.18.4.0.md](docs/release_notes/v3.18.4.0.md)（v3.18.4.0 仍作為歷史 Pre-release 保留）；
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.18.1.5**；最新測試版：**v3.18.4.0**（Java 世界生成類型 / 1×1 豬人誘殺柱 / 全圖降速修復測試版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 的正式資格均已撤回；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
-- 目前測試版建置：**v3.18.4.0**（Pre-release 測試版，已發佈至 Releases）。
-- 目前原始碼建置：**v3.18.4.0**（與已發佈測試版一致）。
+- 目前正式版：**v3.19.0.0**（Latest；嚴格 GPU/CPU 單後端正式版）；最新測試版：**v3.18.4.0**（歷史 Pre-release）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 的正式資格均已撤回；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 目前原始碼建置：**v3.19.0.0**（與已發佈正式版一致）。
 - 發布規則：**任何發包 / Release 上傳都必須由使用者明確批准，測試包和熱修也不例外**；本機構建不算發包。詳見 [AGENTS.md](AGENTS.md)。
 
 ## 快速開始
@@ -125,13 +124,13 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 1. 從 Releases 取得 `SlimeFinder-*-Setup.exe`，依精靈安裝（需管理員權限）；
 2. 從開始功能表/桌面執行 `SlimeFinder.exe`；
 3. 選擇 Java/基岩版、種子、搜尋範圍、圖案搜尋或農場搜尋（單人/多人），點「開始搜尋」；
-4. GPU 加速為選項（設定 → 效能），顯示卡較新時建議開啟。
+4. GPU 加速為選項（設定 → 效能）。開啟後先做真實 GPU 自檢；自檢通過後搜尋嚴格走 GPU（可能比 CPU 慢），只有自檢失敗才整次使用 CPU。
 
 ## 系統需求
 
 - Windows 10 1809+ / 11 x64；
 - 無需單獨安裝 Qt/執行階段（發行包已包含所需執行階段）；
-- GPU 加速需要可用的 OpenCL 驅動（AMD / NVIDIA / Intel 均可，失敗自動回退 CPU）。
+- GPU 加速需要可用的真實 GPU 與 OpenCL 驅動（AMD / NVIDIA / Intel 均可）；GPU 自檢失敗時整次使用 CPU；執行期 GPU 失敗會中止並報錯，不自動回退 CPU。
 
 ## 隱私與匿名統計
 
@@ -143,7 +142,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 
 - **防毒軟體誤報**：程式未做程式碼簽章，部分防毒軟體可能誤報；請從本倉庫 Releases 下載並核對
   `SHA256SUMS`，必要時加入白名單。
-- **GPU 不生效 / 想強制用 GPU**：更新顯示卡驅動。只要勾選 GPU 加速且 GPU 可用，即使小範圍會更慢也會強制走 GPU；只有 GPU 不可用或內核失敗才回退 CPU。若追求速度，可手動關閉 GPU。
+- **GPU 不生效 / 想強制用 GPU**：更新顯示卡驅動並重新「檢測一次」。勾選 GPU 後先做真實自檢；自檢通過後所有搜尋嚴格在 GPU 上執行（即使更慢也不回退），只有自檢失敗時整次使用 CPU；通過自檢後的執行期 GPU 失敗會中止報錯，不自動回退。若追求速度，可手動關閉 GPU。
 - **檢查更新失敗**：自動模式會測速鏡像；仍失敗可點「開啟網盤下載頁（備用）」。
 - **舊版本**：Releases 保留歷史二進位封存；舊版本原始碼未保留。
 
@@ -156,7 +155,7 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 - **安裝包未做程式碼簽章**，SmartScreen 或部分防毒軟體可能提示/誤報；請只從本儲存庫 Releases 下載並核對 `SHA256SUMS`。
 - **內部診斷文字為簡體中文**：日誌、錯誤詳情等診斷資訊依設計不隨介面語言切換（介面本身支援簡中/繁中/英文）。
 - **解除安裝會刪除安裝目錄內容**：使用者設定、快取與日誌都在安裝目錄內，解除安裝前請備份需要保留的 `config.json` 或快取。
-- **GPU 加速為選用路徑**：沒有可用 OpenCL 驅動時自動回退 CPU，結果不變；超大範圍搜尋仍可能需要較長時間或依賴快取建置。
+- **GPU 加速為選用嚴格後端**：沒有可用 OpenCL 驅動或 GPU 自檢失敗時整次使用 CPU；GPU 自檢通過後嚴格在 GPU 執行（可能比 CPU 慢）；執行期 GPU 失敗不自動回退。超大範圍搜尋仍需較長時間或依賴快取建置。
 
 ## 從原始碼建置
 
@@ -170,7 +169,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前正式版 `v3.18.1.5`；本原始碼建置為 `v3.18.4.0` 測試版）；詳見 [docs/versioning.md](docs/versioning.md)；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前正式版 `v3.19.0.0`；本原始碼建置為 `v3.19.0.0` 正式版）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；

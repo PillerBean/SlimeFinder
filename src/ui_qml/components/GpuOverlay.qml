@@ -51,8 +51,8 @@ Item {
                         text: backend.tr("GPU 加速", backend.languageRevision); color: Theme.ink
                         font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
-                    Text {
-                        text: backend.tr("设备状态与回退说明", backend.languageRevision); color: Theme.muted
+            Text {
+                text: backend.tr("设备状态与严格模式说明", backend.languageRevision); color: Theme.muted
                         font.family: Theme.fontFamily; font.pixelSize: 10
                     }
                 }
