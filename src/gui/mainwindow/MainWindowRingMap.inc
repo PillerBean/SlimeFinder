@@ -1393,6 +1393,12 @@ void MainWindow::runRingSearch()
                         state->phase.store(3, std::memory_order_relaxed);   // k3 上界复核
                         const auto filtered = slime::AfkPlanner::k3UpperBoundSeeds(
                             o, o.seedCandidates, pred, lower);
+                        if (gpuStrict && !state->gpuError.empty()) {
+                            // v3.19.0：k3 的 GPU 采样失败也必须中止（不得带着旧种子继续）。
+                            state->gpuFailed = true;
+                            std::fprintf(stderr, "[环形] k3 GPU 复核失败，已中止：%s\n",
+                                         state->gpuError.c_str());
+                        } else {
                         state->k3Candidates = static_cast<int>(filtered.size());
                         if (!filtered.empty() &&
                             static_cast<int>(filtered.size()) >= state->requestedTopN) {
@@ -1404,6 +1410,7 @@ void MainWindow::runRingSearch()
                                          "[环形] k3 过滤后 %zu < 目标 %d，保留全部 %zu 个预筛种子\n",
                                          filtered.size(), state->requestedTopN,
                                          o.seedCandidates.size());
+                        }
                         }
                         }
                     }
