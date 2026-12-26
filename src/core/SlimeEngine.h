@@ -94,6 +94,17 @@ public:
     virtual ~GpuScan() = default;
     virtual bool available() const noexcept = 0;
 
+    // v3.19.0（strict-backend）：GPU 自检。真实 GpuScanAdapter 会执行设备类型/内核/parity
+    // 检查并在失败时返回 false；测试 fake 可覆盖。GUI 在把 GpuScan 注入任何搜索前调用；
+    // 自检失败 = 唯一允许整次转 CPU 的入口；自检通过后运行期不再回退 CPU。
+    virtual bool selfCheck(std::string* report, std::string* err) const
+    {
+        (void)report; (void)err;
+        return true;
+    }
+    // 是否真实物理 GPU 设备（OpenCL CPU 设备必须为 false；由自检拒绝）。
+    virtual bool isGpuDevice() const noexcept { return true; }
+
     // v3.16.x：任意采样中心批量算环形覆盖分数；默认不支持 → 调用方回退。
     virtual bool sampleRingScores(const struct SampleRingRequest& req, std::vector<int32_t>& out,
                                   std::string* err) const

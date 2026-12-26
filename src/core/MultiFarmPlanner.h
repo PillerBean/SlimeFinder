@@ -124,6 +124,9 @@ struct MultiFarmOptions {
     // GUI 入口不会走这个分支）。
     int javaVersionId = -1;
     const GpuScan* gpu = nullptr;
+    // v3.19.0（strict-backend）：GPU 模式下自检已通过；任何 GPU 阶段失败/不可执行都必须
+    // 报错终止，不得改走 CPU（历史 gpu 非空但允许回退的测试/探针保持默认 false）。
+    bool gpuRequired = false;
     std::function<bool(int chunkX, int chunkZ)> isSlimeChunk;
     std::function<double(int chunkX, int chunkZ)> chunkWeight;
     std::atomic<bool>* cancel = nullptr;
