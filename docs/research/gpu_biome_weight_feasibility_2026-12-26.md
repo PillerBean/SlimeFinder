@@ -155,7 +155,7 @@
 - 环形：`src/gui/mainwindow/MainWindowRingMap.inc:280-409,353,850-861,1013-1035,1225-1231,1377-1383,1490-1494,1521-1525`；`src/core/AfkPlanner.cpp:972-983,2010-2053`；`src/core/AfkPlanner.h:77`；`src/core/BiomeMap.cpp:526-541`；`src/core/HeightRefiner.cpp:124-157`。
 - cubiomes：`third_party/cubiomes/generator.c:71-97,246-314`；`biomenoise.c:853-916,952-1201,1459-1532,1611-1691`；`noise.c:477-493,580-590`；`layers.c:2057-2183`；`tables/btree*.h`（9 文件 1,662,952 B）。
 - 现有缓存/成本：`docs/research/gpu_fullmap_speed_2026-12-25.md:17,37,79`；`docs/planning/strict_gpu_cpu_backend_plan.md:28,64-69,144,152`。
-- 原型：`tools/biome_gpu/biome_gpu_kernel.cl`、`tools/biome_gpu/biome_gpu_probe.cpp`、`tools/biome_gpu/biome_ocl_info.cpp`、`tools/biome_gpu/build_biome_gpu.cmd`；运行证据在未提交的 `build_biome_gpu/final_run_{1,2,3}.txt`（本机）。
+- 原型：`tools/biome_gpu/biome_gpu_kernel.cl`、`tools/biome_gpu/biome_gpu_probe.cpp`、`tools/biome_gpu/biome_ocl_info.cpp`、`tools/biome_gpu/build_biome_gpu.cmd`；原始运行摘录见 `docs/research/gpu_biome_weight_feasibility_2026-12-26_evidence.txt`（device、clamp、57 用例汇总、三次 bench、no-FP_CONTRACT、CL1.2、clamp 对照）。
 
 ## 7. 未做 / 局限
 

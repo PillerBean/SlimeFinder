@@ -82,9 +82,10 @@ int main()
                 cl_bool avail = 0;
                 devVal(api, d, CL_DEVICE_AVAILABLE, avail);
                 cl_ulong global = 0, maxAlloc = 0;
-                cl_uint cu = 0, clock = 0, maxWg = 0;
+                cl_uint cu = 0, clock = 0;
+                size_t maxWg = 0;
                 cl_ulong fpcfg = 0;
-                cl_bool fp64 = 0;
+                cl_uint fp64 = 0;
                 devVal(api, d, CL_DEVICE_GLOBAL_MEM_SIZE, global);
                 devVal(api, d, CL_DEVICE_MAX_MEM_ALLOC_SIZE, maxAlloc);
                 devVal(api, d, CL_DEVICE_MAX_COMPUTE_UNITS, cu);
@@ -96,12 +97,11 @@ int main()
                 std::printf("  %s[%u] %s\n", kind == 0 ? "GPU" : "CPU", di, name.c_str());
                 std::printf("      available=%d | version=%s | OpenCL C=%s | driver=%s\n",
                             (int)avail, ver.c_str(), cver.c_str(), drv.c_str());
-                std::printf("      computeUnits=%u clock=%uMHz maxWG=%u | global=%.1f GiB maxAlloc=%.1f GiB\n",
+                std::printf("      computeUnits=%u clock=%uMHz maxWG=%zu | global=%.1f GiB maxAlloc=%.1f GiB\n",
                             cu, clock, maxWg, (double)global / 1073741824.0,
                             (double)maxAlloc / 1073741824.0);
-                std::printf("      cl_khr_fp64=%d | DOUBLE_FP_CONFIG=0x%llx | prefVecWidthDouble=%llu\n",
-                            (int)hasFp64, (unsigned long long)fpcfg,
-                            (unsigned long long)fp64);
+                std::printf("      cl_khr_fp64=%d | DOUBLE_FP_CONFIG=0x%llx | prefVecWidthDouble=%u\n",
+                            (int)hasFp64, (unsigned long long)fpcfg, fp64);
                 std::printf("      extensions=%s\n", ext.c_str());
             }
         }
