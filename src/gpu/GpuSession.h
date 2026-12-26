@@ -2,9 +2,12 @@
 //
 // 职责：
 //   1. 扫描候选 OpenCL 模块，选取含可用 GPU 设备的最优平台/设备
-//      （无可用 GPU 时回退 CPU 设备；全部失败则 available()==false，由调用方回退纯 CPU）
+//      （v3.19.0 严格后端：只接受真实 CL_DEVICE_TYPE_GPU，绝不回退 OpenCL CPU 设备；
+//        全部失败则 available()==false，由调用方在「GPU 自检通过」前决定是否使用 CPU 模式）
 //   2. 建立 context + command queue，编译并缓存内核（Java LCG / 基岩 MT19937）
 //   3. 提供矩形区域扫描接口（结果 1 字节/区块，行主序，与 CPU 判定逐位一致）
+//   4. v3.19.0：严格自检 selfCheck() —— 设备类型、全部必需内核、GPU 数值 parity、
+//      单次分配/回读探针；通过后 selfCheckPassed() 才为 true。
 //
 // v3.15.0：方形密度搜索已从引擎删除。本文件仍保留 density_stream 系内核，
 //          仅用于「环形/k3 预筛」（PrescanParams），不再有 square-density 匹配接口。
@@ -53,12 +56,31 @@ public:
     bool init(std::string* err = nullptr);
 
     bool available() const noexcept { return m_ready; }
+    // 是否真实物理 GPU（OpenCL CL_DEVICE_TYPE_GPU）。CPU 设备在 init 阶段即被拒绝，
+    // 因此只有可用会话才可能返回 true；未就绪/CPU 设备恒为 false。
+    bool isGpuDevice() const noexcept { return m_ready && m_impl != nullptr && m_device.isGpu; }
+    // v3.19.0：最近一次 strict 自检是否通过（init 后为 false，selfCheck 成功后为 true，
+    // 自检失败/运行期失效后为 false）。available() 语义保持不变（诊断仍可见）。
+    bool selfCheckPassed() const noexcept { return m_selfCheckPassed.load(std::memory_order_relaxed); }
+    // 运行期检测到设备/内核错误时，调用方可显式标记能力失效（不改变 available()）。
+    void invalidateSelfCheck() noexcept { m_selfCheckPassed.store(false, std::memory_order_relaxed); }
     const GpuDeviceInfo& device() const noexcept { return m_device; }
     const std::string& modulePath() const noexcept { return m_modulePath; }
     const std::string& lastError() const noexcept { return m_lastError; }
 
     // 人类可读摘要（含模块来源、设备参数）
     std::string describe() const;
+
+    // v3.19.0（strict-backend）：严格自检。实际执行并 CPU 对拍：
+    //   - 设备必须是真实 CL_DEVICE_TYPE_GPU（非 CPU / 加速器）
+    //   - 所有模式必需的内核都必须存在（缺任一 → 失败并给出内核名）
+    //   - Java/Bedrock 字节与打包字扫描、window_scores、multi_farm_top_candidates、
+    //     sample_ring_scores、annulus_cov、pattern_stream、density_stream(_h1)、
+    //     H1 相位（fill1/stage1、fill15/stage15、packed fillc15/stagec15）等 CPU parity
+    //   - 一次有界（≤64MiB，按 maxMemAlloc 收缩）的分配/写入/回读探针
+    // report 非空时写入逐项 PASS/FAIL 人类可读报告；失败时 err 给出首个具体原因。
+    // 成功/失败会更新 selfCheckPassed()；本函数不抛异常。
+    bool selfCheck(std::string* report = nullptr, std::string* err = nullptr);
 
     // 扫描矩形区域（区块坐标，含边界），结果写入 out（尺寸恰为 w*h，行主序）。
     // 与 CPU 判定（SlimeEngine::isSlimeChunk*）逐位一致。
@@ -203,6 +225,7 @@ private:
     std::string m_modulePath;
     std::string m_lastError;
     std::string m_kernelBuildLog; // 内核构建输出（编译失败时并入错误信息）
+    std::atomic<bool> m_selfCheckPassed{false}; // v3.19.0：严格自检通过标志（init 后复位）
 
     bool initImpl(std::string* err); // init() 的内部实现（由 init 的异常兜底包裹）
 

@@ -14,15 +14,23 @@
 //        - kSlimeKernelSource 长度/校验和与生成期记录一致（embed_kernel.cmake 写入）
 //        - 与磁盘 src/gpu/slime_kernel.cl 逐字节比对（可打开时）
 //        - 两个 __kernel 入口签名完整（防止转义/换行注入破坏源码文本）
+//   E) GPU 严格自检（v3.19.0 strict-backend 新增；需本机真实 GPU）
+//        - createGpuScanAdapter 所选设备必须为真实 CL_DEVICE_TYPE_GPU（拒绝 CPU 回退）
+//        - GpuScanAdapter::selfCheck() 实际执行并 CPU 对拍全部模式的关键内核 + 分配回读探针
+//        - 无真实 GPU 时默认 [SKIP]（不要求非 GPU 机器通过）；--require-gpu / SLIME_REQUIRE_GPU=1
+//          时无 GPU 视为失败
 //
-// 用法：kernel_selftest.exe [--correct-only]（只跑 bit-exact 校验，跳过基准）
+// 用法：kernel_selftest.exe [--correct-only] [--require-gpu]（只跑 bit-exact 校验，跳过基准）
 //   SLIME_SELFTEST_QUICK=1   缩短基准规模（开发期快速回归）
 //   SLIME_FORCE_SCALAR=1     内核强制标量（A/B 对照，结果必须一致）
 //   SLIME_MT_TABLE=1         允许种子查表路径（见 FastMt.h）
+//   SLIME_REQUIRE_GPU=1      无真实 GPU 时 GPU 自检段视为失败（默认 SKIP）
 // 退出码：0 = 全部通过；1 = 存在失败项
 
 #include "core/FastMatch.h"
 #include "core/FastMt.h"
+#include "core/SlimeEngine.h"    // slime::GpuScan 完整定义（v3.19.0 GPU 自检段）
+#include "gpu/GpuScanAdapter.h"  // slimegpu::createGpuScanAdapter
 #include "slime_kernel_embed.h" // 构建期生成的嵌入内核（长度/校验和/逐字节比对）
 
 #include <algorithm>
@@ -573,13 +581,55 @@ void sectionEmbeddedKernel()
     }
 }
 
+// ======================= E) GPU 严格自检（v3.19.0 strict-backend） =======================
+// 与 CPU 内核自检分开：无真实 GPU 时不失败（只 [SKIP]），避免非 GPU 机器被阻断；
+// 本机（AMD RX6750GRE）运行时应完整通过；--require-gpu / SLIME_REQUIRE_GPU=1 可强制要求。
+void sectionGpuSelfCheck(bool requireGpu)
+{
+    std::printf("\n================ E. GPU 严格自检（v3.19.0 strict-backend） ================\n");
+    std::string err;
+    std::unique_ptr<slime::GpuScan> gpu = slimegpu::createGpuScanAdapter(&err);
+    if (!gpu) {
+        if (requireGpu) {
+            reportFail("GPU 自检：未找到可用真实 GPU（" + err + "）");
+        } else {
+            std::printf("  [SKIP] 无可用真实 GPU，跳过 GPU 严格自检（%s）\n", err.c_str());
+            std::printf("         （设置 SLIME_REQUIRE_GPU=1 或 --require-gpu 时，无 GPU 视为失败）\n");
+        }
+        return;
+    }
+    expect(gpu->isGpuDevice(), "GPU 自检：所选设备为真实 CL_DEVICE_TYPE_GPU（非 OpenCL CPU 设备）");
+    expect(gpu->available(), "GPU 自检：会话 available()==true");
+
+    std::string report, scerr;
+    const bool ok = gpu->selfCheck(&report, &scerr);
+    std::printf("%s", report.c_str());
+    expect(ok, "GPU 严格自检通过（设备类型/22 个必需内核/数值 parity/有界分配回读）" +
+                   (scerr.empty() ? std::string() : "：" + scerr));
+    expect(report.find("[FAIL]") == std::string::npos, "GPU 自检报告无 FAIL 项");
+    expect(report.find("结果: PASS") != std::string::npos, "GPU 自检报告结论为 PASS");
+    expect(report.find("window_scores：") != std::string::npos &&
+               report.find("multi_farm_top_candidates：") != std::string::npos &&
+               report.find("sample_ring_scores：") != std::string::npos &&
+               report.find("pattern_stream：") != std::string::npos &&
+               report.find("H1 相位 nBand=1") != std::string::npos,
+           "GPU 自检报告覆盖关键内核数值 parity（window_scores/topK/sample_ring/pattern/H1）");
+    expect(report.find("分配/回读探针：") != std::string::npos, "GPU 自检报告包含有界分配/回读探针");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // 崩溃时也能看到已打印的进度
+    bool requireGpu = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--correct-only") == 0) g_bench = false;
+        if (std::strcmp(argv[i], "--require-gpu") == 0) requireGpu = true;
+    }
+    {
+        const char* req = std::getenv("SLIME_REQUIRE_GPU");
+        if (req != nullptr && req[0] == '1' && req[1] == '\0') requireGpu = true;
     }
 
     const char* forceScalar = std::getenv("SLIME_FORCE_SCALAR");
@@ -598,6 +648,7 @@ int main(int argc, char** argv)
     sectionSeedTable();
     sectionStrided(czMain);
     sectionEmbeddedKernel();
+    sectionGpuSelfCheck(requireGpu);
 
     if (!g_bench) {
         std::printf("\n（--correct-only：仅做 bit-exact 校验，未跑基准）\n");

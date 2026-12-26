@@ -43,6 +43,25 @@ bool dbgEnv()
     return e && *e == '1';
 }
 
+// v3.19.0：诊断/测试开关 SLIME_GPU_DISABLE_KERNELS=a,b,c（默认未设置）。
+// 命中名字的内核在 buildProgram 中不创建；用于验证 selfCheck 的「必需内核缺失」失败路径。
+bool envDisablesKernel(const char* name)
+{
+    const char* e = std::getenv("SLIME_GPU_DISABLE_KERNELS");
+    if (!e || !*e || !name || !*name) return false;
+    const size_t nameLen = std::strlen(name);
+    const char* p = e;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+        const char* s = p;
+        while (*p && *p != ',') ++p;
+        const char* t = p;
+        while (t > s && (t[-1] == ' ' || t[-1] == '\t')) --t;
+        if (static_cast<size_t>(t - s) == nameLen && std::memcmp(s, name, nameLen) == 0) return true;
+    }
+    return false;
+}
+
 // v3.14.0-H1（研究变体）：认证式两级预筛。锚点 tile 步长 = 4 锚点/块 × 60 块 = 240，
 //   必须与 slime_kernel.cl 的 DENS_H1_STRIDE / DENS_H1_BLOCKS 保持一致。
 constexpr int kH1AnchorStride = 240;
@@ -107,7 +126,11 @@ bool fillDeviceInfo(const ClApi& api, cl_platform_id plat, cl_device_type type,
     if (!queryDevice(api, dev, CL_DEVICE_AVAILABLE, avail)) return false;
     if (avail != CL_TRUE) return false;
 
-    info.isGpu = (type & CL_DEVICE_TYPE_GPU) != 0;
+    // v3.19.0（strict-backend）：不信任「按 GPU 类型枚举出来的就是 GPU」，直接查询设备
+    // 自身 CL_DEVICE_TYPE：只有真实 GPU 才标记 isGpu；CPU/加速器/自定义设备一律不认。
+    cl_device_type actualType = 0;
+    if (!queryDevice(api, dev, CL_DEVICE_TYPE, actualType)) actualType = type;
+    info.isGpu = (actualType & CL_DEVICE_TYPE_GPU) != 0;
     info.platformName = queryPlatformString(api, plat, CL_PLATFORM_NAME);
     info.platformVendor = queryPlatformString(api, plat, CL_PLATFORM_VENDOR);
     info.platformVersion = queryPlatformString(api, plat, CL_PLATFORM_VERSION);
@@ -141,6 +164,23 @@ bool fillDeviceInfo(const ClApi& api, cl_platform_id plat, cl_device_type type,
         }
     }
     return true;
+}
+
+// 仅用于「被拒绝设备」的中文说明（init 失败信息可见，便于用户诊断）。
+std::string deviceTypeLabel(cl_device_type t)
+{
+    if ((t & CL_DEVICE_TYPE_CPU) != 0) return "OpenCL CPU 设备";
+    if ((t & CL_DEVICE_TYPE_ACCELERATOR) != 0) return "OpenCL 加速器设备";
+    if ((t & CL_DEVICE_TYPE_CUSTOM) != 0) return "OpenCL 自定义设备";
+    if ((t & CL_DEVICE_TYPE_GPU) != 0) return "OpenCL GPU 设备";
+    return "非 GPU 设备";
+}
+
+cl_device_type queryDeviceType(const ClApi& api, cl_device_id d, cl_device_type fallback)
+{
+    cl_device_type t = 0;
+    if (!queryDevice(api, d, CL_DEVICE_TYPE, t)) return fallback;
+    return t;
 }
 
 // 选择得分：GPU 远高于 CPU；同类内比较计算单元数 x 时钟
@@ -260,7 +300,13 @@ bool GpuSession::init(std::string* err)
 bool GpuSession::initImpl(std::string* err)
 {
     if (err) err->clear();
+    m_selfCheckPassed.store(false, std::memory_order_relaxed); // 重新初始化即作废旧自检结果
     const bool dbg = dbgEnv();
+    // 测试开关（仅诊断，默认不设置）：把真实 GPU 的 CL_DEVICE_TYPE 伪装成 CPU，用于在
+    // 没有 OpenCL CPU 运行时的机器上验证「不信任枚举类型、按设备自身类型拒绝」分支。
+    // 它只会让 init 更严格（拒绝），不会放宽任何接受条件。
+    const char* spoofEnv = std::getenv("SLIME_GPU_TEST_SPOOF_CPU_TYPE");
+    const bool spoofCpuType = spoofEnv && spoofEnv[0] == '1' && spoofEnv[1] == '\0';
 
     std::vector<std::string> modules;
     collectCandidateModules(modules);
@@ -276,6 +322,8 @@ bool GpuSession::initImpl(std::string* err)
     GpuDeviceInfo bestInfo;
     std::string bestModule;
     uint64_t bestScore = 0;
+    // v3.19.0：被拒绝的非 GPU 设备（用于给出明确中文错误；绝不作为回退候选）。
+    std::vector<std::string> rejectedNonGpu;
 
     for (const std::string& mod : modules) {
         ClApi trial;
@@ -312,7 +360,13 @@ bool GpuSession::initImpl(std::string* err)
         GpuDeviceInfo localInfo;
         uint64_t localScore = 0;
 
-        const cl_device_type kinds[2] = {CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_CPU};
+        // v3.19.0（strict-backend）：只枚举 GPU 设备，彻底移除 CPU 回退。
+        // 诊断/测试开关 SLIME_GPU_FORCE_CPU_DEVICE=1：强制只枚举 CPU 设备，用于端到端
+        // 验证「OpenCL CPU 设备必须被拒绝」路径（此时 init 必然失败，并列出被拒绝设备）。
+        const char* forceCpuEnv = std::getenv("SLIME_GPU_FORCE_CPU_DEVICE");
+        const bool forceCpu = forceCpuEnv && forceCpuEnv[0] == '1' && forceCpuEnv[1] == '\0';
+        const cl_device_type kinds[1] = {
+            static_cast<cl_device_type>(forceCpu ? CL_DEVICE_TYPE_CPU : CL_DEVICE_TYPE_GPU)};
         int platIdx = 0;
         for (cl_platform_id plat : plats) {
             if (dbg) {
@@ -325,13 +379,13 @@ bool GpuSession::initImpl(std::string* err)
                 cl_int drc = trial.pfnGetDeviceIDs(plat, kind, 0, nullptr, &nd);
                 if (drc != CL_SUCCESS || nd == 0) {
                     if (dbg) std::fprintf(stderr, "[gpu-dbg]       devs %s=0 (rc=%d)\n",
-                                          (kind & CL_DEVICE_TYPE_GPU) ? "GPU" : "CPU", (int)drc);
+                                          forceCpu ? "CPU" : "GPU", (int)drc);
                     continue;
                 }
                 std::vector<cl_device_id> devs(nd);
                 if (trial.pfnGetDeviceIDs(plat, kind, nd, devs.data(), &nd) != CL_SUCCESS) continue;
                 if (dbg) std::fprintf(stderr, "[gpu-dbg]       devs %s=%u\n",
-                                      (kind & CL_DEVICE_TYPE_GPU) ? "GPU" : "CPU", nd);
+                                      forceCpu ? "CPU" : "GPU", nd);
                 for (cl_device_id dev : devs) {
                     if (dbg) {
                         std::string dn = queryDeviceString(trial, dev, CL_DEVICE_NAME);
@@ -339,8 +393,28 @@ bool GpuSession::initImpl(std::string* err)
                         trial.pfnGetDeviceInfo(dev, CL_DEVICE_AVAILABLE, sizeof(av), &av, nullptr);
                         std::fprintf(stderr, "[gpu-dbg]         dev \"%s\" available=%d\n", dn.c_str(), (int)av);
                     }
+                    // v3.19.0：设备自身 CL_DEVICE_TYPE 必须是 GPU；CPU/加速器/自定义设备
+                    // 即使被驱动列在 GPU 查询结果中也拒绝（不信任枚举类型）。
+                    const cl_device_type queriedType = queryDeviceType(trial, dev, kind);
+                    const cl_device_type actualType =
+                        (spoofCpuType && (queriedType & CL_DEVICE_TYPE_GPU) != 0)
+                            ? static_cast<cl_device_type>(CL_DEVICE_TYPE_CPU)
+                            : queriedType;
+                    if ((actualType & CL_DEVICE_TYPE_GPU) == 0) {
+                        const std::string dn = queryDeviceString(trial, dev, CL_DEVICE_NAME);
+                        rejectedNonGpu.push_back((dn.empty() ? std::string("?") : dn) + "（" +
+                                                 deviceTypeLabel(actualType) + "）");
+                        if (dbg) std::fprintf(stderr, "[gpu-dbg]         REJECT non-GPU (%s)\n",
+                                              deviceTypeLabel(actualType).c_str());
+                        continue;
+                    }
                     GpuDeviceInfo info;
                     if (!fillDeviceInfo(trial, plat, kind, dev, info)) continue;
+                    if (!info.isGpu) { // 双保险（fillDeviceInfo 已按 CL_DEVICE_TYPE 设置）
+                        const std::string dn = queryDeviceString(trial, dev, CL_DEVICE_NAME);
+                        rejectedNonGpu.push_back((dn.empty() ? std::string("?") : dn) + "（非 GPU）");
+                        continue;
+                    }
                     uint64_t score = deviceScore(info);
                     if (score > localScore) {
                         localScore = score;
@@ -371,7 +445,28 @@ bool GpuSession::initImpl(std::string* err)
     }
 
     if (!bestDevice) {
-        m_lastError = "未找到可用的 OpenCL 设备（已尝试 " + std::to_string(modules.size()) + " 个模块）";
+        if (!rejectedNonGpu.empty()) {
+            std::string names;
+            const size_t show = (std::min)(rejectedNonGpu.size(), size_t{ 4 });
+            for (size_t i = 0; i < show; ++i) {
+                if (!names.empty()) names += "、";
+                names += rejectedNonGpu[i];
+            }
+            if (rejectedNonGpu.size() > show) {
+                names += " 等 " + std::to_string(rejectedNonGpu.size()) + " 个";
+            }
+            m_lastError = "未找到可用的真实 GPU 设备：已明确拒绝 " +
+                          std::to_string(rejectedNonGpu.size()) + " 个非 GPU 设备（" + names +
+                          "）。GPU 模式必须使用 CL_DEVICE_TYPE_GPU，不回退 CPU。";
+        } else {
+            m_lastError = "未找到可用的 OpenCL GPU 设备（已尝试 " + std::to_string(modules.size()) +
+                          " 个模块；GPU 模式必须使用真实物理 GPU，不回退 CPU）。";
+        }
+        if (err) *err = m_lastError;
+        return false;
+    }
+    if (!bestInfo.isGpu) { // 理论不可达：拒绝任何非 GPU 设备作为回退
+        m_lastError = "拒绝非 GPU 设备（CL_DEVICE_TYPE_GPU 校验失败），GPU 模式不回退 CPU";
         if (err) *err = m_lastError;
         return false;
     }
@@ -465,69 +560,57 @@ bool GpuSession::buildProgram(std::string* err)
         if (err) *err = m_lastError;
         return false;
     }
-    m_impl->kJava = m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_slime", &rc);
-    if (!m_impl->kJava || rc != CL_SUCCESS) {
-        m_lastError = std::string("clCreateKernel(scan_java_slime) 失败: ") + clErrorText(rc);
+    // v3.19.0（strict-backend）：内核创建统一走 makeKernel。
+    //   诊断/测试开关 SLIME_GPU_DISABLE_KERNELS=a,b,c：本次初始化不创建列出的内核，
+    //   用于端到端验证「缺必需内核时 selfCheck 必须失败并指出内核名」。默认不设置。
+    //   除两个历史主内核（scan_java_slime / scan_bedrock_slime）在 init 阶段必须成功外，
+    //   其余内核允许 init 先成功（便于诊断缺哪个），由 selfCheck 逐一强制要求。
+    const auto makeKernel = [&](const char* name) -> cl_kernel {
+        if (envDisablesKernel(name)) {
+            m_lastError = std::string("内核已被 SLIME_GPU_DISABLE_KERNELS 禁用: ") + name;
+            return nullptr;
+        }
+        cl_int krc = CL_SUCCESS;
+        cl_kernel k = m_impl->api.pfnCreateKernel(m_impl->program, name, &krc);
+        if (!k || krc != CL_SUCCESS) {
+            if (k) m_impl->api.pfnReleaseKernel(k);
+            m_lastError = std::string("clCreateKernel(") + name + ") 失败: " + clErrorText(krc);
+            return nullptr;
+        }
+        return k;
+    };
+    m_impl->kJava = makeKernel("scan_java_slime");
+    if (!m_impl->kJava) {
         if (err) *err = m_lastError;
         return false;
     }
-    // v3.7.3：打包字内核（可选增强；创建失败则引擎自动用字节路径）
-    m_impl->kJavaWords = m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words", &rc);
-    if (rc != CL_SUCCESS) m_impl->kJavaWords = nullptr;
-
-    // v3.16.x 原型：相位复用打包字内核（默认关闭；创建失败时 scanJavaWordsPhase 返回 false）
-    m_impl->kJavaWordsPhase4 =
-        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase4", &rc);
-    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase4 = nullptr;
-    m_impl->kJavaWordsPhase8 =
-        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase8", &rc);
-    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase8 = nullptr;
-    m_impl->kJavaWordsPhase15 =
-        m_impl->api.pfnCreateKernel(m_impl->program, "scan_java_words_phase15", &rc);
-    if (rc != CL_SUCCESS) m_impl->kJavaWordsPhase15 = nullptr;
-
-    m_impl->kBedrockWords = m_impl->api.pfnCreateKernel(m_impl->program, "scan_bedrock_words", &rc);
-    if (rc != CL_SUCCESS) m_impl->kBedrockWords = nullptr;
-
-    // v3.7.6：环形覆盖内核（可选增强）
-    m_impl->kAnnulus = m_impl->api.pfnCreateKernel(m_impl->program, "annulus_cov", &rc);
-    if (rc != CL_SUCCESS) m_impl->kAnnulus = nullptr;
-
-    // v3.8.1：流式密度匹配内核（可选增强）
-    m_impl->kDensityStream = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream", &rc);
-    if (rc != CL_SUCCESS) m_impl->kDensityStream = nullptr;
-    // v3.14.0 H1：认证式两级预筛内核（默认启用；g=15 且非 early-stop 时选用；不可用自动回退）
-    m_impl->kDensityStreamH1 = m_impl->api.pfnCreateKernel(m_impl->program, "density_stream_h1", &rc);
-    if (rc != CL_SUCCESS) m_impl->kDensityStreamH1 = nullptr;
-    // v3.16.x 原型：H1 相位复用 fill/stage（默认关闭；创建失败时 h1PhaseGroups 返回 false）
-    m_impl->kH1PhaseFill1 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fill1", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill1 = nullptr;
-    m_impl->kH1PhaseFill15 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fill15", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill15 = nullptr;
-    m_impl->kH1PhaseStage1 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage1", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage1 = nullptr;
-    m_impl->kH1PhaseStage15 = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15 = nullptr;
-    m_impl->kH1PhaseStage15Fast = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15fast", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15Fast = nullptr;
-    m_impl->kH1PhaseStage15C = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_stage15c", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseStage15C = nullptr;
-    m_impl->kH1PhaseFill15C = m_impl->api.pfnCreateKernel(m_impl->program, "dens_h1_phase_fillc15", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PhaseFill15C = nullptr;
-    m_impl->kH1PackCompact = m_impl->api.pfnCreateKernel(m_impl->program, "pack_h1_compact", &rc);
-    if (rc != CL_SUCCESS) m_impl->kH1PackCompact = nullptr;
-    m_impl->kPatternStream = m_impl->api.pfnCreateKernel(m_impl->program, "pattern_stream", &rc);
-    if (rc != CL_SUCCESS) m_impl->kPatternStream = nullptr;
-    m_impl->kSampleRing = m_impl->api.pfnCreateKernel(m_impl->program, "sample_ring_scores", &rc);
-    if (rc != CL_SUCCESS) m_impl->kSampleRing = nullptr;
-    m_impl->kWindowScores = m_impl->api.pfnCreateKernel(m_impl->program, "window_scores", &rc);
-    if (rc != CL_SUCCESS) m_impl->kWindowScores = nullptr;
-    m_impl->kMultiFarmTopK = m_impl->api.pfnCreateKernel(m_impl->program, "multi_farm_top_candidates", &rc);
-    if (rc != CL_SUCCESS) m_impl->kMultiFarmTopK = nullptr;
-
-    m_impl->kBedrock = m_impl->api.pfnCreateKernel(m_impl->program, "scan_bedrock_slime", &rc);
-    if (!m_impl->kBedrock || rc != CL_SUCCESS) {
-        m_lastError = std::string("clCreateKernel(scan_bedrock_slime) 失败: ") + clErrorText(rc);
+    // v3.7.3：打包字内核
+    m_impl->kJavaWords = makeKernel("scan_java_words");
+    // v3.16.x 原型：相位复用打包字内核
+    m_impl->kJavaWordsPhase4 = makeKernel("scan_java_words_phase4");
+    m_impl->kJavaWordsPhase8 = makeKernel("scan_java_words_phase8");
+    m_impl->kJavaWordsPhase15 = makeKernel("scan_java_words_phase15");
+    m_impl->kBedrockWords = makeKernel("scan_bedrock_words");
+    m_impl->kAnnulus = makeKernel("annulus_cov");
+    m_impl->kDensityStream = makeKernel("density_stream");
+    m_impl->kDensityStreamH1 = makeKernel("density_stream_h1");
+    // v3.16.x：H1 相位复用 fill/stage（生产 g=15 分块预筛会用 packed fillc15+stagec15）
+    m_impl->kH1PhaseFill1 = makeKernel("dens_h1_phase_fill1");
+    m_impl->kH1PhaseFill15 = makeKernel("dens_h1_phase_fill15");
+    m_impl->kH1PhaseStage1 = makeKernel("dens_h1_phase_stage1");
+    m_impl->kH1PhaseStage15 = makeKernel("dens_h1_phase_stage15");
+    m_impl->kH1PhaseStage15Fast = makeKernel("dens_h1_phase_stage15fast");
+    // v3.19.0：修正内核符号名拼写（.cl 中 DENS_H1P_DEFINE_STAGE_C(15,15) 生成
+    // dens_h1_phase_stagec15；旧代码误写 stage15c，导致 packed fill 路径恒不可用）。
+    m_impl->kH1PhaseStage15C = makeKernel("dens_h1_phase_stagec15");
+    m_impl->kH1PhaseFill15C = makeKernel("dens_h1_phase_fillc15");
+    m_impl->kH1PackCompact = makeKernel("pack_h1_compact");
+    m_impl->kPatternStream = makeKernel("pattern_stream");
+    m_impl->kSampleRing = makeKernel("sample_ring_scores");
+    m_impl->kWindowScores = makeKernel("window_scores");
+    m_impl->kMultiFarmTopK = makeKernel("multi_farm_top_candidates");
+    m_impl->kBedrock = makeKernel("scan_bedrock_slime");
+    if (!m_impl->kBedrock) {
         if (err) *err = m_lastError;
         return false;
     }
@@ -2962,6 +3045,1278 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
                              std::vector<uint8_t>& out, std::string* err)
 {
     return runScan(1, 0, minX, minZ, w, h, out, err);
+}
+
+// =====================================================================================
+// v3.19.0（strict-backend）：严格 GPU 自检
+//
+// 设计要点：
+//   * 自检必须「真的在 GPU 上执行」并逐项与 CPU 参考对拍，而不是只做 clCreateKernel 成功检查；
+//   * GpuSession 不链接 slime_core，因此下面用独立的教科书式 Java LCG / 完整 MT19937 参考
+//     （与 CPU 引擎公式一致，但不复用 GPU 内核的批量/捷径代码）；
+//   * 全部 22 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名；
+//   * 失败后 available() 仍可为 true（诊断用），但 selfCheckPassed()==false，GUI 不注入；
+//   * 只读 GPU 输出 + CPU 参考，不读写任何搜索范围相关状态；额外分配探针大小有界（≤64MiB）
+//     且按 CL_DEVICE_MAX_MEM_ALLOC_SIZE 收缩，与搜索范围无关。
+// =====================================================================================
+
+namespace {
+
+// ---------- 独立 CPU 参考：Java 版（java.util.Random 精确 32 位溢出 + 48 位 LCG） ----------
+inline int32_t scI32(uint64_t v) noexcept
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(v));
+}
+
+uint64_t scJavaRowBase(int64_t worldSeed, int32_t cz) noexcept
+{
+    const int32_t t3 = scI32(static_cast<uint64_t>(static_cast<int64_t>(cz) * static_cast<int64_t>(cz)));
+    const int32_t t4 = scI32(static_cast<uint64_t>(static_cast<int64_t>(cz) * 389711LL));
+    uint64_t b = static_cast<uint64_t>(worldSeed);
+    b += static_cast<uint64_t>(static_cast<int64_t>(t3) * 4392871LL);
+    b += static_cast<uint64_t>(static_cast<int64_t>(t4));
+    return b;
+}
+
+uint64_t scJavaXTail(int32_t x) noexcept
+{
+    const uint64_t xu = static_cast<uint64_t>(static_cast<uint32_t>(x));
+    const int32_t t1 = scI32(xu * xu * 4987142ULL);
+    const int32_t t2 = scI32(xu * 5947611ULL);
+    uint64_t s = static_cast<uint64_t>(static_cast<int64_t>(t1));
+    s += static_cast<uint64_t>(static_cast<int64_t>(t2));
+    return s;
+}
+
+bool scRefJavaSlime(int64_t worldSeed, int32_t cx, int32_t cz) noexcept
+{
+    uint64_t s = scJavaRowBase(worldSeed, cz) + scJavaXTail(cx);
+    s ^= 987234911ULL;
+    uint64_t state = (s ^ 0x5DEECE66DULL) & 0xFFFFFFFFFFFFULL;
+    for (;;) {
+        state = (state * 0x5DEECE66DULL + 0xBULL) & 0xFFFFFFFFFFFFULL;
+        const int32_t bits = static_cast<int32_t>(state >> 17);
+        const int32_t val = bits % 10;
+        // Java nextInt(10) 拒绝条件：bits - val + 9 < 0（int32 回绕）。
+        if (static_cast<uint32_t>(bits) - static_cast<uint32_t>(val) + 9u < 0x80000000u) return val == 0;
+    }
+}
+
+// ---------- 独立 CPU 参考：基岩版（完整 MT19937 init 624 + twist 624 + 首次加扰） ----------
+bool scRefBedrockSlime(int32_t cx, int32_t cz) noexcept
+{
+    uint32_t mt[624];
+    mt[0] = (static_cast<uint32_t>(cx) * 0x1F1F1F1Fu) ^ static_cast<uint32_t>(cz);
+    for (uint32_t i = 1; i < 624u; ++i) {
+        mt[i] = 1812433253u * (mt[i - 1u] ^ (mt[i - 1u] >> 30u)) + i;
+    }
+    for (int i = 0; i < 624; ++i) {
+        const uint32_t y =
+            (mt[i] & 0x80000000u) | (mt[(i + 1) % 624] & 0x7FFFFFFFu);
+        mt[i] = mt[(i + 397) % 624] ^ (y >> 1u) ^ ((y & 1u) ? 0x9908B0DFu : 0u);
+    }
+    uint32_t y = mt[0];
+    y ^= y >> 11u;
+    y ^= (y << 7u) & 0x9D2C5680u;
+    y ^= (y << 15u) & 0xEFC60000u;
+    y ^= y >> 18u;
+    return (y % 10u) == 0u;
+}
+
+inline bool scRefSlime(bool bedrock, int64_t seed, int32_t x, int32_t z) noexcept
+{
+    return bedrock ? scRefBedrockSlime(x, z) : scRefJavaSlime(seed, x, z);
+}
+
+int scRefWindowCount(bool bedrock, int64_t seed, int ax, int az, int g) noexcept
+{
+    int cnt = 0;
+    for (int dz = 0; dz < g; ++dz) {
+        for (int dx = 0; dx < g; ++dx) {
+            cnt += scRefSlime(bedrock, seed, ax + dx, az + dz) ? 1 : 0;
+        }
+    }
+    return cnt;
+}
+
+inline uint64_t scRand(uint64_t& s) noexcept
+{
+    s ^= s >> 12;
+    s ^= s << 25;
+    s ^= s >> 27;
+    return s * 2685821657736338717ULL;
+}
+
+inline int scFloorDiv16(int v) noexcept
+{
+    return (v >= 0) ? (v / 16) : -(((-v) + 15) / 16);
+}
+
+inline bool scHitLess(const GpuSession::WindowCountHit& a, const GpuSession::WindowCountHit& b) noexcept
+{
+    if (a.x != b.x) return a.x < b.x;
+    if (a.z != b.z) return a.z < b.z;
+    return a.count < b.count;
+}
+
+void scSortHits(std::vector<GpuSession::WindowCountHit>& v)
+{
+    std::sort(v.begin(), v.end(), scHitLess);
+}
+
+bool scSameHits(std::vector<GpuSession::WindowCountHit> a, std::vector<GpuSession::WindowCountHit> b)
+{
+    scSortHits(a);
+    scSortHits(b);
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].x != b[i].x || a[i].z != b[i].z || a[i].count != b[i].count) return false;
+    }
+    return true;
+}
+
+// 从 CPU 全量窗口计数里选一个阈值：使命中数约为 wantHits（便于在自检里比较非空命中集）。
+int scPickThreshold(const std::vector<int>& counts, int wantHits) noexcept
+{
+    if (counts.empty()) return 1;
+    std::vector<int> s = counts;
+    std::sort(s.begin(), s.end(), [](int a, int b) { return a > b; });
+    const int want = (std::max)(1, wantHits);
+    const int idx = (std::min)(static_cast<int>(s.size()), want) - 1;
+    return (std::max)(1, s[static_cast<size_t>(idx)]);
+}
+
+struct SelfCheckLog {
+    int passCount = 0;
+    int failCount = 0;
+    int skipCount = 0;
+    std::string report;
+    std::string firstError;
+
+    void pass(const std::string& what)
+    {
+        ++passCount;
+        report += "  [PASS] " + what + "\n";
+    }
+    bool fail(const std::string& what)
+    {
+        ++failCount;
+        report += "  [FAIL] " + what + "\n";
+        if (firstError.empty()) firstError = what;
+        return false;
+    }
+    void skip(const std::string& what)
+    {
+        ++skipCount;
+        report += "  [SKIP] " + what + "\n";
+    }
+    void info(const std::string& what) { report += "  " + what + "\n"; }
+};
+
+// ---------- 诊断/测试用的作用域环境变量守卫（只在本线程自检期间生效并恢复） ----------
+class ScopedEnv {
+public:
+    ScopedEnv(const char* name, const char* value) : m_name(name)
+    {
+        const char* old = std::getenv(name);
+        if (old != nullptr) {
+            m_hadOld = true;
+            m_old = old;
+        }
+#ifdef _WIN32
+        _putenv_s(m_name.c_str(), value ? value : "");
+#else
+        if (value) setenv(name, value, 1); else unsetenv(name);
+#endif
+    }
+    ~ScopedEnv()
+    {
+#ifdef _WIN32
+        _putenv_s(m_name.c_str(), m_hadOld ? m_old.c_str() : "");
+#else
+        if (m_hadOld) setenv(m_name.c_str(), m_old.c_str(), 1); else unsetenv(m_name.c_str());
+#endif
+    }
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+private:
+    std::string m_name;
+    std::string m_old;
+    bool m_hadOld = false;
+};
+
+// 仅当前线程的 H1 相位开关作用域守卫（自检结束后恢复；不触碰全局环境变量）。
+class ScopedH1ThreadOverride {
+public:
+    explicit ScopedH1ThreadOverride(int mode)
+        : m_prev(g_h1PhaseThreadOverride)
+    {
+        g_h1PhaseThreadOverride = (mode > 0) ? 1 : (mode < 0 ? -1 : 0);
+    }
+    ~ScopedH1ThreadOverride() { g_h1PhaseThreadOverride = m_prev; }
+    ScopedH1ThreadOverride(const ScopedH1ThreadOverride&) = delete;
+    ScopedH1ThreadOverride& operator=(const ScopedH1ThreadOverride&) = delete;
+
+private:
+    int m_prev;
+};
+
+// ---------- 自检条目：逐位扫描 ----------
+bool scCheckByteScan(SelfCheckLog& log, GpuSession& gpu, bool bedrock, int64_t seed, int minX, int minZ,
+                     int w, int h, const std::string& tag)
+{
+    std::vector<uint8_t> got;
+    std::string e;
+    const bool ok = bedrock ? gpu.scanBedrock(minX, minZ, w, h, got, &e)
+                            : gpu.scanJava(seed, minX, minZ, w, h, got, &e);
+    if (!ok) return log.fail(tag + " 字节扫描执行失败: " + (e.empty() ? "未知错误" : e));
+    const size_t wantN = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (got.size() != wantN) {
+        return log.fail(tag + " 字节扫描输出尺寸 " + std::to_string(got.size()) + " != " + std::to_string(wantN));
+    }
+    size_t mism = 0;
+    for (int z = 0; z < h; ++z) {
+        for (int x = 0; x < w; ++x) {
+            const bool want = scRefSlime(bedrock, seed, minX + x, minZ + z);
+            if ((got[static_cast<size_t>(z) * static_cast<size_t>(w) + static_cast<size_t>(x)] != 0) != want) ++mism;
+        }
+    }
+    if (mism != 0) {
+        return log.fail(tag + " 字节扫描与 CPU 不一致: " + std::to_string(mism) + "/" + std::to_string(wantN));
+    }
+    log.pass(tag + " 字节扫描逐位一致（" + std::to_string(wantN) + " 区块, minX=" + std::to_string(minX) +
+             ", minZ=" + std::to_string(minZ) + ", w=" + std::to_string(w) + ", h=" + std::to_string(h) + "）");
+    return true;
+}
+
+bool scCheckWordScan(SelfCheckLog& log, GpuSession& gpu, bool bedrock, int64_t seed, int minX, int minZ,
+                     int w, int h, const std::string& tag)
+{
+    std::vector<uint64_t> got;
+    std::string e;
+    const bool ok = bedrock ? gpu.scanBedrockWords(minX, minZ, w, h, got, &e)
+                            : gpu.scanJavaWords(seed, minX, minZ, w, h, got, &e);
+    if (!ok) return log.fail(tag + " 打包字扫描执行失败: " + (e.empty() ? "未知错误" : e));
+    const int wpr = (w + 63) / 64;
+    const size_t wantN = static_cast<size_t>(wpr) * static_cast<size_t>(h);
+    if (got.size() != wantN) {
+        return log.fail(tag + " 打包字扫描输出尺寸 " + std::to_string(got.size()) + " != " + std::to_string(wantN));
+    }
+    size_t mism = 0;
+    for (int z = 0; z < h; ++z) {
+        for (int x = 0; x < w; ++x) {
+            const uint64_t word = got[static_cast<size_t>(z) * static_cast<size_t>(wpr) +
+                                      static_cast<size_t>(x >> 6)];
+            const bool gb = ((word >> static_cast<unsigned>(x & 63)) & 1ULL) != 0;
+            const bool want = scRefSlime(bedrock, seed, minX + x, minZ + z);
+            if (gb != want) ++mism;
+        }
+    }
+    if (mism != 0) {
+        return log.fail(tag + " 打包字扫描与 CPU 不一致: " + std::to_string(mism) + "/" +
+                        std::to_string(static_cast<size_t>(w) * static_cast<size_t>(h)));
+    }
+    // 尾 word 中 x>=w 的位不参与判定（内核按公式算满 64 位，调用方按 w 掩码），这里只验证有效位。
+    log.pass(tag + " 打包字扫描逐位一致（w=" + std::to_string(w) + ", wpr=" + std::to_string(wpr) + ", " +
+             std::to_string(w * h) + " 区块，尾 word 仅比较 x<w 的有效位）");
+    return true;
+}
+
+// ---------- 自检条目：相位复用打包字内核（scan_java_words_phase4/8/15） ----------
+bool scCheckPhaseWords(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    // 原型路径由环境变量开关控制（默认关闭）；自检期间临时开启，结束即恢复。
+    ScopedEnv phaseEnv("SLIME_GPU_PHASE_WORDS", "1");
+    const int baseX = -75, baseZ = -5, tileW = 70, tileH = 3;
+    const int wpr = (tileW + 63) / 64;
+    const int64_t kP = 131072;
+    const size_t planeWords = static_cast<size_t>(wpr) * static_cast<size_t>(tileH);
+    for (int nBand : {4, 8, 15}) {
+        std::vector<uint64_t> got;
+        std::string e;
+        if (!gpu.scanJavaWordsPhase(seed, baseX, baseZ, tileW, tileH, nBand, got, &e)) {
+            return log.fail("scan_java_words_phase 扫描(nBand=" + std::to_string(nBand) + ") 执行失败: " +
+                            (e.empty() ? "未知错误" : e));
+        }
+        const size_t wantWords = planeWords * static_cast<size_t>(2 * nBand);
+        if (got.size() != wantWords) {
+            return log.fail("scan_java_words_phase(nBand=" + std::to_string(nBand) + ") 输出字数 " +
+                            std::to_string(got.size()) + " != " + std::to_string(wantWords));
+        }
+        size_t mism = 0, bits = 0;
+        for (int k = 0; k < 2; ++k) {
+            for (int b = 0; b < nBand; ++b) {
+                const int plane = k * nBand + b;
+                const int64_t ox0 = static_cast<int64_t>(baseX) + static_cast<int64_t>(k) * kP;
+                const int64_t oz0 = static_cast<int64_t>(baseZ) + static_cast<int64_t>(b) * kP;
+                for (int z = 0; z < tileH; ++z) {
+                    for (int x = 0; x < tileW; ++x) {
+                        const uint64_t word =
+                            got[static_cast<size_t>(plane) * planeWords + static_cast<size_t>(z) * static_cast<size_t>(wpr) +
+                                static_cast<size_t>(x >> 6)];
+                        const bool gb = ((word >> static_cast<unsigned>(x & 63)) & 1ULL) != 0;
+                        const bool want = scRefJavaSlime(
+                            seed, static_cast<int32_t>(ox0 + x), static_cast<int32_t>(oz0 + z));
+                        ++bits;
+                        if (gb != want) ++mism;
+                    }
+                }
+            }
+        }
+        if (mism != 0) {
+            return log.fail("scan_java_words_phase(nBand=" + std::to_string(nBand) + ") 与 CPU 不一致: " +
+                            std::to_string(mism) + "/" + std::to_string(bits));
+        }
+    }
+    log.pass("scan_java_words_phase4/8/15：base=(-75,-5)、tile=70x3（非 64 对齐）、2 个 x 相位 × nBand 个 z 带，"
+             "全部相位平面与 CPU 逐位一致（含 rare-rejection 修正）");
+    return true;
+}
+
+// ---------- 自检条目：window_scores vs 暴力 CPU 参考 ----------
+bool scCheckWindowScores(SelfCheckLog& log, GpuSession& gpu)
+{
+    constexpr int kRegionMinCX = -12;
+    constexpr int kRegionMinCZ = -12;
+    constexpr int kRegionW = 26;
+    constexpr int kRegionH = 26;
+    constexpr int kWpr = (kRegionW + 63) / 64;
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    std::vector<uint64_t> slimeWords(static_cast<size_t>(kWpr) * static_cast<size_t>(kRegionH), 0);
+    for (int lz = 0; lz < kRegionH; ++lz) {
+        for (int lx = 0; lx < kRegionW; ++lx) {
+            if ((scRand(rng) % 10ULL) < 3ULL) {
+                slimeWords[static_cast<size_t>(lz) * static_cast<size_t>(kWpr) + static_cast<size_t>(lx >> 6)] |=
+                    1ULL << static_cast<unsigned>(lx & 63);
+            }
+        }
+    }
+    // 权重覆盖 0 / 负 / 正（内核语义：weight<=0 不计分）。
+    std::vector<int64_t> weights(static_cast<size_t>(kRegionW) * static_cast<size_t>(kRegionH), 0);
+    for (size_t i = 0; i < weights.size(); ++i) {
+        const uint64_t r = scRand(rng);
+        if ((r % 8ULL) == 0ULL) {
+            weights[i] = 0;
+        } else if ((r % 8ULL) == 1ULL) {
+            weights[i] = -static_cast<int64_t>(1 + (r >> 8) % 5ULL);
+        } else {
+            weights[i] = static_cast<int64_t>(1 + (r >> 8) % 5ULL) * 1000000000LL;
+        }
+    }
+    const int nxMin = -3, nxMax = 3, nzMin = -2, nzMax = 2, windowHalf = 128;
+    std::vector<int64_t> got;
+    std::string e;
+    if (!gpu.windowScores(slimeWords.data(), kWpr, weights.data(), kRegionMinCX, kRegionMinCZ, kRegionW,
+                          kRegionH, nxMin, nxMax, nzMin, nzMax, windowHalf, got, &e)) {
+        return log.fail("window_scores 执行失败: " + (e.empty() ? "未知错误" : e));
+    }
+    const int nxCount = nxMax - nxMin + 1, nzCount = nzMax - nzMin + 1;
+    if (got.size() != static_cast<size_t>(nxCount) * static_cast<size_t>(nzCount)) {
+        return log.fail("window_scores 输出数量 " + std::to_string(got.size()) + " != " +
+                        std::to_string(nxCount * nzCount));
+    }
+    size_t mism = 0;
+    for (int iz = 0; iz < nzCount; ++iz) {
+        for (int ix = 0; ix < nxCount; ++ix) {
+            const int cx = (nxMin + ix) * 8; // 8 格点阵（方块坐标，可负）
+            const int cz = (nzMin + iz) * 8;
+            const int minX = cx - windowHalf, maxX = cx + windowHalf - 1;
+            const int minZ = cz - windowHalf, maxZ = cz + windowHalf - 1;
+            const int ccx0 = scFloorDiv16(minX), ccx1 = scFloorDiv16(maxX);
+            const int ccz0 = scFloorDiv16(minZ), ccz1 = scFloorDiv16(maxZ);
+            int64_t total = 0;
+            for (int ccz = ccz0; ccz <= ccz1; ++ccz) {
+                const int z0 = (std::max)(minZ, ccz * 16);
+                const int z1 = (std::min)(maxZ, ccz * 16 + 15);
+                const int lz = ccz - kRegionMinCZ;
+                if (lz < 0 || lz >= kRegionH || z1 < z0) continue;
+                for (int ccx = ccx0; ccx <= ccx1; ++ccx) {
+                    const int lx = ccx - kRegionMinCX;
+                    if (lx < 0 || lx >= kRegionW) continue;
+                    const uint64_t word =
+                        slimeWords[static_cast<size_t>(lz) * static_cast<size_t>(kWpr) + static_cast<size_t>(lx >> 6)];
+                    if (((word >> static_cast<unsigned>(lx & 63)) & 1ULL) == 0ULL) continue;
+                    const int64_t wgt = weights[static_cast<size_t>(lz) * static_cast<size_t>(kRegionW) +
+                                                static_cast<size_t>(lx)];
+                    if (wgt <= 0) continue;
+                    const int x0 = (std::max)(minX, ccx * 16);
+                    const int x1 = (std::min)(maxX, ccx * 16 + 15);
+                    if (x1 < x0) continue;
+                    total += static_cast<int64_t>(x1 - x0 + 1) * static_cast<int64_t>(z1 - z0 + 1) * wgt;
+                }
+            }
+            const int64_t want = got[static_cast<size_t>(iz) * static_cast<size_t>(nxCount) + static_cast<size_t>(ix)];
+            if (want != total) {
+                ++mism;
+                if (mism <= 3) {
+                    log.info("window_scores 不一致: nx=" + std::to_string(nxMin + ix) + " nz=" +
+                             std::to_string(nzMin + iz) + " gpu=" + std::to_string(want) + " cpu=" +
+                             std::to_string(total));
+                }
+            }
+        }
+    }
+    if (mism != 0) return log.fail("window_scores 与暴力 CPU 参考不一致: " + std::to_string(mism) + " 个候选");
+    log.pass("window_scores：26x26 合成位图 × 正/零/负权重，8 格点阵 " + std::to_string(nxCount) + "x" +
+             std::to_string(nzCount) + " 个候选（负原点、256x256 窗口、含 0/负权重）与暴力 CPU 全一致");
+    return true;
+}
+
+// ---------- 自检条目：multi_farm_top_candidates vs CPU 排序（poolN=1/16/32） ----------
+bool scCheckMultiFarmTopK(SelfCheckLog& log, GpuSession& gpu)
+{
+    const int nxMin = -4, nzMin = -3, nxCount = 14, nzCount = 12;
+    const int tableCount = nxCount * nzCount;
+    uint64_t rng = 0xD1B54A32D192ED03ULL;
+    std::vector<int64_t> scores(static_cast<size_t>(tableCount));
+    // 故意制造大量并列分（-3..5），验证 score DESC → nz ASC → nx ASC 的严格次序。
+    for (int i = 0; i < tableCount; ++i) scores[static_cast<size_t>(i)] = static_cast<int64_t>(scRand(rng) % 9ULL) - 3;
+    scores[0] = -1; // 真实候选分数 -1：仍必须排在 padding(-1,-1) 之前
+    scores[tableCount - 1] = -1;
+
+    const int32_t bounds[] = {
+        -4, 9,  -3, 8,   // 全表
+        0,  3,  0,  2,   // 4x3
+        -2, 2,  -1, 3,   // 5x5（< poolN=32 → 需 padding）
+        5,  5,  4,  4,   // 单候选
+        -100, 100, -100, 100, // 越界：kernel 夹到全表
+        20, 25, 20, 25,  // 完全在表外 → 全 padding
+        3,  1,  0,  2,   // 反向边界 → 全 padding
+        -4, 9,  5,  5,   // 单行（14 个）
+        -4, -4, -3, 8,   // 单列（12 个）
+        1,  2,  1,  2,   // 2x2
+        -3, -2, -2, -1,  // 2x2，负原点区域
+        -4, 9,  -3, 8,   // 全表重复位置（验证多位置）
+    };
+    const int positionCount = static_cast<int>(sizeof(bounds) / (4 * sizeof(int32_t)));
+    const int poolNs[] = {1, 16, 32};
+    std::string summary;
+    for (int poolN : poolNs) {
+        std::vector<int64_t> gpuScores;
+        std::vector<int32_t> gpuIdx;
+        std::string e;
+        if (!gpu.multiFarmTopK(scores.data(), nxMin, nzMin, nxCount, nzCount, bounds, positionCount, poolN,
+                               gpuScores, gpuIdx, &e)) {
+            return log.fail("multi_farm_top_candidates(poolN=" + std::to_string(poolN) + ") 执行失败: " +
+                            (e.empty() ? "未知错误" : e));
+        }
+        const size_t wantTotal = static_cast<size_t>(positionCount) * static_cast<size_t>(poolN);
+        if (gpuScores.size() != wantTotal || gpuIdx.size() != wantTotal) {
+            return log.fail("multi_farm_top_candidates(poolN=" + std::to_string(poolN) + ") 输出规模 " +
+                            std::to_string(gpuScores.size()) + "/" + std::to_string(gpuIdx.size()) + " != " +
+                            std::to_string(wantTotal));
+        }
+        const int tableXMax = nxMin + nxCount - 1, tableZMax = nzMin + nzCount - 1;
+        size_t mism = 0, realCand = 0, padded = 0;
+        for (int p = 0; p < positionCount; ++p) {
+            int loX = bounds[p * 4 + 0], hiX = bounds[p * 4 + 1];
+            int loZ = bounds[p * 4 + 2], hiZ = bounds[p * 4 + 3];
+            loX = (std::max)(loX, nxMin);
+            hiX = (std::min)(hiX, tableXMax);
+            loZ = (std::max)(loZ, nzMin);
+            hiZ = (std::min)(hiZ, tableZMax);
+            std::vector<int32_t> cand;
+            if (loX <= hiX && loZ <= hiZ) {
+                for (int nz = loZ; nz <= hiZ; ++nz) {
+                    for (int nx = loX; nx <= hiX; ++nx) {
+                        cand.push_back((nz - nzMin) * nxCount + (nx - nxMin));
+                    }
+                }
+            }
+            std::sort(cand.begin(), cand.end(), [&](int32_t a, int32_t b) {
+                if (scores[static_cast<size_t>(a)] != scores[static_cast<size_t>(b)])
+                    return scores[static_cast<size_t>(a)] > scores[static_cast<size_t>(b)];
+                return a < b; // flat 升序 == nz 升序、nx 升序
+            });
+            realCand += cand.size();
+            for (int r = 0; r < poolN; ++r) {
+                int64_t wantScore = -1;
+                int32_t wantIdx = -1;
+                if (static_cast<size_t>(r) < cand.size()) {
+                    wantIdx = cand[static_cast<size_t>(r)];
+                    wantScore = scores[static_cast<size_t>(wantIdx)];
+                } else {
+                    ++padded;
+                }
+                const size_t at = static_cast<size_t>(p) * static_cast<size_t>(poolN) + static_cast<size_t>(r);
+                if (gpuScores[at] != wantScore || gpuIdx[at] != wantIdx) {
+                    ++mism;
+                    if (mism <= 3) {
+                        log.info("multiFarmTopK 不一致: poolN=" + std::to_string(poolN) + " p=" +
+                                 std::to_string(p) + " r=" + std::to_string(r) + " gpu=(" +
+                                 std::to_string(gpuScores[at]) + "," + std::to_string(gpuIdx[at]) + ") cpu=(" +
+                                 std::to_string(wantScore) + "," + std::to_string(wantIdx) + ")");
+                    }
+                }
+                // 候选边界：真实索引必须落在该位置 bounds（夹表后）内且可还原 nx/nz。
+                if (gpuIdx[at] >= 0) {
+                    const int gx = nxMin + (gpuIdx[at] % nxCount);
+                    const int gz = nzMin + (gpuIdx[at] / nxCount);
+                    if (gx < loX || gx > hiX || gz < loZ || gz > hiZ) ++mism;
+                } else if (gpuScores[at] != -1) {
+                    ++mism;
+                }
+            }
+        }
+        if (mism != 0) {
+            return log.fail("multi_farm_top_candidates(poolN=" + std::to_string(poolN) + ") 与 CPU 排序不一致: " +
+                            std::to_string(mism) + " 项");
+        }
+        if (!summary.empty()) summary += " / ";
+        summary += "poolN=" + std::to_string(poolN) + "(" + std::to_string(realCand) + " 真实+" +
+                   std::to_string(padded) + " padding)";
+    }
+    log.pass("multi_farm_top_candidates：3 组 poolN × 12 位置与 CPU 排序逐项一致；并列分/负原点/越界夹取/空边界/"
+             "真实 -1 分与 padding 区分均覆盖 [" + summary + "]");
+    return true;
+}
+
+// ---------- 自检条目：sample_ring_scores（Java + Bedrock） ----------
+bool scCheckSampleRing(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    const int32_t centers[] = {
+        -131, -3,  -1, 0,  0, 0,  77, -55,  131070, -131073,  1000000, -1000000,
+    };
+    const int count = static_cast<int>(sizeof(centers) / (2 * sizeof(int32_t)));
+    const int k = 2, kk = 5;
+    const int32_t kernel[25] = {
+        0, 1, -1, 2, 0,
+        1, 2, 0, -2, 1,
+        -1, 0, 3, 0, -1,
+        2, 1, 0, 1, 2,
+        0, -1, 1, 0, 1,
+    };
+    size_t totalChecked = 0;
+    for (int ver = 0; ver < 2; ++ver) {
+        const bool bedrock = ver != 0;
+        std::vector<int32_t> got;
+        std::string e;
+        if (!gpu.sampleRingScores(bedrock, seed, centers, count, k, kk, kernel, got, &e)) {
+            return log.fail(std::string("sample_ring_scores(") + (bedrock ? "Bedrock" : "Java") + ") 执行失败: " +
+                            (e.empty() ? "未知错误" : e));
+        }
+        if (got.size() != static_cast<size_t>(count)) {
+            return log.fail("sample_ring_scores 输出数量 " + std::to_string(got.size()) + " != " +
+                            std::to_string(count));
+        }
+        size_t mism = 0;
+        for (int i = 0; i < count; ++i) {
+            const int32_t cx = centers[i * 2], cz = centers[i * 2 + 1];
+            int32_t want = 0;
+            for (int dj = -k; dj <= k; ++dj) {
+                const int krow = (dj + k) * kk;
+                for (int di = -k; di <= k; ++di) {
+                    const int32_t w = kernel[krow + di + k];
+                    if (w == 0) continue;
+                    if (scRefSlime(bedrock, seed, cx + di, cz + dj)) want += w;
+                }
+            }
+            ++totalChecked;
+            if (got[static_cast<size_t>(i)] != want) ++mism;
+        }
+        if (mism != 0) {
+            return log.fail(std::string("sample_ring_scores(") + (bedrock ? "Bedrock" : "Java") +
+                            ") 与 CPU 不一致: " + std::to_string(mism) + "/" + std::to_string(count));
+        }
+    }
+    log.pass("sample_ring_scores：Java + Bedrock × 6 个中心（含负坐标/跨 2^17 相位边界），5x5 环形权重（含 0/负权）与 CPU 全一致（" +
+             std::to_string(totalChecked) + " 个分数）");
+    return true;
+}
+
+// ---------- 自检条目：annulus_cov（前缀表 → 环带覆盖） ----------
+bool scCheckAnnulus(SelfCheckLog& log, GpuSession& gpu)
+{
+    const int w = 23, h = 17;
+    uint64_t rng = 0xA24BAED4963EE407ULL;
+    std::vector<int> occ(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+    for (size_t i = 0; i < occ.size(); ++i) occ[i] = static_cast<int>(scRand(rng) % 4ULL);
+    // 2D 前缀和：(w+1)*(h+1)，行跨度 w+1（与 kernel 索引一致）。
+    std::vector<int> pref(static_cast<size_t>(w + 1) * static_cast<size_t>(h + 1), 0);
+    for (int z = 0; z < h; ++z) {
+        for (int x = 0; x < w; ++x) {
+            pref[static_cast<size_t>(z + 1) * static_cast<size_t>(w + 1) + static_cast<size_t>(x + 1)] =
+                occ[static_cast<size_t>(z) * static_cast<size_t>(w) + static_cast<size_t>(x)] +
+                pref[static_cast<size_t>(z) * static_cast<size_t>(w + 1) + static_cast<size_t>(x + 1)] +
+                pref[static_cast<size_t>(z + 1) * static_cast<size_t>(w + 1) + static_cast<size_t>(x)] -
+                pref[static_cast<size_t>(z) * static_cast<size_t>(w + 1) + static_cast<size_t>(x)];
+        }
+    }
+    struct Case {
+        int originX, originZ, step, nx, nz, firstX, firstZ, innerRadius, outerRadius;
+    };
+    const Case cases[] = {
+        {-37, 22, 5, 7, 6, -100, -80, 6, 13},
+        {-3, -11, 1, 5, 4, -52, -40, 0, 20},
+    };
+    for (const Case& c : cases) {
+        std::vector<int> got;
+        std::string e;
+        if (!gpu.annulusCoverage(pref.data(), w, h, c.originX, c.originZ, c.step, c.nx, c.nz, c.firstX,
+                                 c.firstZ, c.innerRadius, c.outerRadius, got, &e)) {
+            return log.fail("annulus_cov 执行失败: " + (e.empty() ? "未知错误" : e));
+        }
+        if (got.size() != static_cast<size_t>(c.nx) * static_cast<size_t>(c.nz)) {
+            return log.fail("annulus_cov 输出数量 " + std::to_string(got.size()) + " != " +
+                            std::to_string(c.nx * c.nz));
+        }
+        size_t mism = 0;
+        for (int iz = 0; iz < c.nz; ++iz) {
+            for (int ix = 0; ix < c.nx; ++ix) {
+                const int cx = c.firstX + ix * c.step;
+                const int cz = c.firstZ + iz * c.step;
+                int total = 0;
+                for (int dz = -c.outerRadius; dz <= c.outerRadius; ++dz) {
+                    for (int dx = -c.outerRadius; dx <= c.outerRadius; ++dx) {
+                        if (dx * dx + dz * dz > c.outerRadius * c.outerRadius) continue;
+                        const int lx = cx + dx - c.originX, lz = cz + dz - c.originZ;
+                        if (lx < 0 || lx >= w || lz < 0 || lz >= h) continue;
+                        total += occ[static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx)];
+                    }
+                }
+                if (c.innerRadius > 0) {
+                    const int r2 = c.innerRadius * c.innerRadius - 1; // 与 kernel 相同：减去 d2 <= rIn^2-1
+                    for (int dz = -c.innerRadius; dz <= c.innerRadius; ++dz) {
+                        for (int dx = -c.innerRadius; dx <= c.innerRadius; ++dx) {
+                            if (dx * dx + dz * dz > r2) continue;
+                            const int lx = cx + dx - c.originX, lz = cz + dz - c.originZ;
+                            if (lx < 0 || lx >= w || lz < 0 || lz >= h) continue;
+                            total -= occ[static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx)];
+                        }
+                    }
+                }
+                const int want = got[static_cast<size_t>(iz) * static_cast<size_t>(c.nx) + static_cast<size_t>(ix)];
+                if (want != total) ++mism;
+            }
+        }
+        if (mism != 0) {
+            return log.fail("annulus_cov 与 CPU 环带计数不一致: " + std::to_string(mism) + "/" +
+                            std::to_string(c.nx * c.nz) + "（rIn=" + std::to_string(c.innerRadius) +
+                            ", rOut=" + std::to_string(c.outerRadius) + "）");
+        }
+    }
+    log.pass("annulus_cov：23x17 随机占用图 × 2 组环带参数（含负原点、越界裁剪、rIn=0/6、rOut=13/20）与 CPU 暴力环带计数全一致");
+    return true;
+}
+
+// ---------- 自检条目：pattern_stream（Java + Bedrock；计数模式 + 命中列表模式） ----------
+bool scCheckPatternStream(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    const int rows = 2, cols = 3;
+    const int axMin = -24, axMax = -5, azMin = -9, azMax = 5;
+    const int w = axMax - axMin + cols, h = azMax - azMin + rows;
+    // 图案 A：1 个绿格 + 5 个白格（约 6% 命中）；图案 B：全白（约 53% 命中，覆盖多命中/块预留）。
+    const uint32_t enableMasks[2][2] = { {0x7u, 0x7u}, {0x7u, 0x7u} };
+    const uint32_t greenMasks[2][2] = { {0x1u, 0x0u}, {0x0u, 0x0u} };
+    std::string detail;
+    for (int ver = 0; ver < 2; ++ver) {
+        const bool bedrock = ver != 0;
+        for (int pi = 0; pi < 2; ++pi) {
+            std::vector<GpuSession::WindowCountHit> cpuHits;
+            for (int z = azMin; z <= azMax; ++z) {
+                for (int x = axMin; x <= axMax; ++x) {
+                    bool match = true;
+                    for (int dz = 0; dz < rows && match; ++dz) {
+                        for (int cc = 0; cc < cols; ++cc) {
+                            if (((enableMasks[pi][dz] >> cc) & 1u) == 0u) continue;
+                            const bool green = ((greenMasks[pi][dz] >> cc) & 1u) != 0u;
+                            if (scRefSlime(bedrock, seed, x + cc, z + dz) != green) {
+                                match = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (match) {
+                        GpuSession::WindowCountHit hit;
+                        hit.x = x;
+                        hit.z = z;
+                        hit.count = 1;
+                        cpuHits.push_back(hit);
+                    }
+                }
+            }
+            std::atomic<bool> cancel{false};
+            std::string e;
+            // 1) count-only（maxHits=0）：只校验总数，不写命中。
+            {
+                std::vector<GpuSession::WindowCountHit> hits;
+                uint32_t total = 0;
+                bool truncated = false;
+                if (!gpu.patternStream(seed, bedrock, rows, cols, w, h, axMin, axMax, azMin, azMax,
+                                       enableMasks[pi], greenMasks[pi], 0, cancel, hits, &e, &truncated, &total)) {
+                    return log.fail("pattern_stream计数模式执行失败: " + (e.empty() ? "未知错误" : e));
+                }
+                if (total != cpuHits.size() || !hits.empty()) {
+                    return log.fail("pattern_stream 计数模式与 CPU 不一致: gpu total=" + std::to_string(total) +
+                                    " cpu=" + std::to_string(cpuHits.size()) + " hits.size=" +
+                                    std::to_string(hits.size()));
+                }
+            }
+            // 2) 命中列表模式（maxHits 足够大，不应 truncated）。
+            {
+                std::vector<GpuSession::WindowCountHit> hits;
+                uint32_t total = 0;
+                bool truncated = false;
+                if (!gpu.patternStream(seed, bedrock, rows, cols, w, h, axMin, axMax, azMin, azMax,
+                                       enableMasks[pi], greenMasks[pi], 4096, cancel, hits, &e, &truncated,
+                                       &total)) {
+                    return log.fail("pattern_stream 命中列表模式执行失败: " + (e.empty() ? "未知错误" : e));
+                }
+                if (total != cpuHits.size() || truncated || !scSameHits(hits, cpuHits)) {
+                    return log.fail("pattern_stream 命中列表与 CPU 不一致: gpu total=" + std::to_string(total) +
+                                    " hits=" + std::to_string(hits.size()) + " cpu=" +
+                                    std::to_string(cpuHits.size()) + " truncated=" +
+                                    std::to_string(truncated ? 1 : 0));
+                }
+            }
+            if (!detail.empty()) detail += " / ";
+            detail += std::string(bedrock ? "Bedrock" : "Java") + (pi == 0 ? " A" : " B") + "=" +
+                      std::to_string(cpuHits.size());
+        }
+    }
+    log.pass("pattern_stream：Java/Bedrock × 2 图案 ×（计数模式 + 命中列表模式）与 CPU 逐命中一致；负原点 20x15 锚点，"
+             "包括全白高命中图案 [" + detail + "]");
+    return true;
+}
+
+// ---------- 自检条目：density_stream / density_stream_h1 窗口计数 ----------
+bool scCheckWindowCounts(SelfCheckLog& log, GpuSession& gpu, bool bedrock, int64_t seed, int g,
+                         const char* kernelLabel)
+{
+    const int w = 40, h = 40;
+    const int axMin = -19, azMin = -11;
+    const int axMax = axMin + w - g, azMax = azMin + h - g;
+    std::vector<int> counts;
+    counts.reserve(static_cast<size_t>(axMax - axMin + 1) * static_cast<size_t>(azMax - azMin + 1));
+    for (int az = azMin; az <= azMax; ++az) {
+        for (int ax = axMin; ax <= axMax; ++ax) {
+            counts.push_back(scRefWindowCount(bedrock, seed, ax, az, g));
+        }
+    }
+    const int thr = scPickThreshold(counts, 8);
+    std::vector<GpuSession::WindowCountHit> cpuHits;
+    for (int az = azMin; az <= azMax; ++az) {
+        for (int ax = axMin; ax <= axMax; ++ax) {
+            const int cnt = scRefWindowCount(bedrock, seed, ax, az, g);
+            if (cnt >= thr) {
+                GpuSession::WindowCountHit hit;
+                hit.x = ax;
+                hit.z = az;
+                hit.count = static_cast<unsigned char>((std::min)(cnt, 255));
+                cpuHits.push_back(hit);
+            }
+        }
+    }
+    std::vector<GpuSession::WindowCountHit> hits;
+    std::string e;
+    uint32_t total = 0;
+    bool truncated = false;
+    std::atomic<bool> cancel{false};
+    if (!gpu.scanWindowCounts(seed, bedrock, g, thr, w, h, axMin, axMax, azMin, azMax, 4096, 0, 0, cancel,
+                              hits, &e, &total, false, 0, 0, &truncated)) {
+        return log.fail(std::string(kernelLabel) + " 窗口计数执行失败: " + (e.empty() ? "未知错误" : e));
+    }
+    if (total != cpuHits.size() || truncated || !scSameHits(hits, cpuHits)) {
+        return log.fail(std::string(kernelLabel) + " 窗口计数与 CPU 不一致: gpu total=" + std::to_string(total) +
+                        " hits=" + std::to_string(hits.size()) + " cpu=" + std::to_string(cpuHits.size()) +
+                        " truncated=" + std::to_string(truncated ? 1 : 0));
+    }
+    log.pass(std::string(kernelLabel) + " 窗口计数：" + (bedrock ? "Bedrock" : "Java") + " g=" + std::to_string(g) +
+             "、40x40 区域、阈值 " + std::to_string(thr) + " → " + std::to_string(cpuHits.size()) +
+             " 个命中 (x,z,count) 与 CPU 全量逐位一致");
+    return true;
+}
+
+// ---------- 自检条目：H1 相位内核（fill1/stage1、fill15/stage15） ----------
+bool scCheckH1Phase(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    // 仅当前线程；让相位自检不依赖 SLIME_RING_H1_PHASE 环境变量。
+    ScopedH1ThreadOverride overrideGuard(1);
+
+    for (int nBand : {1, 15}) {
+        GpuSession::H1PhaseParams p{};
+        p.worldSeed = seed;
+        p.baseX = -3;
+        p.baseZ = 2;
+        p.groupsX = 1;
+        p.groupsZ = 1;
+        p.nBand = nBand;
+        if (nBand == 1) {
+            p.axMin = -3;
+            p.axMax = 131069 + 8; // 覆盖 x 相位 0 的全部锚点 + 相位 1 的前 9 个锚点
+            p.azMin = 2;
+            p.azMax = 7;
+        } else {
+            p.axMin = -3;
+            p.axMax = 5;
+            p.azMin = 2;
+            p.azMax = 7;
+        }
+        p.maxHits = 4096;
+        p.mode = 0;
+        p.bucketShift = 0;
+        p.start2x = 0;
+        p.start2z = 0;
+        p.cutoffD2 = 0;
+
+        std::vector<std::pair<int, int>> anchors;
+        std::vector<int> counts;
+        for (int k = 0; k < 2; ++k) {
+            for (int b = 0; b < nBand; ++b) {
+                const int ox0 = p.baseX + k * 131072;
+                const int oz0 = p.baseZ + b * 131072;
+                const int xLo = (std::max)(ox0, p.axMin), xHi = (std::min)(ox0 + 255, p.axMax);
+                const int zLo = (std::max)(oz0, p.azMin), zHi = (std::min)(oz0 + 255, p.azMax);
+                for (int z = zLo; z <= zHi; ++z) {
+                    for (int x = xLo; x <= xHi; ++x) {
+                        anchors.emplace_back(x, z);
+                        counts.push_back(scRefWindowCount(false, seed, x, z, 15));
+                    }
+                }
+            }
+        }
+        if (anchors.empty()) return log.fail("H1 相位自检夹具未覆盖任何锚点");
+        const int thr = scPickThreshold(counts, 8);
+        p.thr = thr;
+        std::vector<GpuSession::WindowCountHit> cpuHits;
+        for (size_t i = 0; i < anchors.size(); ++i) {
+            if (counts[i] >= thr) {
+                GpuSession::WindowCountHit hit;
+                hit.x = anchors[i].first;
+                hit.z = anchors[i].second;
+                hit.count = static_cast<unsigned char>((std::min)(counts[i], 255));
+                cpuHits.push_back(hit);
+            }
+        }
+        std::vector<GpuSession::WindowCountHit> hits;
+        std::vector<uint32_t> bitmap;
+        uint32_t total = 0;
+        std::string e;
+        const bool wantBitmap = (nBand == 1);
+        if (!gpu.h1PhaseGroups(p, hits, &total, &e, wantBitmap ? &bitmap : nullptr)) {
+            return log.fail("H1 相位 h1PhaseGroups(nBand=" + std::to_string(nBand) + ") 执行失败: " +
+                            (e.empty() ? "未知错误" : e));
+        }
+        if (total != cpuHits.size() || !scSameHits(hits, cpuHits)) {
+            return log.fail("H1 相位 h1PhaseGroups(nBand=" + std::to_string(nBand) + ") 命中与 CPU 不一致: gpu total=" +
+                            std::to_string(total) + " hits=" + std::to_string(hits.size()) + " cpu=" +
+                            std::to_string(cpuHits.size()));
+        }
+        if (wantBitmap) {
+            // 逐字对拍 bitmap（fill1 的直接输出；272 列有效、末 word 低 16 位，270 行；2 个 x 相位平面）。
+            const size_t planeWords = 2430;
+            size_t mism = 0, checked = 0;
+            for (int k = 0; k < 2; ++k) {
+                for (int b = 0; b < nBand; ++b) {
+                    const int plane = k * nBand + b;
+                    const int ox0 = p.baseX + k * 131072;
+                    const int oz0 = p.baseZ + b * 131072;
+                    for (int row = 0; row < 270; ++row) {
+                        for (int word = 0; word < 9; ++word) {
+                            uint32_t exp = 0;
+                            for (int bit = 0; bit < 32; ++bit) {
+                                const int ox = word * 32 + bit;
+                                if (ox < 272 && scRefJavaSlime(seed, ox0 + ox, oz0 + row)) exp |= 1u << bit;
+                            }
+                            const size_t idx = static_cast<size_t>(plane) * planeWords +
+                                               static_cast<size_t>(row) * 9 + static_cast<size_t>(word);
+                            ++checked;
+                            if (idx >= bitmap.size() || bitmap[idx] != exp) ++mism;
+                        }
+                    }
+                }
+            }
+            if (mism != 0 || checked != bitmap.size()) {
+                return log.fail("H1 相位 fill1 bitmap 与 CPU 不一致: " + std::to_string(mism) + "/" +
+                                std::to_string(checked) + " 字（bitmap.size=" + std::to_string(bitmap.size()) + "）");
+            }
+        }
+        log.pass("H1 相位 nBand=" + std::to_string(nBand) + "：fill" + std::to_string(nBand) + "+stage" +
+                 std::to_string(nBand) + " 在阈值 " + std::to_string(thr) + " 下 " + std::to_string(cpuHits.size()) +
+                 " 个命中与 CPU 15x15 参考全一致" +
+                 (wantBitmap ? "；bitmap 4860 字（2 平面 x 270 行 x 9 字，272 列）逐位一致" : ""));
+    }
+    return true;
+}
+
+// ---------- 自检条目：H1 相位生产路径（packed fillc15+stagec15；小区域 + 临时放宽覆盖效率门禁） ----------
+bool scCheckH1PhaseScanCounts(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    ScopedH1ThreadOverride overrideGuard(1);
+    // 生产门禁默认要求 2P×15P 大区域（≥0.5），小自检夹具会被拒；这里临时放宽到 0 以在
+    // 小区域上真实执行 packed fillc15/stagec15 + rare 修正 + 距离直方图，随后立即恢复。
+    ScopedEnv minEffGuard("SLIME_H1_PHASE_MIN_EFF", "0");
+
+    const int g = 15;
+    const int axMin = -3, axMax = 5, azMin = 2, azMax = 7;
+    const int w = axMax - axMin + g, h = azMax - azMin + g;
+    std::vector<int> counts;
+    for (int az = azMin; az <= azMax; ++az) {
+        for (int ax = axMin; ax <= axMax; ++ax) counts.push_back(scRefWindowCount(false, seed, ax, az, g));
+    }
+    const int thr = scPickThreshold(counts, 4);
+    std::vector<GpuSession::WindowCountHit> cpuHits;
+    for (int az = azMin; az <= azMax; ++az) {
+        for (int ax = axMin; ax <= axMax; ++ax) {
+            const int cnt = scRefWindowCount(false, seed, ax, az, g);
+            if (cnt >= thr) {
+                GpuSession::WindowCountHit hit;
+                hit.x = ax;
+                hit.z = az;
+                hit.count = static_cast<unsigned char>((std::min)(cnt, 255));
+                cpuHits.push_back(hit);
+            }
+        }
+    }
+    const int64_t start2x = 2LL * axMin + (g - 1);
+    const int64_t start2z = 2LL * azMin + (g - 1);
+    std::atomic<bool> cancel{false};
+    GpuSession::H1PhaseScanResult res;
+    std::string e;
+    if (!gpu.h1PhaseScanCounts(seed, axMin, axMax, azMin, azMax, thr, 4096, 0, start2x, start2z, 0, cancel,
+                               res, &e)) {
+        return log.fail("H1 相位 h1PhaseScanCounts 执行失败: " + (e.empty() ? "未知错误" : e));
+    }
+    if (res.total != cpuHits.size() || res.truncated || !scSameHits(res.hits, cpuHits)) {
+        return log.fail("H1 相位 h1PhaseScanCounts 命中与 CPU 不一致: gpu total=" + std::to_string(res.total) +
+                        " hits=" + std::to_string(res.hits.size()) + " cpu=" + std::to_string(cpuHits.size()) +
+                        " truncated=" + std::to_string(res.truncated ? 1 : 0));
+    }
+    // 距离直方图（mode=0）与 CPU 同一分桶口径逐桶对拍。
+    int64_t maxD2 = (2LL * w) * (2LL * w) + (2LL * h) * (2LL * h);
+    int expShift = 0;
+    while ((maxD2 >> expShift) > 1023 && expShift < 40) ++expShift;
+    uint32_t expHist[1024] = {};
+    for (const auto& hit : cpuHits) {
+        const int64_t off2x = 2LL * hit.x + (g - 1) - start2x;
+        const int64_t off2z = 2LL * hit.z + (g - 1) - start2z;
+        const int64_t d2 = off2x * off2x + off2z * off2z;
+        int64_t bucket = d2 >> expShift;
+        if (bucket > 1023) bucket = 1023;
+        ++expHist[bucket];
+    }
+    size_t histMism = 0;
+    if (res.bucketShift != expShift) ++histMism;
+    for (int b = 0; b < 1024; ++b) {
+        if (res.hist[b] != expHist[b]) ++histMism;
+    }
+    if (histMism != 0) {
+        return log.fail("H1 相位 h1PhaseScanCounts 直方图与 CPU 不一致: " + std::to_string(histMism) +
+                        " 桶 （bucketShift gpu=" + std::to_string(res.bucketShift) + " cpu=" +
+                        std::to_string(expShift) + "）");
+    }
+    const char* pf = std::getenv("SLIME_H1_PACKED_FILL");
+    const bool packed = !(pf != nullptr && std::atoi(pf) == 0);
+    if (packed) {
+        log.pass("H1 相位生产路径（packed fillc15+stagec15）：小区域 9x6 锚点、阈值 " + std::to_string(thr) + " → " +
+                 std::to_string(cpuHits.size()) + " 个命中与 CPU 一致，1024 桶距离直方图（shift=" +
+                 std::to_string(expShift) + "）逐桶一致");
+    } else {
+        log.pass("H1 相位生产路径（classic fill15+stage15；SLIME_H1_PACKED_FILL=0）：小区域 9x6 锚点、阈值 " +
+                 std::to_string(thr) + " → " + std::to_string(cpuHits.size()) +
+                 " 个命中与 CPU 一致，距离直方图逐桶一致");
+        log.skip("H1 packed 变体（fillc15+stagec15）数值对拍：SLIME_H1_PACKED_FILL=0 已禁用（仅存在性检查）");
+    }
+    return true;
+}
+
+} // namespace
+
+bool GpuSession::selfCheck(std::string* report, std::string* err)
+{
+    m_selfCheckPassed.store(false, std::memory_order_relaxed);
+    SelfCheckLog log;
+    const auto finish = [&]() -> bool {
+        const bool ok = log.failCount == 0 && log.passCount > 0;
+        std::string rep;
+        rep += "===== SlimeFinder GPU 严格自检（v3.19.0）=====\n";
+        rep += "设备: " + (m_device.name.empty() ? std::string("?") : m_device.name) + " | 类型: " +
+               (m_device.isGpu ? "CL_DEVICE_TYPE_GPU（真实 GPU）" : "非 GPU") + " | 厂商: " +
+               (m_device.vendor.empty() ? std::string("?") : m_device.vendor) + "\n";
+        rep += "平台: " + (m_device.platformName.empty() ? std::string("?") : m_device.platformName) +
+               " | OpenCL: " + (m_device.deviceVersion.empty() ? std::string("?") : m_device.deviceVersion) +
+               " | 驱动: " + (m_device.driverVersion.empty() ? std::string("?") : m_device.driverVersion) + "\n";
+        rep += "模块: " + (m_modulePath.empty() ? std::string("?") : m_modulePath) + "\n";
+        char memBuf[160];
+        std::snprintf(memBuf, sizeof(memBuf), "显存: %llu MB | 单次分配上限: %llu MB | 计算单元: %llu\n",
+                      static_cast<unsigned long long>(m_device.globalMemBytes / (1024ULL * 1024ULL)),
+                      static_cast<unsigned long long>(m_device.maxMemAllocBytes / (1024ULL * 1024ULL)),
+                      static_cast<unsigned long long>(m_device.maxComputeUnits));
+        rep += memBuf;
+        rep += log.report;
+        rep += "===== 结果: " + std::string(ok ? "PASS" : "FAIL") + "（通过 " + std::to_string(log.passCount) +
+               " 项，失败 " + std::to_string(log.failCount) + " 项，跳过 " + std::to_string(log.skipCount) +
+               " 项）=====\n";
+        if (ok) {
+            m_lastError.clear();
+            if (err) err->clear();
+        } else {
+            const std::string why = log.firstError.empty() ? std::string("未知原因") : log.firstError;
+            m_lastError = "GPU 严格自检失败：" + why;
+            if (err) *err = m_lastError;
+        }
+        if (report) *report = std::move(rep);
+        m_selfCheckPassed.store(ok, std::memory_order_relaxed);
+        return ok;
+    };
+    try {
+        if (!m_ready || m_impl == nullptr) {
+            log.fail("GPU 会话未就绪（init 未成功），无法自检");
+            return finish();
+        }
+        if (!m_device.isGpu || !isGpuDevice()) {
+            log.fail("设备类型不是真实 CL_DEVICE_TYPE_GPU（拒绝 OpenCL CPU/加速器设备，不回退 CPU）");
+            return finish();
+        }
+        log.pass("设备类型校验：所选设备为真实 CL_DEVICE_TYPE_GPU（非 CPU/加速器回退）");
+
+        // ---- 必需内核清单：全部 22 个；缺任一即失败并列出缺失内核名 ----
+        struct KernelReq {
+            const char* name;
+            cl_kernel handle;
+        };
+        const KernelReq kernels[] = {
+            {"scan_java_slime", m_impl->kJava},
+            {"scan_java_words", m_impl->kJavaWords},
+            {"scan_java_words_phase4", m_impl->kJavaWordsPhase4},
+            {"scan_java_words_phase8", m_impl->kJavaWordsPhase8},
+            {"scan_java_words_phase15", m_impl->kJavaWordsPhase15},
+            {"scan_bedrock_slime", m_impl->kBedrock},
+            {"scan_bedrock_words", m_impl->kBedrockWords},
+            {"annulus_cov", m_impl->kAnnulus},
+            {"density_stream", m_impl->kDensityStream},
+            {"density_stream_h1", m_impl->kDensityStreamH1},
+            {"dens_h1_phase_fill1", m_impl->kH1PhaseFill1},
+            {"dens_h1_phase_fill15", m_impl->kH1PhaseFill15},
+            {"dens_h1_phase_stage1", m_impl->kH1PhaseStage1},
+            {"dens_h1_phase_stage15", m_impl->kH1PhaseStage15},
+            {"dens_h1_phase_stage15fast", m_impl->kH1PhaseStage15Fast},
+            {"dens_h1_phase_stagec15", m_impl->kH1PhaseStage15C},
+            {"dens_h1_phase_fillc15", m_impl->kH1PhaseFill15C},
+            {"pack_h1_compact", m_impl->kH1PackCompact},
+            {"pattern_stream", m_impl->kPatternStream},
+            {"sample_ring_scores", m_impl->kSampleRing},
+            {"window_scores", m_impl->kWindowScores},
+            {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
+        };
+        const int kernelCount = static_cast<int>(sizeof(kernels) / sizeof(kernels[0]));
+        std::string missing, presentList;
+        int missingCount = 0;
+        for (const auto& k : kernels) {
+            if (k.handle != nullptr) {
+                if (!presentList.empty()) presentList += ",";
+                presentList += k.name;
+            } else {
+                if (!missing.empty()) missing += ",";
+                missing += k.name;
+                ++missingCount;
+            }
+        }
+        if (!missing.empty()) {
+            log.fail("必需内核缺失 " + std::to_string(missingCount) + " 个: " + missing +
+                     "（内核编译/创建失败或被诊断开关禁用；GPU 模式拒绝降级）");
+            return finish();
+        }
+        log.pass("必需内核全部存在（" + std::to_string(kernelCount) + " 个）: " + presentList);
+
+        const int64_t javaSeed = 0x123456789ABCDEFLL;
+        const int64_t javaSeedNeg = -1234567890123456789LL;
+
+        // ---- (a) Java / Bedrock 字节扫描 + 打包字扫描（负坐标、非 64 对齐、尾 word） ----
+        struct JavaScanCase {
+            int64_t seed;
+            int minX, minZ, w, h;
+            const char* tag;
+        };
+        const JavaScanCase javaCases[] = {
+            {javaSeed, -75, -5, 77, 6, "Java-A"},
+            {javaSeedNeg, 61, -2, 70, 3, "Java-B(负种子)"},
+            {javaSeed, -64, 3, 64, 2, "Java-C(64对齐)"},
+        };
+        for (const auto& c : javaCases) {
+            scCheckByteScan(log, *this, false, c.seed, c.minX, c.minZ, c.w, c.h, c.tag);
+            scCheckWordScan(log, *this, false, c.seed, c.minX, c.minZ, c.w, c.h, c.tag);
+        }
+        struct BedrockScanCase {
+            int minX, minZ, w, h;
+            const char* tag;
+        };
+        const BedrockScanCase bedrockCases[] = {
+            {-130, -4, 129, 3, "Bedrock-A(w=129→wpr=3)"},
+            {63, -1, 70, 2, "Bedrock-B(w=70, 跨64)"},
+            {0, 0, 64, 1, "Bedrock-C(64对齐)"},
+        };
+        for (const auto& c : bedrockCases) {
+            scCheckByteScan(log, *this, true, 0, c.minX, c.minZ, c.w, c.h, c.tag);
+            scCheckWordScan(log, *this, true, 0, c.minX, c.minZ, c.w, c.h, c.tag);
+        }
+        // 相位复用打包字内核（scan_java_words_phase4/8/15；原型开关临时开启）
+        scCheckPhaseWords(log, *this, javaSeed);
+
+        // ---- (b) window_scores ----
+        scCheckWindowScores(log, *this);
+        // ---- (c) multi_farm_top_candidates ----
+        scCheckMultiFarmTopK(log, *this);
+        // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----
+        scCheckSampleRing(log, *this, javaSeed);
+        scCheckAnnulus(log, *this);
+        scCheckPatternStream(log, *this, javaSeed);
+
+        // ---- density_stream_h1（g=15 Java）与 density_stream（g=8 Java + Bedrock） ----
+        // 先跑 g=15：让 scanWindowCounts 的「H1 已启用」一次性日志如实记录；同时用线程级
+        // 覆盖暂时关闭 H1 相位分派（小区域覆盖效率不满足生产门禁），确保本项针对
+        // density_stream_h1（旧 H1）内核做 parity；相位内核随后单独自检。
+        const bool h1Requested = ringH1Requested();
+        if (h1Requested) {
+            ScopedH1ThreadOverride noPhaseDispatch(-1);
+            scCheckWindowCounts(log, *this, false, javaSeed, 15, "density_stream_h1");
+        } else {
+            log.skip("density_stream_h1 数值对拍：SLIME_RING_H1=0 已禁用 H1（内核存在性已检查；"
+                     "g=15 走 density_stream 基线并同样对拍）");
+            scCheckWindowCounts(log, *this, false, javaSeed, 15, "density_stream");
+        }
+        scCheckWindowCounts(log, *this, false, javaSeed, 8, "density_stream");
+        scCheckWindowCounts(log, *this, true, 0, 8, "density_stream");
+
+        // ---- H1 相位 fill1/stage1 + fill15/stage15；packed fillc15/stagec15 ----
+        scCheckH1Phase(log, *this, javaSeed);
+        scCheckH1PhaseScanCounts(log, *this, javaSeed);
+        log.skip("dens_h1_phase_stage15fast 数值对拍：fast-stage 原型未接入任何生产路径（内核注释标注"
+                 "存在已知命中多重集 bug），按 v3.19.0 要求仅做存在性检查");
+
+        // ---- pack_h1_compact 独立对拍（直接派发；groups=2, planeWords=7 的小输入） ----
+        {
+            const int groups = 2, planeWords = 7;
+            const size_t srcN = static_cast<size_t>(groups) * 30u * static_cast<size_t>(planeWords);
+            std::vector<uint32_t> src(srcN);
+            uint64_t rng = 0x5EEDC0FFEE123457ULL;
+            for (size_t i = 0; i < srcN; ++i) src[i] = static_cast<uint32_t>(scRand(rng));
+            std::vector<uint32_t> want(static_cast<size_t>(groups) * 16u * static_cast<size_t>(planeWords), 0);
+            for (int g = 0; g < groups; ++g) {
+                for (int idx = 0; idx < planeWords; ++idx) {
+                    uint32_t parity = 0;
+                    for (int b = 0; b < 15; ++b) {
+                        const size_t a0 = static_cast<size_t>(g) * 30u * static_cast<size_t>(planeWords) +
+                                          static_cast<size_t>(b) * static_cast<size_t>(planeWords) +
+                                          static_cast<size_t>(idx);
+                        const size_t a1 = static_cast<size_t>(g) * 30u * static_cast<size_t>(planeWords) +
+                                          static_cast<size_t>(15 + b) * static_cast<size_t>(planeWords) +
+                                          static_cast<size_t>(idx);
+                        const uint32_t uni = src[a0] | src[a1];
+                        want[static_cast<size_t>(g) * 16u * static_cast<size_t>(planeWords) +
+                             static_cast<size_t>(b) * static_cast<size_t>(planeWords) +
+                             static_cast<size_t>(idx)] = uni;
+                        if ((b & 1) == 0) parity |= src[a1];
+                        else parity |= (~src[a1]) & uni;
+                    }
+                    want[static_cast<size_t>(g) * 16u * static_cast<size_t>(planeWords) +
+                         15u * static_cast<size_t>(planeWords) + static_cast<size_t>(idx)] = parity;
+                }
+            }
+            cl_int rc = CL_SUCCESS;
+            cl_mem dSrc = m_impl->api.pfnCreateBuffer(
+                m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, srcN * sizeof(uint32_t), src.data(), &rc);
+            cl_mem dDst = nullptr;
+            if (dSrc && rc == CL_SUCCESS) {
+                dDst = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE,
+                                                   want.size() * sizeof(uint32_t), nullptr, &rc);
+            }
+            std::vector<uint32_t> got(want.size(), 0);
+            bool ok = dSrc && dDst && rc == CL_SUCCESS;
+            const int groupsArg = groups, wordsArg = planeWords;
+            if (ok) {
+                ok = m_impl->api.pfnSetKernelArg(m_impl->kH1PackCompact, 0, sizeof(cl_mem), &dSrc) == CL_SUCCESS &&
+                     m_impl->api.pfnSetKernelArg(m_impl->kH1PackCompact, 1, sizeof(cl_mem), &dDst) == CL_SUCCESS &&
+                     m_impl->api.pfnSetKernelArg(m_impl->kH1PackCompact, 2, sizeof(int), &groupsArg) == CL_SUCCESS &&
+                     m_impl->api.pfnSetKernelArg(m_impl->kH1PackCompact, 3, sizeof(int), &wordsArg) == CL_SUCCESS;
+            }
+            if (ok) {
+                const size_t global = static_cast<size_t>(groups) * static_cast<size_t>(planeWords);
+                ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, m_impl->kH1PackCompact, 1, nullptr, &global,
+                                                         nullptr, 0, nullptr, nullptr) == CL_SUCCESS;
+            }
+            if (ok) {
+                ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dDst, CL_TRUE, 0,
+                                                      want.size() * sizeof(uint32_t), got.data(), 0, nullptr,
+                                                      nullptr) == CL_SUCCESS;
+            }
+            if (dSrc) m_impl->api.pfnReleaseMemObject(dSrc);
+            if (dDst) m_impl->api.pfnReleaseMemObject(dDst);
+            size_t mism = 0;
+            if (ok) {
+                for (size_t i = 0; i < want.size(); ++i) {
+                    if (got[i] != want[i]) ++mism;
+                }
+            }
+            if (!ok) {
+                log.fail("pack_h1_compact 独立对拍执行失败");
+            } else if (mism != 0) {
+                log.fail("pack_h1_compact 与 CPU 打包公式不一致: " + std::to_string(mism) + "/" +
+                         std::to_string(want.size()) + " 字");
+            } else {
+                log.pass("pack_h1_compact：groups=2 × planeWords=7 → 224 字（30 平面压 16 平面 + parity）与 CPU 公式逐位一致");
+            }
+        }
+
+        // ---- (e) 有界分配 / 写入 / 回读契约探针（与搜索范围无关；≤64MiB，按 maxMemAlloc 收缩） ----
+        {
+            const uint64_t kProbeCap = 64ULL * 1024ULL * 1024ULL;
+            uint64_t wantBytes = kProbeCap;
+            if (m_device.maxMemAllocBytes > 0) {
+                wantBytes = (std::min)(wantBytes, m_device.maxMemAllocBytes / 2ULL);
+            }
+            wantBytes -= wantBytes % sizeof(uint32_t);
+            if (wantBytes < 1024ULL * 1024ULL) {
+                log.fail("单次分配上限过小（CL_DEVICE_MAX_MEM_ALLOC_SIZE=" +
+                         std::to_string(m_device.maxMemAllocBytes) + "），无法完成有界分配/回读探针");
+            } else {
+                const size_t words = static_cast<size_t>(wantBytes / sizeof(uint32_t));
+                std::vector<uint32_t> src(words), got(words, 0);
+                for (size_t i = 0; i < words; ++i) {
+                    src[i] = static_cast<uint32_t>(i * 2654435761u) ^ static_cast<uint32_t>(i >> 7);
+                }
+                cl_int rc = CL_SUCCESS;
+                cl_mem buf = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE,
+                                                         static_cast<size_t>(wantBytes), nullptr, &rc);
+                bool ok = buf != nullptr && rc == CL_SUCCESS;
+                if (ok) {
+                    ok = m_impl->api.pfnEnqueueWriteBuffer(m_impl->queue, buf, CL_TRUE, 0,
+                                                           static_cast<size_t>(wantBytes), src.data(), 0, nullptr,
+                                                           nullptr) == CL_SUCCESS;
+                }
+                if (ok) {
+                    ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, buf, CL_TRUE, 0,
+                                                          static_cast<size_t>(wantBytes), got.data(), 0, nullptr,
+                                                          nullptr) == CL_SUCCESS;
+                }
+                if (buf) m_impl->api.pfnReleaseMemObject(buf);
+                size_t mism = 0;
+                if (ok) {
+                    for (size_t i = 0; i < words; ++i) {
+                        if (got[i] != src[i]) ++mism;
+                    }
+                }
+                if (!ok) {
+                    log.fail("分配/回读探针失败：" + std::to_string(wantBytes / (1024ULL * 1024ULL)) +
+                             " MiB CL_MEM_READ_WRITE 缓冲创建/写入/阻塞回读错误 rc=" +
+                             std::to_string(static_cast<int>(rc)) + "（" + clErrorText(rc) + "）");
+                } else if (mism != 0) {
+                    log.fail("分配/回读探针回读数据不一致: " + std::to_string(mism) + "/" + std::to_string(words) +
+                             " 字");
+                } else {
+                    log.pass("分配/回读探针：" + std::to_string(wantBytes / (1024ULL * 1024ULL)) +
+                             " MiB CL_MEM_READ_WRITE 输出缓冲创建成功、写入并阻塞回读逐字一致"
+                             "（上限 64 MiB，且按 maxMemAlloc/2 收缩；与搜索范围无关）");
+                }
+            }
+        }
+    } catch (const std::exception& ex) {
+        log.fail(std::string("GPU 自检异常: ") + ex.what());
+    } catch (...) {
+        log.fail("GPU 自检异常: 未知错误");
+    }
+    return finish();
 }
 
 } // namespace slimegpu

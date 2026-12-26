@@ -740,6 +740,18 @@ static void testGpuEngineParity()
         std::printf("  [SKIP] 无可用 OpenCL 设备，跳过（%s）\n", gerr.c_str());
         return;
     }
+    // v3.19.0（strict-backend）：注入 GPU 前先做严格自检（真实 GPU / 全部内核 / 数值 parity /
+    // 有界分配回读）；自检失败则不应把该适配器当作 GPU 后端使用。
+    {
+        CHECK(gpu->isGpuDevice(), "GPU 适配器 isGpuDevice()==true（真实 GPU，非 OpenCL CPU 设备）");
+        std::string scReport, scErr;
+        const bool scOk = gpu->selfCheck(&scReport, &scErr);
+        if (!scOk) {
+            std::printf("  [GPU selfCheck] 失败：%s\n", scErr.c_str());
+            std::printf("%s", scReport.c_str());
+        }
+        CHECK(scOk, "GPU 严格自检通过（失败则不应注入 GPU 后端）");
+    }
     char msg[160];
 
     // v3.15.0：引擎的 GPU 判定扫描只在图案搜索区域 ≥3e9 区块时启用（小区域 GPU 更慢），

@@ -1995,8 +1995,10 @@ __kernel void scan_bedrock_words(int minX, int minZ, int w, int h, int wpr,
             bits |= (ulong)ha << b;
             bits |= (ulong)hb << (b + 32);
         } else {
+            // v3.19.0 修复：原实现只补 cxA 后立即 break，若该 word 尾部剩余 2..32 个
+            // 区块（例如 minX=63,w=70 的第二个 word 只有 6 个有效位），b=1.. 的有效位
+            // 会被漏算。cxA 仍有效时继续逐位补齐（cxA>=cxEnd 后自然不再写入）。
             if (cxA < cxEnd) bits |= (ulong)(uint)bedrock_is_slime_fast(cxA, cz) << b;
-            break;
         }
     }
     out[idx] = bits;
