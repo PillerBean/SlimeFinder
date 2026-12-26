@@ -22,6 +22,7 @@
 
 #include "core/GpuBiomeWeight.h"
 #include "core/FastEvalGpu.h"
+#include "core/SlimeEngine.h" // v3.19.y: slime::MultiFarmLocalSearchRequest
 
 namespace slimegpu {
 
@@ -216,6 +217,14 @@ public:
     bool fastEvalPositions(const slime::FastEvalRequest& req, std::vector<int64_t>& outScores,
                            std::vector<int32_t>& outPicks, std::vector<int32_t>& outValid,
                            std::string* err);
+
+    // v3.19.y（strict-mf-local）：多人农场 GPU 局域交换 + 精确并集评分。
+    // 在 GPU 上由 slimeWords/chunkWeights 构建 8 格微格前缀，然后对每个位置按 CPU 完全
+    // 相同的贪心规则（两趟、si/ci 升序、仅 v>best 交换）完成候选交换与并集评分。
+    // outScores[positionCount] = 位置最终得分；outPicks[positionCount*pick] = 选中池槽。
+    bool multiFarmLocalSearch(const slime::MultiFarmLocalSearchRequest& req,
+                              std::vector<int64_t>& outScores, std::vector<int32_t>& outPicks,
+                              std::string* err);
 
     // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格在 GPU 上生成。
     // 输入见 core/GpuBiomeWeight.h（默认/巨大化、large biomes、single biome；scale 1/4）。

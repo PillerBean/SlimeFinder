@@ -249,6 +249,10 @@ struct GpuSession::Impl {
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
     cl_kernel kMultiFarmTopK = nullptr; // v3.18.5 多人农场穷举候选池 top-K
     cl_kernel kFastEval = nullptr;      // v3.19.x strict-fast-eval 快速档逐位置 GPU 评估
+    // v3.19.y（strict-mf-local）：多人农场 GPU 局域交换 + 精确并集评分
+    cl_kernel kMultiFarmMicroPrefixRows = nullptr;
+    cl_kernel kMultiFarmMicroPrefixCols = nullptr;
+    cl_kernel kMultiFarmLocalSearch = nullptr;
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
     size_t outCap = 0;
@@ -306,6 +310,9 @@ GpuSession::~GpuSession()
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
     if (m_impl->kMultiFarmTopK) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmTopK);
     if (m_impl->kFastEval) m_impl->api.pfnReleaseKernel(m_impl->kFastEval);
+    if (m_impl->kMultiFarmMicroPrefixRows) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmMicroPrefixRows);
+    if (m_impl->kMultiFarmMicroPrefixCols) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmMicroPrefixCols);
+    if (m_impl->kMultiFarmLocalSearch) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmLocalSearch);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
     // v3.19.x（strict-biome）：群系权重 program / kernel / 缓存缓冲。
@@ -652,6 +659,9 @@ bool GpuSession::buildProgram(std::string* err)
     m_impl->kWindowScores = makeKernel("window_scores");
     m_impl->kMultiFarmTopK = makeKernel("multi_farm_top_candidates");
     m_impl->kFastEval = makeKernel("fast_eval_positions");
+    m_impl->kMultiFarmMicroPrefixRows = makeKernel("multi_farm_micro_prefix_rows");
+    m_impl->kMultiFarmMicroPrefixCols = makeKernel("multi_farm_micro_prefix_cols");
+    m_impl->kMultiFarmLocalSearch = makeKernel("multi_farm_local_search");
     m_impl->kBedrock = makeKernel("scan_bedrock_slime");
     if (!m_impl->kBedrock) {
         if (err) *err = m_lastError;
@@ -2926,8 +2936,8 @@ bool GpuSession::multiFarmTopK(const int64_t* scores, int nxMin, int nzMin, int 
         if (err) *err = "GPU 多人农场 top-K 参数非法：positionCount 必须为正";
         return false;
     }
-    if (poolN < 1 || poolN > 32) {
-        if (err) *err = "GPU 多人农场 top-K 参数非法：poolN 必须在 1..32";
+    if (poolN < 1 || poolN > 64) {
+        if (err) *err = "GPU 多人农场 top-K 参数非法：poolN 必须在 1..64";
         return false;
     }
     // outIndices 是 int32 的得分表 flat 索引：整张表必须能用 int32 表示。
@@ -3189,6 +3199,201 @@ bool GpuSession::fastEvalPositions(const slime::FastEvalRequest& req,
         outPicks.clear();
         outValid.clear();
         return fail(std::string("GPU 快速档评估执行失败: ") + clErrorText(rc));
+    }
+    return true;
+}
+
+
+// =====================================================================================
+// v3.19.y（strict-mf-local）：多人农场 GPU 局域交换 + 精确并集评分
+//
+// 三个内核（全部在主 slime program 中）：
+//   multi_farm_micro_prefix_rows / _cols：
+//     从打包史莱姆位图 + 1e9 权重网格在 GPU 上构建 8 格微格权重前缀，取值与 CPU
+//     buildMicrocellWeightPrefix 逐位一致（微格 = 64*w，仅当 slime && w>0）。
+//   multi_farm_local_search：
+//     每位置一个 work-item，按 CPU 完全相同的贪心交换规则（初始池槽 0..pick-1；两趟；
+//     si/ci 升序；仅 v > best 才提交并结束本趟）求局部最优；并集得分由扫描线分解成
+//     互不相交矩形后查前缀得到（任意 K 精确，与 CPU 容斥/掩码逐位同值）。
+// 每次调用都重建微格前缀（显存按需分配，调用结束即释放），批次数很少，开销可忽略。
+// =====================================================================================
+bool GpuSession::multiFarmLocalSearch(const slime::MultiFarmLocalSearchRequest& req,
+                                      std::vector<int64_t>& outScores,
+                                      std::vector<int32_t>& outPicks, std::string* err)
+{
+    outScores.clear();
+    outPicks.clear();
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_ready || !m_impl || !m_impl->kMultiFarmMicroPrefixRows ||
+        !m_impl->kMultiFarmMicroPrefixCols || !m_impl->kMultiFarmLocalSearch)
+        return fail("GPU 多人农场局域交换内核不可用");
+    if (!req.slimeWords || !req.chunkWeights || !req.poolIndices)
+        return fail("GPU 多人农场局域交换参数非法：输入指针为空");
+    if (req.regionW <= 0 || req.regionH <= 0 || req.wpr <= 0 || req.nxCount <= 0 ||
+        req.regionW > (INT_MAX - 1) / 2 || req.regionH > (INT_MAX - 1) / 2)
+        return fail("GPU 多人农场局域交换参数非法：网格/得分表尺寸非法");
+    if (req.positionCount <= 0 || req.pick < 1 || req.pick > 32 || req.poolN < req.pick ||
+        req.poolN > 64)
+        return fail("GPU 多人农场局域交换参数非法：positionCount/pick/poolN 越界");
+    const int microW = 2 * req.regionW;
+    const int microH = 2 * req.regionH;
+    const int stride = microW + 1;
+    const uint64_t prefixCells =
+        static_cast<uint64_t>(microH + 1) * static_cast<uint64_t>(stride);
+    if (prefixCells > static_cast<uint64_t>(SIZE_MAX / sizeof(int64_t)))
+        return fail("GPU 多人农场局域交换：微格前缀规模溢出");
+    const size_t prefixBytes = static_cast<size_t>(prefixCells) * sizeof(int64_t);
+    if (m_device.globalMemBytes > 0 && prefixBytes > m_device.globalMemBytes)
+        return fail("GPU 多人农场局域交换：微格前缀需要 " + std::to_string(prefixBytes) +
+                    " 字节，超过可用显存");
+    const int64_t poolTotal = static_cast<int64_t>(req.positionCount) * req.poolN;
+    const int64_t pickTotal = static_cast<int64_t>(req.positionCount) * req.pick;
+    if (poolTotal <= 0 || pickTotal <= 0 ||
+        static_cast<uint64_t>(poolTotal) > static_cast<uint64_t>(SIZE_MAX / sizeof(int32_t)) ||
+        static_cast<uint64_t>(pickTotal) > static_cast<uint64_t>(SIZE_MAX / sizeof(int32_t)))
+        return fail("GPU 多人农场局域交换：输出规模溢出");
+    const size_t wordsBytes =
+        static_cast<size_t>(req.wpr) * static_cast<size_t>(req.regionH) * sizeof(uint64_t);
+    const size_t weightsBytes =
+        static_cast<size_t>(req.regionW) * static_cast<size_t>(req.regionH) * sizeof(int64_t);
+    const size_t poolBytes = static_cast<size_t>(poolTotal) * sizeof(int32_t);
+    const size_t outScoreBytes = static_cast<size_t>(req.positionCount) * sizeof(int64_t);
+    const size_t outPickBytes = static_cast<size_t>(pickTotal) * sizeof(int32_t);
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    cl_mem dWords = nullptr;
+    cl_mem dWeights = nullptr;
+    cl_mem dPref = nullptr;
+    cl_mem dPool = nullptr;
+    cl_mem dOutScores = nullptr;
+    cl_mem dOutPicks = nullptr;
+    const auto releaseAll = [&]() {
+        cl_mem bufs[] = {dWords, dWeights, dPref, dPool, dOutScores, dOutPicks};
+        for (cl_mem m : bufs)
+            if (m) m_impl->api.pfnReleaseMemObject(m);
+    };
+    dWords = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                         wordsBytes, const_cast<uint64_t*>(req.slimeWords), &rc);
+    if (!dWords || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建史莱姆位图缓冲失败: ") + clErrorText(rc));
+    }
+    dWeights = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                           weightsBytes, const_cast<int64_t*>(req.chunkWeights), &rc);
+    if (!dWeights || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建权重缓冲失败: ") + clErrorText(rc));
+    }
+    dPref = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_WRITE, prefixBytes, nullptr, &rc);
+    if (!dPref || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建微格前缀缓冲失败: ") + clErrorText(rc));
+    }
+    dPool = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                        poolBytes, const_cast<int32_t*>(req.poolIndices), &rc);
+    if (!dPool || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建候选池缓冲失败: ") + clErrorText(rc));
+    }
+    dOutScores =
+        m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outScoreBytes, nullptr, &rc);
+    if (!dOutScores || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建得分输出缓冲失败: ") + clErrorText(rc));
+    }
+    dOutPicks =
+        m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outPickBytes, nullptr, &rc);
+    if (!dOutPicks || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 多人农场局域交换创建选择输出缓冲失败: ") + clErrorText(rc));
+    }
+
+    const auto setArg = [&](cl_kernel k, cl_uint idx, size_t sz, const void* v) -> bool {
+        const cl_int r = m_impl->api.pfnSetKernelArg(k, idx, sz, v);
+        if (r != CL_SUCCESS) rc = r;
+        return r == CL_SUCCESS;
+    };
+    auto enqueue = [&](cl_kernel k, size_t global, size_t local) -> bool {
+        const cl_int r = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global,
+                                                             local ? &local : nullptr, 0, nullptr,
+                                                             nullptr);
+        if (r != CL_SUCCESS) rc = r;
+        return r == CL_SUCCESS;
+    };
+
+    int argWpr = req.wpr;
+    int argRegionW = req.regionW;
+    int argRegionH = req.regionH;
+    int argMicroW = microW;
+    int argMicroH = microH;
+    int argStride = stride;
+    int argRegionMinCX = req.regionMinCX;
+    int argRegionMinCZ = req.regionMinCZ;
+    int argNxMin = req.nxMin;
+    int argNzMin = req.nzMin;
+    int argNxCount = req.nxCount;
+    int argPositions = req.positionCount;
+    int argPick = req.pick;
+    int argPoolN = req.poolN;
+
+    bool ok = true;
+    // 1) 行前缀：每个 chunk 行写两条相同的微格行（微格行 2*lz+1 / 2*lz+2），gid 0 清零首行。
+    {
+        cl_kernel k = m_impl->kMultiFarmMicroPrefixRows;
+        ok = setArg(k, 0, sizeof(cl_mem), &dWords) && setArg(k, 1, sizeof(int), &argWpr) &&
+             setArg(k, 2, sizeof(cl_mem), &dWeights) && setArg(k, 3, sizeof(int), &argRegionW) &&
+             setArg(k, 4, sizeof(int), &argRegionH) && setArg(k, 5, sizeof(cl_mem), &dPref) &&
+             enqueue(k, static_cast<size_t>(req.regionH) + 1, 0);
+    }
+    // 2) 列扫描：把行前缀累加成二维前缀。
+    if (ok) {
+        cl_kernel k = m_impl->kMultiFarmMicroPrefixCols;
+        ok = setArg(k, 0, sizeof(cl_mem), &dPref) && setArg(k, 1, sizeof(int), &argMicroH) &&
+             setArg(k, 2, sizeof(int), &argStride) && enqueue(k, static_cast<size_t>(stride), 0);
+    }
+    // 3) 每位置一个 work-item：贪心局域交换 + 扫描线精确并集得分。
+    if (ok) {
+        cl_kernel k = m_impl->kMultiFarmLocalSearch;
+        ok = setArg(k, 0, sizeof(cl_mem), &dPref) && setArg(k, 1, sizeof(int), &argStride) &&
+             setArg(k, 2, sizeof(int), &argMicroW) && setArg(k, 3, sizeof(int), &argMicroH) &&
+             setArg(k, 4, sizeof(int), &argRegionMinCX) &&
+             setArg(k, 5, sizeof(int), &argRegionMinCZ) && setArg(k, 6, sizeof(cl_mem), &dPool) &&
+             setArg(k, 7, sizeof(int), &argNxMin) && setArg(k, 8, sizeof(int), &argNzMin) &&
+             setArg(k, 9, sizeof(int), &argNxCount) && setArg(k, 10, sizeof(int), &argPositions) &&
+             setArg(k, 11, sizeof(int), &argPick) && setArg(k, 12, sizeof(int), &argPoolN) &&
+             setArg(k, 13, sizeof(cl_mem), &dOutScores) &&
+             setArg(k, 14, sizeof(cl_mem), &dOutPicks) &&
+             enqueue(k, static_cast<size_t>(req.positionCount), 0);
+    }
+    if (ok) {
+        outScores.resize(static_cast<size_t>(req.positionCount));
+        outPicks.resize(static_cast<size_t>(pickTotal));
+        cl_int rr = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutScores, CL_TRUE, 0,
+                                                     outScoreBytes, outScores.data(), 0, nullptr,
+                                                     nullptr);
+        if (rr != CL_SUCCESS) {
+            rc = rr;
+            ok = false;
+        }
+        if (ok) {
+            rr = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutPicks, CL_TRUE, 0, outPickBytes,
+                                                  outPicks.data(), 0, nullptr, nullptr);
+            if (rr != CL_SUCCESS) {
+                rc = rr;
+                ok = false;
+            }
+        }
+    }
+    releaseAll();
+    if (!ok) {
+        outScores.clear();
+        outPicks.clear();
+        return fail(std::string("GPU 多人农场局域交换执行失败: ") + clErrorText(rc));
     }
     return true;
 }
@@ -3607,8 +3812,9 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
 //   * 扫描/图案/topK 的参考实现仍用独立的教科书式 Java LCG / 完整 MT19937（不复用 GPU 内核
 //     的批量/捷径代码）；仅 v3.19.x 的 biome_weights_grid 校验复用 core 的真实
 //     BiomeMap::biomeAtY + spawnWeight（独立 CPU cubiomes 路径，同样不复用 GPU kernel 代码）；
-//   * 全部 24 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名
-//     （含 v3.19.x 的 biome_weights_grid；它还需要 cl_khr_fp64，缺失同样自检失败）；
+//   * 全部 28 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名
+//     （含 v3.19.x 的 biome_weights_grid（还需 cl_khr_fp64）、fast_eval_positions，以及
+//      v3.19.y strict-mf-local 的 multi_farm_micro_prefix_rows/_cols 与 multi_farm_local_search）；
 //   * 失败后 available() 仍可为 true（诊断用），但 selfCheckPassed()==false，GUI 不注入；
 //   * 只读 GPU 输出 + CPU 参考，不读写任何搜索范围相关状态；额外分配探针大小有界（≤64MiB）
 //     且按 CL_DEVICE_MAX_MEM_ALLOC_SIZE 收缩，与搜索范围无关。
@@ -4044,7 +4250,7 @@ bool scCheckMultiFarmTopK(SelfCheckLog& log, GpuSession& gpu)
         -4, 9,  -3, 8,   // 全表重复位置（验证多位置）
     };
     const int positionCount = static_cast<int>(sizeof(bounds) / (4 * sizeof(int32_t)));
-    const int poolNs[] = {1, 16, 32};
+    const int poolNs[] = {1, 16, 32, 64};
     std::string summary;
     for (int poolN : poolNs) {
         std::vector<int64_t> gpuScores;
@@ -4121,7 +4327,7 @@ bool scCheckMultiFarmTopK(SelfCheckLog& log, GpuSession& gpu)
         summary += "poolN=" + std::to_string(poolN) + "(" + std::to_string(realCand) + " 真实+" +
                    std::to_string(padded) + " padding)";
     }
-    log.pass("multi_farm_top_candidates：3 组 poolN × 12 位置与 CPU 排序逐项一致；并列分/负原点/越界夹取/空边界/"
+    log.pass("multi_farm_top_candidates：4 组 poolN × 12 位置与 CPU 排序逐项一致；并列分/负原点/越界夹取/空边界/"
              "真实 -1 分与 padding 区分均覆盖 [" + summary + "]");
     return true;
 }
@@ -4581,6 +4787,292 @@ bool scCheckFastEval(SelfCheckLog& log, GpuSession& gpu)
              std::to_string(caseCount) + " 组位置（K=1/2/4/8、stride=1/2/4、poolN=16/25/32、"
              "并列分/负原点/invalid）与 CPU 参考（候选排序+2 轮交换+容斥并集）逐项一致；共 " +
              std::to_string(checked) + " 个有效位置");
+    return true;
+}
+
+// ---------- 自检条目：multi_farm_local_search vs CPU 贪心局域交换 + 掩码 OR 并集 ----------
+// v3.19.y（strict-mf-local）：覆盖 K<=8（旧容斥范围）与 K>8（旧 mask OR 范围）以及
+// 旧 top-K 上限 32 与新上限 64；权重含 0/负值，史莱姆位图含稀疏/全 1（并列分）两种。
+bool scCheckMultiFarmLocalSearch(SelfCheckLog& log, GpuSession& gpu)
+{
+    const int regionMinCX = -20, regionMinCZ = -20;
+    const int regionW = 40, regionH = 40;
+    const int wpr = (regionW + 63) / 64;
+    const int nxMin = -4, nzMin = -4, nxCount = 9, nzCount = 9;
+    const int positionCount = 4;
+    const int32_t bounds[] = {
+        -4, 4, -4, 4,   // 81 candidates
+        -4, 4, -4, 4,   // 81
+        -4, 3, -4, 3,   // 64
+        -3, 4, -3, 4,   // 64
+    };
+    struct LocalCase { int pick; int poolN; };
+    const LocalCase cases[] = {
+        {1, 16}, {2, 16}, {8, 32}, {10, 40}, {12, 48}, {16, 64},
+    };
+    size_t totalChecked = 0;
+    for (int variant = 0; variant < 2; ++variant) {
+        const bool uniform = (variant == 1);
+        std::vector<uint64_t> words(static_cast<size_t>(wpr) * regionH, ~0ULL);
+        std::vector<int64_t> weights(static_cast<size_t>(regionW) * regionH, 0);
+        uint64_t rng = (uniform ? 0xA5A5F00D12345679ULL : 0x9E3779B97F4A7C15ULL) ^
+                       static_cast<uint64_t>(variant);
+        for (int lz = 0; lz < regionH; ++lz) {
+            for (int lx = 0; lx < regionW; ++lx) {
+                if (!uniform) {
+                    // ~50% slime, pattern mixed so windows differ and overlap nontrivially
+                    const bool s = ((scRand(rng) >> 9) & 1ULL) != 0ULL;
+                    const size_t at = static_cast<size_t>(lz) * wpr + static_cast<size_t>(lx >> 6);
+                    if (!s) words[at] &= ~(1ULL << (lx & 63));
+                }
+                static const int64_t wvals[] = {0, 500000000LL, 1000000000LL, 2500000000LL,
+                                                -1000000000LL};
+                weights[static_cast<size_t>(lz) * regionW + lx] =
+                    uniform ? 1000000000LL
+                            : wvals[static_cast<size_t>(scRand(rng) % 5ULL)];
+            }
+        }
+        std::vector<int64_t> table;
+        std::string e;
+        if (!gpu.windowScores(words.data(), wpr, weights.data(), regionMinCX, regionMinCZ, regionW,
+                              regionH, nxMin, nxMin + nxCount - 1, nzMin, nzMin + nzCount - 1, 128,
+                              table, &e)) {
+            return log.fail("multi_farm_local_search: window_scores 前置失败: " +
+                            (e.empty() ? std::string("未知") : e));
+        }
+        // CPU 参考并集（独立于 GPU 扫描线算法）：按窗口块掩码 OR + popcount × 权重。
+        const int cbMin = -10, cbN = 20;
+        std::vector<uint64_t> um(static_cast<size_t>(cbN * cbN * 4), 0ULL);
+        const auto fd = [](int a, int b) {
+            const int q = a / b;
+            const int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        const auto refUnion = [&](const int* slots, int pick, const int* poolFlat) -> int64_t {
+            std::fill(um.begin(), um.end(), 0ULL);
+            for (int i = 0; i < pick; ++i) {
+                const int32_t f = poolFlat[slots[i]];
+                const int nx = nxMin + f % nxCount;
+                const int nz = nzMin + f / nxCount;
+                const int minX = nx * 8 - 128, maxX = nx * 8 + 127;
+                const int minZ = nz * 8 - 128, maxZ = nz * 8 + 127;
+                for (int ccz = fd(minZ, 16); ccz <= fd(maxZ, 16); ++ccz) {
+                    for (int ccx = fd(minX, 16); ccx <= fd(maxX, 16); ++ccx) {
+                        const int x0 = (std::max)(minX, ccx * 16);
+                        const int x1 = (std::min)(maxX, ccx * 16 + 15);
+                        const int z0 = (std::max)(minZ, ccz * 16);
+                        const int z1 = (std::min)(maxZ, ccz * 16 + 15);
+                        if (x1 < x0 || z1 < z0) continue;
+                        if (ccx < cbMin || ccx >= cbMin + cbN || ccz < cbMin ||
+                            ccz >= cbMin + cbN)
+                            continue;
+                        const size_t base = (static_cast<size_t>(ccz - cbMin) * cbN +
+                                             static_cast<size_t>(ccx - cbMin)) * 4;
+                        const int lx0 = x0 - ccx * 16;
+                        const int lx1 = x1 - ccx * 16;
+                        const uint64_t row = ((~0ULL) >> (63 - (lx1 - lx0))) << lx0;
+                        for (int z = z0; z <= z1; ++z) {
+                            const int lz = z - ccz * 16;
+                            um[base + static_cast<size_t>(lz >> 2)] |=
+                                row << ((lz & 3) * 16);
+                        }
+                    }
+                }
+            }
+            int64_t total = 0;
+            for (int ccz = cbMin; ccz < cbMin + cbN; ++ccz) {
+                for (int ccx = cbMin; ccx < cbMin + cbN; ++ccx) {
+                    const int lx = ccx - regionMinCX;
+                    const int lz = ccz - regionMinCZ;
+                    if (lx < 0 || lz < 0 || lx >= regionW || lz >= regionH) continue;
+                    const uint64_t word = words[static_cast<size_t>(lz) * wpr +
+                                                static_cast<size_t>(lx >> 6)];
+                    if (((word >> (lx & 63)) & 1ULL) == 0ULL) continue;
+                    const int64_t w = weights[static_cast<size_t>(lz) * regionW + lx];
+                    if (w <= 0) continue;
+                    const size_t base = (static_cast<size_t>(ccz - cbMin) * cbN +
+                                         static_cast<size_t>(ccx - cbMin)) * 4;
+                    int blocks = 0;
+                    for (int k = 0; k < 4; ++k) blocks += std::popcount(um[base + k]);
+                    total += static_cast<int64_t>(blocks) * w;
+                }
+            }
+            return total;
+        };
+
+        // 直接单窗口对拍：pick=1 / poolN=1，每位置一个候选 → 只测微格前缀 + 并集矩形。
+        {
+            const int candCount = nxCount * nzCount;
+            std::vector<int32_t> singleFlat(static_cast<size_t>(candCount));
+            for (int i = 0; i < candCount; ++i) singleFlat[static_cast<size_t>(i)] = i;
+            slime::MultiFarmLocalSearchRequest sreq;
+            sreq.slimeWords = words.data();
+            sreq.wpr = wpr;
+            sreq.chunkWeights = weights.data();
+            sreq.regionMinCX = regionMinCX;
+            sreq.regionMinCZ = regionMinCZ;
+            sreq.regionW = regionW;
+            sreq.regionH = regionH;
+            sreq.poolIndices = singleFlat.data();
+            sreq.nxMin = nxMin;
+            sreq.nzMin = nzMin;
+            sreq.nxCount = nxCount;
+            sreq.positionCount = candCount;
+            sreq.pick = 1;
+            sreq.poolN = 1;
+            std::vector<int64_t> oneScores;
+            std::vector<int32_t> onePicks;
+            std::string oe;
+            if (!gpu.multiFarmLocalSearch(sreq, oneScores, onePicks, &oe))
+                return log.fail("multi_farm_local_search single-window 对拍执行失败: " +
+                                (oe.empty() ? std::string("未知") : oe));
+            size_t bad = 0;
+            for (int i = 0; i < candCount; ++i) {
+                const int slot = 0;
+                const int64_t want = refUnion(&slot, 1, singleFlat.data() + i);
+                if (oneScores[static_cast<size_t>(i)] != want) {
+                    if (bad < 3) {
+                        log.info("  single-window mismatch variant=" + std::to_string(variant) +
+                                 " cand=" + std::to_string(i) + " nx=" +
+                                 std::to_string(nxMin + i % nxCount) + " nz=" +
+                                 std::to_string(nzMin + i / nxCount) + " gpu=" +
+                                 std::to_string(oneScores[static_cast<size_t>(i)]) + " cpu=" +
+                                 std::to_string(want) + " table=" +
+                                 std::to_string(table[static_cast<size_t>(i)]));
+                    }
+                    ++bad;
+                }
+                if (bad == 0 && i == 0) {
+                    // keep
+                }
+            }
+            if (bad != 0)
+                return log.fail("multi_farm_local_search single-window（微格前缀/矩形和）不一致: " +
+                                std::to_string(bad) + "/" + std::to_string(candCount));
+        }
+
+        for (const LocalCase& lc : cases) {
+            std::vector<int64_t> poolScores;
+            std::vector<int32_t> poolFlat;
+            if (!gpu.multiFarmTopK(table.data(), nxMin, nzMin, nxCount, nzCount, bounds,
+                                   positionCount, lc.poolN, poolScores, poolFlat, &e)) {
+                return log.fail("multi_farm_local_search: topK(poolN=" +
+                                std::to_string(lc.poolN) + ") 前置失败: " +
+                                (e.empty() ? std::string("未知") : e));
+            }
+            slime::MultiFarmLocalSearchRequest req;
+            req.slimeWords = words.data();
+            req.wpr = wpr;
+            req.chunkWeights = weights.data();
+            req.regionMinCX = regionMinCX;
+            req.regionMinCZ = regionMinCZ;
+            req.regionW = regionW;
+            req.regionH = regionH;
+            req.poolIndices = poolFlat.data();
+            req.nxMin = nxMin;
+            req.nzMin = nzMin;
+            req.nxCount = nxCount;
+            req.positionCount = positionCount;
+            req.pick = lc.pick;
+            req.poolN = lc.poolN;
+            std::vector<int64_t> gotScores;
+            std::vector<int32_t> gotPicks;
+            if (!gpu.multiFarmLocalSearch(req, gotScores, gotPicks, &e)) {
+                return log.fail("multi_farm_local_search(pick=" + std::to_string(lc.pick) +
+                                ",poolN=" + std::to_string(lc.poolN) + ") 执行失败: " +
+                                (e.empty() ? std::string("未知") : e));
+            }
+            const size_t wantScores = static_cast<size_t>(positionCount);
+            const size_t wantPicks = static_cast<size_t>(positionCount) * lc.pick;
+            if (gotScores.size() != wantScores || gotPicks.size() != wantPicks)
+                return log.fail("multi_farm_local_search 输出规模错误: " +
+                                std::to_string(gotScores.size()) + "/" +
+                                std::to_string(gotPicks.size()));
+            size_t mism = 0;
+            for (int p = 0; p < positionCount; ++p) {
+                const int* pool = poolFlat.data() + static_cast<size_t>(p) * lc.poolN;
+                int sel[32];
+                for (int i = 0; i < lc.pick; ++i) sel[i] = i;
+                int64_t best = refUnion(sel, lc.pick, pool);
+                const int64_t initBest = best;
+                std::string trace;
+                for (int pass = 0; pass < 2; ++pass) {
+                    int improved = 0;
+                    for (int si = 0; si < lc.pick && !improved; ++si) {
+                        for (int ci = 0; ci < lc.poolN; ++ci) {
+                            int used = 0;
+                            for (int j = 0; j < lc.pick; ++j)
+                                if (sel[j] == ci) { used = 1; break; }
+                            if (used) continue;
+                            const int old = sel[si];
+                            sel[si] = ci;
+                            const int64_t v = refUnion(sel, lc.pick, pool);
+                            if (v > best) {
+                                best = v;
+                                improved = 1;
+                                trace += " commit(pass=" + std::to_string(pass) +
+                                         ",si=" + std::to_string(si) + ",ci=" +
+                                         std::to_string(ci) + ",v=" + std::to_string(v) + ")";
+                                break;
+                            }
+                            sel[si] = old;
+                        }
+                    }
+                    if (!improved) break;
+                }
+                const int32_t* gp = gotPicks.data() + static_cast<size_t>(p) * lc.pick;
+                // 1) 选中槽必须合法且互不相同；2) GPU 分数必须等于 CPU 掩码 OR 精确并集；
+                // 3) GPU 选择/得分必须与 CPU 贪心逐项一致。
+                bool pickOk = true;
+                for (int i = 0; i < lc.pick; ++i) {
+                    if (gp[i] < 0 || gp[i] >= lc.poolN) pickOk = false;
+                    for (int j = 0; j < i; ++j)
+                        if (gp[i] == gp[j]) pickOk = false;
+                }
+                if (!pickOk) {
+                    ++mism;
+                    continue;
+                }
+                const int64_t gotUnion = refUnion(gp, lc.pick, pool);
+                bool badPicks = false;
+                for (int i = 0; i < lc.pick; ++i)
+                    if (gp[i] != sel[i]) badPicks = true;
+                if ((badPicks || gotUnion != gotScores[p] || gotScores[p] != best) && mism == 0) {
+                    std::string dbg = "  local-search mismatch: variant=" + std::to_string(variant) +
+                                      " pick=" + std::to_string(lc.pick) + " poolN=" +
+                                      std::to_string(lc.poolN) + " p=" + std::to_string(p) +
+                                      " gpuScore=" + std::to_string(gotScores[p]) +
+                                      " cpuBest=" + std::to_string(best) +
+                                      " initBest=" + std::to_string(initBest) +
+                                      " trace=[" + trace + "]" +
+                                      " gpuUnionOfPicks=" + std::to_string(gotUnion) + " gpuPicks=[";
+                    for (int i = 0; i < lc.pick; ++i)
+                        dbg += (i ? "," : "") + std::to_string(gp[i]);
+                    dbg += "] cpuPicks=[";
+                    for (int i = 0; i < lc.pick; ++i)
+                        dbg += (i ? "," : "") + std::to_string(sel[i]);
+                    dbg += "] pool=[";
+                    for (int i = 0; i < lc.poolN; ++i)
+                        dbg += (i ? "," : "") + std::to_string(pool[i]);
+                    dbg += "]";
+                    log.info(dbg);
+                }
+                if (gotUnion != gotScores[p] || gotScores[p] != best) ++mism;
+                for (int i = 0; i < lc.pick; ++i)
+                    if (gp[i] != sel[i]) ++mism;
+                ++totalChecked;
+            }
+            if (mism != 0)
+                return log.fail("multi_farm_local_search(variant=" + std::to_string(variant) +
+                                ",pick=" + std::to_string(lc.pick) + ",poolN=" +
+                                std::to_string(lc.poolN) + ") 与 CPU 不一致: " +
+                                std::to_string(mism) + " 项");
+        }
+    }
+    log.pass("multi_farm_local_search：2 组网格（稀疏权重含 0/负值 + 全史莱姆并列分）× 6 组"
+             " (pick,poolN)=1/16,2/16,8/32,10/40,12/48,16/64 × 4 位置，与 CPU 贪心（掩码 OR 精确并集）"
+             "逐项一致（" + std::to_string(totalChecked) + " 个位置；另有 81 候选单窗口微格前缀对拍；" +
+             "多趟交换/并列不换/K>8/poolN>32 均覆盖）");
     return true;
 }
 
@@ -5290,8 +5782,9 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         } else {
             log.pass("设备能力校验：支持 cl_khr_fp64（GPU 群系权重必需）");
         }
-        // ---- 必需内核清单：全部 25 个；缺任一即失败并列出缺失内核名 ----
-        // （v3.19.x：含 sample_ring_scores_weighted、biome_weights_grid 与 fast_eval_positions）
+        // ---- 必需内核清单：全部 28 个；缺任一即失败并列出缺失内核名 ----
+        // （v3.19.x：含 sample_ring_scores_weighted、biome_weights_grid 与 fast_eval_positions；
+        //   v3.19.y strict-mf-local：含 multi_farm_micro_prefix_rows/_cols 与 multi_farm_local_search）
         struct KernelReq {
             const char* name;
             cl_kernel handle;
@@ -5320,6 +5813,9 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
             {"sample_ring_scores_weighted", m_impl->kSampleRingWeighted},
             {"window_scores", m_impl->kWindowScores},
             {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
+            {"multi_farm_micro_prefix_rows", m_impl->kMultiFarmMicroPrefixRows},
+            {"multi_farm_micro_prefix_cols", m_impl->kMultiFarmMicroPrefixCols},
+            {"multi_farm_local_search", m_impl->kMultiFarmLocalSearch},
             {"biome_weights_grid", m_impl->kBiomeWeights},
             {"fast_eval_positions", m_impl->kFastEval},
         };
@@ -5385,6 +5881,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         scCheckMultiFarmTopK(log, *this);
         // ---- (c0) v3.19.x：fast_eval_positions（快速档逐位置 GPU 评估）----
         scCheckFastEval(log, *this);
+        // ---- (c1) v3.19.y：multi_farm_local_search（GPU 局域交换 + 精确并集评分）----
+        scCheckMultiFarmLocalSearch(log, *this);
         // ---- (c2) v3.19.x：biome_weights_grid（Java 1.18+ 群系权重）----
         scCheckBiomeWeights(log, *this);
         // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----

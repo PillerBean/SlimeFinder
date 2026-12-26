@@ -149,6 +149,18 @@ public:
         return m_session->fastEvalPositions(req, outScores, outPicks, outValid, err);
     }
 
+    // v3.19.y（strict-mf-local）：多人农场 GPU 局域交换 + 精确并集评分（slime_kernel.cl）。
+    bool multiFarmLocalSearch(const slime::MultiFarmLocalSearchRequest& req,
+                              std::vector<int64_t>& outScores, std::vector<int32_t>& outPicks,
+                              std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->multiFarmLocalSearch(req, outScores, outPicks, err);
+    }
+
     // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格（GPU multi-noise）。
     bool chunkWeights(const slime::ChunkWeightRequest& req, std::vector<int64_t>& out,
                       std::string* err) const override
