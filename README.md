@@ -55,7 +55,7 @@ Minecraft **Java / 基岩版**史莱姆区块查找与农场规划工具，原�
   C++20 原生实现，AVX2 批量判定、OpenMP 多线程、分块搜索、历史缓存复用、
   预筛与 K3 上界剪枝；大范围搜索也不会把内存吃满。
 - **🎮 GPU 广兼容 + 大范围环形成绩加速**
-  OpenCL 加速支持 AMD / NVIDIA / Intel 显卡；自动探测、失败自动回退 CPU。
+  OpenCL 加速支持 AMD / NVIDIA / Intel 显卡；真实 GPU 自检通过后严格使用 GPU（可能更慢也不回退），只有自检失败才整次使用 CPU。
   GPU 加速效果取决于范围、模式、显存与驱动，不存在通用倍数。v3.18.1 本机实测（Ryzen 5 5600 + RX 6750 GRE 10GB）：
   严格图案 4096² Java CPU 5.7 ms → GPU 4.7 ms（约 1.2×），Bedrock CPU 47.4 ms → GPU 11.5 ms（约 4.1×）；
   16384² Java CPU 59.1 ms → GPU 42.2 ms（约 1.4×）。环形/全图数据见 Wiki《GPU 与性能》。

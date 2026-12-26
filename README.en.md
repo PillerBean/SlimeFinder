@@ -56,7 +56,7 @@ Only public **optimization ideas** are referenced; implementations are independe
   Native C++20, AVX2 batch checks, OpenMP, chunked search, reusable caches, prescan and K3 pruning;
   large searches stay within a bounded memory budget.
 - **🎮 Broad GPU support + fast large-ring search**
-  OpenCL acceleration on AMD / NVIDIA / Intel GPUs, automatic detection and CPU fallback.
+  OpenCL acceleration on AMD / NVIDIA / Intel GPUs; once a real GPU self-check passes, compute stays on GPU strictly (even if slower), and only a failed self-check makes the whole run use CPU.
   GPU speedup depends on range, mode, VRAM and driver; there is no universal multiplier. Measured on v3.18.1 with a Ryzen 5 5600 + RX 6750 GRE 10GB:
   strict pattern 4096² Java CPU 5.7 ms → GPU 4.7 ms (≈1.2×), Bedrock CPU 47.4 ms → GPU 11.5 ms (≈4.1×);
   16384² Java CPU 59.1 ms → GPU 42.2 ms (≈1.4×). See the GPU Performance wiki page for ring/full-map data.
