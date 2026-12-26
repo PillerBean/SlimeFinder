@@ -2267,18 +2267,18 @@ __kernel void multi_farm_top_candidates(
     __global long* outScores,
     __global int* outIndices)
 {
-    __local long lScore[32 * 32];
-    __local int lIdx[32 * 32];
+    __local long lScore[32 * 64];
+    __local int lIdx[32 * 64];
 
     const int p = (int)get_group_id(0);
     if (p >= positionCount) return;       // uniform per work-group
-    if (poolN < 1 || poolN > 32) return;  // host validates; defensive
+    if (poolN < 1 || poolN > 64) return;  // host validates; defensive
 
     const int tid = (int)get_local_id(0);
 
-    long pScore[32];
-    int pIdx[32];
-    for (int r = 0; r < 32; ++r) {
+    long pScore[64];
+    int pIdx[64];
+    for (int r = 0; r < 64; ++r) {
         pScore[r] = -1L;
         pIdx[r] = -1;
     }
@@ -2329,8 +2329,8 @@ __kernel void multi_farm_top_candidates(
 
     // Publish this work-item's sorted list.
     for (int r = 0; r < poolN; ++r) {
-        lScore[tid * 32 + r] = pScore[r];
-        lIdx[tid * 32 + r] = pIdx[r];
+        lScore[tid * 64 + r] = pScore[r];
+        lIdx[tid * 64 + r] = pIdx[r];
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
@@ -2347,12 +2347,12 @@ __kernel void multi_farm_top_candidates(
                 const int hasA = (a < poolN);
                 const int hasB = (b < poolN);
                 if (hasA) {
-                    va = lScore[tid * 32 + a];
-                    ia = lIdx[tid * 32 + a];
+                    va = lScore[tid * 64 + a];
+                    ia = lIdx[tid * 64 + a];
                 }
                 if (hasB) {
-                    vb = lScore[(tid + stride) * 32 + b];
-                    ib = lIdx[(tid + stride) * 32 + b];
+                    vb = lScore[(tid + stride) * 64 + b];
+                    ib = lIdx[(tid + stride) * 64 + b];
                 }
                 if (hasA && (!hasB || mftk_better(va, ia, vb, ib))) {
                     pScore[k] = va;
@@ -2368,8 +2368,8 @@ __kernel void multi_farm_top_candidates(
                 }
             }
             for (int r = 0; r < poolN; ++r) {
-                lScore[tid * 32 + r] = pScore[r];
-                lIdx[tid * 32 + r] = pIdx[r];
+                lScore[tid * 64 + r] = pScore[r];
+                lIdx[tid * 64 + r] = pIdx[r];
             }
         }
         barrier(CLK_LOCAL_MEM_FENCE);
@@ -2717,4 +2717,262 @@ __kernel void fast_eval_positions(__global const long* scores,
         outScores[p] = bestLocal;
         outValid[p] = 1;
     }
+}
+
+// ===================== v3.19.y (strict-mf-local): multi-farm exact local search =====================
+// The CPU exhaustive planner evaluates every small-square position by:
+//   1) taking the top-pick lattice candidates from the score table (betterSingle order),
+//   2) greedily swapping one selected window with an unselected pool candidate
+//      (two passes, si ASC, ci ASC, commit on v > bestLocal only),
+//   3) scoring every trial as the exact union of the selected 256x256 windows.
+//
+// The kernels below move (2)+(3) to the GPU:
+//   * multi_farm_micro_prefix_rows / _cols build the 8-block microcell weighted prefix
+//     used by the CPU inclusion-exclusion path, with identical integer values:
+//       microcell(mx,mz) = 64 * weight[chunk] if slime[chunk] && weight > 0 else 0
+//       chunk = (mx>>1, mz>>1); prefix is (2*regionH+1) x (2*regionW+1) int64.
+//   * multi_farm_local_search runs the deterministic greedy swap for every position
+//     (one work-item per position). Union scores are computed by a sweep line over the
+//     x boundaries of the selected windows: the union is decomposed into disjoint
+//     rectangles, each evaluated with four prefix reads. This is exact for any K
+//     (no 2^K inclusion-exclusion blow-up), so K > 8 works with the same kernel.
+//   The greedy loop mirrors the CPU code literally (strict v > best, two passes,
+//   selection initialised to pool slots 0..pick-1, first improving (si,ci) commits),
+//   so the returned score and selection are bit-identical to the CPU path.
+#define MFLS_MAX_PICK 32
+#define MFLS_MAX_POOL 64
+
+__kernel void multi_farm_micro_prefix_rows(
+    __global const ulong* slimeWords,
+    const int wpr,
+    __global const long* weights,
+    const int regionW,
+    const int regionH,
+    __global long* pref)
+{
+    const int gid = (int)get_global_id(0);
+    const int stride = 2 * regionW + 1;
+    if (gid == 0) {
+        for (int x = 0; x <= 2 * regionW; ++x) pref[x] = 0L;
+        return;
+    }
+    const int lz = gid - 1;
+    if (lz >= regionH) return;
+    const ulong rowBase = (ulong)lz;
+    const ulong r1 = (ulong)(2 * lz + 1) * (ulong)stride;
+    const ulong r2 = (ulong)(2 * lz + 2) * (ulong)stride;
+    pref[r1] = 0L;
+    pref[r2] = 0L;
+    long running = 0L;
+    for (int lx = 0; lx < regionW; ++lx) {
+        long v = 0L;
+        const ulong word = slimeWords[rowBase * (ulong)wpr + ((ulong)lx >> 6)];
+        if (((word >> ((ulong)lx & 63UL)) & 1UL) != 0UL) {
+            const long w = weights[rowBase * (ulong)regionW + (ulong)lx];
+            if (w > 0L) v = w * 64L;
+        }
+        // CPU rowPref: col[2*lx+1] = base + v, col[2*lx+2] = base + 2*v;
+        // `running` therefore advances by 2*v per chunk (two 8-block micro columns).
+        const long base = running;
+        running += 2L * v;
+        const ulong pfx = 2UL * (ulong)lx + 1UL;
+        pref[r1 + pfx] = base + v;
+        pref[r1 + pfx + 1UL] = running;
+        pref[r2 + pfx] = base + v;
+        pref[r2 + pfx + 1UL] = running;
+    }
+}
+
+__kernel void multi_farm_micro_prefix_cols(
+    __global long* pref,
+    const int microRows,
+    const int stride)
+{
+    const int x = (int)get_global_id(0);
+    if (x >= stride) return;
+    long running = 0L;
+    for (int z = 0; z <= microRows; ++z) {
+        const ulong at = (ulong)z * (ulong)stride + (ulong)x;
+        running += pref[at];
+        pref[at] = running;
+    }
+}
+
+static inline long mfls_rect(const __global long* pref, const int stride,
+                             const int x0, const int x1, const int z0, const int z1)
+{
+    const ulong s = (ulong)stride;
+    return pref[(ulong)z1 * s + (ulong)x1] - pref[(ulong)z0 * s + (ulong)x1] -
+           pref[(ulong)z1 * s + (ulong)x0] + pref[(ulong)z0 * s + (ulong)x0];
+}
+
+// Exact weighted union of `pick` selected 256x256 windows (all 8-block aligned).
+// Selection slots are indices into the per-position top-K pool; `flat[slot]` is the
+// score-table flat index (nx = nxMin + flat % nxCount, nz = nzMin + flat / nxCount).
+static inline long mfls_union_score(
+    const __global long* pref, const int stride, const int microW, const int microH,
+    const int regionMinCX, const int regionMinCZ,
+    const int pick, private const int* sel, private const int* flat,
+    const int nxMin, const int nzMin, const int nxCount)
+{
+    int x0s[MFLS_MAX_PICK];
+    int x1s[MFLS_MAX_PICK];
+    int z0s[MFLS_MAX_PICK];
+    int z1s[MFLS_MAX_PICK];
+    int xs[2 * MFLS_MAX_PICK];
+    int za[MFLS_MAX_PICK];
+    int zb[MFLS_MAX_PICK];
+    int n = 0;
+    for (int i = 0; i < pick; ++i) {
+        const int f = flat[sel[i]];
+        const int nx = nxMin + f % nxCount;
+        const int nz = nzMin + f / nxCount;
+        // Window block bounds: [nx*8-128, nx*8+127] -> microcell coordinates relative
+        // to the planner grid origin (regionMinCX*16): [nx-16-2*minCX, nx+16-2*minCX).
+        int ax0 = nx - 16 - 2 * regionMinCX;
+        int ax1 = nx + 16 - 2 * regionMinCX;
+        int az0 = nz - 16 - 2 * regionMinCZ;
+        int az1 = nz + 16 - 2 * regionMinCZ;
+        if (ax0 < 0) ax0 = 0;
+        if (az0 < 0) az0 = 0;
+        if (ax1 > microW) ax1 = microW;
+        if (az1 > microH) az1 = microH;
+        if (ax0 >= ax1 || az0 >= az1) continue;   // matches CPU rectScore clipping
+        x0s[n] = ax0;
+        x1s[n] = ax1;
+        z0s[n] = az0;
+        z1s[n] = az1;
+        xs[2 * n] = ax0;
+        xs[2 * n + 1] = ax1;
+        ++n;
+    }
+    if (n == 0) return 0L;
+    // Sort + dedup the x boundaries (insertion sort: n <= 32).
+    const int xn = 2 * n;
+    for (int i = 1; i < xn; ++i) {
+        const int v = xs[i];
+        int j = i - 1;
+        while (j >= 0 && xs[j] > v) {
+            xs[j + 1] = xs[j];
+            --j;
+        }
+        xs[j + 1] = v;
+    }
+    int u = 0;
+    for (int i = 0; i < xn; ++i) {
+        if (u == 0 || xs[i] != xs[u - 1]) xs[u++] = xs[i];
+    }
+    long total = 0L;
+    for (int t = 0; t + 1 < u; ++t) {
+        const int xa = xs[t];
+        const int xb = xs[t + 1];
+        // Every window boundary is an x boundary, so a window either covers this
+        // whole x slab or does not intersect it at all. Union the z intervals.
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (x0s[i] <= xa && x1s[i] >= xb) {
+                za[c] = z0s[i];
+                zb[c] = z1s[i];
+                ++c;
+            }
+        }
+        if (c == 0) continue;
+        for (int i = 1; i < c; ++i) {
+            const int a0 = za[i];
+            const int b0 = zb[i];
+            int j = i - 1;
+            while (j >= 0 && (za[j] > a0 || (za[j] == a0 && zb[j] > b0))) {
+                za[j + 1] = za[j];
+                zb[j + 1] = zb[j];
+                --j;
+            }
+            za[j + 1] = a0;
+            zb[j + 1] = b0;
+        }
+        int cur0 = za[0];
+        int cur1 = zb[0];
+        for (int i = 1; i < c; ++i) {
+            if (za[i] > cur1) {
+                total += mfls_rect(pref, stride, xa, xb, cur0, cur1);
+                cur0 = za[i];
+                cur1 = zb[i];
+            } else if (zb[i] > cur1) {
+                cur1 = zb[i];
+            }
+        }
+        total += mfls_rect(pref, stride, xa, xb, cur0, cur1);
+    }
+    return total;
+}
+
+// One work-item per small-square position. Mirrors MultiFarmPlanner's CPU greedy
+// local swap exactly:
+//   selection = 0..pick-1; best = union(selection);
+//   for pass in 0..1:
+//     for si in 0..pick-1:
+//       for ci in 0..poolN-1 (not selected):
+//         trial = selection; trial[si] = ci; v = union(trial);
+//         if (v > best) { selection = trial; best = v; improved; break; }
+//       if improved: break
+//     if !improved: break
+// Output: outScores[p] = best; outPicks[p*pick + i] = selected pool slot i.
+__kernel void multi_farm_local_search(
+    __global const long* pref,
+    const int stride,
+    const int microW,
+    const int microH,
+    const int regionMinCX,
+    const int regionMinCZ,
+    __global const int* poolIndices,
+    const int nxMin,
+    const int nzMin,
+    const int nxCount,
+    const int positionCount,
+    const int pick,
+    const int poolN,
+    __global long* outScores,
+    __global int* outPicks)
+{
+    const int p = (int)get_global_id(0);
+    if (p >= positionCount) return;
+    if (pick < 1 || pick > MFLS_MAX_PICK || poolN < pick || poolN > MFLS_MAX_POOL) return;
+
+    int flat[MFLS_MAX_POOL];
+    const __global int* row = poolIndices + (ulong)p * (ulong)poolN;
+    for (int i = 0; i < poolN; ++i) flat[i] = row[i];
+
+    int sel[MFLS_MAX_PICK];
+    for (int i = 0; i < pick; ++i) sel[i] = i;
+    long best = mfls_union_score(pref, stride, microW, microH, regionMinCX, regionMinCZ, pick,
+                                 sel, flat, nxMin, nzMin, nxCount);
+    for (int pass = 0; pass < 2; ++pass) {
+        int improved = 0;
+        for (int si = 0; si < pick && !improved; ++si) {
+            for (int ci = 0; ci < poolN; ++ci) {
+                int used = 0;
+                for (int j = 0; j < pick; ++j) {
+                    if (sel[j] == ci) {
+                        used = 1;
+                        break;
+                    }
+                }
+                if (used) continue;
+                const int old = sel[si];
+                sel[si] = ci;
+                const long v = mfls_union_score(pref, stride, microW, microH, regionMinCX,
+                                                regionMinCZ, pick, sel, flat, nxMin, nzMin,
+                                                nxCount);
+                if (v > best) {
+                    best = v;
+                    improved = 1;
+                    break;
+                }
+                sel[si] = old;
+            }
+        }
+        if (!improved) break;
+    }
+    outScores[p] = best;
+    __global int* orow = outPicks + (ulong)p * (ulong)pick;
+    for (int i = 0; i < pick; ++i) orow[i] = sel[i];
 }

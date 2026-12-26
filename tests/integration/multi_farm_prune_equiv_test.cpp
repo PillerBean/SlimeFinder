@@ -11,6 +11,7 @@
 
 #include "core/MultiFarmPlanner.h"
 #include "core/SlimeEngine.h"
+#include "mock_local_search.h"
 
 #include <algorithm>
 #include <atomic>
@@ -217,7 +218,7 @@ public:
                        std::vector<int32_t>& outIndices, std::string*) const override
     {
         if (!req.scores || !req.bounds || req.positionCount <= 0 || req.poolN < 1 ||
-            req.poolN > 32 || req.nxCount <= 0 || req.nzCount <= 0)
+            req.poolN > 64 || req.nxCount <= 0 || req.nzCount <= 0)
             return false;
         const size_t total = static_cast<size_t>(req.positionCount) * static_cast<size_t>(req.poolN);
         outScores.assign(total, -1);
@@ -250,6 +251,13 @@ public:
             }
         }
         return true;
+    }
+    // v3.19.y（strict-mf-local）：GPU 局域交换 + 精确并集评分的 CPU 等价 mock。
+    bool multiFarmLocalSearch(const MultiFarmLocalSearchRequest& req,
+                              std::vector<int64_t>& outScores, std::vector<int32_t>& outPicks,
+                              std::string* err) const override
+    {
+        return slime_test::mockMultiFarmLocalSearch(req, outScores, outPicks, err);
     }
 };
 
@@ -314,6 +322,8 @@ void compareGpuPath(const Case& c, MockGpu& gpu)
     check(gpuBase.r.gpuScoreUsed && gpuOpt.r.gpuScoreUsed, "GPU parity: window scores used");
     check(samePlanSet(gpuBase.r, cpuBase.r), "GPU baseline equals CPU baseline");
     check(samePlanSet(gpuOpt.r, cpuBase.r), "GPU + frame/micro/prune equals CPU baseline");
+    check(!gpuBase.r.gpuLocalSearchUsed && !gpuOpt.r.gpuLocalSearchUsed,
+          "GPU parity: non-strict path keeps CPU local search (no GPU local-search claim)");
 }
 
 void compareCase(const Case& c, int64_t& totalPruned)
@@ -367,6 +377,7 @@ void compareParallelWithSerial(const Case& serial, const Case& parallel)
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     // 说明：基线路径（SLIME_MULTI_PRUNE=0）每个位置对每个候选做一次 17×17 窗口扫描，
     // 因此这里用较小范围覆盖参数空间；算法层面的正确性与范围无关。
     const Case cases[] = {
@@ -414,6 +425,10 @@ int main()
             check(strict.r.gpuBitmapSkipReason.empty() && strict.r.gpuScoreSkipReason.empty() &&
                       strict.r.gpuTopKSkipReason.empty(),
                   "strict GpuTopK: no skip state on success");
+            check(strict.r.gpuLocalSearchUsed &&
+                      strict.r.gpuLocalSearchPositions == strict.r.gpuTopKTotalPositions &&
+                      strict.r.gpuLocalSearchSkipReason.empty(),
+                  "strict GpuTopK: GPU local search covers all positions (no skip)");
             // 串行时剪枝计数可逐位复现；并行只比较最终方案集合（pruned 计数依赖线程调度）。
             if (c.threads == 1) {
                 check(strict.r.prunedPositions == opt.r.prunedPositions,
