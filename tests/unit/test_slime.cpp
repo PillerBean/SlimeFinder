@@ -4555,6 +4555,384 @@ static void testFarmProjection()
     std::filesystem::remove(pathAir, ec);
 }
 
+// ===================== v3.19.0 strict-backend: ring GPU =====================
+// Fake GPU provider: implements annulusCoverage / sampleRingScores with CPU reference
+// code (same integer prefix semantics as annulus_cov), so parity tests do not need OpenCL.
+// It also verifies the planner marks the activity as "busy" while a GPU call runs.
+namespace {
+class RingStrictFakeGpu final : public slime::GpuScan {
+public:
+    mutable std::atomic<int> annulusCalls{ 0 };
+    mutable std::atomic<int> sampleCalls{ 0 };
+    mutable std::atomic<bool> failAnnulus{ false };
+    mutable std::atomic<bool> failSample{ false };
+    mutable std::atomic<bool> busyViolation{ false };
+    const slime::AfkGpuActivity* activity = nullptr;
+
+    bool available() const noexcept override { return true; }
+    bool isGpuDevice() const noexcept override { return true; }
+    std::string deviceName() const override { return "STRICT-RING-FAKE-GPU"; }
+    bool scanRect(slime::Version, int64_t, int, int, int, int, std::vector<uint8_t>&,
+                  std::string*) const override
+    {
+        return false;
+    }
+    bool annulusCoverage(const slime::AnnulusCoverageRequest& req, std::vector<int>& out,
+                         std::string* err) const override
+    {
+        annulusCalls.fetch_add(1, std::memory_order_relaxed);
+        if (activity && !activity->busy()) busyViolation.store(true);
+        if (failAnnulus.load()) {
+            if (err) *err = "fake annulusCoverage failure";
+            return false;
+        }
+        if (!req.pref2d || req.w <= 0 || req.h <= 0 || req.nx <= 0 || req.nz <= 0) {
+            if (err) *err = "fake annulus bad args";
+            return false;
+        }
+        const int w = req.w, h = req.h, stride = w + 1;
+        const int64_t r2o = static_cast<int64_t>(req.outerRadius) * req.outerRadius;
+        const int64_t r2i = static_cast<int64_t>(req.innerRadius) * req.innerRadius - 1;
+        out.assign(static_cast<size_t>(req.nx) * static_cast<size_t>(req.nz), 0);
+        for (int iz = 0; iz < req.nz; ++iz) {
+            for (int ix = 0; ix < req.nx; ++ix) {
+                const int cx = req.firstX + ix * req.step;
+                const int cz = req.firstZ + iz * req.step;
+                int64_t total = 0;
+                const auto addDisc = [&](int radius, int64_t r2, int sign) {
+                    for (int dz = -radius; dz <= radius; ++dz) {
+                        const int64_t rem = r2 - static_cast<int64_t>(dz) * dz;
+                        if (rem < 0) continue;
+                        int rw = static_cast<int>(std::sqrt(static_cast<double>(rem)));
+                        while (static_cast<int64_t>(rw + 1) * (rw + 1) + static_cast<int64_t>(dz) * dz <= r2)
+                            ++rw;
+                        while (rw > 0 && static_cast<int64_t>(rw) * rw + static_cast<int64_t>(dz) * dz > r2)
+                            --rw;
+                        const int lz = cz + dz - req.originZ;
+                        if (lz < 0 || lz >= h) continue;
+                        int a = cx - rw - req.originX;
+                        int b = cx + rw - req.originX;
+                        if (a < 0) a = 0;
+                        if (b >= w) b = w - 1;
+                        total += sign * static_cast<int64_t>(
+                                            (req.pref2d[static_cast<size_t>(lz + 1) * stride + b + 1] -
+                                             req.pref2d[static_cast<size_t>(lz + 1) * stride + a]) -
+                                            (req.pref2d[static_cast<size_t>(lz) * stride + b + 1] -
+                                             req.pref2d[static_cast<size_t>(lz) * stride + a]));
+                    }
+                };
+                addDisc(req.outerRadius, r2o, +1);
+                if (req.innerRadius > 0) addDisc(req.innerRadius, r2i, -1);
+                out[static_cast<size_t>(iz) * req.nx + ix] = static_cast<int>(total);
+            }
+        }
+        return true;
+    }
+    bool sampleRingScores(const slime::SampleRingRequest& req, std::vector<int32_t>& out,
+                          std::string* err) const override
+    {
+        sampleCalls.fetch_add(1, std::memory_order_relaxed);
+        if (activity && !activity->busy()) busyViolation.store(true);
+        if (failSample.load()) {
+            if (err) *err = "fake sampleRingScores failure";
+            return false;
+        }
+        if (!req.centers || req.count <= 0 || !req.kernel || req.kk != 2 * req.k + 1) {
+            if (err) *err = "fake sample bad args";
+            return false;
+        }
+        out.assign(static_cast<size_t>(req.count), 0);
+        for (int i = 0; i < req.count; ++i) {
+            const int cx = req.centers[i * 2];
+            const int cz = req.centers[i * 2 + 1];
+            int score = 0;
+            for (int dj = -req.k; dj <= req.k; ++dj) {
+                for (int di = -req.k; di <= req.k; ++di) {
+                    const int wv = req.kernel[static_cast<size_t>(dj + req.k) * req.kk + (di + req.k)];
+                    if (wv != 0 && slime::SlimeEngine::isSlimeChunk(req.version, req.worldSeed,
+                                                                    cx + di, cz + dj))
+                        score += wv;
+                }
+            }
+            out[static_cast<size_t>(i)] = score;
+        }
+        return true;
+    }
+};
+
+bool sameRingCandidates(const std::vector<slime::AfkCandidate>& a,
+                        const std::vector<slime::AfkCandidate>& b, std::string* why = nullptr)
+{
+    if (a.size() != b.size()) {
+        if (why) *why = "size " + std::to_string(a.size()) + " != " + std::to_string(b.size());
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        const auto& x = a[i];
+        const auto& y = b[i];
+        const bool eq = x.x == y.x && x.z == y.z && x.coveredBlocks == y.coveredBlocks &&
+                        x.coveredChunks == y.coveredChunks &&
+                        std::abs(x.coveragePercent - y.coveragePercent) < 1e-12 &&
+                        std::abs(x.coveredWeight - y.coveredWeight) < 1e-9 &&
+                        std::abs(x.avgWeight - y.avgWeight) < 1e-12 &&
+                        std::abs(x.centroidX - y.centroidX) < 1e-12 &&
+                        std::abs(x.centroidZ - y.centroidZ) < 1e-12 &&
+                        std::abs(x.centerDist - y.centerDist) < 1e-12 && x.chunkX == y.chunkX &&
+                        x.chunkZ == y.chunkZ && x.onChunkCorner == y.onChunkCorner &&
+                        x.hasHeight == y.hasHeight && x.bestHeight == y.bestHeight &&
+                        x.heightBlocks == y.heightBlocks &&
+                        std::abs(x.effectiveArea - y.effectiveArea) < 1e-9;
+        if (!eq) {
+            if (why) {
+                *why = "candidate " + std::to_string(i) + " differs: (" + std::to_string(x.x) + "," +
+                       std::to_string(x.z) + " blocks " + std::to_string(x.coveredBlocks) + " w " +
+                       std::to_string(x.coveredWeight) + ") vs (" + std::to_string(y.x) + "," +
+                       std::to_string(y.z) + " blocks " + std::to_string(y.coveredBlocks) + " w " +
+                       std::to_string(y.coveredWeight) + ")";
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+double testRingStrictWeight(int bx, int bz)
+{
+    const int gx = bx >= 0 ? bx / 8 : -((-bx + 7) / 8);
+    const int gz = bz >= 0 ? bz / 8 : -((-bz + 7) / 8);
+    switch (((gx * 37 + gz * 53) & 7)) {
+    case 0: return 0.0;
+    case 1: return 0.5;
+    case 2: return 1.0;
+    case 3: return 1.25;
+    case 4: return 2.0;
+    case 5: return 0.0;
+    default: return 1.0;
+    }
+}
+
+slime::AfkPlanOptions ringStrictBaseOptions(int span, int radius, int topN)
+{
+    slime::AfkPlanOptions o;
+    const int minX = -(span / 2), minZ = minX;
+    o.area = slime::Rect{ minX, minX + span - 1, minZ, minZ + span - 1 };
+    o.radius = radius;
+    o.innerRadius = 24;
+    o.topN = topN;
+    o.minSeparation = 24;
+    o.coarseStep = 4;
+    o.maxWindowBlocks = 2048;
+    o.version = slime::Version::Java;
+    o.worldSeed = 12345;
+    o.platform = slime::Platform::Java;
+    return o;
+}
+} // namespace
+
+// v3.19.0 (strict-backend): ring planning GPU paths.
+//   * weighted small-window exact path: weighted prefix + annulusCoverage, parity with CPU exact.
+//   * unweighted small-window exact path: annulusCoverage coarse + refine, parity with CPU.
+//   * GPU failures in strict mode abort with gpuError (no CPU fallback); non-strict still falls back.
+//   * unweighted scatter: sampleRingScores parity with CPU scatter sampling.
+//   * unweighted large streaming coarse: sampleRingScores anchors parity with CPU convolution.
+//   * weighted streaming coarse: missing weighted sample kernel -> loud failure in strict mode.
+static void testRingStrictGpu()
+{
+    std::printf("\n[50] strict GPU ring backend (fake provider)\n");
+    const auto pred = [](int cx, int cz) {
+        return slime::SlimeEngine::isSlimeChunk(slime::Version::Java, 12345, cx, cz);
+    };
+
+    // A) weighted small window: plan() now takes the block-exact path for BOTH backends
+    //    (weighted prefix <= 1024 blocks); GPU coverage must be bit-identical to CPU.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(20, 128, 4);
+        o.weightAt = [](int bx, int bz) { return testRingStrictWeight(bx, bz); };
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: weighted CPU exact plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: weighted GPU plan has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why), "strict ring: weighted GPU == CPU exact (parity)");
+        if (!why.empty()) std::printf("      weighted parity: %s\n", why.c_str());
+        CHECK(fake.annulusCalls.load() > 0, "strict ring: weighted plan called GPU annulusCoverage");
+        CHECK(fake.sampleCalls.load() == 0, "strict ring: weighted exact path did not need sampling");
+        CHECK(act.coverageUsed.load() && act.coverageCalls.load() == fake.annulusCalls.load(),
+              "strict ring: activity counts actual annulusCoverage calls");
+        CHECK(!act.busy() && !fake.busyViolation.load(),
+              "strict ring: GPU busy flag set only around GPU calls and cleared afterwards");
+        std::printf("      weighted: %zu cands, annulus calls=%d\n", gpu.size(),
+                    fake.annulusCalls.load());
+    }
+
+    // B) unweighted small window: GPU coarse + GPU 1-block refine, parity with CPU exact path.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(20, 128, 4);
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: unweighted CPU exact plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: unweighted GPU plan has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why), "strict ring: unweighted GPU == CPU exact (parity)");
+        if (!why.empty()) std::printf("      unweighted parity: %s\n", why.c_str());
+        CHECK(fake.annulusCalls.load() > 1, "strict ring: unweighted exact called GPU coarse+refine");
+        CHECK(act.coverageUsed.load(), "strict ring: unweighted exact recorded GPU coverage");
+    }
+
+    // C) strict annulus failure must abort loudly (no CPU fallback); CPU plan exists for contrast.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(20, 128, 4);
+        o.weightAt = [](int bx, int bz) { return testRingStrictWeight(bx, bz); };
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU reference exists before forced GPU failure");
+        RingStrictFakeGpu fake;
+        fake.failAnnulus.store(true);
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        CHECK(gpu.empty(), "strict ring: annulus failure returns no partial/CPU results");
+        CHECK(!gerr.empty() && gerr.find("annulusCoverage") != std::string::npos,
+              "strict ring: annulus failure reports exact GPU stage");
+        CHECK(gerr.find("未回退 CPU") != std::string::npos,
+              "strict ring: annulus failure states no CPU fallback");
+        CHECK(act.failures.load() > 0, "strict ring: annulus failure counted in activity");
+
+        // Same failure, non-strict: must keep the legacy CPU fallback and match the CPU result.
+        RingStrictFakeGpu loose;
+        loose.failAnnulus.store(true);
+        std::string lerr;
+        slime::AfkPlanOptions lo = o;
+        lo.gpuScan = &loose;
+        lo.gpuRequired = false;
+        lo.gpuError = &lerr;
+        const auto fallback = slime::AfkPlanner::plan(lo, pred);
+        CHECK(lerr.empty(), "non-strict ring: GPU failure does not set gpuError");
+        CHECK(sameRingCandidates(cpu, fallback), "non-strict ring: GPU failure falls back to CPU result");
+        std::printf("      strict annulus failure: '%s'\n", gerr.c_str());
+    }
+
+    // D) strict mode without a GPU session fails loudly.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(20, 128, 4);
+        std::string gerr;
+        o.gpuRequired = true;
+        o.gpuError = &gerr;
+        const auto none = slime::AfkPlanner::plan(o, pred);
+        CHECK(none.empty(), "strict ring: no GPU session returns empty");
+        CHECK(gerr.find("未注入 GPU") != std::string::npos,
+              "strict ring: missing GPU session has a clear reason");
+    }
+
+    // E) strict scatter path: GPU sampleRingScores parity with CPU sampling.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(60, 128, 4);
+        o.scatterSamples = 2000;
+        o.scatterSeed = 777;
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU scatter plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: scatter GPU plan has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why), "strict ring: scatter GPU == CPU sampling (parity)");
+        if (!why.empty()) std::printf("      scatter parity: %s\n", why.c_str());
+        CHECK(fake.sampleCalls.load() > 0 && act.sampleUsed.load(),
+              "strict ring: scatter path used GPU sampleRingScores");
+        CHECK(act.sampleCalls.load() == fake.sampleCalls.load(),
+              "strict ring: activity counts actual sampleRingScores calls");
+
+        // sample failure -> strict abort, no CPU scatter fallback.
+        RingStrictFakeGpu badSample;
+        badSample.failSample.store(true);
+        std::string serr;
+        slime::AfkPlanOptions so = o;
+        so.gpuScan = &badSample;
+        so.gpuRequired = true;
+        so.gpuError = &serr;
+        const auto failed = slime::AfkPlanner::plan(so, pred);
+        CHECK(failed.empty() && serr.find("sampleRingScores") != std::string::npos,
+              "strict ring: sample failure aborts loudly (no CPU sampling fallback)");
+        std::printf("      scatter: %zu cands, sample calls=%d\n", gpu.size(), fake.sampleCalls.load());
+    }
+
+    // F) strict unweighted large streaming coarse: GPU sampleRingScores anchors
+    //    must reproduce CPU convolution top-M hits and the final candidates.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(150, 128, 4);
+        o.minSeparation = 24;
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU streaming plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: streaming GPU plan has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why), "strict ring: streaming GPU == CPU convolution (parity)");
+        if (!why.empty()) std::printf("      streaming parity: %s\n", why.c_str());
+        CHECK(fake.sampleCalls.load() > 0 && act.sampleUsed.load(),
+              "strict ring: streaming coarse offloaded to GPU sampleRingScores");
+        std::printf("      streaming: %zu cands, sample calls=%d\n", gpu.size(), fake.sampleCalls.load());
+    }
+
+    // G) strict weighted streaming coarse: no weighted sample kernel exists in the GPU layer ->
+    //    must fail loudly with the exact missing capability, never quietly run the CPU convolution.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(150, 128, 4);
+        o.weightAt = [](int bx, int bz) { return testRingStrictWeight(bx, bz); };
+        RingStrictFakeGpu fake;
+        std::string gerr;
+        o.gpuScan = &fake;
+        o.gpuRequired = true;
+        o.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(gpu.empty(), "strict ring: weighted streaming returns no CPU-fallback results");
+        CHECK(gerr.find("weightedSampleRingScores") != std::string::npos,
+              "strict ring: weighted streaming names the missing GPU weighted sampling kernel");
+        CHECK(fake.sampleCalls.load() == 0 && fake.annulusCalls.load() == 0,
+              "strict ring: weighted streaming does not call a wrong GPU kernel");
+        std::printf("      weighted streaming: '%s'\n", gerr.c_str());
+    }
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4596,6 +4974,7 @@ static int runUnitTests()
     if (wantGroup(47)) testJavaRareSolver();
     if (wantGroup(48)) testFarmProjection();
     if (wantGroup(49)) testWorldGen();
+    if (wantGroup(50)) testRingStrictGpu();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;

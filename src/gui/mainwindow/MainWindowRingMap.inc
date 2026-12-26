@@ -38,7 +38,13 @@ struct MainWindow::RingSearchResult {
     bool bedrock = false;
     bool useBiomeWeight = true;   // v3.15.x：Java 环形是否按群系权重（默认开 = 旧行为）
     bool gpuScanEnabled = false;
-    std::atomic<bool> gpuRuntimeUsed{ false };
+    // v3.19.0（strict-backend）：本次是否严格 GPU（GPU 自检通过并注入 ⇒ 运行期 GPU 失败必须中止，
+    //   不得回退 CPU）；gpuActivity 记录实际发生的 GPU 阶段（预筛/annulusCoverage/sampleRingScores）
+    //   与“GPU 内核正在执行”忙标志，供硬件面板/遥测按实际后端显示，而不是按“请求过 GPU”。
+    bool gpuRequired = false;
+    slime::AfkGpuActivity gpuActivity;
+    bool gpuFailed = false;        // 严格 GPU 模式已中止（原因见 gpuError）
+    std::string gpuError;
     // 本次运行 GPU 是否真正参与预筛（QML 面板用）
     bool prescanUsed = false;
     bool prescanFallback = false;
@@ -91,7 +97,7 @@ bool MainWindow::ringPrescanCacheHitNow() const
 bool MainWindow::ringSearchUsesGpuNow() const
 {
     return m_ringSearching && m_ringUiState &&
-           m_ringUiState->gpuRuntimeUsed.load(std::memory_order_relaxed);
+           m_ringUiState->gpuActivity.busy();
 }
 
 namespace {
@@ -640,11 +646,11 @@ void MainWindow::runRingSearch()
         tc.kind = slime::TimingKind::Ring;
         tc.version = bedrock ? slime::Version::Bedrock : slime::Version::Java;
         // v3.15.4（GPU 开关审计）：预测的实际执行来源必须与本次运行一致 ——
-        //   预筛种子缓存命中 ⇒ 缓存路径（2）；否则主开关已关闭/不可用 ⇒ CPU（0），
-        //   不能因为「曾经检测到 GPU」就把 CPU 环形搜索预测成 GPU 档。
-        const bool ringPrescanFromCacheLikely = cacheLikely;
-        const bool ringGpuWillRun = !ringPrescanFromCacheLikely && gpuAccelerationEnabled() &&
-                                    m_gpuAvailable && m_gpuScan;
+        //   主开关已关闭/不可用 ⇒ CPU（0），不能因为「曾经检测到 GPU」就预测成 GPU 档。
+        // v3.19.0（strict-backend）：一旦注入 GPU 即为严格 GPU 模式，预筛种子缓存不再参与，
+        //   所以“缓存命中”不能把本次 GPU 运行预测成缓存路径。
+        const bool ringGpuWillRun = gpuAccelerationEnabled() && m_gpuAvailable && m_gpuScan;
+        const bool ringPrescanFromCacheLikely = cacheLikely && !ringGpuWillRun;
         tc.sourceClass = predictMode == 0 ? 0 : (ringPrescanFromCacheLikely ? 2 : (ringGpuWillRun ? 1 : 0));
         tc.variant = predictMode;
         tc.gpuUsed = tc.sourceClass == 1;
@@ -762,7 +768,10 @@ void MainWindow::runRingSearch()
         }
     }
     o.statBands = std::clamp(m_settings.ringStatBands, 1, 16);
-    // v3.7.6：环形覆盖可交给 GPU；v3.16.x 起 GPU 启用时不再因区域小自动跳过，失败/加权才走 CPU。
+    // v3.7.6：环形覆盖可交给 GPU；v3.16.x 起 GPU 启用时不再因区域小自动跳过。
+    // v3.19.0（strict-backend）：只要注入了 GPU 会话（= 自检通过）就进入严格 GPU 模式 ——
+    //   gpuRequired=true 会禁止预筛种子缓存/CPU 预筛/annulus/sample 的静默 CPU 回退；
+    //   运行期 GPU 失败会带明确原因中止本次环形搜索，而不是切到 CPU 继续。
     // v3.15.4（GPU 开关审计）：是否注入 GPU 必须看**主开关实时状态**（gpuScanForNewRun）；
     //   不能只看 m_gpuScan/m_gpuAvailable（那是上次检测结果）——旧实现导致「先勾选探测成功、
     //   再取消勾选」后环形搜索仍把 GpuScan 传给预筛/覆盖计算，GPU 继续工作。
@@ -776,9 +785,12 @@ void MainWindow::runRingSearch()
             }
         }
         o.gpuScan = gpuScanForNewRun();
+        o.gpuRequired = (o.gpuScan != nullptr);
         if (needProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
     }
     m_lastRingGpuInjected = (o.gpuScan != nullptr);
+    std::fprintf(stderr, "[环形] 后端：%s\n",
+                 o.gpuRequired ? "GPU（严格：gpuRequired，运行期不回退 CPU）" : "CPU（不注入 GPU）");
     applyGpuRuntimeTuningEnv();   // v3.15.4：次级 GPU 选项在环形任务开始时同样生效
     // v3.5.17：0 = 快速（粗扫+精修），1 = 精确（逐区块）
     // v3.10.12.11：2 = 自动正方形预筛 + 环形精修
@@ -815,8 +827,10 @@ void MainWindow::runRingSearch()
     o.version = v;
     o.worldSeed = seed;
     // v3.15.x: Bedrock 且缓存完整覆盖本区域时，环形/k3 的 predicate 直接读缓存。
+    // v3.19.0（strict-backend）：严格 GPU 模式不得把缓存位图当作判定来源（GPU 直接按种子计算），
+    //   所以此时不构建 CacheManager（o.cache 保持空）。
     std::shared_ptr<slime::CacheManager> ringCache;
-    if (bedrock && m_w->useCache && m_w->useCache->isChecked() && m_cacheStore) {
+    if (!o.gpuRequired && bedrock && m_w->useCache && m_w->useCache->isChecked() && m_cacheStore) {
         const slime::cache::CacheSnapshot snap = m_cacheStore->snapshot();
         if (m_cacheStore->coversRange(snap, o.area)) {
             auto cm = std::make_shared<slime::CacheManager>();
@@ -872,6 +886,11 @@ void MainWindow::runRingSearch()
     //   runRingSearch() 只准备参数、切运行态并启动 SearchJob，随后立即返回。
     auto state = std::make_shared<RingSearchResult>();
     state->options = std::move(o);
+    // v3.19.0（strict-backend）：把状态对象里的 GPU 观测/错误缓冲挂到规划选项上
+    //   （options 会被按值复制进 plan / base / planChunkCoarse 等，指针随之共享）。
+    state->gpuRequired = state->options.gpuRequired;
+    state->options.gpuActivity = &state->gpuActivity;
+    state->options.gpuError = &state->gpuError;
     state->version = v;
     state->seed = seed;
     state->biomeVersion = m_mapJavaVersionId;
@@ -988,6 +1007,7 @@ void MainWindow::runRingSearch()
         auto& prescanUsed = state->prescanUsed;
         auto& prescanFallback = state->prescanFallback;
         auto& ringCancelled = state->cancelled;
+        const bool gpuStrict = state->options.gpuRequired;
         const auto cancelRequested = [&jobCancel, ringCancel]() {
             return jobCancel.load(std::memory_order_relaxed) ||
                    ringCancel->load(std::memory_order_relaxed);
@@ -1062,11 +1082,14 @@ void MainWindow::runRingSearch()
                     state->appDir + "/assets/prescan/bedrock_fullmap.seeds";
                 // v3.15.x（基岩精确提速）：基岩版的预筛种子与世界种子无关，可按扫描参数/范围缓存。
                 //   命中则完全跳过整图扫描，后续规划/统计/高度精修不变 ⇒ 质量与实时扫描逐位一致。
+                // v3.19.0（strict-backend）：严格 GPU 模式不允许“缓存预筛种子”替代本次 GPU 预筛
+                //   （用户要求：即使更慢也必须真正由 GPU 计算），所以跳过所有种子/位图缓存读取。
+                //   预筛结果仍可写回磁盘缓存（属于本次 GPU 计算结果的导出，不是回退）。
                 bool prescanFromSeedCache = false;
                 // 只有 GPU 全图预筛 / CPU 位图完整预筛（cachePrescanSeeds）的结果才允许写缓存；
                 // CPU 采样回退（cpuSquarePrescanSeeds）不是完整预筛，写入会拉低后续结果质量。
                 std::string cacheablePrescanSource;
-                if (bedrock && !cancelRequested()) {
+                if (!gpuStrict && bedrock && !cancelRequested()) {
                     // 基岩：种子无关，可查用户缓存 / 随包全图种子表。
                     const std::string cacheKey = slime::prescanSeedCacheKey(pp);
                     std::vector<std::string> cachePaths;
@@ -1091,7 +1114,8 @@ void MainWindow::runRingSearch()
                                          cacheReason.c_str());
                         }
                     }
-                } else if (!bedrock && !cancelRequested() && !state->prescanCacheDir.empty()) {
+                } else if (!gpuStrict && !bedrock && !cancelRequested() &&
+                           !state->prescanCacheDir.empty()) {
                     // Java：种子相关，但同种子/同范围/同参数的重复搜索可复用预筛种子（~50KB，非位图）。
                     const std::string cacheKey = slime::javaPrescanSeedCacheKey(pp);
                     const std::string cachePath =
@@ -1122,17 +1146,47 @@ void MainWindow::runRingSearch()
                 // 已在 loadPrescanSeedCacheChecked 内统一校验；这里不再使用旧的
                 // max(8, requestedTopN) 低门槛，避免半成品/旧版缓存拉低结果质量。
                 bool gpuPrescanOk = false;
-                if (!prescanFromSeedCache && state->gpu) {
-                    // QML 硬件面板只按“本次运行是否真的使用 GPU 预筛”显示 CPU/GPU 动画。
-                    // prescanSeeds 是环形新种子路径的主要 GPU 计算；必须在开始前置位，
-                    // 让动画在预筛期间就切到 GPU；失败回退 CPU 时再复位。
-                    state->gpuRuntimeUsed.store(true, std::memory_order_relaxed);
+                bool gpuPrescanAttempted = false;
+                bool gpuPrescanSemanticEmpty = false;
+                if (!prescanFromSeedCache && state->gpu &&
+                    ((maxX - minX + 1) < pp.windowSize || (maxZ - minZ + 1) < pp.windowSize)) {
+                    // 范围内放不下一个 15x15 预筛窗口：GPU 预筛语义上不适用（不是失败/回退）。
+                    // 后续直接由 GPU 规划（精确路径/采样）处理；严格模式也不因此中止。
+                    std::fprintf(stderr, "[环形] 范围 %dx%d 小于预筛窗口 %d：跳过 GPU 预筛（语义）\n",
+                                 maxX - minX + 1, maxZ - minZ + 1, pp.windowSize);
+                } else if (!prescanFromSeedCache && state->gpu) {
+                    gpuPrescanAttempted = true;
+                    // v3.19.0：busy 只覆盖 GPU 内核真正执行的时间（failed 立即复位）；
+                    //   只有 prescanSeeds 真正成功才记 gpuPrescanUsed（CPU/缓存预筛不得标成 GPU）。
+                    state->gpuActivity.enterBusy();
                     gpuPrescanOk = state->gpu->prescanSeeds(pp, *ringCancel, seeds, &perr);
-                    if (!gpuPrescanOk)
-                        state->gpuRuntimeUsed.store(false, std::memory_order_relaxed);
+                    state->gpuActivity.leaveBusy();
+                    if (gpuPrescanOk) {
+                        state->gpuActivity.recordPrescanOk();
+                    } else {
+                        state->gpuActivity.failures.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                // prescanSeeds 在“GPU 扫描成功但阈值内没有任何窗口/分散种子”时会返回 false + 明确文案；
+                // 这是语义空结果（不是 GPU 故障），严格模式应允许后续 GPU 规划而不是报错。
+                if (!gpuPrescanOk && gpuPrescanAttempted &&
+                    (perr.find("没有候选") != std::string::npos ||
+                     perr.find("没有分散种子") != std::string::npos)) {
+                    gpuPrescanSemanticEmpty = true;
+                    std::fprintf(stderr, "[环形] GPU 预筛语义空结果（非故障）：%s\n", perr.c_str());
+                }
+                // 严格 GPU：预筛只能由 GPU 完成。失败（非取消）⇒ 明确中止；不再走缓存位图预筛 /
+                // CPU 正方形预筛 / 随机抽样回退。取消是语义退出，不记失败。
+                if (gpuStrict && !gpuPrescanOk && !cancelRequested() && gpuPrescanAttempted &&
+                    !gpuPrescanSemanticEmpty) {
+                    state->gpuFailed = true;
+                    state->gpuError =
+                        std::string("严格 GPU 模式：GPU 预筛 prescanSeeds 失败，已停止（未回退 CPU）") +
+                        (perr.empty() ? std::string() : "：" + perr);
+                    std::fprintf(stderr, "[环形] %s\n", state->gpuError.c_str());
                 }
                 bool cachePrescanOk = false;
-                if (!prescanFromSeedCache && !gpuPrescanOk && ringCache) {
+                if (!gpuStrict && !prescanFromSeedCache && !gpuPrescanOk && ringCache) {
                     std::string cerr;
                     cachePrescanOk =
                         slime::cachePrescanSeeds(*ringCache, pp, ringCancel.get(), seeds, &cerr);
@@ -1146,7 +1200,7 @@ void MainWindow::runRingSearch()
                 // 无 GPU / GPU 预筛失败 / 无缓存时，用 CPU 正方形窗口预筛保住 K3 质量，
                 // 不再直接退化为随机快速抽样。
                 bool cpuPrescanOk = false;
-                if (!prescanFromSeedCache && !gpuPrescanOk && !cachePrescanOk &&
+                if (!gpuStrict && !prescanFromSeedCache && !gpuPrescanOk && !cachePrescanOk &&
                     seeds.empty() && !cancelRequested()) {
                     seeds = cpuSquarePrescanSeeds(o, minX, maxX, minZ, maxZ, pp.windowSize,
                                                   pp.minCoverage, pp.maxSeeds, ringCancel.get());
@@ -1325,7 +1379,14 @@ void MainWindow::runRingSearch()
                     } else if (k3Mode) {
                         state->phase.store(2, std::memory_order_relaxed);   // 基线精修
                         AfkPlanOptions base = o;
+                        if (gpuStrict) state->gpuError.clear();
                         const auto baseCands = slime::AfkPlanner::plan(base, pred, ringCancel.get());
+                        if (gpuStrict && !state->gpuError.empty()) {
+                            // v3.19.0：基线 GPU 规划失败 ⇒ 保持错误并中止；不再做 k3 复核/最终 plan。
+                            state->gpuFailed = true;
+                            std::fprintf(stderr, "[环形] 基线 GPU 规划失败，跳过 k3 复核：%s\n",
+                                         state->gpuError.c_str());
+                        } else {
                         const int lower = baseCands.empty()
                                               ? 0
                                               : static_cast<int>(baseCands.front().coveredBlocks);
@@ -1344,8 +1405,9 @@ void MainWindow::runRingSearch()
                                          filtered.size(), state->requestedTopN,
                                          o.seedCandidates.size());
                         }
+                        }
                     }
-                } else {
+                } else if (!state->gpuFailed) {
                     prescanFallback = true;
                     o.seedCandidates.clear();
                     // CPU 回退：小范围保留逐区块 K3；大范围改用有界抽样，避免被规划器上限拒绝。
@@ -1355,7 +1417,14 @@ void MainWindow::runRingSearch()
                             (static_cast<long long>(maxZ) - minZ + 1);
                         o.scanStride = (k3Mode && fallbackCells <= 4000000LL) ? 1 : 0;
                     }
-                    if (!state->gpu) {
+                    if (gpuStrict) {
+                        std::fprintf(stderr,
+                                     "[环形] GPU 预筛未产生种子（%s），直接进入 GPU 规划（不回退 CPU%s）\n",
+                                     gpuPrescanAttempted
+                                         ? (perr.empty() ? "语义空结果" : perr.c_str())
+                                         : "范围小于预筛窗口",
+                                     gpuPrescanSemanticEmpty ? "；语义空结果" : "");
+                    } else if (!state->gpu) {
                         std::fprintf(stderr, "[环形] GPU 不可用%s，正方形预筛回退快速抽样%s%s\n",
                                      ringCache ? "且缓存预筛不可用" : "", perr.empty() ? "" : "：",
                                      perr.c_str());
@@ -1392,9 +1461,21 @@ void MainWindow::runRingSearch()
             }
             if (cancelRequested()) {
                 ringCancelled = true;
+            } else if (state->gpuFailed) {
+                // 严格 GPU 预筛/基线阶段已失败：不调用规划器（也不会回退 CPU）。
+                cands.clear();
+                std::fprintf(stderr, "[环形] 严格 GPU 已中止，跳过规划：%s\n",
+                             state->gpuError.c_str());
             } else {
                 state->phase.store(2, std::memory_order_relaxed);   // 基线精修（快速/精确档）
+                if (gpuStrict) state->gpuError.clear();   // 顶层 plan 前清空；保留早先阶段已报的错误
                 cands = slime::AfkPlanner::plan(o, pred, ringCancel.get());
+                if (gpuStrict && !state->gpuError.empty()) {
+                    state->gpuFailed = true;
+                    cands.clear();
+                    std::fprintf(stderr, "[环形] 严格 GPU 规划失败，已停止：%s\n",
+                                 state->gpuError.c_str());
+                }
                 // 规划器已在主循环内检查取消；返回后仍复核一次并丢弃不完整结果。
                 if (cancelRequested()) {
                     ringCancelled = true;
@@ -1410,6 +1491,10 @@ void MainWindow::runRingSearch()
     //   用游戏地形的最小单位 1:4 群系网格逐格累加，得到游戏口径的有效格与总权重。
     // v3.15.x（质量优化 Q2）：把从预筛种子里筛出的高度候选并入候选池，
     //   与规划器的 2D 候选一起做严格统计/折算面积重排（相距 ≤8 格视为同一候选）。
+    if (state->gpuFailed) {
+        // 严格 GPU 已中止：丢弃预筛阶段派生出的高度种子候选，绝不拿它拼出“成功结果”。
+        state->heightSeedCands.clear();
+    }
     if (!state->heightSeedCands.empty()) {
         size_t added = 0;
         for (const auto& hc : state->heightSeedCands) {
@@ -1849,8 +1934,21 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
 
     const std::vector<slime::AfkCandidate>& cands = result->candidates;
     const slime::AfkPlanOptions& o = result->options;
+    // v3.19.0（strict-backend）：实际发生的 GPU 阶段（不是“请求过 GPU”）。
+    const bool gpuPrescanUsed = result->gpuActivity.prescanUsed.load(std::memory_order_relaxed);
+    const bool gpuCoverageUsed = result->gpuActivity.coverageUsed.load(std::memory_order_relaxed);
+    const bool gpuSampleUsed = result->gpuActivity.sampleUsed.load(std::memory_order_relaxed);
+    const bool gpuAnyUsed = gpuPrescanUsed || gpuCoverageUsed || gpuSampleUsed;
     if (result->cancelled) {
         setStatus(slime::ui::tr(slime::ui::t("ui.397b1272aec8")));
+    } else if (result->gpuFailed) {
+        // 严格 GPU：GPU 阶段失败/不可用 ⇒ 明确报错；本次没有回退 CPU，也没有结果。
+        const QString msg = result->gpuError.empty()
+                                ? QStringLiteral("严格 GPU 模式失败（未回退 CPU）")
+                                : QString::fromStdString(result->gpuError);
+        setStatus(msg);
+        addFeedback(0, msg);
+        Logger::warning("环形搜索已中止（严格 GPU）：" + msg.toStdString());
     } else if (result->phaseAccelerated && result->prescanUsed) {
         addFeedback(2, slime::ui::tr(slime::ui::t("ui.ring_phase_used")));
     } else if (result->k3Used && result->prescanUsed) {
@@ -1863,12 +1961,25 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
     }
     // v3.15.x（flow-k3-cache）：预筛来源（缓存位图 / GPU）只进日志，不改 UI 文案。
     if (result->autoPrescan && result->prescanUsed) {
-        std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s seedCache=%s）\n",
-                     result->prescanCacheHit ? "预筛种子缓存"
-                                             : (result->cpuPrescanUsed ? "CPU 正方形预筛"
-                                                                       : (result->cachePrescanUsed ? "缓存位图" : "GPU")),
+        std::fprintf(stderr, "[环形] 预筛来源：%s（cachePrescanUsed=%s seedCache=%s cpuPrescan=%s gpuPrescan=%s）\n",
+                     result->prescanCacheHit
+                         ? "预筛种子缓存"
+                         : (result->cpuPrescanUsed
+                                ? "CPU 正方形预筛"
+                                : (result->cachePrescanUsed
+                                       ? "缓存位图"
+                                       : (gpuPrescanUsed ? "GPU prescanSeeds" : "未知"))),
                      result->cachePrescanUsed ? "true" : "false",
-                     result->prescanCacheHit ? "true" : "false");
+                     result->prescanCacheHit ? "true" : "false",
+                     result->cpuPrescanUsed ? "true" : "false", gpuPrescanUsed ? "true" : "false");
+    }
+    if (gpuCoverageUsed || gpuSampleUsed) {
+        std::fprintf(stderr,
+                     "[环形] GPU 规划阶段：annulusCoverage=%s（%d 次成功），sampleRingScores=%s（%d 次成功）\n",
+                     gpuCoverageUsed ? "true" : "false",
+                     result->gpuActivity.coverageCalls.load(std::memory_order_relaxed),
+                     gpuSampleUsed ? "true" : "false",
+                     result->gpuActivity.sampleCalls.load(std::memory_order_relaxed));
     }
     if (m_resultsNotice) {
         const int got = static_cast<int>(cands.size());
@@ -1908,25 +2019,44 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         m_ringUiState.reset();
         if (m_w->progressStage) m_w->progressStage->setText(ringPhaseName(6));
         if (m_w->searchStage)
-            m_w->searchStage->setText(result->cancelled ? slime::ui::t("ui.ring_progress_cancelled_short")
-                                                        : ringPhaseName(6));
+            m_w->searchStage->setText(
+                result->cancelled
+                    ? slime::ui::t("ui.ring_progress_cancelled_short")
+                    : (result->gpuFailed ? slime::ui::t("ui.ring_stage_failed_short") : ringPhaseName(6)));
         if (m_w->progressElapsed)
             m_w->progressElapsed->setText(slime::ui::t("ui.1bb9e1587450").arg(elapsedSecs, 0, 'f', 1));
         if (m_w->progressInfo)
-            m_w->progressInfo->setText(result->cancelled ? slime::ui::t("ui.ring_progress_cancelled_short")
-                                                         : slime::ui::t("ui.ring_progress_done_short"));
+            m_w->progressInfo->setText(
+                result->cancelled
+                    ? slime::ui::t("ui.ring_progress_cancelled_short")
+                    : (result->gpuFailed ? QString::fromStdString(result->gpuError)
+                                         : slime::ui::t("ui.ring_progress_done_short")));
         if (m_progressStream) {
             const QString stamp = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
             if (result->cancelled) {
                 m_progressStream->appendRawLine(
                     slime::ui::t("ui.ring_progress_cancelled").arg(stamp).arg(elapsedSecs, 0, 'f', 1));
+            } else if (result->gpuFailed) {
+                m_progressStream->appendRawLine(
+                    slime::ui::t("ui.ring_progress_gpu_failed")
+                        .arg(stamp)
+                        .arg(elapsedSecs, 0, 'f', 1)
+                        .arg(QString::fromStdString(result->gpuError)));
             } else {
                 QString source = slime::ui::t("ui.ring_source_sampling");
-                if (result->prescanUsed)
-                    source = result->prescanCacheHit
-                                 ? slime::ui::t("ui.ring_source_seed_cache")
-                                 : (result->cachePrescanUsed ? slime::ui::t("ui.ring_source_cache")
-                                                             : slime::ui::t("ui.ring_source_gpu"));
+                if (result->prescanUsed) {
+                    if (result->prescanCacheHit)
+                        source = slime::ui::t("ui.ring_source_seed_cache");
+                    else if (result->cpuPrescanUsed)
+                        source = slime::ui::t("ui.ring_source_cpu_prescan");
+                    else if (result->cachePrescanUsed)
+                        source = slime::ui::t("ui.ring_source_cache");
+                    else if (gpuPrescanUsed)
+                        source = slime::ui::t("ui.ring_source_gpu");
+                } else if (gpuCoverageUsed || gpuSampleUsed) {
+                    // 快速/精确档没有预筛：GPU 覆盖/采样阶段也必须在来源里算作 GPU。
+                    source = slime::ui::t("ui.ring_source_gpu_plan");
+                }
                 QString extra = slime::ui::t("ui.6c29e3499ee0");
                 if (result->phaseAccelerated)
                     extra = slime::ui::t("ui.ring_scan_phase");
@@ -1949,10 +2079,19 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                             .arg(result->scatterSamples)
                             .arg(static_cast<qulonglong>(result->scatterSeed)));
                 }
+                if (gpuAnyUsed) {
+                    m_progressStream->appendRawLine(
+                        slime::ui::t("ui.ring_gpu_stage_summary")
+                            .arg(gpuPrescanUsed ? 1 : 0)
+                            .arg(gpuCoverageUsed ? 1 : 0)
+                            .arg(result->gpuActivity.coverageCalls.load(std::memory_order_relaxed))
+                            .arg(gpuSampleUsed ? 1 : 0)
+                            .arg(result->gpuActivity.sampleCalls.load(std::memory_order_relaxed)));
+                }
             }
         }
     }
-    if (result->cancelled) {
+    if (result->cancelled || result->gpuFailed) {
         m_lastAfk.clear();
         m_lastOutcome = SearchOutcome{};
         m_hasLastOutcome = false;
@@ -1974,7 +2113,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                             : std::chrono::duration<double>(std::chrono::steady_clock::now() - result->started)
                                   .count();
     // v3.15.x（耗时函数拟合）：成功的环形搜索记录一条本机样本。
-    if (!result->cancelled && m_settings.timingFitEnabled && secs > 0.0) {
+    if (!result->cancelled && !result->gpuFailed && m_settings.timingFitEnabled && secs > 0.0) {
         slime::TimingSample sample;
         sample.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch())
@@ -1983,16 +2122,16 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         sample.ctx.kind = slime::TimingKind::Ring;
         sample.ctx.version = result->version;
         // v3.15.4（GPU 开关审计）：预筛来源 = 种子缓存/缓存位图 ⇒ 缓存样本（2）；
-        //   只有确实由 GPU 会话完成预筛才算 GPU 样本（1）。旧实现把「缓存位图预筛」也标成
-        //   GPU，且不看本次是否真的注入了 GPU 会话。
+        //   只有确实由 GPU 会话完成预筛才算 GPU 样本（1）。
+        // v3.19.0（strict-backend）：CPU 正方形预筛不是 GPU；GPU annulusCoverage/sampleRingScores
+        //   也是实际 GPU 使用 ⇒ gpuUsed 覆盖全部真实 GPU 阶段（旧实现只认 prescanSeeds）。
         const bool ringCachePrescan = result->prescanCacheHit || result->cachePrescanUsed;
-        const bool ringGpuPrescan = result->gpu && result->prescanUsed && !ringCachePrescan;
-        sample.ctx.sourceClass = ringCachePrescan ? 2 : (result->prescanUsed ? 1 : 0);
+        sample.ctx.sourceClass = ringCachePrescan ? 2 : (gpuPrescanUsed ? 1 : 0);
         sample.ctx.variant = result->phaseAccelerated ? 4
                                             : result->k3Used ? 3
                                             : (result->autoPrescan ? 2
                                                                    : (result->options.scanStride == 1 ? 1 : 0));
-        sample.ctx.gpuUsed = ringGpuPrescan;
+        sample.ctx.gpuUsed = gpuAnyUsed;
         sample.ctx.cacheUsed = ringCachePrescan;
         sample.ctx.threads = 1;
         const int64_t areaChunks = static_cast<int64_t>(result->spanX) * result->spanZ;
@@ -2004,7 +2143,7 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
                                                         static_cast<int64_t>(result->scatterSamples)));
         sample.ctx.targetCount = result->requestedTopN;
         sample.ctx.deviceKey = slime::TimingModel::currentDeviceKey(
-            ringGpuPrescan && result->gpu ? result->gpu->deviceName() : std::string());
+            gpuAnyUsed && result->gpu ? result->gpu->deviceName() : std::string());
         sample.refineMs = result->heightRefineMs;
         sample.totalMs = secs * 1000.0;
         slime::TimingModel::instance().observe(sample);
@@ -2062,11 +2201,24 @@ void MainWindow::finishRingSearch(const RingSearchResultPtr& result)
         st.insert(QStringLiteral("min_density"), o.minCoverage);
         st.insert(QStringLiteral("min_separation"), o.minSeparation);
         st.insert(QStringLiteral("sim_distance"), result->simDistance);
+        // v3.19.0：遥测按“实际 GPU 阶段”上报（不是请求/注入），严格模式与 CPU 预筛不再冒充 GPU。
+        st.insert(QStringLiteral("gpu_required"), result->gpuRequired);
+        st.insert(QStringLiteral("gpu_prescan"), gpuPrescanUsed);
+        st.insert(QStringLiteral("gpu_coverage"), gpuCoverageUsed);
+        st.insert(QStringLiteral("gpu_coverage_calls"),
+                  result->gpuActivity.coverageCalls.load(std::memory_order_relaxed));
+        st.insert(QStringLiteral("gpu_sample"), gpuSampleUsed);
+        st.insert(QStringLiteral("gpu_sample_calls"),
+                  result->gpuActivity.sampleCalls.load(std::memory_order_relaxed));
+        st.insert(QStringLiteral("cpu_prescan"), result->cpuPrescanUsed);
+        st.insert(QStringLiteral("cache_prescan"), result->cachePrescanUsed);
+        st.insert(QStringLiteral("seed_cache_hit"),
+                  result->prescanCacheHit.load(std::memory_order_relaxed));
         const QString seedStr = result->bedrock ? QString()
                                                 : QString::number(result->seed);
         const QJsonObject search = buildTelemetrySearch(
             seedStr, result->bedrock, QStringLiteral("ring"), ringMode,
-            info.region, result->startX, result->startZ, st, out, result->gpuScanEnabled);
+            info.region, result->startX, result->startZ, st, out, gpuAnyUsed);
         m_telemetry->reportSearchDetailed(
             QString::fromLatin1(kAppVersion),
             result->gpu ? QString::fromStdString(result->gpu->deviceName()) : QString(), search);
