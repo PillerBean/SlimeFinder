@@ -839,7 +839,7 @@ static int runGpuScanStage(const SearchOptions& opt,
 
     // v3.12.1：缓存已经完整覆盖时不需要 GPU 重新判定；直接让经典 CPU 路径
     //   走「缓存位图填充」快路径（实测 4.19M 区块约 0.2 ms 扫描，而不是 GPU 重算）。
-    if (useCache && !collectNew) {
+    if (useCache && !collectNew && opt.cache->covers(opt.region())) {
         // 2 = 本次不需要 GPU 重算（缓存完整覆盖），不是 GPU 失败。
         errOut.clear();
         return 2;
@@ -977,9 +977,11 @@ static int runGpuScanStage(const SearchOptions& opt,
     //   仅当瓦片在行内按 64 对齐、且宽度是 64 的整数倍时可用；否则该瓦片回退字节路径。
     // v3.7.4：Java / 基岩都走打包字内核；但**缓存路径必须走字节路径**，
     //   因为逐行集成里包含「缓存覆盖段回读」与 collectNew 的记账，打包字快路径会绕过它们。
-    // SLIME_GPU_NO_WORDS=1：诊断用，强制旧字节瓦片路径做 A/B。
-    const bool wordsCapable = !useCache && !collectNew &&
-                              !(std::getenv("SLIME_GPU_NO_WORDS") && std::string(std::getenv("SLIME_GPU_NO_WORDS")) == "1");
+    // SLIME_GPU_NO_WORDS=1：诊断用，强制旧字节瓦片路径做 A/B（严格 GPU 模式忽略该开关）。
+    // 严格模式下，字路径可用而调用失败时不再静默改走字节路径，而是直接报错。
+    const char* noWordsEnv = std::getenv("SLIME_GPU_NO_WORDS");
+    const bool noWordsForced = noWordsEnv && std::string(noWordsEnv) == "1";
+    const bool wordsCapable = !useCache && !collectNew && !(noWordsForced && !opt.gpuRequired);
     // v3.16.x：不再要求瓦片 64 对齐；按起始偏移把字瓦片移位 OR 进位图。
     const auto integrateTileWords = [&](const GpuTile& t, const std::vector<uint64_t>& w) {
         const int64_t wpr = (t.tw + 63) / 64;
@@ -1022,16 +1024,38 @@ static int runGpuScanStage(const SearchOptions& opt,
                                  bool& usedWords, std::string& err) -> bool {
             usedWords = false;
             if (wordsCapable) {
+                const uint64_t wantWords =
+                    static_cast<uint64_t>((t.tw + 63) / 64) * static_cast<uint64_t>(t.tz);
+                std::string wErr;
                 if (opt.gpuScan->scanRectWords(opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs),
                                                static_cast<int>(z0 + t.zA), static_cast<int>(t.tw),
-                                               static_cast<int>(t.tz), w, &err)) {
-                    usedWords = true;
-                    return true;
+                                               static_cast<int>(t.tz), w, &wErr)) {
+                    if (w.size() == wantWords) {
+                        usedWords = true;
+                        return true;
+                    }
+                    err = "GPU 字扫描输出长度不符（期望 " + std::to_string(wantWords) + " 字，实际 " +
+                          std::to_string(w.size()) + " 字）";
+                    if (opt.gpuRequired) return false;
+                } else if (opt.gpuRequired) {
+                    err = "GPU 字扫描失败（严格 GPU 模式不允许静默改用字节路径）：" +
+                          (wErr.empty() ? std::string("未知错误") : wErr);
+                    return false;
                 }
             }
-            return opt.gpuScan->scanRect(opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs),
-                                         static_cast<int>(z0 + t.zA), static_cast<int>(t.tw),
-                                         static_cast<int>(t.tz), b, &err);
+            const bool ok = opt.gpuScan->scanRect(
+                opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs), static_cast<int>(z0 + t.zA),
+                static_cast<int>(t.tw), static_cast<int>(t.tz), b, &err);
+            if (!ok) return false;
+            if (opt.gpuRequired) {
+                const uint64_t want = static_cast<uint64_t>(t.tw) * static_cast<uint64_t>(t.tz);
+                if (b.size() != want) {
+                    err = "GPU 字节扫描输出长度不符（期望 " + std::to_string(want) + " 字节，实际 " +
+                          std::to_string(b.size()) + " 字节）";
+                    return false;
+                }
+            }
+            return true;
         };
         const auto integrateTile = [&](const GpuTile& t, const std::vector<uint8_t>& b,
                                        const std::vector<uint64_t>& w, bool usedWords) {
@@ -1097,10 +1121,23 @@ static int runGpuScanStage(const SearchOptions& opt,
         const unsigned long long tScan0 = kScanProfileOn ? __rdtsc() : 0ULL;
         bool usedWords = false;
         if (wordsCapable) {
+            const uint64_t wantWords =
+                static_cast<uint64_t>((t.tw + 63) / 64) * static_cast<uint64_t>(t.tz);
+            std::string wErr;
             if (opt.gpuScan->scanRectWords(opt.version, opt.worldSeed, static_cast<int>(x0 + t.xs),
                                            static_cast<int>(z0 + t.zA), static_cast<int>(t.tw),
-                                           static_cast<int>(t.tz), seqWords, &err)) {
-                usedWords = true;
+                                           static_cast<int>(t.tz), seqWords, &wErr)) {
+                if (seqWords.size() == wantWords) {
+                    usedWords = true;
+                } else if (opt.gpuRequired) {
+                    errOut = "GPU 字扫描输出长度不符（期望 " + std::to_string(wantWords) +
+                             " 字，实际 " + std::to_string(seqWords.size()) + " 字）";
+                    return 0;
+                }
+            } else if (opt.gpuRequired) {
+                errOut = "GPU 字扫描失败（严格 GPU 模式不允许静默改用字节路径）：" +
+                         (wErr.empty() ? std::string("未知错误") : wErr);
+                return 0;
             }
         }
         if (!usedWords) {
@@ -1110,6 +1147,14 @@ static int runGpuScanStage(const SearchOptions& opt,
             if (!ok) {
                 errOut = err.empty() ? "GPU 扫描失败" : err;
                 return 0;
+            }
+            if (opt.gpuRequired) {
+                const uint64_t want = static_cast<uint64_t>(t.tw) * static_cast<uint64_t>(t.tz);
+                if (bytes.size() != want) {
+                    errOut = "GPU 字节扫描输出长度不符（期望 " + std::to_string(want) +
+                             " 字节，实际 " + std::to_string(bytes.size()) + " 字节）";
+                    return 0;
+                }
             }
         }
         const unsigned long long tScan1 = kScanProfileOn ? __rdtsc() : 0ULL;
@@ -1146,6 +1191,519 @@ static int runGpuScanStage(const SearchOptions& opt,
         scanEm.report(chunksDone, totalChunks, speed, eta);
     }
     return 1;
+}
+
+// ==================== v3.19.0 严格 GPU 图案匹配 ====================
+// 严格 GPU 模式（SearchOptions::gpuRequired）下不允许因环境开关 / 厂商 / 缓存 /
+// 图案尺寸 / 命中上限等原因改用 CPU 匹配：
+//   * ≤32×32 的图案直接调用 GPU pattern_stream（内核的行掩码是 uint32）；
+//   * 更大的图案（validate 上限 64×64）按 ≤32 行 × ≤32 列切成子图案，各片在 GPU 上
+//     匹配后由宿主按锚点求交 —— 宿主只做集合归并，不做任何图案判定；
+//   * 命中超过单次回读上限时，单变体先尝试 countOnly + 局部窗口的精确恢复；
+//     否则把锚点矩形二分后逐块 GPU 枚举并合并（仍全部在 GPU 上计算）。
+// 任何 GPU 调用失败 / 返回越界结果都直接令本次搜索失败，不回退 CPU。
+struct GpuPatternPiece {
+    int rowOff = 0;
+    int colOff = 0;
+    int rows = 0;
+    int cols = 0;
+    std::vector<uint32_t> en;
+    std::vector<uint32_t> gr;
+};
+
+static std::vector<GpuPatternPiece> buildGpuPatternPieces(const VariantMasks& vm)
+{
+    std::vector<GpuPatternPiece> pieces;
+    for (int r0 = 0; r0 < vm.rows; r0 += 32) {
+        const int rLen = (std::min)(32, vm.rows - r0);
+        for (int c0 = 0; c0 < vm.cols; c0 += 32) {
+            const int cLen = (std::min)(32, vm.cols - c0);
+            const uint32_t colMask = (cLen >= 32) ? 0xFFFFFFFFu : ((1u << cLen) - 1u);
+            GpuPatternPiece pc;
+            pc.rowOff = r0;
+            pc.colOff = c0;
+            pc.rows = rLen;
+            pc.cols = cLen;
+            pc.en.resize(static_cast<size_t>(rLen));
+            pc.gr.resize(static_cast<size_t>(rLen));
+            bool any = false;
+            for (int rr = 0; rr < rLen; ++rr) {
+                const uint64_t e = vm.enf[static_cast<size_t>(r0 + rr)] >> c0;
+                const uint64_t g = vm.grn[static_cast<size_t>(r0 + rr)] >> c0;
+                pc.en[static_cast<size_t>(rr)] = static_cast<uint32_t>(e & colMask);
+                pc.gr[static_cast<size_t>(rr)] = static_cast<uint32_t>(g & colMask);
+                if (pc.en[static_cast<size_t>(rr)] != 0) any = true;
+            }
+            if (any) pieces.push_back(std::move(pc));
+        }
+    }
+    return pieces;
+}
+
+// 严格 GPU 模式的前置条件：必须注入的是“可用的真实 GPU 提供者”。
+// 自检（GpuScan::selfCheck）由调用方在注入前完成；这里再做一次轻量兜底，避免绕过
+// gpuScanAttempted 直接把空/不可用提供者带入 CPU 扫描或匹配。
+static bool strictGpuProviderReady(const SearchOptions& opt, std::string& err)
+{
+    if (!opt.gpuScan) {
+        err = "严格 GPU 模式要求 GPU 后端，但未注入 GPU 提供者（gpuScan 为空）";
+        return false;
+    }
+    if (!opt.gpuScan->available()) {
+        err = "严格 GPU 模式要求 GPU 后端，但 GPU 提供者不可用（available=false）";
+        return false;
+    }
+    if (!opt.gpuScan->isGpuDevice()) {
+        err = "严格 GPU 模式要求真实物理 GPU，但当前提供者不是 GPU 设备（isGpuDevice=false）";
+        return false;
+    }
+    return true;
+}
+
+// 严格 GPU 图案搜索：一次在 GPU 上完成史莱姆判定 + 图案匹配（不建 CPU 位图、不做 CPU 匹配）。
+// 成功后补全 out（results/totalFound/stats/gpuMatchUsed）并返回；失败设置 out.error。
+static void runStrictGpuPatternStage(const SearchOptions& opt,
+                                     const std::atomic<bool>& cancel,
+                                     const ProgressFn& progress,
+                                     SearchOutcome& out)
+{
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    const auto elapsedMs = [&t0]() {
+        return std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+    };
+
+    const int64_t x0 = opt.minX, z0 = opt.minZ;
+    const int64_t W = static_cast<int64_t>(opt.maxX) - x0 + 1;
+    const int64_t H = static_cast<int64_t>(opt.maxZ) - z0 + 1;
+    const int64_t totalChunks = W * H;
+
+    // 变体构造顺序与 CPU 路径一致；完全相同的旋转变体去重（避免重复 GPU 计算）。
+    std::vector<VariantMasks> variants;
+    variants.push_back(makeVariant(opt.pattern));
+    if (!opt.directionLocked) {
+        Pattern rotated = opt.pattern;
+        for (int i = 0; i < 3; ++i) {
+            rotated = rotated.rotated();
+            variants.push_back(makeVariant(rotated));
+        }
+    }
+    {
+        const auto sameVariant = [](const VariantMasks& a, const VariantMasks& b) {
+            return a.rows == b.rows && a.cols == b.cols && a.allIgnore == b.allIgnore &&
+                   a.enf == b.enf && a.grn == b.grn;
+        };
+        std::vector<VariantMasks> unique;
+        unique.reserve(variants.size());
+        for (const VariantMasks& vm : variants) {
+            bool dup = false;
+            for (const VariantMasks& u : unique) {
+                if (sameVariant(vm, u)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) unique.push_back(vm);
+        }
+        variants.swap(unique);
+    }
+
+    struct VariantPlan {
+        const VariantMasks* vm = nullptr;
+        std::vector<GpuPatternPiece> pieces;
+        int64_t axMin = 0, axMax = -1, azMin = 0, azMax = -1;
+        int64_t nAx = 0, nAz = 0;
+        bool allIgnore = false;
+    };
+    std::vector<VariantPlan> plans;
+    plans.reserve(variants.size());
+    bool anyWindow = false;
+    int64_t totalWindows = 0;
+    for (const VariantMasks& vm : variants) {
+        VariantPlan vp;
+        vp.vm = &vm;
+        vp.axMin = x0;
+        vp.axMax = static_cast<int64_t>(opt.maxX) - vm.cols + 1;
+        vp.azMin = z0;
+        vp.azMax = static_cast<int64_t>(opt.maxZ) - vm.rows + 1;
+        vp.nAx = (std::max)(int64_t{ 0 }, vp.axMax - vp.axMin + 1);
+        vp.nAz = (std::max)(int64_t{ 0 }, vp.azMax - vp.azMin + 1);
+        vp.allIgnore = vm.allIgnore;
+        if (!vp.allIgnore) vp.pieces = buildGpuPatternPieces(vm);
+        if (!vm.allIgnore && vp.pieces.empty()) vp.allIgnore = true; // 全部为 Ignore = 无约束
+        if (!vp.allIgnore && vp.nAx > 0 && vp.nAz > 0) {
+            anyWindow = true;
+            totalWindows += vp.nAx * vp.nAz;
+        }
+        plans.push_back(std::move(vp));
+    }
+
+    // 没有任何可匹配的窗口（全灰图案 / 范围小于图案）：语义上的空结果。
+    // 此时没有搜索计算可做，保持 gpuMatchUsed=false（不虚构 GPU 使用）。
+    if (!anyWindow) {
+        out.ok = true;
+        out.totalFound = 0;
+        out.stoppedEarly = false;
+        out.stats.scannedChunks = totalChunks;
+        out.stats.windowsEvaluated = 0;
+        out.stats.scanMs = elapsedMs();
+        out.stats.matchMs = out.stats.scanMs;
+        out.stats.totalMs = out.stats.scanMs;
+        out.stats.threadsUsed = opt.threads;
+        if (opt.liveTotal) opt.liveTotal->store(totalChunks, std::memory_order_relaxed);
+        if (opt.liveScanned) opt.liveScanned->fetch_add(totalChunks, std::memory_order_relaxed);
+        if (progress) progress(kMatchFrac1, false, 0.0, 0.0);
+        return;
+    }
+
+    const bool singleVariant = variants.size() == 1;
+    int64_t cap = 4'000'000;
+    if (opt.gpuHostBudgetBytes > 0) {
+        cap = (std::max)(int64_t{ 256 }, (std::min)(cap, opt.gpuHostBudgetBytes / 32));
+    }
+    const uint32_t perCallCap = static_cast<uint32_t>((std::min)(cap, int64_t{ 4'000'000 }));
+    // 自适应分块时单次调用的命中回读上限：更小的块便于把内存/回读控制在有界范围。
+    const uint32_t tileCap = static_cast<uint32_t>((std::min)(cap, int64_t{ 1'000'000 }));
+
+    TopNHeap heap(opt.targetCount);
+    std::map<std::array<int, 4>, Scored> seenGpu;
+    int64_t foundGpu = 0;
+    int64_t variantBase = 0;
+
+    const auto fail = [&](const std::string& msg) {
+        out.ok = false;
+        out.error = "GPU 图案匹配失败，已停止（严格 GPU 模式未回退 CPU）：" + msg;
+        out.gpuFallbackReason = "GPU 图案匹配失败（未回退 CPU）：" + msg;
+        out.stats.totalMs = elapsedMs();
+        out.stats.matchMs = out.stats.totalMs;
+    };
+    const auto cancelHere = [&]() {
+        out.cancelled = true;
+        out.ok = false;
+        out.stats.totalMs = elapsedMs();
+    };
+
+    const auto makeParams = [&](const GpuPatternPiece& pc, int64_t axMin, int64_t axMax,
+                                int64_t azMin, int64_t azMax, uint32_t maxResults) {
+        PatternMatchParams pp;
+        pp.version = opt.version;
+        pp.worldSeed = opt.worldSeed;
+        pp.axMin = axMin + pc.colOff;
+        pp.axMax = axMax + pc.colOff;
+        pp.azMin = azMin + pc.rowOff;
+        pp.azMax = azMax + pc.rowOff;
+        pp.rows = pc.rows;
+        pp.cols = pc.cols;
+        pp.enableMasks = pc.en.data();
+        pp.greenMasks = pc.gr.data();
+        pp.maxResults = static_cast<int64_t>(maxResults);
+        return pp;
+    };
+
+    const auto consumeAnchors = [&](const VariantPlan& vp, int64_t ax, int64_t az) {
+        const int64_t cols = vp.vm->cols;
+        const int64_t rows = vp.vm->rows;
+        const int64_t off2x = 2 * ax + (cols - 1) - 2 * static_cast<int64_t>(opt.startX);
+        const int64_t off2z = 2 * az + (rows - 1) - 2 * static_cast<int64_t>(opt.startZ);
+        const int64_t d2 = off2x * off2x + off2z * off2z;
+        const int64_t rank = variantBase + (ax - vp.axMin) * vp.nAz + (az - vp.azMin);
+        const MatchResult m{ static_cast<int>(ax), static_cast<int>(ax + cols - 1),
+                             static_cast<int>(az), static_cast<int>(az + rows - 1) };
+        if (singleVariant) {
+            ++foundGpu;
+            if (heap.full() && d2 > heap.worstD2()) return;
+            heap.push(Scored{ m, 0.5 * std::sqrt(static_cast<double>(d2)), rank, d2 });
+        } else {
+            const std::array<int, 4> key{ m.minX, m.maxX, m.minZ, m.maxZ };
+            if (seenGpu.find(key) != seenGpu.end()) return;
+            seenGpu.emplace(key, Scored{ m, 0.5 * std::sqrt(static_cast<double>(d2)), rank, d2 });
+        }
+    };
+
+    // 单变体 / 单片的精确恢复：GPU countOnly 得全图命中数，再在起点附近用 GPU
+    // 枚举局部窗口并按边界距离证明全局 top-N 已完整（与旧 GPU 图案路径同一算法）。
+    const auto denseRecover = [&](const VariantPlan& vp, int64_t anchorCount,
+                                  std::vector<MatchResult>& resultOut, uint32_t& totalHitsOut) -> bool {
+        if (!singleVariant || vp.pieces.size() != 1) return false;
+        const GpuPatternPiece& pc = vp.pieces[0];
+        std::string denseErr;
+        uint32_t totalHits = 0;
+        PatternMatchParams cp = makeParams(pc, vp.axMin, vp.axMax, vp.azMin, vp.azMax, 1);
+        cp.countOnly = true;
+        cp.outTruncated = nullptr;
+        cp.outTotalHits = &totalHits;
+        std::vector<MatchResult> dummy;
+        if (!opt.gpuScan->matchPattern(cp, cancel, dummy, &denseErr)) return false;
+        if (totalHits == 0 || totalHits == 0xFFFFFFFFu) return false;
+        const double density = static_cast<double>(totalHits) / static_cast<double>(anchorCount);
+        if (!(density > 0.0)) return false;
+        const double target = static_cast<double>((std::max)(int64_t{ 1 }, opt.targetCount));
+        const double needArea = (std::max)(64.0, target * 8.0 / density);
+        int64_t R = (std::max)(int64_t{ 32 },
+                               static_cast<int64_t>(std::ceil(std::sqrt(needArea) * 0.5)) +
+                                   (std::max)(vp.vm->cols, vp.vm->rows));
+        const int64_t spanX = vp.axMax - vp.axMin + 1;
+        const int64_t spanZ = vp.azMax - vp.azMin + 1;
+        for (int iter = 0; iter < 10; ++iter) {
+            if (cancel.load(std::memory_order_relaxed)) return false;
+            const int64_t lx0 = (std::max)(vp.axMin, static_cast<int64_t>(opt.startX) - R);
+            const int64_t lx1 = (std::min)(vp.axMax, static_cast<int64_t>(opt.startX) + R);
+            const int64_t lz0 = (std::max)(vp.azMin, static_cast<int64_t>(opt.startZ) - R);
+            const int64_t lz1 = (std::min)(vp.azMax, static_cast<int64_t>(opt.startZ) + R);
+            if (lx0 > lx1 || lz0 > lz1) return false;
+            const double expected = density * static_cast<double>(lx1 - lx0 + 1) *
+                                    static_cast<double>(lz1 - lz0 + 1);
+            if (expected > 2'000'000.0) {
+                R /= 2;
+                if (R < 8) return false;
+                continue;
+            }
+            const int64_t capLocal = (std::max)(
+                int64_t{ 4096 },
+                (std::min)(int64_t{ 4'000'000 }, static_cast<int64_t>(expected * 8.0) + 1024));
+            PatternMatchParams lp =
+                makeParams(pc, lx0, lx1, lz0, lz1,
+                           static_cast<uint32_t>((std::min)(capLocal, int64_t{ 4'000'000 })));
+            bool localTruncated = false;
+            lp.outTruncated = &localTruncated;
+            std::vector<MatchResult> localRes;
+            if (!opt.gpuScan->matchPattern(lp, cancel, localRes, &denseErr)) return false;
+            if (localTruncated) return false;
+            TopNHeap localHeap(opt.targetCount);
+            for (const MatchResult& m : localRes) {
+                // 子片锚点坐标 → 完整图案锚点坐标（≤32 切片时 colOff/rowOff 可能非零）。
+                const int64_t ax = static_cast<int64_t>(m.minX) - pc.colOff;
+                const int64_t az = static_cast<int64_t>(m.minZ) - pc.rowOff;
+                if (ax < lx0 || ax > lx1 || az < lz0 || az > lz1 ||
+                    m.maxX != m.minX + pc.cols - 1 || m.maxZ != m.minZ + pc.rows - 1) {
+                    return false;
+                }
+                const int64_t off2x = 2 * ax + (vp.vm->cols - 1) -
+                                      2 * static_cast<int64_t>(opt.startX);
+                const int64_t off2z = 2 * az + (vp.vm->rows - 1) -
+                                      2 * static_cast<int64_t>(opt.startZ);
+                const int64_t d2 = off2x * off2x + off2z * off2z;
+                if (localHeap.full() && d2 > localHeap.worstD2()) continue;
+                const int64_t rank =
+                    (ax - vp.axMin) * (vp.azMax - vp.azMin + 1) + (az - vp.azMin);
+                const MatchResult full{ static_cast<int>(ax),
+                                        static_cast<int>(ax + vp.vm->cols - 1),
+                                        static_cast<int>(az),
+                                        static_cast<int>(az + vp.vm->rows - 1) };
+                localHeap.push(Scored{ full, 0.5 * std::sqrt(static_cast<double>(d2)), rank, d2 });
+            }
+            double boundary = std::numeric_limits<double>::infinity();
+            const auto upd = [&](double v) {
+                if (v < boundary) boundary = v;
+            };
+            upd(static_cast<double>(opt.startX) -
+                ((static_cast<double>(lx0) - 1.0) + (vp.vm->cols - 1) * 0.5));
+            upd(((static_cast<double>(lx1) + 1.0) + (vp.vm->cols - 1) * 0.5) -
+                static_cast<double>(opt.startX));
+            upd(static_cast<double>(opt.startZ) -
+                ((static_cast<double>(lz0) - 1.0) + (vp.vm->rows - 1) * 0.5));
+            upd(((static_cast<double>(lz1) + 1.0) + (vp.vm->rows - 1) * 0.5) -
+                static_cast<double>(opt.startZ));
+            boundary = (std::max)(0.0, boundary);
+            if (localHeap.full() && localHeap.worstDist() < boundary - 1e-9) {
+                resultOut.clear();
+                for (const Scored& sc : localHeap.sorted()) resultOut.push_back(sc.m);
+                totalHitsOut = totalHits;
+                return true;
+            }
+            if (R >= (std::max)(spanX, spanZ)) return false;
+            R *= 2;
+        }
+        return false;
+    };
+
+    for (const VariantPlan& vp : plans) {
+        const int64_t variantArea = vp.nAx * vp.nAz;
+        if (vp.allIgnore || variantArea <= 0) {
+            // 与 CPU / 旧 GPU 路径一致：全灰变体不产生命中，但其锚点面积计入 rank 基数。
+            if (vp.allIgnore) variantBase += variantArea;
+            continue;
+        }
+        if (cancel.load(std::memory_order_relaxed)) {
+            cancelHere();
+            return;
+        }
+
+        // 单变体 + 单片：先整区一次调用；命中超限时先尝试精确恢复，再退回二分枚举。
+        if (singleVariant && vp.pieces.size() == 1) {
+            const GpuPatternPiece& pc = vp.pieces[0];
+            PatternMatchParams pp =
+                makeParams(pc, vp.axMin, vp.axMax, vp.azMin, vp.azMax, perCallCap);
+            bool truncated = false;
+            pp.outTruncated = &truncated;
+            std::vector<MatchResult> res;
+            std::string perr;
+            if (!opt.gpuScan->matchPattern(pp, cancel, res, &perr)) {
+                if (cancel.load(std::memory_order_relaxed)) {
+                    cancelHere();
+                    return;
+                }
+                fail("pattern_stream 调用失败（rows=" + std::to_string(pc.rows) +
+                     ", cols=" + std::to_string(pc.cols) + "）：" +
+                     (perr.empty() ? std::string("未知错误") : perr));
+                return;
+            }
+            if (!truncated) {
+                for (const MatchResult& m : res) {
+                    if (m.minX < pp.axMin || m.minX > pp.axMax || m.minZ < pp.azMin ||
+                        m.minZ > pp.azMax || m.maxX != m.minX + pc.cols - 1 ||
+                        m.maxZ != m.minZ + pc.rows - 1) {
+                        fail("pattern_stream 返回了越界/形状非法的命中");
+                        return;
+                    }
+                    consumeAnchors(vp, m.minX - pc.colOff, m.minZ - pc.rowOff);
+                }
+                variantBase += variantArea;
+                continue;
+            }
+            std::vector<MatchResult> denseResults;
+            uint32_t denseTotal = 0;
+            if (denseRecover(vp, variantArea, denseResults, denseTotal)) {
+                for (const MatchResult& m : denseResults) {
+                    if (m.minX < vp.axMin || m.minX > vp.axMax || m.minZ < vp.azMin ||
+                        m.minZ > vp.azMax || m.maxX != m.minX + vp.vm->cols - 1 ||
+                        m.maxZ != m.minZ + vp.vm->rows - 1) {
+                        fail("GPU 图案精确恢复返回了越界/形状非法的命中");
+                        return;
+                    }
+                    consumeAnchors(vp, m.minX, m.minZ);
+                }
+                foundGpu = static_cast<int64_t>(denseTotal);
+                variantBase += variantArea;
+                continue;
+            }
+        }
+
+        // 通用路径：按锚点矩形二分（命中超过 tileCap 就继续切），逐块 GPU 匹配。
+        // 多片变体：同一 tile 的各片命中在宿主侧按锚点坐标求交；单片时直接消费。
+        struct Tile {
+            int64_t ax0, ax1, az0, az1;
+        };
+        std::vector<Tile> stack;
+        stack.push_back(Tile{ vp.axMin, vp.axMax, vp.azMin, vp.azMax });
+        while (!stack.empty()) {
+            if (cancel.load(std::memory_order_relaxed)) {
+                cancelHere();
+                return;
+            }
+            const Tile t = stack.back();
+            stack.pop_back();
+            if (t.ax0 > t.ax1 || t.az0 > t.az1) continue;
+            bool truncated = false;
+            std::vector<std::vector<std::pair<int32_t, int32_t>>> lists;
+            lists.reserve(vp.pieces.size());
+            for (const GpuPatternPiece& pc : vp.pieces) {
+                PatternMatchParams pp =
+                    makeParams(pc, t.ax0, t.ax1, t.az0, t.az1, tileCap);
+                bool pTrunc = false;
+                pp.outTruncated = &pTrunc;
+                std::vector<MatchResult> res;
+                std::string perr;
+                if (!opt.gpuScan->matchPattern(pp, cancel, res, &perr)) {
+                    if (cancel.load(std::memory_order_relaxed)) {
+                        cancelHere();
+                        return;
+                    }
+                    fail("pattern_stream 调用失败（rows=" + std::to_string(pc.rows) +
+                         ", cols=" + std::to_string(pc.cols) + "）：" +
+                         (perr.empty() ? std::string("未知错误") : perr));
+                    return;
+                }
+                if (pTrunc) {
+                    truncated = true;
+                    break;
+                }
+                std::vector<std::pair<int32_t, int32_t>> anchors;
+                anchors.reserve(res.size());
+                for (const MatchResult& m : res) {
+                    if (m.minX < pp.axMin || m.minX > pp.axMax || m.minZ < pp.azMin ||
+                        m.minZ > pp.azMax || m.maxX != m.minX + pc.cols - 1 ||
+                        m.maxZ != m.minZ + pc.rows - 1) {
+                        fail("pattern_stream 返回了越界/形状非法的命中");
+                        return;
+                    }
+                    anchors.emplace_back(static_cast<int32_t>(m.minX - pc.colOff),
+                                         static_cast<int32_t>(m.minZ - pc.rowOff));
+                }
+                lists.push_back(std::move(anchors));
+            }
+            if (truncated) {
+                if (t.ax0 == t.ax1 && t.az0 == t.az1) {
+                    fail("单个锚点的命中数超过单次回读上限，无法继续二分");
+                    return;
+                }
+                if ((t.ax1 - t.ax0) >= (t.az1 - t.az0)) {
+                    const int64_t mid = t.ax0 + (t.ax1 - t.ax0) / 2;
+                    stack.push_back(Tile{ mid + 1, t.ax1, t.az0, t.az1 });
+                    stack.push_back(Tile{ t.ax0, mid, t.az0, t.az1 });
+                } else {
+                    const int64_t mid = t.az0 + (t.az1 - t.az0) / 2;
+                    stack.push_back(Tile{ t.ax0, t.ax1, mid + 1, t.az1 });
+                    stack.push_back(Tile{ t.ax0, t.ax1, t.az0, mid });
+                }
+                continue;
+            }
+            if (vp.pieces.size() == 1) {
+                for (const auto& a : lists[0]) consumeAnchors(vp, a.first, a.second);
+            } else {
+                std::vector<std::pair<int32_t, int32_t>> inter = std::move(lists[0]);
+                const auto anchorKey = [](int32_t ax, int32_t az) {
+                    return (static_cast<uint64_t>(static_cast<uint32_t>(ax)) << 32) |
+                           static_cast<uint32_t>(az);
+                };
+                for (size_t pi = 1; pi < lists.size() && !inter.empty(); ++pi) {
+                    std::unordered_set<uint64_t> have;
+                    have.reserve(lists[pi].size() * 2 + 1);
+                    for (const auto& a : lists[pi]) have.insert(anchorKey(a.first, a.second));
+                    inter.erase(std::remove_if(inter.begin(), inter.end(),
+                                               [&](const auto& a) {
+                                                   return have.find(anchorKey(a.first, a.second)) ==
+                                                          have.end();
+                                               }),
+                                inter.end());
+                }
+                for (const auto& a : inter) consumeAnchors(vp, a.first, a.second);
+            }
+        }
+        variantBase += variantArea;
+    }
+
+    if (!singleVariant) {
+        for (const auto& kv : seenGpu) {
+            ++foundGpu;
+            if (heap.full() && kv.second.d2 > heap.worstD2()) continue;
+            heap.push(kv.second);
+        }
+    }
+    if (cancel.load(std::memory_order_relaxed)) {
+        cancelHere();
+        return;
+    }
+
+    const std::vector<Scored> sorted = heap.sorted();
+    out.results.clear();
+    out.results.reserve(sorted.size());
+    for (const Scored& s : sorted) out.results.push_back(s.m);
+    out.totalFound = foundGpu;
+    out.stoppedEarly = false;
+    out.truncated = false;
+    out.gpuMatchUsed = true;
+    out.gpuScanUsed = false;
+    out.stats.scannedChunks = totalChunks;
+    out.stats.windowsEvaluated = totalWindows;
+    out.stats.scanMs = elapsedMs();
+    out.stats.matchMs = out.stats.scanMs;
+    out.stats.totalMs = out.stats.scanMs;
+    out.stats.threadsUsed = opt.threads;
+    if (opt.liveTotal) opt.liveTotal->store(totalChunks, std::memory_order_relaxed);
+    if (opt.liveScanned) opt.liveScanned->fetch_add(totalChunks, std::memory_order_relaxed);
+    out.ok = true;
+    if (progress) progress(kMatchFrac1, false, 0.0, 0.0);
 }
 
 // 分块路径的匹配锚点行上限（绝对区块 z 坐标；仅分块线程内临时设置，默认不限制）
@@ -1311,6 +1869,19 @@ void SlimeEngine::run(const SearchOptions& optIn,
     SearchOptions normalized = optIn;
     const SearchOptions& opt = normalized;
 
+    // v3.19.0（strict-backend）：严格 GPU 模式在调用任何 CPU 扫描/匹配前先校验提供者；
+    // 缺失/不可用/非真实 GPU ⇒ 直接失败（不得借 gpuScanAttempted 等旧门禁绕过）。
+    if (opt.gpuRequired) {
+        std::string gpuErr;
+        if (!strictGpuProviderReady(opt, gpuErr)) {
+            out = SearchOutcome{};
+            out.ok = false;
+            out.error = gpuErr;
+            out.gpuFallbackReason = gpuErr;
+            return;
+        }
+    }
+
     // v3.3.7.2（任务书步骤 2 / P1-D）：经典路径也给出 cpu.sample / search.summary，
     // 使「慢搜索归因」在两种路径下都可用（分块路径的块级事件见 runChunked）。
     slime::perf::CpuSampler sampler;
@@ -1334,6 +1905,9 @@ void SlimeEngine::run(const SearchOptions& optIn,
         const bool amdPatternGpu = isAmdDevice(opt.gpuScan);
         // v3.16.x: 次级开关开启且 GPU 可用时不再按区域大小或方向锁定自动回退 CPU；
         // 无论旋转/小范围是否更慢都尝试 GPU 图案流式。仅 AMD 保留硬件验证保护。
+        // v3.19.0: 严格 GPU 模式跳过这套旧门禁（环境开关 / AMD / 非缓存 / ≤32×32），
+        //   由 runImpl 的 runStrictGpuPatternStage 统一走全 GPU 图案匹配。
+        if (!opt.gpuRequired) {
         if (const char* patGpu = std::getenv("SLIME_GPU_PATTERN")) {
             if (*patGpu == '1' && amdPatternGpu && !opt.useCache &&
                 !opt.buildMode && opt.gpuScan && opt.gpuScan->available()) {
@@ -1626,6 +2200,7 @@ void SlimeEngine::run(const SearchOptions& optIn,
                 }
             }
         }
+        }
     }
 
     runImpl(opt, cancel, progress, out, true);
@@ -1670,6 +2245,24 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     out.error = validate(opt);
     if (!out.error.empty()) return;
     if (cancel.load(std::memory_order_relaxed)) { out.cancelled = true; return; }
+
+    // v3.19.0（strict-backend）：严格 GPU 模式的统一入口。
+    //   * 先校验提供者（空/不可用/非真实 GPU ⇒ 在任何 CPU 扫描或匹配之前失败）；
+    //   * 非构建模式：扫描 + 图案匹配全部由 GPU pattern_stream 完成，随后直接返回；
+    //   * 构建模式不做匹配，继续走下方分块 GPU 扫描 + 写缓存路径。
+    if (opt.gpuRequired) {
+        std::string gpuErr;
+        if (!strictGpuProviderReady(opt, gpuErr)) {
+            out.ok = false;
+            out.error = gpuErr;
+            out.gpuFallbackReason = gpuErr;
+            return;
+        }
+        if (!opt.buildMode) {
+            runStrictGpuPatternStage(opt, cancel, progress, out);
+            return;
+        }
+    }
 
     const Version version = opt.version;
     const int64_t worldSeed = opt.worldSeed;
@@ -1807,20 +2400,27 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     };
 
     int gpuStage = 0;
-    bool gpuScanAttempted = false;
     std::string gpuStageErr;
-    // v3.8.0：缓存构建模式一律走 CPU —— 构建要逐区块位图去重后写缓存，GPU 扫描阶段
-    //   不产出 newCacheChunks（实测多段构建会「扫了 1.4 亿区块却一条缓存都没写」）。
+    // v3.17.2：构建模式已由 runGpuScanStage 的 collectNew 支持（从 GPU 位图收集新条目），
+    //   旧注释中的“构建一律走 CPU”门禁已移除；严格 GPU 模式下构建同样必须用 GPU 扫描。
     // v3.16.x: GPU 主开关开启且 GPU 可用时，不再按区域大小/是否更快自动切 CPU。
-    // 是否真正执行仍由 GPU 可用性、缓存复用和构建模式保护决定。
     std::vector<uint8_t> gpuCompletedRows;
     if (!bitmapReused && opt.gpuScan && opt.gpuScan->available()) {
-        gpuScanAttempted = true;
         gpuStage = runGpuScanStage(opt, cancel, scanEm, grid, threadNew[0], gpuCompletedRows, gpuStageErr);
         if (gpuStage == 0 && std::getenv("SLIME_DEBUG")) {
-            std::fprintf(stderr, "[engine] GPU 扫描不可用，回退 CPU：%s\n", gpuStageErr.c_str());
+            if (opt.gpuRequired) {
+                std::fprintf(stderr, "[engine] GPU 扫描失败（严格模式，不回退 CPU）：%s\n",
+                             gpuStageErr.c_str());
+            } else {
+                std::fprintf(stderr, "[engine] GPU 扫描不可用，回退 CPU：%s\n", gpuStageErr.c_str());
+            }
             std::fflush(stderr);
         }
+    }
+    if (gpuStage < 0) { // v3.19.0：GPU 阶段被取消 ⇒ 直接返回，不再进入 CPU 扫描块
+        out.cancelled = true;
+        out.stats.totalMs = elapsedMs();
+        return;
     }
     out.gpuScanUsed = (gpuStage == 1);
     if (gpuStage == 0) {
@@ -1830,13 +2430,16 @@ void SlimeEngine::runImpl(const SearchOptions& opt,
     if (gpuStage == 0 && !gpuStageErr.empty() && out.gpuFallbackReason.empty()) {
         out.gpuFallbackReason = "扫描：" + gpuStageErr;
     }
-    if (opt.gpuRequired && gpuScanAttempted && gpuStage == 0) {
+    if (opt.gpuRequired && gpuStage == 0) {
+        // v3.19.0（strict-backend）：不再依赖 gpuScanAttempted —— 入口已校验提供者，
+        //   任何未走 GPU 的扫描结果（失败 / 被跳过）都必须失败，不能回退 CPU。
         if (cancel.load(std::memory_order_relaxed)) {
             out.cancelled = true;
             return;
         }
         out.ok = false;
-        out.error = "GPU 扫描失败，已停止（未回退 CPU）：" + gpuStageErr;
+        out.error = "GPU 扫描失败，已停止（严格 GPU 模式未回退 CPU）：" +
+                    (gpuStageErr.empty() ? std::string("未知错误") : gpuStageErr);
         out.gpuFallbackReason = "GPU 扫描失败（未回退 CPU）：" + gpuStageErr;
         return;
     }
@@ -3437,6 +4040,10 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
     }
     if (anyError.load(std::memory_order_relaxed)) {
         out.error = firstError;
+        // v3.19.0：失败时也保留 GPU 使用/失败原因，便于调用方展示（不再静默丢失）。
+        out.gpuScanUsed = gpuScanAny.load(std::memory_order_relaxed);
+        out.gpuMatchUsed = gpuMatchAny.load(std::memory_order_relaxed);
+        out.gpuFallbackReason = gpuFallback;
         out.stats.totalMs = elapsedMs();
         return;
     }
@@ -3537,6 +4144,9 @@ void SlimeEngine::runChunked(const SearchOptions& opt,
 HitEstimate SlimeEngine::estimateHits(const SearchOptions& opt, int maxSamples) noexcept
 {
     HitEstimate est;
+    // v3.19.0：严格 GPU 模式不做 CPU 抽样估算（没有对应的 GPU 估算内核）；
+    // 返回“不可用”而不是在 GPU 模式下偷偷用 CPU 计算，调用方按未估算处理。
+    if (opt.gpuRequired) return est;
     const int64_t W = static_cast<int64_t>(opt.maxX) - opt.minX + 1;
     const int64_t H = static_cast<int64_t>(opt.maxZ) - opt.minZ + 1;
     if (W <= 0 || H <= 0) return est;
@@ -3890,6 +4500,14 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
                             SearchOutcome& out) const noexcept
 {
     out = SearchOutcome{};
+    if (optIn.gpuRequired) {
+        std::string gpuErr;
+        if (!strictGpuProviderReady(optIn, gpuErr)) {
+            out.error = gpuErr;
+            out.gpuFallbackReason = gpuErr;
+            return;
+        }
+    }
     if (!optIn.cacheBandLoader) {
         run(optIn, cancel, progress, out);
         return;
@@ -4056,6 +4674,9 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
             }
             if (!bo.ok) {
                 out.error = bo.error;
+                out.gpuScanUsed = out.gpuScanUsed || bo.gpuScanUsed;
+                out.gpuMatchUsed = out.gpuMatchUsed || bo.gpuMatchUsed;
+                if (out.gpuFallbackReason.empty()) out.gpuFallbackReason = bo.gpuFallbackReason;
                 return;
             }
             anyOk = true;
@@ -4156,4 +4777,3 @@ void SlimeEngine::runBanded(const SearchOptions& optIn,
     if (progress) progress(1.0, false, 0.0, 0.0);
 }
 } // namespace slime
-

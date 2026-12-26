@@ -4567,6 +4567,664 @@ static void testFarmProjection()
     std::filesystem::remove(pathAir, ec);
 }
 
+// ===================== v3.19.0 严格 GPU / CPU 单后端（图案/扫描/构建） =====================
+// 不依赖 OpenCL 的 fake GPU：用 CPU 参考判定产生与真实内核同语义的输出，
+// 用来验证严格模式的门禁、失败语义、分片/命中上限恢复与结果等价性。
+class FakeStrictGpu final : public slime::GpuScan {
+public:
+    std::string device = "Fake NVIDIA GeForce RTX 4090";
+    bool avail = true;
+    bool gpuDevice = true;
+    bool failScan = false;
+    bool failWords = false;
+    bool failMatch = false;
+    mutable std::atomic<int> scanRectCalls{ 0 };
+    mutable std::atomic<int> scanRectWordsCalls{ 0 };
+    mutable std::atomic<int> matchCalls{ 0 };
+    mutable std::atomic<int> countOnlyCalls{ 0 };
+    mutable std::atomic<int> maxPatternRows{ 0 };
+    mutable std::atomic<int> maxPatternCols{ 0 };
+
+    bool available() const noexcept override { return avail; }
+    bool isGpuDevice() const noexcept override { return gpuDevice; }
+    std::string deviceName() const override { return device; }
+
+    bool scanRect(Version version, int64_t seed, int minX, int minZ, int w, int h,
+                  std::vector<uint8_t>& out, std::string* err) const override
+    {
+        scanRectCalls.fetch_add(1, std::memory_order_relaxed);
+        if (!avail || failScan || w <= 0 || h <= 0) {
+            if (err) *err = "fake scanRect failure";
+            return false;
+        }
+        out.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+        for (int z = 0; z < h; ++z) {
+            for (int x = 0; x < w; ++x) {
+                out[static_cast<size_t>(z) * w + x] =
+                    SlimeEngine::isSlimeChunk(version, seed, minX + x, minZ + z) ? 1 : 0;
+            }
+        }
+        return true;
+    }
+
+    bool scanRectWords(Version version, int64_t seed, int minX, int minZ, int w, int h,
+                       std::vector<uint64_t>& out, std::string* err) const override
+    {
+        scanRectWordsCalls.fetch_add(1, std::memory_order_relaxed);
+        if (!avail || failWords || w <= 0 || h <= 0) {
+            if (err) *err = "fake scanRectWords failure";
+            return false;
+        }
+        const int wpr = (w + 63) / 64;
+        out.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), 0ULL);
+        for (int z = 0; z < h; ++z) {
+            uint64_t* row = out.data() + static_cast<size_t>(z) * wpr;
+            for (int x = 0; x < w; ++x) {
+                if (SlimeEngine::isSlimeChunk(version, seed, minX + x, minZ + z)) {
+                    row[x >> 6] |= 1ULL << (x & 63);
+                }
+            }
+        }
+        return true;
+    }
+
+    bool matchPattern(const PatternMatchParams& p, const std::atomic<bool>& cancel,
+                      std::vector<MatchResult>& out, std::string* err) const override
+    {
+        matchCalls.fetch_add(1, std::memory_order_relaxed);
+        if (p.countOnly) countOnlyCalls.fetch_add(1, std::memory_order_relaxed);
+        {
+            int cur = maxPatternRows.load(std::memory_order_relaxed);
+            while (p.rows > cur && !maxPatternRows.compare_exchange_weak(cur, p.rows)) {}
+            cur = maxPatternCols.load(std::memory_order_relaxed);
+            while (p.cols > cur && !maxPatternCols.compare_exchange_weak(cur, p.cols)) {}
+        }
+        out.clear();
+        if (!avail || failMatch || p.rows < 1 || p.rows > 32 || p.cols < 1 || p.cols > 32 ||
+            !p.enableMasks || !p.greenMasks || (!p.countOnly && p.maxResults <= 0)) {
+            if (err) *err = "fake matchPattern failure (unsupported/invalid params)";
+            return false;
+        }
+        if (p.axMax < p.axMin || p.azMax < p.azMin) return true;
+        struct Cell { int r, c; bool green; };
+        std::vector<Cell> cells;
+        for (int r = 0; r < p.rows; ++r) {
+            const uint32_t en = p.enableMasks[r];
+            const uint32_t gr = p.greenMasks[r];
+            for (int c = 0; c < p.cols; ++c) {
+                if (((en >> c) & 1u) != 0u) cells.push_back(Cell{ r, c, ((gr >> c) & 1u) != 0u });
+            }
+        }
+        uint64_t total = 0;
+        std::vector<MatchResult> hits;
+        const int64_t limit = p.countOnly ? 0 : p.maxResults;
+        for (int64_t az = p.azMin; az <= p.azMax; ++az) {
+            if ((az & 0x3F) == 0 && cancel.load(std::memory_order_relaxed)) {
+                if (err) *err = "fake matchPattern cancelled";
+                return false;
+            }
+            for (int64_t ax = p.axMin; ax <= p.axMax; ++ax) {
+                bool ok = true;
+                for (const Cell& cc : cells) {
+                    const bool slime = SlimeEngine::isSlimeChunk(
+                        p.version, p.worldSeed, static_cast<int>(ax + cc.c), static_cast<int>(az + cc.r));
+                    if (slime != cc.green) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+                ++total;
+                if (!p.countOnly && static_cast<int64_t>(hits.size()) < limit) {
+                    hits.push_back(MatchResult{ static_cast<int>(ax),
+                                                static_cast<int>(ax + p.cols - 1),
+                                                static_cast<int>(az),
+                                                static_cast<int>(az + p.rows - 1) });
+                }
+            }
+        }
+        if (p.countOnly) {
+            if (p.outTotalHits) *p.outTotalHits = static_cast<uint32_t>(total);
+            if (p.outTruncated) *p.outTruncated = false;
+        } else {
+            if (p.outTruncated) *p.outTruncated = total > static_cast<uint64_t>(p.maxResults);
+            out = std::move(hits);
+        }
+        return true;
+    }
+};
+
+static bool sameSearchResults(const SearchOutcome& a, const SearchOutcome& b)
+{
+    if (a.results.size() != b.results.size()) return false;
+    for (size_t i = 0; i < a.results.size(); ++i) {
+        const MatchResult& x = a.results[i];
+        const MatchResult& y = b.results[i];
+        if (x.minX != y.minX || x.maxX != y.maxX || x.minZ != y.minZ || x.maxZ != y.maxZ) return false;
+    }
+    return a.totalFound == b.totalFound;
+}
+
+static void testStrictBackendV319()
+{
+    std::printf("[50] 严格 GPU 单后端：图案 / 扫描 / 构建（v3.19.0）…\n");
+    FakeStrictGpu fake;
+    const std::string oldPatEnv = std::getenv("SLIME_GPU_PATTERN") ? std::getenv("SLIME_GPU_PATTERN") : "";
+    const std::string oldNoWordsEnv =
+        std::getenv("SLIME_GPU_NO_WORDS") ? std::getenv("SLIME_GPU_NO_WORDS") : "";
+    const std::string oldChunkTarget =
+        std::getenv("SLIME_CHUNK_TARGET") ? std::getenv("SLIME_CHUNK_TARGET") : "";
+    setEnvGlobal("SLIME_GPU_PATTERN", "0"); // 严格模式必须忽略该旧门禁
+    setEnvGlobal("SLIME_GPU_NO_WORDS", "");
+    setEnvGlobal("SLIME_CHUNK_TARGET", "");
+
+    SearchOptions base;
+    base.version = Version::Java;
+    base.worldSeed = 42;
+    base.minX = -256; base.maxX = 255;
+    base.minZ = -256; base.maxZ = 255;
+    base.pattern = solidPattern(2, 2);
+    base.directionLocked = true;
+    base.startX = 0; base.startZ = 0;
+    base.targetCount = 50;
+    base.threads = 2;
+    {
+        const SearchOutcome cpu = runOnce(base);
+        CHECK(cpu.ok, "CPU 基线搜索成功");
+        CHECK(!cpu.gpuScanUsed && !cpu.gpuMatchUsed, "CPU 模式不报告 GPU 使用");
+
+        // 50.1 提供者前置校验（在 CPU 扫描/匹配之前失败，不存在 gpuScanAttempted 绕过）
+        {
+            SearchOptions o = base;
+            o.gpuRequired = true;
+            o.gpuScan = nullptr;
+            const SearchOutcome r = runOnce(o);
+            CHECK(!r.ok, "gpuRequired + 空 provider 必须失败");
+            CHECK(!r.gpuScanUsed && !r.gpuMatchUsed, "空 provider 失败时不得报告 GPU 使用");
+            CHECK(r.error.find("未注入") != std::string::npos, "空 provider 错误信息清晰");
+            CHECK(r.results.empty(), "空 provider 失败时不产出 CPU 结果");
+        }
+        {
+            FakeStrictGpu unavailable;
+            unavailable.avail = false;
+            SearchOptions o = base;
+            o.gpuRequired = true;
+            o.gpuScan = &unavailable;
+            const SearchOutcome r = runOnce(o);
+            CHECK(!r.ok, "gpuRequired + available=false 必须失败");
+            CHECK(unavailable.matchCalls.load() == 0 && unavailable.scanRectCalls.load() == 0 &&
+                      unavailable.scanRectWordsCalls.load() == 0,
+                  "不可用 provider 不得被调用");
+            CHECK(r.error.find("GPU") != std::string::npos, "不可用 provider 错误信息清晰");
+        }
+        {
+            FakeStrictGpu notGpu;
+            notGpu.gpuDevice = false;
+            SearchOptions o = base;
+            o.gpuRequired = true;
+            o.gpuScan = &notGpu;
+            const SearchOutcome r = runOnce(o);
+            CHECK(!r.ok, "gpuRequired + isGpuDevice=false 必须失败");
+            CHECK(notGpu.matchCalls.load() == 0 && notGpu.scanRectCalls.load() == 0,
+                  "非 GPU 设备被拒绝且未执行计算");
+            CHECK(r.error.find("isGpuDevice") != std::string::npos, "非 GPU 设备错误信息清晰");
+        }
+
+        // 50.2 无环境开关 / 非 AMD 设备：严格模式仍走 GPU pattern_stream，结果与 CPU 一致
+        {
+            SearchOptions o = base;
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok, "严格 GPU 图案搜索成功（SLIME_GPU_PATTERN=0 且非 AMD 设备）");
+            CHECK(r.gpuMatchUsed, "严格图案搜索报告 gpuMatchUsed");
+            CHECK(!r.gpuScanUsed, "pattern_stream 路径不把扫描阶段单独标为 gpuScanUsed");
+            CHECK(fake.matchCalls.load() > m0, "确实调用了 GPU matchPattern");
+            CHECK(sameSearchResults(r, cpu), "严格 GPU 与 CPU 结果/总数逐项一致（2x2 全绿）");
+        }
+
+        // 50.3 非方形、旋转（多变体）图案；结果/totalFound/tie 顺序与 CPU 一致
+        {
+            Pattern rot(3, 2);
+            rot.set(0, 0, CellState::Green);
+            rot.set(1, 1, CellState::Green);
+            rot.set(2, 0, CellState::White);
+            SearchOptions ro = base;
+            ro.pattern = rot;
+            ro.directionLocked = false;
+            const SearchOutcome cpuRot = runOnce(ro);
+            CHECK(cpuRot.ok, "CPU 旋转基线成功");
+            ro.gpuScan = &fake;
+            ro.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const SearchOutcome r = runOnce(ro);
+            CHECK(r.ok && r.gpuMatchUsed, "严格 GPU 旋转图案成功");
+            CHECK(fake.matchCalls.load() > m0, "旋转图案调用了 GPU matchPattern");
+            CHECK(sameSearchResults(r, cpuRot), "严格 GPU 旋转图案与 CPU 结果/总数一致");
+        }
+
+        // 50.4 严格模式忽略旧 "非缓存" 门禁：带缓存仍然走 GPU 图案匹配（结果与无缓存 CPU 一致）
+        {
+            SearchOptions bo = base;
+            bo.version = Version::Bedrock;
+            bo.worldSeed = 0;
+            const SearchOutcome cpuNoCache = runOnce(bo);
+            CHECK(cpuNoCache.ok, "Bedrock CPU 无缓存基线成功");
+            CacheManager partial;
+            partial.mergeRegion(Rect{ bo.minX, bo.minX + 255, bo.minZ, bo.maxZ }, {});
+            SearchOptions o = bo;
+            o.useCache = true;
+            o.cache = &partial;
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "严格 GPU + 缓存覆盖仍走 GPU 图案匹配");
+            CHECK(fake.matchCalls.load() > m0, "缓存开启时仍调用了 GPU matchPattern");
+            CHECK(sameSearchResults(r, cpuNoCache),
+                  "严格 GPU + 缓存与无缓存 CPU 结果/总数一致（不因缓存降级 CPU）");
+        }
+
+        // 50.5 命中上限：单变体 countOnly+局部精确恢复（cap=256，1x1 全绿命中远超 cap）
+        {
+            SearchOptions o = base;
+            o.pattern = solidPattern(1, 1); // 史莱姆密度 ~10%：512x512 约 2.6 万命中 > cap
+            const SearchOutcome cpuDense = runOnce(o);
+            CHECK(cpuDense.ok && cpuDense.totalFound > 256, "CPU 高命中基线超过单次 cap");
+            o.gpuHostBudgetBytes = 8192; // cap = 256
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int c0 = fake.countOnlyCalls.load();
+            const int m0 = fake.matchCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "命中超限时严格 GPU 仍成功（不报 hit-cap 回退 CPU）");
+            CHECK(fake.countOnlyCalls.load() > c0, "单变体命中超限走 GPU countOnly 精确恢复");
+            CHECK(fake.matchCalls.load() > m0, "命中超限仍只调用 GPU matchPattern");
+            CHECK(sameSearchResults(r, cpuDense), "命中超限恢复结果/总数与 CPU 一致");
+            CHECK(!r.truncated, "严格模式命中上限不产生截断成功结果");
+        }
+
+        // 50.6 命中上限 + 多旋转变体：二分锚点矩形逐块 GPU 枚举（cap=256）
+        {
+            Pattern rot(3, 2);
+            rot.set(0, 0, CellState::Green);
+            rot.set(1, 1, CellState::Green);
+            rot.set(2, 0, CellState::White);
+            SearchOptions ro = base;
+            ro.pattern = rot;
+            ro.directionLocked = false;
+            const SearchOutcome cpuRot = runOnce(ro);
+            ro.gpuHostBudgetBytes = 8192;
+            ro.gpuScan = &fake;
+            ro.gpuRequired = true;
+            const SearchOutcome r = runOnce(ro);
+            CHECK(r.ok && r.gpuMatchUsed, "多旋转 + 命中超限时严格 GPU 仍成功");
+            CHECK(sameSearchResults(r, cpuRot), "多旋转命中超限分块枚举结果/总数与 CPU 一致");
+        }
+
+        // 50.7 目标数大于命中总数（dense 恢复无法证明）⇒ 二分枚举全部命中（仍 GPU）
+        {
+            SearchOptions o = base;
+            o.pattern = solidPattern(1, 1);
+            o.minX = -128; o.maxX = 127;
+            o.minZ = -128; o.maxZ = 127;
+            o.targetCount = 100000;
+            const SearchOutcome cpuAll = runOnce(o);
+            CHECK(cpuAll.ok && cpuAll.results.size() > 1000, "CPU 全命中基线成功");
+            o.gpuHostBudgetBytes = 8192;
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "target>命中总数时严格 GPU 仍成功");
+            CHECK(sameSearchResults(r, cpuAll), "全命中二分枚举结果/总数与 CPU 一致");
+        }
+
+        // 50.8 >32x32 图案：按 ≤32 行/列切片 GPU 匹配后宿主求交（仍是 GPU 匹配）
+        {
+            Pattern big(40, 40);
+            big.set(0, 0, CellState::Green);
+            big.set(39, 39, CellState::Green);
+            big.set(35, 5, CellState::Green);
+            big.set(31, 31, CellState::White);
+            big.set(32, 32, CellState::White);
+            big.set(5, 35, CellState::White);
+            SearchOptions o = base;
+            o.pattern = big;
+            const SearchOutcome cpuBig = runOnce(o);
+            CHECK(cpuBig.ok, "CPU 40x40 图案基线成功");
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const int r0 = fake.maxPatternRows.load();
+            const int c0 = fake.maxPatternCols.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "严格 GPU 40x40 图案成功（切片路径）");
+            CHECK(fake.matchCalls.load() >= m0 + 4, "40x40 图案按≤32切片多次调用 GPU pattern_stream");
+            CHECK(fake.maxPatternRows.load() <= 32 && fake.maxPatternCols.load() <= 32,
+                  "所有 GPU pattern_stream 调用均满足 rows/cols ≤ 32（内核掩码上限）");
+            CHECK(fake.maxPatternRows.load() >= r0 && fake.maxPatternCols.load() >= c0,
+                  "切片路径确有新的 GPU 匹配调用");
+            CHECK(sameSearchResults(r, cpuBig), "40x40 严格 GPU 切片结果/总数与 CPU 一致");
+        }
+
+        // 50.8b 大图案但只有唯一有效片（偏移非零）：验证单片坐标换算 + dense 恢复的偏移换算
+        {
+            Pattern one(40, 40);
+            one.set(39, 39, CellState::Green); // 仅右下 8x8 片有约束（rowOff=colOff=32）
+            SearchOptions o = base;
+            o.pattern = one;
+            const SearchOutcome cpuOne = runOnce(o);
+            CHECK(cpuOne.ok && cpuOne.totalFound > 256, "CPU 偏移单片大图案基线成功且命中>256");
+            {
+                SearchOptions u = o;
+                u.gpuScan = &fake;
+                u.gpuRequired = true;
+                const SearchOutcome r = runOnce(u);
+                CHECK(r.ok && r.gpuMatchUsed, "偏移单片大图案（未截断）严格 GPU 成功");
+                CHECK(sameSearchResults(r, cpuOne), "偏移单片大图案结果/总数与 CPU 一致");
+            }
+            o.gpuHostBudgetBytes = 8192; // cap=256 ⇒ 触发 dense 恢复
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const int c0 = fake.countOnlyCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "偏移单片大图案（命中超限）严格 GPU 成功");
+            CHECK(fake.countOnlyCalls.load() > c0, "偏移单片大图案命中超限走 GPU countOnly 恢复");
+            CHECK(fake.matchCalls.load() - m0 <= 3,
+                  "偏移单片 dense 恢复成功（未退化为大量分块调用）");
+            CHECK(sameSearchResults(r, cpuOne), "偏移单片大图案 dense 恢复结果/总数与 CPU 一致");
+        }
+    }
+
+    // 50.9 扫描 / 构建：严格构建使用 GPU 扫描（含收集新缓存条目），结果与 CPU 构建一致
+    SearchOptions buildBase;
+    buildBase.version = Version::Bedrock;
+    buildBase.worldSeed = 0;
+    buildBase.minX = -128; buildBase.maxX = 127;
+    buildBase.minZ = -128; buildBase.maxZ = 127;
+    buildBase.pattern = solidPattern(1, 1);
+    buildBase.directionLocked = true;
+    buildBase.targetCount = 1;
+    buildBase.threads = 2;
+    buildBase.useCache = true;
+    buildBase.cacheBudgetBytes = 1LL << 30;
+    buildBase.buildMode = true;
+    setEnvGlobal("SLIME_CHUNK_TARGET", "4");
+    CacheManager cmCpu;
+    CacheManager cmGpu;
+    {
+        SearchOptions o = buildBase;
+        o.cache = &cmCpu;
+        o.cacheWrite = &cmCpu;
+        const SearchOutcome r = runOnce(o);
+        CHECK(r.ok, "CPU 构建基线成功");
+        CHECK(!r.gpuScanUsed && !r.gpuMatchUsed, "CPU 构建不报告 GPU 使用");
+    }
+    {
+        SearchOptions o = buildBase;
+        o.cache = &cmGpu;
+        o.cacheWrite = &cmGpu;
+        o.gpuScan = &fake;
+        o.gpuRequired = true;
+        const int s0 = fake.scanRectCalls.load();
+        const int w0 = fake.scanRectWordsCalls.load();
+        const int m0 = fake.matchCalls.load();
+        const SearchOutcome r = runOnce(o);
+        CHECK(r.ok, "严格 GPU 构建成功");
+        CHECK(r.gpuScanUsed, "严格 GPU 构建报告 gpuScanUsed");
+        CHECK(!r.gpuMatchUsed, "构建模式不做图案匹配（gpuMatchUsed=false）");
+        CHECK(fake.scanRectCalls.load() > s0, "严格 GPU 构建调用了 GPU 字节扫描（collectNew 路径）");
+        CHECK(fake.scanRectWordsCalls.load() == w0, "collectNew 构建不误走字扫描快路径");
+        CHECK(fake.matchCalls.load() == m0, "严格 GPU 构建不调用 matchPattern");
+        CHECK(r.buildSkippedChunks == 0, "空缓存构建没有跳过块");
+        CHECK(cmCpu.entryCount() == cmGpu.entryCount(), "GPU/CPU 构建缓存条目数一致");
+        CHECK(cmCpu.ranges().size() == cmGpu.ranges().size(), "GPU/CPU 构建缓存 range 数一致");
+        int64_t mism = 0;
+        for (int z = buildBase.minZ; z <= buildBase.maxZ; ++z) {
+            for (int x = buildBase.minX; x <= buildBase.maxX; ++x) {
+                const int a = cmCpu.lookup(x, z);
+                const int b = cmGpu.lookup(x, z);
+                const int want = SlimeEngine::isSlimeChunk(Version::Bedrock, 0, x, z) ? 1 : 0;
+                if (a != b || b != want) ++mism;
+            }
+        }
+        CHECK(mism == 0, "GPU 构建缓存位图与 CPU 构建/参考判定逐点一致");
+    }
+
+    // 50.10 严格 GPU 构建中扫描失败 ⇒ 失败且不静默回退 CPU / 不写缓存
+    {
+        FakeStrictGpu badScan;
+        badScan.failScan = true;
+        CacheManager cm;
+        SearchOptions o = buildBase;
+        o.cache = &cm;
+        o.cacheWrite = &cm;
+        o.gpuScan = &badScan;
+        o.gpuRequired = true;
+        const SearchOutcome r = runOnce(o);
+        CHECK(!r.ok, "严格 GPU 构建扫描失败必须整体失败");
+        CHECK(!r.gpuScanUsed, "扫描失败时 gpuScanUsed=false");
+        CHECK(r.error.find("GPU 扫描失败") != std::string::npos, "构建失败错误信息清晰");
+        CHECK(r.error.find("未回退 CPU") != std::string::npos, "构建失败明确未回退 CPU");
+        CHECK(badScan.scanRectCalls.load() > 0, "失败确实来自 GPU scanRect 调用");
+        CHECK(cm.entryCount() == 0, "扫描失败时不写入缓存条目");
+    }
+
+    // 50.11 严格模式的字扫描：可用则走字内核（忽略诊断开关）；失败必须报错、不得退字节
+    {
+        auto wordOpt = [&](FakeStrictGpu* gpu) {
+            SearchOptions o;
+            o.version = Version::Bedrock;
+            o.worldSeed = 0;
+            o.minX = -64; o.maxX = 63;
+            o.minZ = -64; o.maxZ = 63;
+            o.pattern = solidPattern(1, 1);
+            o.directionLocked = true;
+            o.targetCount = 1;
+            o.threads = 2;
+            o.buildMode = true; // 仅触发扫描阶段（无缓存写入/无匹配）
+            o.gpuScan = gpu;
+            o.gpuRequired = true;
+            return o;
+        };
+        setEnvGlobal("SLIME_GPU_NO_WORDS", "1"); // 严格模式必须忽略：仍走字扫描
+        const int w0 = fake.scanRectWordsCalls.load();
+        const int s0 = fake.scanRectCalls.load();
+        const SearchOutcome r = runOnce(wordOpt(&fake));
+        CHECK(r.ok && r.gpuScanUsed, "严格模式字扫描成功并报告 gpuScanUsed");
+        CHECK(fake.scanRectWordsCalls.load() > w0, "严格模式忽略 SLIME_GPU_NO_WORDS：调用 scanRectWords");
+        CHECK(fake.scanRectCalls.load() == s0, "严格字扫描成功时不调用字节扫描");
+        {
+            FakeStrictGpu badWords;
+            badWords.failWords = true;
+            const SearchOutcome rf = runOnce(wordOpt(&badWords));
+            CHECK(!rf.ok, "严格模式字扫描失败必须报错");
+            CHECK(!rf.gpuScanUsed, "字扫描失败不报告 GPU 使用");
+            CHECK(rf.error.find("字扫描") != std::string::npos, "字扫描失败错误信息清晰");
+            CHECK(badWords.scanRectCalls.load() == 0, "严格模式字扫描失败不得静默改用字节扫描");
+        }
+        setEnvGlobal("SLIME_GPU_NO_WORDS", "");
+    }
+
+    // 50.12 整区缓存覆盖语义跳过：不报告 GPU 使用；严格模式仍用 GPU 匹配得出正确结果
+    {
+        // 单 range 覆盖整区（covers(region)=true）的完整缓存：由 CPU 单块构建得到。
+        CacheManager cmFull;
+        {
+            setEnvGlobal("SLIME_CHUNK_TARGET", "0");
+            SearchOptions fb = buildBase;
+            fb.cache = &cmFull;
+            fb.cacheWrite = &cmFull;
+            const SearchOutcome rf = runOnce(fb);
+            CHECK(rf.ok, "CPU 单块构建整区缓存成功");
+            setEnvGlobal("SLIME_CHUNK_TARGET", "4");
+        }
+        CHECK(cmFull.covers(Rect{ -128, 127, -128, 127 }), "整区缓存 covers(region)=true");
+        SearchOptions cbo;
+        cbo.version = Version::Bedrock;
+        cbo.worldSeed = 0;
+        cbo.minX = -128; cbo.maxX = 127;
+        cbo.minZ = -128; cbo.maxZ = 127;
+        cbo.pattern = solidPattern(2, 2);
+        cbo.directionLocked = true;
+        cbo.startX = 0; cbo.startZ = 0;
+        cbo.targetCount = 50;
+        cbo.threads = 2;
+        const SearchOutcome cpuC = runOnce(cbo);
+        CHECK(cpuC.ok, "整区缓存 Bedrock CPU 基线成功");
+        {
+            // 非严格模式：整区缓存命中 ⇒ 语义短路，CPU 从缓存位图填充，不报告 GPU 使用。
+            SearchOptions o = cbo;
+            o.useCache = true;
+            o.cache = &cmFull;
+            o.gpuScan = &fake;
+            o.gpuRequired = false;
+            const int m0 = fake.matchCalls.load();
+            const int s0 = fake.scanRectCalls.load();
+            const int w0 = fake.scanRectWordsCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok, "整区缓存 + 注入 GPU（非严格）成功");
+            CHECK(!r.gpuScanUsed, "整区缓存语义短路不报告 gpuScanUsed");
+            CHECK(!r.gpuMatchUsed, "整区缓存语义短路不报告 gpuMatchUsed");
+            CHECK(fake.matchCalls.load() == m0 && fake.scanRectCalls.load() == s0 &&
+                      fake.scanRectWordsCalls.load() == w0,
+                  "整区缓存语义短路不调用 GPU 扫描/匹配");
+            CHECK(sameSearchResults(r, cpuC), "整区缓存短路结果与 CPU 无缓存一致");
+        }
+        {
+            // 严格模式：缓存不用于跳过匹配；扫描+匹配仍全部由 GPU pattern_stream 完成。
+            SearchOptions o = cbo;
+            o.useCache = true;
+            o.cache = &cmFull;
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok && r.gpuMatchUsed, "严格 + 整区缓存仍由 GPU 完成匹配");
+            CHECK(!r.gpuScanUsed, "严格 + 整区缓存不虚报独立扫描阶段使用 GPU");
+            CHECK(fake.matchCalls.load() > m0, "严格 + 整区缓存确实调用了 GPU matchPattern");
+            CHECK(sameSearchResults(r, cpuC), "严格 + 整区缓存结果与 CPU 一致");
+        }
+        {
+            // 严格构建 + 整区已缓存 ⇒ 语义跳过所有块，不调用 GPU、不虚报 GPU 使用。
+            CacheManager cmCopy = cmFull;
+            SearchOptions o = buildBase;
+            o.cache = &cmFull;
+            o.cacheWrite = &cmFull;
+            o.gpuScan = &fake;
+            o.gpuRequired = true;
+            const int m0 = fake.matchCalls.load();
+            const int s0 = fake.scanRectCalls.load();
+            const int w0 = fake.scanRectWordsCalls.load();
+            const SearchOutcome r = runOnce(o);
+            CHECK(r.ok, "严格构建整区缓存覆盖：成功（语义跳过）");
+            CHECK(!r.gpuScanUsed && !r.gpuMatchUsed, "整区缓存覆盖的严格构建不报告 GPU 使用");
+            CHECK(fake.matchCalls.load() == m0 && fake.scanRectCalls.load() == s0 &&
+                      fake.scanRectWordsCalls.load() == w0,
+                  "整区缓存覆盖的严格构建不调用 GPU");
+            CHECK(r.buildSkippedChunks > 0, "严格构建报告跳过的已覆盖区块数");
+            CHECK(cmFull.entryCount() == cmCopy.entryCount(), "整区缓存覆盖的构建不改变缓存");
+        }
+        {
+            // gpuRequired + 无 provider + 整区缓存：仍须在 CPU 计算前失败（无绕过）。
+            SearchOptions o = cbo;
+            o.useCache = true;
+            o.cache = &cmFull;
+            o.gpuRequired = true;
+            o.gpuScan = nullptr;
+            const SearchOutcome r = runOnce(o);
+            CHECK(!r.ok, "gpuRequired + 空 provider + 整区缓存仍必须失败");
+            CHECK(!r.gpuScanUsed && !r.gpuMatchUsed, "空 provider 缓存场景不报告 GPU 使用");
+        }
+    }
+
+    // 50.13 非严格模式保持原有行为：不设严格标志时仍走“GPU 扫描 + CPU 匹配”（默认路径不变）
+    {
+        SearchOptions o = base;
+        o.gpuScan = &fake;
+        o.gpuRequired = false;
+        const int m0 = fake.matchCalls.load();
+        const int w0 = fake.scanRectWordsCalls.load();
+        const SearchOutcome cpu = runOnce(base);
+        const SearchOutcome r = runOnce(o);
+        CHECK(r.ok, "非严格 GPU 搜索成功");
+        CHECK(r.gpuScanUsed, "非严格 GPU 搜索报告 gpuScanUsed");
+        CHECK(!r.gpuMatchUsed, "非严格默认路径的匹配仍在 CPU（保持旧行为）");
+        CHECK(fake.matchCalls.load() == m0, "非严格默认路径不调用 GPU matchPattern");
+        CHECK(fake.scanRectWordsCalls.load() > w0, "非严格 GPU 扫描走字路径");
+        CHECK(sameSearchResults(r, cpu), "非严格 GPU 搜索结果与 CPU 一致");
+    }
+
+    // 50.14 缓存分带入口（runBanded）：严格 GPU 下每带仍由 GPU pattern_stream 完成匹配
+    {
+        SearchOptions bo = base;
+        bo.version = Version::Bedrock;
+        bo.worldSeed = 0;
+        bo.minX = -128; bo.maxX = 127;
+        bo.minZ = -128; bo.maxZ = 127;
+        bo.cacheBandSize = 128;
+        bo.cacheBandLoader = [](const Rect&) { return std::make_shared<CacheManager>(); };
+        const auto runBandedOnce = [](const SearchOptions& o) {
+            SearchOutcome r;
+            std::atomic<bool> c{ false };
+            SlimeEngine e;
+            e.runBanded(o, c, nullptr, r);
+            return r;
+        };
+        const SearchOutcome cpuB = runBandedOnce(bo);
+        CHECK(cpuB.ok, "CPU 缓存分带基线成功");
+        bo.gpuScan = &fake;
+        bo.gpuRequired = true;
+        const int m0 = fake.matchCalls.load();
+        const SearchOutcome r = runBandedOnce(bo);
+        CHECK(r.ok && r.gpuMatchUsed, "严格 GPU runBanded 成功并报告 gpuMatchUsed");
+        CHECK(fake.matchCalls.load() > m0, "runBanded 的每个缓存带都调用 GPU matchPattern");
+        CHECK(sameSearchResults(r, cpuB), "严格 GPU runBanded 结果/总数与 CPU 分带一致");
+    }
+
+    // 50.15 真实 GPU（若可用）：严格 40x40 切片路径 / 命中上限恢复与 CPU 逐项对拍
+    {
+        std::string gerr;
+        auto realGpu = slimegpu::createGpuScanAdapter(&gerr);
+        if (!realGpu) {
+            std::printf("  [SKIP] 无可用 OpenCL 设备，跳过真实 GPU 严格对拍（%s）\n", gerr.c_str());
+        } else {
+            Pattern big(40, 40);
+            big.set(0, 0, CellState::Green);
+            big.set(39, 39, CellState::Green);
+            big.set(35, 5, CellState::Green);
+            big.set(31, 31, CellState::White);
+            big.set(32, 32, CellState::White);
+            big.set(5, 35, CellState::White);
+            SearchOptions o = base;
+            o.pattern = big;
+            const SearchOutcome cpuBig = runOnce(o);
+            o.gpuScan = realGpu.get();
+            o.gpuRequired = true;
+            const SearchOutcome gpuBig = runOnce(o);
+            CHECK(gpuBig.ok && gpuBig.gpuMatchUsed, "真实 GPU 严格 40x40 切片搜索成功");
+            CHECK(sameSearchResults(gpuBig, cpuBig), "真实 GPU 严格 40x40 切片结果/总数与 CPU 一致");
+
+            SearchOptions d = base;
+            d.pattern = solidPattern(1, 1);
+            d.gpuHostBudgetBytes = 8192; // cap = 256
+            const SearchOutcome cpuDense = runOnce(d);
+            d.gpuScan = realGpu.get();
+            d.gpuRequired = true;
+            const SearchOutcome gpuDense = runOnce(d);
+            CHECK(gpuDense.ok && gpuDense.gpuMatchUsed, "真实 GPU 严格命中超限（dense 恢复）成功");
+            CHECK(sameSearchResults(gpuDense, cpuDense),
+                  "真实 GPU 严格命中超限恢复结果/总数与 CPU 一致");
+        }
+    }
+
+    setEnvGlobal("SLIME_GPU_PATTERN", oldPatEnv.c_str());
+    setEnvGlobal("SLIME_GPU_NO_WORDS", oldNoWordsEnv.c_str());
+    setEnvGlobal("SLIME_CHUNK_TARGET", oldChunkTarget.c_str());
+}
+
 static int runUnitTests()
 {
     if (wantGroup(1)) testWrapArithmetic();
@@ -4608,6 +5266,7 @@ static int runUnitTests()
     if (wantGroup(47)) testJavaRareSolver();
     if (wantGroup(48)) testFarmProjection();
     if (wantGroup(49)) testWorldGen();
+    if (wantGroup(50)) testStrictBackendV319();
     if (g_failures == 0) {
         std::printf("单元测试全部通过 ✔\n");
         return 0;
