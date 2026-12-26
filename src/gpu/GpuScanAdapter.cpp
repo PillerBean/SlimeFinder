@@ -32,6 +32,26 @@ public:
         return m_session && m_session->available();
     }
 
+    // v3.19.0（strict-backend）：真实设备身份 + 严格自检转发给 GpuSession。
+    //   isGpuDevice() 只反映硬件类型（OpenCL CPU 设备在 init 阶段即被拒绝，恒为 false）；
+    //   selfCheck() 执行设备类型/必需内核/数值 parity/分配回读，失败时 err 给出具体原因。
+    //   available() 语义保持不变：自检失败后仍可能为 true（供诊断），由 GUI 依据自检结果决定
+    //   是否注入；selfCheckPassed() 可在会话层查询。
+    bool isGpuDevice() const noexcept override
+    {
+        return m_session && m_session->isGpuDevice();
+    }
+
+    bool selfCheck(std::string* report, std::string* err) const override
+    {
+        if (!m_session) {
+            if (report) report->clear();
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->selfCheck(report, err);
+    }
+
     bool scanRect(slime::Version version, int64_t worldSeed, int minX, int minZ, int w, int h,
                   std::vector<uint8_t>& out, std::string* err) const override
     {

@@ -719,6 +719,25 @@ target_include_directories(slime_kernel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 # 自检本体不启用 /arch:AVX2（验证头文件可在无 AVX2 的编译单元中安全包含）；
 # 内核实现随 slime_core 链接（FastMt/FastMatch 在 CMake 中单独加 /arch:AVX2）。
 target_link_libraries(slime_kernel_tests PRIVATE slime_core)
+# v3.19.0（strict-backend）：kernel_selftest 增加 [E] GPU 严格自检段（无真实 GPU 时 SKIP；
+# SLIME_REQUIRE_GPU=1 / --require-gpu 时视为失败）。需要 slime_gpu 的 GpuScanAdapter。
+target_link_libraries(slime_kernel_tests PRIVATE slime_gpu)
+
+# v3.19.0（strict-backend）：GPU 严格自检测试。
+#   真实 GPU：selfCheck 必须通过（设备类型/22 个必需内核/数值 parity/分配回读）；
+#   失败注入：SLIME_GPU_FORCE_CPU_DEVICE=1 必须拒绝 CPU 设备；
+#             SLIME_GPU_DISABLE_KERNELS=... 必须让 selfCheck 失败并点名缺失内核。
+add_executable(slime_gpu_selftest
+    tests/integration/gpu_selftest_test.cpp
+)
+target_include_directories(slime_gpu_selftest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_gpu_selftest PRIVATE slime_core slime_gpu)
+if(MSVC)
+    target_compile_options(slime_gpu_selftest PRIVATE /utf-8 /EHsc /permissive-)
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        target_compile_options(slime_gpu_selftest PRIVATE /O2)
+    endif()
+endif()
 
 # ---------------------------------------------------------------- E3.3.1：GPU 密度匹配内核（已废弃）
 # v3.15.0：方形密度搜索已从引擎删除，GPU 密度匹配接口（GpuScan::matchDensity）、其单元测试
@@ -760,7 +779,7 @@ endif()
 # 任何头文件变更都会重编译受影响的对象，不依赖 /showIncludes（本地化前缀不可靠）。
 if(MSVC)
     foreach(_tgt SlimeFinder slime_core slime_tests slime_gpu slime_ocl_probe slime_kernel_tests
-                  slime_multi_farm_tests slime_multi_farm_tools_tests)
+                  slime_multi_farm_tests slime_multi_farm_tools_tests slime_gpu_selftest)
         get_target_property(_srcs ${_tgt} SOURCES)
         if(_srcs)
             set_source_files_properties(${_srcs} PROPERTIES OBJECT_DEPENDS "${SLIME_HEADERS}")
@@ -849,7 +868,6 @@ endif()
 if(WIN32)
     target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE dbghelp)
 endif()
-
 
 
 
