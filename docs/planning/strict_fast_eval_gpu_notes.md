@@ -220,6 +220,18 @@ __kernel void fast_eval_positions(
 行（GPU）：`fast_eval=1 fast_eval_pos=149055 fast_eval_us=1166915 fast_eval_cpu_pos=0
 fast_eval_skip=-`，`gpu_score_calls=1 gpu_table_us=2507`，`strict=1`。
 
+**clean rebuild 复验**（本机 ninja 的 `/showIncludes` 为中文前缀，`ninja -t deps` 记录不到头文件
+依赖，所以改了头文件必须 `cmake --build build --target clean` 后全量重建；否则旧目标文件
+与新 `GpuScan` vtable / `MultiFarmResult` 布局不一致，会访问冲突）：`cmake --build build
+--target clean && cmake --build build -j 4` 全绿（468 步）。clean 后重跑：
+`slime_gpu_selftest --require-gpu` 83/0；`slime_kernel_tests --require-gpu --correct-only`
+21/0；`slime_tests --unit` 全部通过；`slime_multi_farm_fast_tests` / `_tests` /
+`_prune_equiv_tests` / `_stream_tests` / `_tools_tests` 全 OK；真 GPU 探针再次 PASS 0 failures：
+fast/global 512/128/K2 CPU 225.3ms → GPU 157.9ms（`gpuFastEvalPositions=9556`，
+`gpuFastEvalUs=42869`）；profile 配置 CPU 12,491.8ms → GPU **1,717.8ms**
+（`fast_eval_us=1,400,484`，`merge=268ms`，cand/masks/score=0），plan 逐位一致。
+同配置两次 GPU 运行 1.56s / 1.72s（`gpuFastEvalUs` 1.17s / 1.40s），CPU 基线 12.5–18.8s。
+
 结论：candidate 抽样/排序、mask 权重网格、2 轮局域交换、并集评分从 CPU 移除；
 GPU 墙钟 1.17s 占 1.56s 的 75%，总耗时较历史 profile 4.1s → 1.56s（约 2.6×），
 较同配置 CPU 基线约 12×。剩余 CPU 主要在 `merge`（0.32s：新最优/同分方案的
