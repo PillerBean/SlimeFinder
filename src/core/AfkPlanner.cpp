@@ -102,6 +102,92 @@ inline bool cancelRequested(const std::atomic<bool>* cancel) noexcept
     return cancel != nullptr && cancel->load(std::memory_order_relaxed);
 }
 
+// ---------------------------------------------------------------------------
+// v3.19.0（strict-backend）：严格 GPU 契约的公共工具。
+//
+//   gpuRequired=true 表示调用方已通过 GPU 自检并明确要求“只用 GPU”：
+//     * 缺少 GPU 会话 / 会话不可用 / 非物理 GPU 设备 ⇒ 立即失败（写 gpuError）；
+//     * annulusCoverage / sampleRingScores 一旦尝试且失败 ⇒ 立即失败，不跑 CPU 版本；
+//     * 只有“取消”是语义退出，不记为失败。
+//   gpuRequired=false 保留旧行为：GPU 失败时写 stderr 并走 CPU 回退（既有测试/探针依赖）。
+// ---------------------------------------------------------------------------
+bool strictGpuFail(const AfkPlanOptions& opt, const std::string& reason)
+{
+    const std::string msg = "严格 GPU 模式：已中止（未回退 CPU）：" + reason;
+    if (opt.gpuError) *opt.gpuError = msg;
+    if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
+    std::fprintf(stderr, "[环形] %s\n", msg.c_str());
+    return false;
+}
+
+// 严格模式入口校验：GPU 会话必须存在、可用，且是真实物理 GPU（OpenCL CPU 设备不得冒充）。
+bool requireStrictGpuReady(const AfkPlanOptions& opt)
+{
+    if (!opt.gpuRequired) return true;
+    if (opt.gpuScan == nullptr) return strictGpuFail(opt, "未注入 GPU 会话（gpuScan 为空）");
+    if (!opt.gpuScan->available()) return strictGpuFail(opt, "GPU 会话不可用");
+    if (!opt.gpuScan->isGpuDevice()) return strictGpuFail(opt, "当前 OpenCL 设备不是物理 GPU");
+    if (opt.cache != nullptr)
+        return strictGpuFail(opt, "严格 GPU 模式不接受 CPU 缓存位图作为判定来源");
+    return true;
+}
+
+// 作用域内标记“当前正在执行 GPU 内核”（支持嵌套；GUI 面板据 busyDepth 显示实际阶段）。
+struct GpuBusyScope {
+    AfkGpuActivity* activity = nullptr;
+    explicit GpuBusyScope(const AfkPlanOptions& o) : activity(o.gpuActivity)
+    {
+        if (activity) activity->enterBusy();
+    }
+    ~GpuBusyScope()
+    {
+        if (activity) activity->leaveBusy();
+    }
+    GpuBusyScope(const GpuBusyScope&) = delete;
+    GpuBusyScope& operator=(const GpuBusyScope&) = delete;
+};
+
+// 一次 GPU 环形覆盖调用（annulusCoverage）。成功/失败都记入 gpuActivity；
+// 严格模式失败时由调用方检查 gpuError 并立即 return（本函数不写 gpuError）。
+bool gpuAnnulusCoverage(const AfkPlanOptions& opt, const int* pref2d, int w, int h, int originX,
+                        int originZ, int step, int nx, int nz, int firstX, int firstZ,
+                        int innerRadius, int outerRadius, std::vector<int>& out, std::string* errOut)
+{
+    if (opt.gpuScan == nullptr) {
+        if (errOut) *errOut = "GPU 会话为空";
+        if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    slime::AnnulusCoverageRequest req;
+    req.pref2d = pref2d;
+    req.w = w;
+    req.h = h;
+    req.originX = originX;
+    req.originZ = originZ;
+    req.step = step;
+    req.nx = nx;
+    req.nz = nz;
+    req.firstX = firstX;
+    req.firstZ = firstZ;
+    req.innerRadius = innerRadius;
+    req.outerRadius = outerRadius;
+    std::string err;
+    GpuBusyScope busy(opt);
+    bool ok = opt.gpuScan->annulusCoverage(req, out, &err);
+    if (ok && out.size() != static_cast<size_t>(nx) * static_cast<size_t>(nz)) {
+        ok = false;
+        err = "GPU 环形覆盖输出数量不符（期望 " + std::to_string(static_cast<long long>(nx) * nz) +
+              "，实际 " + std::to_string(out.size()) + "）";
+    }
+    if (ok) {
+        if (opt.gpuActivity) opt.gpuActivity->recordCoverageOk();
+    } else {
+        if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (errOut) *errOut = err;
+    return ok;
+}
+
 // 权重千分比（1.0 → 1000），全程用整数比较，避免内层循环里成千上万次 lround
 constexpr int32_t kWeightScale = 1000;
 
@@ -547,7 +633,9 @@ std::vector<AfkCandidate> AfkPlanner::plan(const AfkPlanOptions& opt, const Slim
                                             const std::atomic<bool>* cancel)
 {
     std::vector<AfkCandidate> none;
+    // 注：gpuError 的清空由调用方在每次 plan 之前完成；plan 内部的多阶段调用会保留早先的错误。
     if (cancelRequested(cancel)) return none;
+    if (!requireStrictGpuReady(opt)) return none;
     if (!isSlime || !opt.area.valid() || opt.radius <= 0 || opt.topN <= 0) return none;
 
     int bx0, bz0, bx1, bz1;
@@ -560,11 +648,13 @@ std::vector<AfkCandidate> AfkPlanner::plan(const AfkPlanOptions& opt, const Slim
     const int w = (bx1 + pad) - (bx0 - pad) + 1;
     const int h = (bz1 + pad) - (bz0 - pad) + 1;
     const bool weightedIn = static_cast<bool>(opt.weightAt);
-    // v3.5.13：加权模式一律走「区块级粗扫 + 1 格核精修 + 前 12 名抛光」：
-    //   实测（span 12~48 区块）候选位置与精确路径完全相同或更好，而速度快 2~8 倍。
-    //   顺带修掉旧逻辑的漏洞：加权模式的块级前缀和窗口上限只有 1024 方块，
-    //   窗口 1025~2048 的中等范围（≈46~110 区块见方）以前会静默返回 0 个站位。
-    const int exactLimit = weightedIn ? 0 : opt.maxWindowBlocks;
+    // v3.5.13：加权模式曾一律走「区块级粗扫 + 1 格核精修 + 前 12 名抛光」以省 CPU 时间。
+    // v3.19.0（strict-backend）：加权小块级前缀/环带覆盖现在也能在 GPU 上执行
+    //   （annulusCoverage + 加权前缀和，与 CPU annulusRows 逐值等价），所以加权模式在
+    //   窗口装得进块级精确路径时改回精确路径 —— CPU 模式走同一路径的 CPU 参考实现，
+    //   GPU 严格模式走 GPU 覆盖，两者结果逐位一致。加权前缀的窗口上限是 1024 方块。
+    const int exactLimit = weightedIn ? (std::min)(opt.maxWindowBlocks, 1024)
+                                      : opt.maxWindowBlocks;
     if (opt.forceCoarse || opt.scatterSamples > 0 || w <= 0 || h <= 0 || w > exactLimit || h > exactLimit) {
         // v3.5.6：范围很大时改走「区块级粗扫 + 局部精修」（半径仍是固定 R）
         // v3.15.x：撒点抽取固定走粗扫路径（内部随机撒点），不走块级精确路径。
@@ -681,31 +771,26 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         (opt.innerRadius > 0) ? makeDiskRowsR2(static_cast<int64_t>(opt.innerRadius) * opt.innerRadius - 1)
                               : DiskRows{};
     const DiskRows* coarseInnerPtr = (opt.innerRadius > 0 && coarseInnerRows.valid()) ? &coarseInnerRows : nullptr;
-    // v3.16.x: GPU 主开关开启时，非加权环形粗扫不再看中心数量/预期速度；
-    //   只要 GPU 可用就尝试 GPU，失败/不可用才回退 CPU。
+    // v3.16.x: GPU 主开关开启时不再看中心数量/预期速度；只要 GPU 可用就尝试 GPU。
+    // v3.19.0（strict-backend）：
+    //   * 加权粗扫现在同样走 GPU annulusCoverage —— 传入“加权前缀和”wt.sum（千分比整数），
+    //     annulus_cov 内核只对前缀值做环带求和，与 CPU annulusRows(occ, &wt, …) 逐值等价，
+    //     因此加权/非加权粗扫都由 GPU 完成，结果与 CPU 模式逐位一致。
+    //   * 严格模式（gpuRequired）调用失败 ⇒ 记录 gpuError 并立即中止，不再回退 CPU。
     bool coarseDoneByGpu = false;
     const int64_t anchorCols = static_cast<int64_t>(bx1 - bx0) / step + 1;
     const int64_t anchorRows = static_cast<int64_t>(bz1 - bz0) / step + 1;
     const int64_t anchorCount = anchorCols * anchorRows;
-    if (!weighted && opt.gpuScan != nullptr) {
-        slime::AnnulusCoverageRequest req;
-        req.pref2d = occ.sum.data();   // 直接用已建好的二维前缀和（省掉一次 O(w*h) 预处理）
-        req.w = w;
-        req.h = h;
-        req.originX = wx0;
-        req.originZ = wz0;
-        req.step = step;
-        req.nx = static_cast<int>(anchorCols);
-        req.nz = static_cast<int>(anchorRows);
-        req.firstX = bx0;
-        req.firstZ = bz0;
-        req.innerRadius = opt.innerRadius;
-        req.outerRadius = opt.radius;
+    if (opt.gpuScan != nullptr && opt.gpuScan->available()) {
+        // 加权：wt.sum 是「环带内每格权重（千分比，0..4000）」的二维前缀和；
+        //       非加权：occ.sum 是「史莱姆格」的二维前缀和。两者布局/类型完全相同。
+        const int* gpuPref = weighted ? wt.sum.data() : occ.sum.data();
         static thread_local std::vector<int> gpuCov;
         std::string gpuErr;
         const auto tGpu0 = std::chrono::steady_clock::now();
-        const bool gpuOk = opt.gpuScan->annulusCoverage(req, gpuCov, &gpuErr) &&
-                           gpuCov.size() == static_cast<size_t>(anchorCount);
+        const bool gpuOk = gpuAnnulusCoverage(
+            opt, gpuPref, w, h, wx0, wz0, step, static_cast<int>(anchorCols),
+            static_cast<int>(anchorRows), bx0, bz0, opt.innerRadius, opt.radius, gpuCov, &gpuErr);
         const double gpuCallMs = std::chrono::duration<double, std::milli>(
                                      std::chrono::steady_clock::now() - tGpu0)
                                      .count();
@@ -719,17 +804,22 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         if (gpuOk) {
             coarseDoneByGpu = true;
             if (std::getenv("SLIME_DEBUG")) {
-                std::fprintf(stderr, "[环形] 粗扫改用 GPU：%lld 个中心（%dx%d）\n",
-                             static_cast<long long>(anchorCount), w, h);
+                std::fprintf(stderr, "[环形] 粗扫改用 GPU%s：%lld 个中心（%dx%d）\n",
+                             weighted ? "（加权前缀）" : "", static_cast<long long>(anchorCount), w, h);
             }
-            for (int iz = 0; iz < req.nz; ++iz) {
+            for (int iz = 0; iz < static_cast<int>(anchorRows); ++iz) {
                 if (cancelRequested(cancel)) return none;
-                for (int ix = 0; ix < req.nx; ++ix) {
-                    const int64_t blocks = gpuCov[static_cast<size_t>(iz) * req.nx + ix];
-                    if (blocks <= 0) continue;
-                    coarse.push_back({ bx0 + ix * step, bz0 + iz * step, blocks, blocks });
+                for (int ix = 0; ix < static_cast<int>(anchorCols); ++ix) {
+                    // 非加权：GPU 返回史莱姆格数；加权：返回 wsum（千分比）。
+                    const int64_t value = gpuCov[static_cast<size_t>(iz) * anchorCols + ix];
+                    if (value <= 0) continue;
+                    coarse.push_back({ bx0 + ix * step, bz0 + iz * step, value,
+                                       weighted ? 0 : value });
                 }
             }
+        } else if (opt.gpuRequired) {
+            strictGpuFail(opt, "环形粗扫 GPU annulusCoverage 失败：" + gpuErr);
+            return none;
         }
     }
     if (!coarseDoneByGpu) {
@@ -790,6 +880,13 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
     // 6) 1 格精修（±step 邻域）+ 非极大值抑制
     std::vector<AfkCandidate> refined;
     const int keep = (std::max)(opt.topN * 8, 24);
+    // v3.19.0（strict-backend）：严格 GPU 模式下，±step 邻域的环带覆盖同样由 GPU 计算
+    //   （每次调用一个 (2*step+1)² 小网格；加权走 wt 前缀，非加权走 occ 前缀）——
+    //   结果是 CPU annulusBoth 的逐值等价实现，但不再用 CPU 做覆盖累加。
+    //   非严格模式保留原来的 CPU 精修（既有性能/行为不变）。
+    const bool gpuRefine = opt.gpuRequired;
+    std::unique_ptr<GpuBusyScope> refineBusy;
+    if (gpuRefine) refineBusy = std::make_unique<GpuBusyScope>(opt);
     for (const Coarse& c0 : order) {
         if (cancel && cancel->load(std::memory_order_relaxed)) return none;
         if (static_cast<int>(refined.size()) >= keep) break;
@@ -803,16 +900,44 @@ std::vector<AfkCandidate> AfkPlanner::planExactBlockLevel(const AfkPlanOptions& 
         int bestX = c0.x, bestZ = c0.z;
         int64_t bestCov = -1;
         int64_t bestBlocks = 0;
-        for (int dz = -step; dz <= step; ++dz) {
-            if (cancelRequested(cancel)) return none;
-            for (int dx = -step; dx <= step; ++dx) {
+        if (gpuRefine) {
+            const int side = 2 * step + 1;
+            const int gx0 = c0.x - step, gz0 = c0.z - step;
+            std::vector<int> gpuBlocks, gpuWeights;
+            std::string gerr;
+            bool ok = gpuAnnulusCoverage(opt, occ.sum.data(), w, h, wx0, wz0, 1, side, side,
+                                         gx0, gz0, opt.innerRadius, opt.radius, gpuBlocks, &gerr);
+            if (ok && weighted)
+                ok = gpuAnnulusCoverage(opt, wt.sum.data(), w, h, wx0, wz0, 1, side, side,
+                                        gx0, gz0, opt.innerRadius, opt.radius, gpuWeights, &gerr);
+            if (!ok) {
+                strictGpuFail(opt, "环形 1 格精修 GPU annulusCoverage 失败：" + gerr);
+                return none;
+            }
+            for (int dz = -step; dz <= step; ++dz) {
                 if (cancelRequested(cancel)) return none;
-                const int x = c0.x + dx, z = c0.z + dz;
-                if (x < bx0 || x > bx1 || z < bz0 || z > bz1) continue;
-                int64_t blocks = 0, wsum = 0;
-                annulusBoth(occ, weighted ? &wt : nullptr, x, z, opt.innerRadius, opt.radius, blocks, wsum);
-                const int64_t cov = weighted ? wsum : blocks;
-                if (cov > bestCov) { bestCov = cov; bestBlocks = blocks; bestX = x; bestZ = z; }
+                for (int dx = -step; dx <= step; ++dx) {
+                    const int x = c0.x + dx, z = c0.z + dz;
+                    if (x < bx0 || x > bx1 || z < bz0 || z > bz1) continue;
+                    const size_t idx = static_cast<size_t>(dz + step) * side + (dx + step);
+                    const int64_t blocks = gpuBlocks[idx];
+                    const int64_t wsum = weighted ? gpuWeights[idx] : 0;
+                    const int64_t cov = weighted ? wsum : blocks;
+                    if (cov > bestCov) { bestCov = cov; bestBlocks = blocks; bestX = x; bestZ = z; }
+                }
+            }
+        } else {
+            for (int dz = -step; dz <= step; ++dz) {
+                if (cancelRequested(cancel)) return none;
+                for (int dx = -step; dx <= step; ++dx) {
+                    if (cancelRequested(cancel)) return none;
+                    const int x = c0.x + dx, z = c0.z + dz;
+                    if (x < bx0 || x > bx1 || z < bz0 || z > bz1) continue;
+                    int64_t blocks = 0, wsum = 0;
+                    annulusBoth(occ, weighted ? &wt : nullptr, x, z, opt.innerRadius, opt.radius, blocks, wsum);
+                    const int64_t cov = weighted ? wsum : blocks;
+                    if (cov > bestCov) { bestCov = cov; bestBlocks = blocks; bestX = x; bestZ = z; }
+                }
             }
         }
         if (bestCov <= 0 || bestBlocks <= 0) continue;
@@ -1073,6 +1198,8 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
 {
     std::vector<AfkCandidate> none;
     if (cancel && cancel->load(std::memory_order_relaxed)) return none;
+    // v3.19.0（strict-backend）：严格 GPU 入口校验（缺会话/不可用/非物理 GPU/cache 输入 ⇒ 直接失败）。
+    if (!requireStrictGpuReady(opt)) return none;
     if (!isSlime || !opt.area.valid() || opt.radius <= 0 || opt.topN <= 0) return none;
     const int ax0 = opt.area.minX, ax1 = opt.area.maxX;
     const int az0 = opt.area.minZ, az1 = opt.area.maxZ;
@@ -1099,7 +1226,8 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         const int padB = R + 16;
         const long long wB = static_cast<long long>(spanX) * 16 + 2LL * padB;
         const long long hB = static_cast<long long>(spanZ) * 16 + 2LL * padB;
-        const long long exactLimit = static_cast<bool>(opt.weightAt) ? 0 : 2048;
+        // v3.19.0：与 plan() 的路由一致（加权精确路径窗口上限 1024 方块）。
+        const long long exactLimit = static_cast<bool>(opt.weightAt) ? 1024 : 2048;
         if (!opt.forceCoarse && opt.scatterSamples <= 0 && opt.seedCandidates.empty() && wB <= exactLimit &&
             hB <= exactLimit) {
             AfkPlanOptions bigger = opt;
@@ -1234,7 +1362,10 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
     // v3.16.x: GPU 直接按采样中心算覆盖分数；不建整图，天然支持超大范围。
     const auto gpuScoreCenters = [&](const std::vector<std::pair<int, int>>& centers,
                                      std::vector<Hit>& all) -> bool {
-        if (opt.gpuScan == nullptr || centers.empty() || opt.cache != nullptr) return false;
+        if (centers.empty() || opt.gpuScan == nullptr) return false;
+        // 历史行为：非严格 GPU 模式下缓存位图可用时走 CPU（读缓存更便宜）。
+        // 严格模式禁止缓存兜底：sampleRingScores 直接按种子判定，不需要位图缓存。
+        if (!opt.gpuRequired && opt.cache != nullptr) return false;
         std::vector<int32_t> flat;
         flat.reserve(centers.size() * 2);
         for (const auto& c : centers) {
@@ -1252,11 +1383,27 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         std::vector<int32_t> scores;
         std::string gerr;
         const auto gt0 = std::chrono::steady_clock::now();
-        if (!opt.gpuScan->sampleRingScores(req, scores, &gerr) ||
-            scores.size() != centers.size()) {
-            std::fprintf(stderr, "[环形] GPU 采样打分失败，回退 CPU：%s\n", gerr.c_str());
+        bool gpuOk = false;
+        {
+            GpuBusyScope busy(opt);
+            gpuOk = opt.gpuScan->sampleRingScores(req, scores, &gerr);
+        }
+        if (gpuOk && scores.size() != centers.size()) {
+            gpuOk = false;
+            gerr = "GPU 采样输出数量不符（期望 " + std::to_string(centers.size()) + "，实际 " +
+                   std::to_string(scores.size()) + "）";
+        }
+        if (!gpuOk) {
+            if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
+            const std::string why = gerr.empty() ? "内核返回失败" : gerr;
+            if (opt.gpuRequired) {
+                strictGpuFail(opt, "环形采样 GPU sampleRingScores 失败：" + why);
+                return false;
+            }
+            std::fprintf(stderr, "[环形] GPU 采样打分失败，回退 CPU：%s\n", why.c_str());
             return false;
         }
+        if (opt.gpuActivity) opt.gpuActivity->recordSampleOk();
         all.reserve(centers.size());
         for (size_t i = 0; i < centers.size(); ++i) {
             if (scores[i] > 0)
@@ -1286,6 +1433,9 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         }
         if (gpuScoreCenters(sampleCenters, all)) {
             // GPU 已完成全部采样打分
+        } else if (opt.gpuRequired) {
+            // 严格 GPU：gpuScoreCenters 已写入 gpuError；绝不走下面的 CPU 抽样。
+            return none;
         } else if (opt.version == Version::Bedrock && ss <= 16) {
             // v3.16.x CPU（Bedrock）：按采样行整行扫描一次，nx 个中心共享同 17 行位图，
             //   避免每个中心/每行重复调用 MT19937 批量扫描（长行扫描也更容易吃满 AVX2）。
@@ -1390,6 +1540,8 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         all.reserve(centers.size());
         if (gpuScoreCenters(centers, all)) {
             // GPU 已完成全部采样打分
+        } else if (opt.gpuRequired) {
+            return none;
         } else if (opt.version == Version::Bedrock) {
             std::vector<int64_t> batchScores;
             scoreBedrockCentersBatch(centers, k, kernSum.data(), batchScores);
@@ -1425,6 +1577,93 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         hits.swap(all);
         std::fprintf(stderr, "[环形] 随机撒点：%lld 个（种子 %llu），命中 %zu（%.1f ms）\n", want,
                      static_cast<unsigned long long>(seedUsed), hits.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stageT0).count());
+    } else if (opt.gpuRequired) {
+        // v3.19.0（strict-backend）：严格 GPU 模式下的“流式/精确粗扫”（无预筛种子、非抽样/撒点）。
+        //   CPU 散射卷积的每个锚点 (ax0+i*stride, az0+j*stride) 分数 =
+        //     Σ_{史莱姆区块 (cx,cz)} kernSum[(cx-anchorX)+k][(cz-anchorZ)+k] * 1
+        //   这与 GPU sampleRingScores(centers=锚点, kernel=kernSum) 的定义逐项相同（非加权），
+        //   因此可直接由 GPU 批量算全部锚点，再按 CPU 同样的全序保留全局 top-M 命中。
+        //   加权版需要“核 × 逐区块权重”的采样内核，现有 sampleRingScores 不支持 ⇒ 明确失败。
+        if (weighted) {
+            strictGpuFail(opt,
+                          "加权环形大范围/精确粗扫（无预筛种子路径）需要 GPU 加权采样内核："
+                          "现有 sampleRingScores 只接受统一核、没有逐区块权重输入；"
+                          "当前 GPU 层未提供 weightedSampleRingScores，已中止");
+            return none;
+        }
+        // 与 CPU 流式分支相同的 Mplan 公式（非种子模式下 M 只由输入参数决定）。
+        size_t Mplan = (static_cast<long long>(spanX) * spanZ <= 40000LL) ? 200 : 48;
+        Mplan = (std::max)(Mplan, static_cast<size_t>((std::min)(4000, opt.topN * 8)));
+        if (opt.minCoverage > 0.0) Mplan = (std::max)(Mplan, static_cast<size_t>(256));
+        Mplan = (std::min)(Mplan, static_cast<size_t>(4000));
+        const long long anchorTotal = static_cast<long long>(nX) * static_cast<long long>(nZ);
+        const long long batchSize = 262144;   // 每批 26 万中心：center 2MB + score 1MB
+        std::vector<Hit> heap;
+        heap.reserve(Mplan);
+        std::vector<std::pair<int, int>> batchCenters;
+        std::vector<int32_t> flat;
+        std::vector<int32_t> scores;
+        {
+            GpuBusyScope busy(opt);
+            for (long long base = 0; base < anchorTotal; base += batchSize) {
+                if (cancelRequested(cancel)) return none;
+                const long long cnt = (std::min)(batchSize, anchorTotal - base);
+                batchCenters.clear();
+                batchCenters.reserve(static_cast<size_t>(cnt));
+                for (long long t = 0; t < cnt; ++t) {
+                    const long long a = base + t;
+                    const int ix = static_cast<int>(a % nX);
+                    const int iz = static_cast<int>(a / nX);
+                    batchCenters.emplace_back(ax0 + ix * stride, az0 + iz * stride);
+                }
+                flat.resize(batchCenters.size() * 2);
+                for (size_t t = 0; t < batchCenters.size(); ++t) {
+                    flat[2 * t] = batchCenters[t].first;
+                    flat[2 * t + 1] = batchCenters[t].second;
+                }
+                slime::SampleRingRequest req;
+                req.version = opt.version;
+                req.worldSeed = opt.worldSeed;
+                req.centers = flat.data();
+                req.count = static_cast<int>(cnt);
+                req.k = k;
+                req.kk = kk;
+                req.kernel = kernSum.data();
+                std::string gerr;
+                bool ok = opt.gpuScan->sampleRingScores(req, scores, &gerr);
+                if (ok && scores.size() != static_cast<size_t>(cnt)) {
+                    ok = false;
+                    gerr = "GPU 采样输出数量不符（期望 " + std::to_string(cnt) + "，实际 " +
+                           std::to_string(scores.size()) + "）";
+                }
+                if (!ok) {
+                    if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
+                    strictGpuFail(opt, "环形大范围粗扫 GPU sampleRingScores 失败：" +
+                                           (gerr.empty() ? std::string("内核返回失败") : gerr));
+                    return none;
+                }
+                if (opt.gpuActivity) opt.gpuActivity->recordSampleOk();
+                for (long long t = 0; t < cnt; ++t) {
+                    if (scores[static_cast<size_t>(t)] <= 0) continue;
+                    const Hit h{ scores[static_cast<size_t>(t)], batchCenters[static_cast<size_t>(t)].first,
+                                 batchCenters[static_cast<size_t>(t)].second };
+                    if (heap.size() < Mplan) {
+                        heap.push_back(h);
+                        if (heap.size() == Mplan) std::make_heap(heap.begin(), heap.end(), hitBetter);
+                    } else if (hitBetter(h, heap.front())) {
+                        std::pop_heap(heap.begin(), heap.end(), hitBetter);
+                        heap.back() = h;
+                        std::push_heap(heap.begin(), heap.end(), hitBetter);
+                    }
+                }
+            }
+        }
+        if (cancelRequested(cancel)) return none;
+        hits.assign(heap.begin(), heap.end());
+        std::fprintf(stderr,
+                     "[环形] GPU 粗扫（sampleRingScores）：锚点 %lld（步长 %d），候选 %zu（%.1f ms）\n",
+                     anchorTotal, stride, hits.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stageT0).count());
     } else {
     // v3.15.5（单人农场 CPU 精确性能研究）：列带入桶边界 LUT。

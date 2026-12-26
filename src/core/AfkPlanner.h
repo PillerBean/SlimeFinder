@@ -67,6 +67,41 @@ struct AfkCandidate {
 };
 
 class CacheManager;
+
+// v3.19.0（strict-backend）：环形/挂机规划“实际发生的 GPU 阶段”观测。
+//   只记录真正完成的 GPU 调用（annulusCoverage / sampleRingScores），不是“是否请求过 GPU”。
+//   busyDepth > 0 表示此刻 GPUScan 会话正在执行 GPU 内核；GUI 硬件面板据此显示 GPU/CPU 动画，
+//   避免旧实现“预筛完成后整个 CPU 后处理期间仍显示 GPU”。
+struct AfkGpuActivity {
+    std::atomic<int> busyDepth{ 0 };
+    std::atomic<bool> prescanUsed{ false };   // 调用方（GUI）GPU prescanSeeds 成功
+    std::atomic<bool> coverageUsed{ false };   // annulusCoverage 至少成功一次
+    std::atomic<bool> sampleUsed{ false };     // sampleRingScores 至少成功一次
+    std::atomic<int> coverageCalls{ 0 };       // 成功的 annulusCoverage 调用次数
+    std::atomic<int> sampleCalls{ 0 };         // 成功的 sampleRingScores 调用次数
+    std::atomic<int> failures{ 0 };            // GPU 调用失败次数（严格模式下即中止原因）
+
+    void enterBusy() noexcept
+    {
+        if (busyDepth.fetch_add(1, std::memory_order_acq_rel) == 0) {
+            // 读者只需看到 busyDepth > 0；无需额外标志。
+        }
+    }
+    void leaveBusy() noexcept { busyDepth.fetch_sub(1, std::memory_order_acq_rel); }
+    bool busy() const noexcept { return busyDepth.load(std::memory_order_acquire) > 0; }
+    void recordCoverageOk() noexcept
+    {
+        coverageUsed.store(true, std::memory_order_relaxed);
+        coverageCalls.fetch_add(1, std::memory_order_relaxed);
+    }
+    void recordPrescanOk() noexcept { prescanUsed.store(true, std::memory_order_relaxed); }
+    void recordSampleOk() noexcept
+    {
+        sampleUsed.store(true, std::memory_order_relaxed);
+        sampleCalls.fetch_add(1, std::memory_order_relaxed);
+    }
+};
+
 struct AfkPlanOptions {
     Rect area;                  // 候选挂机点范围（区块坐标，含边界）
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
@@ -95,11 +130,18 @@ struct AfkPlanOptions {
     int statBands = 4;
     // v3.15.x：可选缓存句柄；仅当调用方确认覆盖时由 predicate 使用。
     const CacheManager* cache = nullptr;
-    // v3.16.x：可选 GPU 覆盖计算（为空 / 不可用 / 失败 ⇒ 走 CPU；不再因区域小自动跳过；加权模式暂不支持 GPU）
+    // v3.16.x：可选 GPU 覆盖计算（为空 / 不可用 / 失败 ⇒ 走 CPU；不再因区域小自动跳过）
+    // v3.19.0：非加权与加权粗扫/精修均可走 GPU annulusCoverage（加权用千分比前缀和），
+    //   采样/撒点走 GPU sampleRingScores；gpuRequired=true 时失败不再回退 CPU。
     const class GpuScan* gpuScan = nullptr;
     // v3.19.0（strict-backend）：GPU 模式下自检已通过；任何 GPU 路径失败必须报错，不得回退 CPU。
     // 旧测试/探针不设置时保持 false（历史行为）。
     bool gpuRequired = false;
+    // v3.19.0（strict-backend）：严格 GPU 失败时写入明确原因（调用方据此报错/中止，绝不回退 CPU）。
+    // 非严格模式继续写 stderr 并走 old CPU 回退（gpuError 不写，避免调用方误判失败）。
+    std::string* gpuError = nullptr;
+    // v3.19.0：可选的 GPU 阶段观测/忙标志（GUI 用；调用方保证生命周期覆盖整个 plan 调用）。
+    AfkGpuActivity* gpuActivity = nullptr;
     // v3.10.12.11：正方形窗口预筛得到的种子（区块坐标）。非空时跳过粗扫/抽样，直接精修这些种子。
     std::vector<std::pair<int, int>> seedCandidates;
     // H2 research: when true, do not cap seed candidates at 4000; refine every entry
