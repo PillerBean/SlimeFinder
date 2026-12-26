@@ -2155,6 +2155,62 @@ __kernel void sample_ring_scores(int version, long worldSeed, __global const int
     out[idx] = score;
 }
 
+// ===================== v3.19.0 (strict-ring-weighted): weighted ring sampling =====================
+// 与 sample_ring_scores 完全相同的 centers/kernel 定义（kernSum 仍为 +0.5 方块中心的 4 子偏移核之和），
+// 但对每个命中的史莱姆区块再乘以该区块的千分比权重：
+//   weight(x,z) = weights[(floorDiv((x*16+8), weightStepBlocks) - weightOriginGX)
+//                        + (floorDiv((z*16+8), weightStepBlocks) - weightOriginGZ) * weightW]
+//   越界取 defaultWeightMilli（与 CPU weightAt(...) 越界返回 1.0 → 1000 一致）。
+// weightStepBlocks=16 表示逐区块权重表；>16（如 GUI 的 rankingGridScale=64/128/...）表示
+// 群系粗网格（与 GUI weightAt 的 bx/gs 向下取整映射逐值一致）。
+// outBlocks = Σ kern（未加权区块覆盖）；outWsum = Σ kern * weightMilli（加权粗扫排序分）。
+// 两者都用 int（32 位）累加，与 CPU planChunkCoarse 的 int32_t sc / wm 口径一致。
+static inline int srw_floor_div(int a, int b)
+{
+    int q = a / b;
+    const int r = a % b;
+    if (r != 0 && ((r < 0) != (b < 0))) --q;
+    return q;
+}
+
+__kernel void sample_ring_scores_weighted(
+    int version, long worldSeed,
+    __global const int* centers, int count,
+    __global const int* kern, int k, int kk,
+    __global const int* weights, int weightStepBlocks,
+    int weightOriginGX, int weightOriginGZ, int weightW, int weightH,
+    int defaultWeightMilli,
+    __global int* outBlocks, __global int* outWsum)
+{
+    const int idx = (int)get_global_id(0);
+    if (idx >= count) return;
+    const int cx = centers[idx * 2];
+    const int cz = centers[idx * 2 + 1];
+    int blocks = 0;
+    int wsum = 0;
+    for (int dj = -k; dj <= k; ++dj) {
+        const int krow = (dj + k) * kk;
+        const int z = cz + dj;
+        for (int di = -k; di <= k; ++di) {
+            const int w = kern[krow + di + k];
+            if (w == 0) continue;
+            const int x = cx + di;
+            const int hit = (version == 0) ? java_is_slime(worldSeed, x, z)
+                                           : bedrock_is_slime_fast(x, z);
+            if (hit == 0) continue;
+            blocks += w;
+            const int gx = srw_floor_div(x * 16 + 8, weightStepBlocks) - weightOriginGX;
+            const int gz = srw_floor_div(z * 16 + 8, weightStepBlocks) - weightOriginGZ;
+            const int wm = (gx >= 0 && gz >= 0 && gx < weightW && gz < weightH)
+                               ? weights[gz * weightW + gx]
+                               : defaultWeightMilli;
+            wsum += w * wm;
+        }
+    }
+    outBlocks[idx] = blocks;
+    outWsum[idx] = wsum;
+}
+
 // ===================== v3.18.5: multi-farm exhaustive candidate top-K =====================
 // multi_farm_top_candidates:
 //   For each position p (one 32-work-item group; get_group_id(0) == p), pick the

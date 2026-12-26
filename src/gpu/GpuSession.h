@@ -75,7 +75,7 @@ public:
     //   - 设备必须是真实 CL_DEVICE_TYPE_GPU（非 CPU / 加速器）
     //   - 所有模式必需的内核都必须存在（缺任一 → 失败并给出内核名）
     //   - Java/Bedrock 字节与打包字扫描、window_scores、multi_farm_top_candidates、
-    //     sample_ring_scores、annulus_cov、pattern_stream、density_stream(_h1)、
+    //     sample_ring_scores、sample_ring_scores_weighted、annulus_cov、pattern_stream、density_stream(_h1)、
     //     H1 相位（fill1/stage1、fill15/stage15、packed fillc15/stagec15）等 CPU parity
     //   - 一次有界（≤64MiB，按 maxMemAlloc 收缩）的分配/写入/回读探针
     // report 非空时写入逐项 PASS/FAIL 人类可读报告；失败时 err 给出首个具体原因。
@@ -213,6 +213,16 @@ public:
     bool sampleRingScores(bool bedrock, int64_t worldSeed, const int32_t* centers, int count,
                           int k, int kk, const int32_t* kernel, std::vector<int32_t>& out,
                           std::string* err);
+
+    // v3.19.0（strict-ring-weighted）：加权环形采样（sample_ring_scores_weighted）。
+    //   weightMilli 为 int32 千分比权重表；映射规则见 slime_kernel.cl 的 srw_floor_div 注释。
+    //   outBlocks = Σ kern；outWsum = Σ kern×weightMilli（与 CPU 加权粗扫 int32 sc 同口径）。
+    bool sampleRingScoresWeighted(bool bedrock, int64_t worldSeed, const int32_t* centers, int count,
+                                  int k, int kk, const int32_t* kernel, const int32_t* weightMilli,
+                                  int weightStepBlocks, int weightOriginGX, int weightOriginGZ,
+                                  int weightW, int weightH, int defaultWeightMilli,
+                                  std::vector<int32_t>& outBlocks, std::vector<int32_t>& outWsum,
+                                  std::string* err);
 
     bool scanBedrock(int minX, int minZ, int w, int h,
                      std::vector<uint8_t>& out, std::string* err = nullptr);

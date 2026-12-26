@@ -238,6 +238,7 @@ struct GpuSession::Impl {
     cl_kernel kH1PackCompact = nullptr;
     cl_kernel kPatternStream = nullptr; // v3.8.4
     cl_kernel kSampleRing = nullptr;    // v3.16.x
+    cl_kernel kSampleRingWeighted = nullptr; // v3.19.0 strict-ring-weighted
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
     cl_kernel kMultiFarmTopK = nullptr; // v3.18.5 多人农场穷举候选池 top-K
     cl_kernel kBedrock = nullptr;
@@ -269,6 +270,7 @@ GpuSession::~GpuSession()
     if (m_impl->kH1PackCompact) m_impl->api.pfnReleaseKernel(m_impl->kH1PackCompact);
     if (m_impl->kPatternStream) m_impl->api.pfnReleaseKernel(m_impl->kPatternStream);
     if (m_impl->kSampleRing) m_impl->api.pfnReleaseKernel(m_impl->kSampleRing);
+    if (m_impl->kSampleRingWeighted) m_impl->api.pfnReleaseKernel(m_impl->kSampleRingWeighted);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
     if (m_impl->kMultiFarmTopK) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmTopK);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
@@ -607,6 +609,7 @@ bool GpuSession::buildProgram(std::string* err)
     m_impl->kH1PackCompact = makeKernel("pack_h1_compact");
     m_impl->kPatternStream = makeKernel("pattern_stream");
     m_impl->kSampleRing = makeKernel("sample_ring_scores");
+    m_impl->kSampleRingWeighted = makeKernel("sample_ring_scores_weighted");
     m_impl->kWindowScores = makeKernel("window_scores");
     m_impl->kMultiFarmTopK = makeKernel("multi_farm_top_candidates");
     m_impl->kBedrock = makeKernel("scan_bedrock_slime");
@@ -2986,6 +2989,96 @@ bool GpuSession::sampleRingScores(bool bedrock, int64_t worldSeed, const int32_t
     return true;
 }
 
+// v3.19.0（strict-ring-weighted）：加权环形采样 —— 与 sampleRingScores 相同的 centers/kernel，
+// 但每个命中区块再乘以其千分比权重（int32 表，可为逐区块表或粗粒度群系网格）。
+bool GpuSession::sampleRingScoresWeighted(bool bedrock, int64_t worldSeed, const int32_t* centers,
+                                          int count, int k, int kk, const int32_t* kernel,
+                                          const int32_t* weightMilli, int weightStepBlocks,
+                                          int weightOriginGX, int weightOriginGZ, int weightW,
+                                          int weightH, int defaultWeightMilli,
+                                          std::vector<int32_t>& outBlocks,
+                                          std::vector<int32_t>& outWsum, std::string* err)
+{
+    outBlocks.clear();
+    outWsum.clear();
+    if (!m_ready || !m_impl || !m_impl->kSampleRingWeighted) {
+        if (err) *err = "GPU 加权采样内核不可用（sample_ring_scores_weighted）";
+        return false;
+    }
+    if (!centers || count <= 0 || k < 0 || kk != 2 * k + 1 || !kernel || !weightMilli ||
+        weightStepBlocks <= 0 || weightW <= 0 || weightH <= 0) {
+        if (err) *err = "GPU 加权采样参数非法";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    cl_int rc = CL_SUCCESS;
+    const size_t centerBytes = static_cast<size_t>(count) * 2 * sizeof(cl_int);
+    const size_t kernelBytes = static_cast<size_t>(kk) * static_cast<size_t>(kk) * sizeof(cl_int);
+    const size_t weightBytes = static_cast<size_t>(weightW) * static_cast<size_t>(weightH) * sizeof(cl_int);
+    const size_t outBytes = static_cast<size_t>(count) * sizeof(cl_int);
+    cl_mem dCenters = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                  centerBytes, const_cast<int32_t*>(centers), &rc);
+    cl_mem dKernel = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                 kernelBytes, const_cast<int32_t*>(kernel), &rc);
+    cl_mem dWeights = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                  weightBytes, const_cast<int32_t*>(weightMilli), &rc);
+    cl_mem dOutBlocks = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outBytes, nullptr, &rc);
+    cl_mem dOutWsum = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY, outBytes, nullptr, &rc);
+    if (!dCenters || !dKernel || !dWeights || !dOutBlocks || !dOutWsum) {
+        if (dCenters) m_impl->api.pfnReleaseMemObject(dCenters);
+        if (dKernel) m_impl->api.pfnReleaseMemObject(dKernel);
+        if (dWeights) m_impl->api.pfnReleaseMemObject(dWeights);
+        if (dOutBlocks) m_impl->api.pfnReleaseMemObject(dOutBlocks);
+        if (dOutWsum) m_impl->api.pfnReleaseMemObject(dOutWsum);
+        if (err) *err = "GPU 加权采样缓冲分配失败";
+        return false;
+    }
+    const int version = bedrock ? 1 : 0;
+    const cl_long seed64 = static_cast<cl_long>(worldSeed);
+    cl_int ok = CL_SUCCESS;
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 0, sizeof(version), &version);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 1, sizeof(seed64), &seed64);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 2, sizeof(cl_mem), &dCenters);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 3, sizeof(count), &count);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 4, sizeof(cl_mem), &dKernel);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 5, sizeof(k), &k);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 6, sizeof(kk), &kk);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 7, sizeof(cl_mem), &dWeights);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 8, sizeof(weightStepBlocks), &weightStepBlocks);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 9, sizeof(weightOriginGX), &weightOriginGX);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 10, sizeof(weightOriginGZ), &weightOriginGZ);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 11, sizeof(weightW), &weightW);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 12, sizeof(weightH), &weightH);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 13, sizeof(defaultWeightMilli), &defaultWeightMilli);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 14, sizeof(cl_mem), &dOutBlocks);
+    ok |= m_impl->api.pfnSetKernelArg(m_impl->kSampleRingWeighted, 15, sizeof(cl_mem), &dOutWsum);
+    const size_t global = static_cast<size_t>(count);
+    if (ok == CL_SUCCESS)
+        ok = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, m_impl->kSampleRingWeighted, 1, nullptr,
+                                                 &global, nullptr, 0, nullptr, nullptr);
+    if (ok == CL_SUCCESS) {
+        outBlocks.resize(static_cast<size_t>(count));
+        outWsum.resize(static_cast<size_t>(count));
+        ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutBlocks, CL_TRUE, 0, outBytes,
+                                              outBlocks.data(), 0, nullptr, nullptr);
+        if (ok == CL_SUCCESS)
+            ok = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, dOutWsum, CL_TRUE, 0, outBytes,
+                                                  outWsum.data(), 0, nullptr, nullptr);
+    }
+    m_impl->api.pfnReleaseMemObject(dCenters);
+    m_impl->api.pfnReleaseMemObject(dKernel);
+    m_impl->api.pfnReleaseMemObject(dWeights);
+    m_impl->api.pfnReleaseMemObject(dOutBlocks);
+    m_impl->api.pfnReleaseMemObject(dOutWsum);
+    if (ok != CL_SUCCESS) {
+        outBlocks.clear();
+        outWsum.clear();
+        if (err) *err = std::string("GPU 加权采样执行失败: ") + clErrorText(ok);
+        return false;
+    }
+    return true;
+}
+
 bool GpuSession::scanBedrockWords(int minX, int minZ, int w, int h,
                                   std::vector<uint64_t>& out, std::string* err)
 {
@@ -3054,7 +3147,7 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
 //   * 自检必须「真的在 GPU 上执行」并逐项与 CPU 参考对拍，而不是只做 clCreateKernel 成功检查；
 //   * GpuSession 不链接 slime_core，因此下面用独立的教科书式 Java LCG / 完整 MT19937 参考
 //     （与 CPU 引擎公式一致，但不复用 GPU 内核的批量/捷径代码）；
-//   * 全部 22 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名；
+//   * 全部 23 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名；
 //   * 失败后 available() 仍可为 true（诊断用），但 selfCheckPassed()==false，GUI 不注入；
 //   * 只读 GPU 输出 + CPU 参考，不读写任何搜索范围相关状态；额外分配探针大小有界（≤64MiB）
 //     且按 CL_DEVICE_MAX_MEM_ALLOC_SIZE 收缩，与搜索范围无关。
@@ -3625,6 +3718,100 @@ bool scCheckSampleRing(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
     return true;
 }
 
+// ---------- 自检条目：sample_ring_scores_weighted（Java + Bedrock；逐区块/粗网格权重） ----------
+bool scCheckSampleRingWeighted(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
+{
+    const int32_t centers[] = {
+        -131, -3,  -1, 0,  0, 0,  77, -55,  131070, -131073,  1000000, -1000000,
+    };
+    const int count = static_cast<int>(sizeof(centers) / (2 * sizeof(int32_t)));
+    const int k = 2, kk = 5;
+    const int32_t kernel[25] = {
+        0, 1, -1, 2, 0,
+        1, 2, 0, -2, 1,
+        -1, 0, 3, 0, -1,
+        2, 1, 0, 1, 2,
+        0, -1, 1, 0, 1,
+    };
+    struct GridCase {
+        int step, originGX, originGZ, w, h, defaultWeightMilli;
+    };
+    // step=13：非 16 对齐的粗网格（覆盖负原点 / 越界默认权重 / 边界）；
+    // step=64：GUI rankingGridScale 的生产档位（1:64 群系网格，chunk→grid 向下取整）。
+    const GridCase cases[] = {
+        {13, -5, 7, 11, 9, 1000},
+        {64, -40, 33, 12, 9, 1000},
+    };
+    const int32_t weightValues[] = {0, 250, 500, 1000, 1250, 2000, 4000};
+    const auto floorDiv = [](int a, int b) {
+        int q = a / b;
+        const int r = a % b;
+        if (r != 0 && ((r < 0) != (b < 0))) --q;
+        return q;
+    };
+    size_t totalChecked = 0;
+    for (const GridCase& gc : cases) {
+        std::vector<int32_t> weights(static_cast<size_t>(gc.w) * static_cast<size_t>(gc.h), 0);
+        uint64_t rng = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(gc.step);
+        for (size_t i = 0; i < weights.size(); ++i)
+            weights[i] = weightValues[static_cast<size_t>(scRand(rng) % 7ULL)];
+        for (int ver = 0; ver < 2; ++ver) {
+            const bool bedrock = ver != 0;
+            std::vector<int32_t> gotBlocks, gotWsum;
+            std::string e;
+            if (!gpu.sampleRingScoresWeighted(bedrock, seed, centers, count, k, kk, kernel, weights.data(),
+                                              gc.step, gc.originGX, gc.originGZ, gc.w, gc.h,
+                                              gc.defaultWeightMilli, gotBlocks, gotWsum, &e)) {
+                return log.fail(std::string("sample_ring_scores_weighted(") +
+                                (bedrock ? "Bedrock" : "Java") + ") 执行失败: " +
+                                (e.empty() ? "未知错误" : e));
+            }
+            if (gotBlocks.size() != static_cast<size_t>(count) ||
+                gotWsum.size() != static_cast<size_t>(count)) {
+                return log.fail("sample_ring_scores_weighted 输出数量不符: blocks=" +
+                                std::to_string(gotBlocks.size()) + " wsum=" +
+                                std::to_string(gotWsum.size()) + " != " + std::to_string(count));
+            }
+            size_t mismBlocks = 0, mismWsum = 0;
+            for (int i = 0; i < count; ++i) {
+                const int32_t cx = centers[i * 2], cz = centers[i * 2 + 1];
+                int32_t wantBlocks = 0, wantWsum = 0;
+                for (int dj = -k; dj <= k; ++dj) {
+                    const int krow = (dj + k) * kk;
+                    const int z = cz + dj;
+                    for (int di = -k; di <= k; ++di) {
+                        const int32_t w = kernel[krow + di + k];
+                        if (w == 0) continue;
+                        const int x = cx + di;
+                        if (!scRefSlime(bedrock, seed, x, z)) continue;
+                        wantBlocks += w;
+                        const int gx = floorDiv(x * 16 + 8, gc.step) - gc.originGX;
+                        const int gz = floorDiv(z * 16 + 8, gc.step) - gc.originGZ;
+                        const int32_t wm = (gx >= 0 && gz >= 0 && gx < gc.w && gz < gc.h)
+                                               ? weights[static_cast<size_t>(gz) * gc.w + gx]
+                                               : gc.defaultWeightMilli;
+                        wantWsum += w * wm;
+                    }
+                }
+                ++totalChecked;
+                if (gotBlocks[static_cast<size_t>(i)] != wantBlocks) ++mismBlocks;
+                if (gotWsum[static_cast<size_t>(i)] != wantWsum) ++mismWsum;
+            }
+            if (mismBlocks != 0 || mismWsum != 0) {
+                return log.fail(std::string("sample_ring_scores_weighted(") +
+                                (bedrock ? "Bedrock" : "Java") + ", step=" + std::to_string(gc.step) +
+                                ") 与 CPU 不一致: blocks " + std::to_string(mismBlocks) + "/" +
+                                std::to_string(count) + ", wsum " + std::to_string(mismWsum) + "/" +
+                                std::to_string(count));
+            }
+        }
+    }
+    log.pass("sample_ring_scores_weighted：Java + Bedrock × 6 个中心 × 2 组权重网格（step=13/64，含负原点、"
+             "越界默认权重、0/4000 权重、0/负核权）与 CPU 逐值一致（" + std::to_string(totalChecked) +
+             " 个块数+加权分）");
+    return true;
+}
+
 // ---------- 自检条目：annulus_cov（前缀表 → 环带覆盖） ----------
 bool scCheckAnnulus(SelfCheckLog& log, GpuSession& gpu)
 {
@@ -4071,7 +4258,7 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         }
         log.pass("设备类型校验：所选设备为真实 CL_DEVICE_TYPE_GPU（非 CPU/加速器回退）");
 
-        // ---- 必需内核清单：全部 22 个；缺任一即失败并列出缺失内核名 ----
+        // ---- 必需内核清单：全部 23 个；缺任一即失败并列出缺失内核名 ----
         struct KernelReq {
             const char* name;
             cl_kernel handle;
@@ -4097,6 +4284,7 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
             {"pack_h1_compact", m_impl->kH1PackCompact},
             {"pattern_stream", m_impl->kPatternStream},
             {"sample_ring_scores", m_impl->kSampleRing},
+            {"sample_ring_scores_weighted", m_impl->kSampleRingWeighted},
             {"window_scores", m_impl->kWindowScores},
             {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
         };
@@ -4160,6 +4348,7 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         scCheckMultiFarmTopK(log, *this);
         // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----
         scCheckSampleRing(log, *this, javaSeed);
+        scCheckSampleRingWeighted(log, *this, javaSeed);
         scCheckAnnulus(log, *this);
         scCheckPatternStream(log, *this, javaSeed);
 

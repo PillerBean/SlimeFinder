@@ -454,6 +454,21 @@ public:
                                            req.centers, req.count, req.k, req.kk, req.kernel, out, err);
     }
 
+    // v3.19.0（strict-ring-weighted）：加权环形采样（内核 × 逐区块/粗网格权重）。
+    bool sampleRingScoresWeighted(const slime::WeightedSampleRingRequest& req,
+                                  std::vector<int32_t>& outBlocks, std::vector<int32_t>& outWsum,
+                                  std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->sampleRingScoresWeighted(
+            req.version == slime::Version::Bedrock, req.worldSeed, req.centers, req.count, req.k, req.kk,
+            req.kernel, req.weightMilli, req.weightStepBlocks, req.weightOriginGX, req.weightOriginGZ,
+            req.weightW, req.weightH, req.defaultWeightMilli, outBlocks, outWsum, err);
+    }
+
     bool scanRectWords(slime::Version version, int64_t worldSeed, int minX, int minZ, int w, int h,
                        std::vector<uint64_t>& out, std::string* err) const override
     {

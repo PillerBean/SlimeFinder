@@ -2,13 +2,13 @@
 //
 // 覆盖：
 //   1) 本机真实 GPU（AMD RX6750GRE）：GpuSession::selfCheck() / GpuScanAdapter::selfCheck()
-//      必须通过；报告必须覆盖全部 22 个必需内核与关键数值 parity；selfCheckPassed() 语义。
+//      必须通过；报告必须覆盖全部 23 个必需内核与关键数值 parity；selfCheckPassed() 语义。
 //   2) 强制 CPU 设备（SLIME_GPU_FORCE_CPU_DEVICE=1）：init 必须失败且给出明确中文错误，
 //      available()/isGpuDevice() 为 false，createGpuScanAdapter 返回 nullptr。
 //      另用 SLIME_GPU_TEST_SPOOF_CPU_TYPE=1 把真实 GPU 的 CL_DEVICE_TYPE 伪装成 CPU，
 //      验证 init 按设备自身类型拒绝（不信任枚举类型；不依赖机器上存在 OpenCL CPU 设备）。
 //   3) 缺必需内核（SLIME_GPU_DISABLE_KERNELS=...）：init 可成功（保留诊断），但 selfCheck
-//      必须失败并点名缺失内核；单缺（window_scores，含 adapter 转发）与全缺（20 个可选内核）
+//      必须失败并点名缺失内核；单缺（window_scores，含 adapter 转发）与全缺（21 个可选内核）
 //      两种场景；主内核 scan_java_slime / scan_bedrock_slime 缺失时 init 直接失败。
 //   4) 环境恢复后重新 selfCheck 通过（无粘滞状态）。
 //
@@ -108,17 +108,18 @@ const char* const kAllRequiredKernels[] = {
     "density_stream_h1",       "dens_h1_phase_fill1",       "dens_h1_phase_fill15",
     "dens_h1_phase_stage1",    "dens_h1_phase_stage15",     "dens_h1_phase_stage15fast",
     "dens_h1_phase_stagec15",  "dens_h1_phase_fillc15",     "pack_h1_compact",
-    "pattern_stream",          "sample_ring_scores",        "window_scores",
-    "multi_farm_top_candidates",
+    "pattern_stream",          "sample_ring_scores",        "sample_ring_scores_weighted",
+    "window_scores",           "multi_farm_top_candidates",
 };
 
-// 除 scan_java_slime / scan_bedrock_slime（init 必须成功创建）之外的 20 个可选内核。
+// 除 scan_java_slime / scan_bedrock_slime（init 必须成功创建）之外的 21 个可选内核。
 const char* const kOptionalKernelsCsv =
     "scan_java_words,scan_java_words_phase4,scan_java_words_phase8,scan_java_words_phase15,"
     "scan_bedrock_words,annulus_cov,density_stream,density_stream_h1,"
     "dens_h1_phase_fill1,dens_h1_phase_fill15,dens_h1_phase_stage1,dens_h1_phase_stage15,"
     "dens_h1_phase_stage15fast,dens_h1_phase_stagec15,dens_h1_phase_fillc15,"
-    "pack_h1_compact,pattern_stream,sample_ring_scores,window_scores,multi_farm_top_candidates";
+    "pack_h1_compact,pattern_stream,sample_ring_scores,sample_ring_scores_weighted,window_scores,"
+    "multi_farm_top_candidates";
 
 void testRealGpuSelfCheck()
 {
@@ -154,7 +155,7 @@ void testRealGpuSelfCheck()
             notInReport += name;
         }
     }
-    check(notInReport.empty(), "自检报告覆盖全部 22 个必需内核" +
+    check(notInReport.empty(), "自检报告覆盖全部 23 个必需内核" +
                                    (notInReport.empty() ? std::string() : "（缺: " + notInReport + "）"));
     check(report.find("设备类型校验") != std::string::npos, "自检报告包含设备类型（真实 GPU）检查");
     check(report.find("Java-A 字节扫描") != std::string::npos &&
@@ -170,6 +171,8 @@ void testRealGpuSelfCheck()
               report.find("poolN=32") != std::string::npos,
           "自检覆盖 multi_farm_top_candidates parity（poolN=1/16/32，并列/负原点/越界/填充）");
     check(report.find("sample_ring_scores：") != std::string::npos, "自检覆盖 sample_ring_scores parity");
+    check(report.find("sample_ring_scores_weighted：") != std::string::npos,
+          "自检覆盖 sample_ring_scores_weighted parity");
     check(report.find("annulus_cov：") != std::string::npos, "自检覆盖 annulus_cov parity");
     check(report.find("pattern_stream：") != std::string::npos, "自检覆盖 pattern_stream parity");
     check(report.find("density_stream 窗口计数") != std::string::npos, "自检覆盖 density_stream 窗口计数 parity");
@@ -287,19 +290,19 @@ void testMissingKernelFailsSelfCheck()
         }
     }
 
-    // 20 个可选内核全部缺失：一次 init，selfCheck 必须把 20 个名字全部列出（证明必需清单完整）。
+    // 21 个可选内核全部缺失：一次 init，selfCheck 必须把 21 个名字全部列出（证明必需清单完整）。
     {
         ScopedEnvVar disable("SLIME_GPU_DISABLE_KERNELS", kOptionalKernelsCsv);
         GpuSession s;
         std::string err;
         const bool initOk = s.init(&err);
-        check(initOk, "20 个可选内核全部禁用时 init 仍成功");
+        check(initOk, "21 个可选内核全部禁用时 init 仍成功");
         if (initOk) {
             std::string report, scerr;
             const bool sc = s.selfCheck(&report, &scerr);
-            check(!sc, "20 个可选内核全部缺失时 selfCheck 必须失败");
+            check(!sc, "21 个可选内核全部缺失时 selfCheck 必须失败");
             const std::vector<std::string> names = splitComma(kOptionalKernelsCsv);
-            check(names.size() == 20, "测试清单含 20 个可选内核");
+            check(names.size() == 21, "测试清单含 21 个可选内核");
             std::string notNamed;
             for (const auto& n : names) {
                 if (scerr.find(n) == std::string::npos) {
@@ -307,9 +310,9 @@ void testMissingKernelFailsSelfCheck()
                     notNamed += n;
                 }
             }
-            check(notNamed.empty(), "selfCheck 错误点名全部 20 个缺失内核" +
+            check(notNamed.empty(), "selfCheck 错误点名全部 21 个缺失内核" +
                                         (notNamed.empty() ? std::string() : "（未点名: " + notNamed + "）"));
-            check(scerr.find("20 个") != std::string::npos, "selfCheck 报告缺失计数 20: " + scerr);
+            check(scerr.find("21 个") != std::string::npos, "selfCheck 报告缺失计数 21: " + scerr);
             check(report.find("[FAIL]") != std::string::npos, "全缺报告含 FAIL 项");
             check(!s.selfCheckPassed(), "全缺自检后 selfCheckPassed()==false");
         }
