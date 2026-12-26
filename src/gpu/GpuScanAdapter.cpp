@@ -137,6 +137,18 @@ public:
                                         outScores, outIndices, err);
     }
 
+    // v3.19.x（strict-fast-eval）：快速全图档逐位置 GPU 评估（候选池 + 局域交换 + 并集评分）。
+    bool fastEvalPositions(const slime::FastEvalRequest& req, std::vector<int64_t>& outScores,
+                           std::vector<int32_t>& outPicks, std::vector<int32_t>& outValid,
+                           std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->fastEvalPositions(req, outScores, outPicks, outValid, err);
+    }
+
     // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格（GPU multi-noise）。
     bool chunkWeights(const slime::ChunkWeightRequest& req, std::vector<int64_t>& out,
                       std::string* err) const override

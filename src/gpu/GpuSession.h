@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "core/GpuBiomeWeight.h"
+#include "core/FastEvalGpu.h"
 
 namespace slimegpu {
 
@@ -206,6 +207,15 @@ public:
                        const int32_t* bounds, int positionCount, int poolN,
                        std::vector<int64_t>& outScores, std::vector<int32_t>& outIndices,
                        std::string* err);
+
+    // v3.19.x（strict-fast-eval）：快速全图档逐位置 GPU 评估（内核 fast_eval_positions）。
+    // 输入/输出/描述符约定见 core/FastEvalGpu.h 与 docs/planning/strict_fast_eval_gpu_notes.md。
+    // 每个位置：抽样候选 top-poolN（score DESC, nz ASC, nx ASC）→ 最多 2 轮局域交换 →
+    // 并集评分（子格前缀 + 容斥，等价于 CPU 掩码 OR popcount*weight）。整数、确定性。
+    // 单次调用完成全部位置（一 work-group 一位置）；失败返回 false + err（严格模式不得回退）。
+    bool fastEvalPositions(const slime::FastEvalRequest& req, std::vector<int64_t>& outScores,
+                           std::vector<int32_t>& outPicks, std::vector<int32_t>& outValid,
+                           std::string* err);
 
     // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格在 GPU 上生成。
     // 输入见 core/GpuBiomeWeight.h（默认/巨大化、large biomes、single biome；scale 1/4）。

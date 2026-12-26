@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "core/GpuBiomeWeight.h"
+#include "core/FastEvalGpu.h"
 
 namespace slime {
 
@@ -203,6 +204,21 @@ public:
                                std::string* err) const
     {
         (void)req; (void)outScores; (void)outIndices; (void)err;
+        return false;
+    }
+
+    // v3.19.x（strict-fast-eval）：快速全图档逐位置 GPU 评估（候选抽样 top-poolN + 2 轮局域
+    // 交换 + 并集评分；内核 fast_eval_positions）。请求/描述符见 core/FastEvalGpu.h。
+    // 输出：outScores[p] 为该位置最优并集分；outPicks 按 pickStride 步长写 (nx,nz)；
+    // outValid[p]=1 有效 / 0 无效（候选不足）。默认不支持 → 调用方按既有 CPU 路径处理；
+    // 严格模式下若已在 GPU 评估阶段（通过门限）而调用失败 → 计划失败，不回退 CPU。
+    virtual bool fastEvalPositions(const struct FastEvalRequest& req,
+                                   std::vector<int64_t>& outScores,
+                                   std::vector<int32_t>& outPicks,
+                                   std::vector<int32_t>& outValid,
+                                   std::string* err) const
+    {
+        (void)req; (void)outScores; (void)outPicks; (void)outValid; (void)err;
         return false;
     }
 

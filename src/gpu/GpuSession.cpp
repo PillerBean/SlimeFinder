@@ -248,6 +248,7 @@ struct GpuSession::Impl {
     cl_kernel kSampleRingWeighted = nullptr; // v3.19.0 strict-ring-weighted
     cl_kernel kWindowScores = nullptr;  // v3.15.1 多人农场窗口加权得分
     cl_kernel kMultiFarmTopK = nullptr; // v3.18.5 多人农场穷举候选池 top-K
+    cl_kernel kFastEval = nullptr;      // v3.19.x strict-fast-eval 快速档逐位置 GPU 评估
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
     size_t outCap = 0;
@@ -304,6 +305,7 @@ GpuSession::~GpuSession()
     if (m_impl->kSampleRingWeighted) m_impl->api.pfnReleaseKernel(m_impl->kSampleRingWeighted);
     if (m_impl->kWindowScores) m_impl->api.pfnReleaseKernel(m_impl->kWindowScores);
     if (m_impl->kMultiFarmTopK) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmTopK);
+    if (m_impl->kFastEval) m_impl->api.pfnReleaseKernel(m_impl->kFastEval);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
     // v3.19.x（strict-biome）：群系权重 program / kernel / 缓存缓冲。
@@ -649,6 +651,7 @@ bool GpuSession::buildProgram(std::string* err)
     m_impl->kSampleRingWeighted = makeKernel("sample_ring_scores_weighted");
     m_impl->kWindowScores = makeKernel("window_scores");
     m_impl->kMultiFarmTopK = makeKernel("multi_farm_top_candidates");
+    m_impl->kFastEval = makeKernel("fast_eval_positions");
     m_impl->kBedrock = makeKernel("scan_bedrock_slime");
     if (!m_impl->kBedrock) {
         if (err) *err = m_lastError;
@@ -3026,6 +3029,171 @@ bool GpuSession::multiFarmTopK(const int64_t* scores, int nxMin, int nzMin, int 
 }
 
 // =====================================================================================
+// v3.19.x（strict-fast-eval）：快速全图档逐位置 GPU 评估（候选池 + 局域交换 + 并集评分）
+// 内核 fast_eval_positions；语义/契约见 docs/planning/strict_fast_eval_gpu_notes.md。
+// =====================================================================================
+bool GpuSession::fastEvalPositions(const slime::FastEvalRequest& req,
+                                   std::vector<int64_t>& outScores,
+                                   std::vector<int32_t>& outPicks, std::vector<int32_t>& outValid,
+                                   std::string* err)
+{
+    outScores.clear();
+    outPicks.clear();
+    outValid.clear();
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_ready || !m_impl || !m_impl->kFastEval) return fail("GPU 快速档评估内核不可用");
+    if (!req.meta) return fail("GPU 快速档评估参数非法：meta 为空");
+    if (req.positionCount <= 0) return fail("GPU 快速档评估参数非法：positionCount 必须为正");
+    if (req.pickStride <= 0) return fail("GPU 快速档评估参数非法：pickStride 必须为正");
+    const int positionCount = req.positionCount;
+
+    // 校验描述符、得分表与前缀覆盖范围（严格模式失败即整个计划失败，不静默越界）。
+    for (int p = 0; p < positionCount; ++p) {
+        const slime::FastEvalMeta& mm = req.meta[p];
+        auto bad = [&](const char* what) {
+            return fail("GPU 快速档评估描述符非法（position " + std::to_string(p) + "：" + what + "）");
+        };
+        if (mm.pick <= 0) continue;  // 宿主判定的无效位置：内核只写 valid=0
+        if (mm.pick > slime::kFastEvalMaxPick || mm.poolN < 1 ||
+            mm.poolN > slime::kFastEvalMaxPool || mm.poolN < mm.pick || mm.stride < 1)
+            return bad("pick/poolN/stride 超出内核约束");
+        if (mm.nMaxX < mm.nMinX || mm.nMaxZ < mm.nMinZ) return bad("候选包围盒反向");
+        if (mm.scoreNxCount <= 0 || mm.scoreOff < 0) return bad("得分表几何非法");
+        if (mm.nMinX < mm.scoreNxMin || mm.nMinZ < mm.scoreNzMin) return bad("候选越出得分表原点");
+        const int64_t maxScoreIndex =
+            static_cast<int64_t>(mm.scoreOff) +
+            static_cast<int64_t>(mm.nMaxZ - mm.scoreNzMin) * mm.scoreNxCount +
+            static_cast<int64_t>(mm.nMaxX - mm.scoreNxMin);
+        if (maxScoreIndex >= req.scoreCount) return bad("得分表覆盖不足");
+        if (mm.prefW <= 0 || mm.prefH <= 0 || mm.prefOff < 0) return bad("前缀几何非法");
+        const int64_t prefLen =
+            (static_cast<int64_t>(mm.prefW) + 1) * (static_cast<int64_t>(mm.prefH) + 1);
+        if (static_cast<int64_t>(mm.prefOff) + prefLen > req.prefixCount)
+            return bad("子格前缀覆盖不足");
+        // 候选窗口（子格 [nx-16,nx+16)）必须落在前缀范围内（数学上恒成立；防御性校验）。
+        if (static_cast<int64_t>(mm.nMinX) - 16 - mm.prefBaseX < 0 ||
+            static_cast<int64_t>(mm.nMaxX) + 16 - mm.prefBaseX > mm.prefW ||
+            static_cast<int64_t>(mm.nMinZ) - 16 - mm.prefBaseZ < 0 ||
+            static_cast<int64_t>(mm.nMaxZ) + 16 - mm.prefBaseZ > mm.prefH)
+            return bad("候选窗口越出子格前缀");
+    }
+    if (req.scoreCount > 0 && !req.scores) return fail("GPU 快速档评估参数非法：scores 为空");
+    if (req.prefixCount > 0 && !req.prefix) return fail("GPU 快速档评估参数非法：prefix 为空");
+    const int64_t pickValues =
+        static_cast<int64_t>(positionCount) * static_cast<int64_t>(req.pickStride) * 2;
+    if (pickValues <= 0 || pickValues > static_cast<int64_t>(SIZE_MAX) / sizeof(int32_t) ||
+        pickValues > static_cast<int64_t>((std::numeric_limits<int>::max)()))
+        return fail("GPU 快速档评估输出规模溢出");
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    const auto api = &m_impl->api;
+    cl_int rc = CL_SUCCESS;
+    cl_mem dScores = nullptr, dPrefix = nullptr, dMeta = nullptr;
+    cl_mem dOutScores = nullptr, dOutPicks = nullptr, dOutValid = nullptr;
+    auto releaseAll = [&]() {
+        if (dScores) api->pfnReleaseMemObject(dScores);
+        if (dPrefix) api->pfnReleaseMemObject(dPrefix);
+        if (dMeta) api->pfnReleaseMemObject(dMeta);
+        if (dOutScores) api->pfnReleaseMemObject(dOutScores);
+        if (dOutPicks) api->pfnReleaseMemObject(dOutPicks);
+        if (dOutValid) api->pfnReleaseMemObject(dOutValid);
+    };
+    if (req.scoreCount > 0) {
+        dScores = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                       static_cast<size_t>(req.scoreCount) * sizeof(int64_t),
+                                       const_cast<int64_t*>(req.scores), &rc);
+        if (!dScores || rc != CL_SUCCESS) {
+            releaseAll();
+            return fail(std::string("GPU 快速档评估创建得分表缓冲失败: ") + clErrorText(rc));
+        }
+    }
+    if (req.prefixCount > 0) {
+        dPrefix = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                       static_cast<size_t>(req.prefixCount) * sizeof(int64_t),
+                                       const_cast<int64_t*>(req.prefix), &rc);
+        if (!dPrefix || rc != CL_SUCCESS) {
+            releaseAll();
+            return fail(std::string("GPU 快速档评估创建子格前缀缓冲失败: ") + clErrorText(rc));
+        }
+    }
+    const size_t metaBytes =
+        static_cast<size_t>(positionCount) * sizeof(slime::FastEvalMeta);
+    dMeta = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, metaBytes,
+                                 const_cast<slime::FastEvalMeta*>(req.meta), &rc);
+    if (!dMeta || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 快速档评估创建描述符缓冲失败: ") + clErrorText(rc));
+    }
+    dOutScores = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                      static_cast<size_t>(positionCount) * sizeof(int64_t), nullptr,
+                                      &rc);
+    if (dOutScores && rc == CL_SUCCESS) {
+        dOutPicks = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                         static_cast<size_t>(pickValues) * sizeof(int32_t),
+                                         nullptr, &rc);
+    }
+    if (dOutPicks && rc == CL_SUCCESS) {
+        dOutValid = api->pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                         static_cast<size_t>(positionCount) * sizeof(int32_t),
+                                         nullptr, &rc);
+    }
+    if (!dOutScores || !dOutPicks || !dOutValid || rc != CL_SUCCESS) {
+        releaseAll();
+        return fail(std::string("GPU 快速档评估创建输出缓冲失败: ") + clErrorText(rc));
+    }
+
+    cl_kernel k = m_impl->kFastEval;
+    const auto setArg = [&](cl_uint idx, size_t sz, const void* v) {
+        rc = api->pfnSetKernelArg(k, idx, sz, v);
+        return rc == CL_SUCCESS;
+    };
+    bool ok = setArg(0, sizeof(cl_mem), &dScores) && setArg(1, sizeof(cl_mem), &dPrefix) &&
+              setArg(2, sizeof(cl_mem), &dMeta) && setArg(3, sizeof(int), &positionCount) &&
+              setArg(4, sizeof(int), &req.pickStride) && setArg(5, sizeof(cl_mem), &dOutScores) &&
+              setArg(6, sizeof(cl_mem), &dOutPicks) && setArg(7, sizeof(cl_mem), &dOutValid);
+    if (ok) {
+        const size_t local = 32;
+        const size_t global = static_cast<size_t>(positionCount) * local;
+        rc = api->pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, &local, 0,
+                                          nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    if (ok) {
+        outScores.resize(static_cast<size_t>(positionCount));
+        outPicks.resize(static_cast<size_t>(pickValues));
+        outValid.resize(static_cast<size_t>(positionCount));
+        rc = api->pfnEnqueueReadBuffer(m_impl->queue, dOutScores, CL_TRUE, 0,
+                                       static_cast<size_t>(positionCount) * sizeof(int64_t),
+                                       outScores.data(), 0, nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    if (ok) {
+        rc = api->pfnEnqueueReadBuffer(m_impl->queue, dOutPicks, CL_TRUE, 0,
+                                       static_cast<size_t>(pickValues) * sizeof(int32_t),
+                                       outPicks.data(), 0, nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    if (ok) {
+        rc = api->pfnEnqueueReadBuffer(m_impl->queue, dOutValid, CL_TRUE, 0,
+                                       static_cast<size_t>(positionCount) * sizeof(int32_t),
+                                       outValid.data(), 0, nullptr, nullptr);
+        ok = (rc == CL_SUCCESS);
+    }
+    releaseAll();
+    if (!ok) {
+        outScores.clear();
+        outPicks.clear();
+        outValid.clear();
+        return fail(std::string("GPU 快速档评估执行失败: ") + clErrorText(rc));
+    }
+    return true;
+}
+
+// =====================================================================================
 // v3.19.x（strict-biome）：Java 1.18+ 群系权重网格（GPU）
 //
 // 独立 biome_weights_grid kernel；输入是 per-seed noise/spline/btree 表
@@ -3958,6 +4126,464 @@ bool scCheckMultiFarmTopK(SelfCheckLog& log, GpuSession& gpu)
     return true;
 }
 
+// ---------- 自检条目：fast_eval_positions（快速档候选池 + 局域交换 + 并集评分） ----------
+namespace {
+
+int scFastFloorDiv(int a, int b)
+{
+    const int q = a / b;
+    const int r = a % b;
+    return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+}
+
+int scFastCeilDiv(int a, int b)
+{
+    return -scFastFloorDiv(-a, b);
+}
+
+// 与 MultiFarmFastPlanner.cpp 的 buildFastEvalSubcellPrefix 同公式（独立再实现做对拍）。
+void scBuildSubcellPrefix(const std::vector<int64_t>& weights, int w, int h,
+                          std::vector<int64_t>& out)
+{
+    const int pw = 2 * w;
+    const int ph = 2 * h;
+    const int stride = pw + 1;
+    out.assign(static_cast<size_t>(ph + 1) * static_cast<size_t>(stride), 0);
+    for (int z = 0; z < ph; ++z) {
+        const int cz = z >> 1;
+        int64_t acc = 0;
+        int64_t* row = out.data() + static_cast<size_t>(z + 1) * static_cast<size_t>(stride);
+        for (int x = 0; x < pw; ++x) {
+            acc += 64LL * weights[static_cast<size_t>(cz) * static_cast<size_t>(w) +
+                                  static_cast<size_t>(x >> 1)];
+            row[x + 1] = acc;
+        }
+    }
+    for (int z = 0; z < ph; ++z) {
+        int64_t* cur = out.data() + static_cast<size_t>(z + 1) * static_cast<size_t>(stride);
+        const int64_t* prev = out.data() + static_cast<size_t>(z) * static_cast<size_t>(stride);
+        for (int x = 0; x <= pw; ++x) cur[x] += prev[x];
+    }
+}
+
+struct ScFastCase {
+    int centerX, centerZ, scatter, portalCount, candidateCap;
+};
+
+struct ScFastRef {
+    bool valid = false;
+    int64_t score = 0;
+    std::vector<int> nx;
+    std::vector<int> nz;
+};
+
+// 独立 CPU 参考：抽样候选排序（score DESC, nz ASC, nx ASC）→ 2 轮局域交换 →
+// 子格前缀 + 容斥并集评分（与 kernel 设计同语义，但用 std::sort / 显式 mask 循环）。
+ScFastRef scFastRefEval(const std::vector<int64_t>& scores, int scoreNxMin, int scoreNzMin,
+                        int scoreNxCount, const std::vector<int64_t>& prefix, int prefBaseX,
+                        int prefBaseZ, int prefW, int prefH, const ScFastCase& c)
+{
+    ScFastRef r;
+    const int minX = c.centerX - c.scatter;
+    const int maxX = c.centerX + c.scatter;
+    const int minZ = c.centerZ - c.scatter;
+    const int maxZ = c.centerZ + c.scatter;
+    const int nMinX = scFastCeilDiv(minX, 8);
+    const int nMaxX = scFastFloorDiv(maxX, 8);
+    const int nMinZ = scFastCeilDiv(minZ, 8);
+    const int nMaxZ = scFastFloorDiv(maxZ, 8);
+    if (nMaxX < nMinX || nMaxZ < nMinZ) return r;
+    const int nxCount = nMaxX - nMinX + 1;
+    const int nzCount = nMaxZ - nMinZ + 1;
+    const int64_t total = static_cast<int64_t>(nxCount) * nzCount;
+    if (total < c.portalCount) return r;
+    int stride = 1;
+    if (c.candidateCap > 0 && total > c.candidateCap) {
+        stride = static_cast<int>(std::floor(std::sqrt(static_cast<double>(total) /
+                                                       static_cast<double>(c.candidateCap))));
+        if (stride < 1) stride = 1;
+        auto sampleCount = [&](int s) -> int64_t {
+            return static_cast<int64_t>((nxCount - 1) / s + 1) *
+                   static_cast<int64_t>((nzCount - 1) / s + 1);
+        };
+        while (stride > 1 && sampleCount(stride) < c.portalCount) --stride;
+        if (sampleCount(stride) < c.portalCount) stride = 1;
+    }
+    const int snx = (nxCount - 1) / stride + 1;
+    const int snz = (nzCount - 1) / stride + 1;
+    const int64_t sampled = static_cast<int64_t>(snx) * snz;
+    if (sampled < c.portalCount) return r;
+    const int pick = static_cast<int>((std::min)(static_cast<int64_t>(c.portalCount), sampled));
+    const int poolN = static_cast<int>((std::min)(
+        sampled, static_cast<int64_t>((std::max)(pick + 8, pick * 4))));
+    struct Cand {
+        int nx, nz, fi;
+        int64_t score;
+    };
+    std::vector<Cand> cands;
+    cands.reserve(static_cast<size_t>(sampled));
+    for (int iz = 0; iz < snz; ++iz) {
+        for (int ix = 0; ix < snx; ++ix) {
+            const int nz = nMinZ + iz * stride;
+            const int nx = nMinX + ix * stride;
+            Cand cc;
+            cc.nx = nx;
+            cc.nz = nz;
+            cc.fi = iz * snx + ix;
+            cc.score = scores[static_cast<size_t>((nz - scoreNzMin) * scoreNxCount +
+                                                  (nx - scoreNxMin))];
+            cands.push_back(cc);
+        }
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        if (a.score != b.score) return a.score > b.score;
+        return a.fi < b.fi;
+    });
+    cands.resize(static_cast<size_t>(poolN));
+    const int pstride = prefW + 1;
+    auto unionScore = [&](const std::vector<int>& sel) -> int64_t {
+        int64_t score = 0;
+        const int totalMask = 1 << pick;
+        for (int mask = 1; mask < totalMask; ++mask) {
+            int x0 = INT32_MIN / 2;
+            int x1 = INT32_MAX / 2;
+            int z0 = INT32_MIN / 2;
+            int z1 = INT32_MAX / 2;
+            int bits = 0;
+            for (int i = 0; i < pick; ++i) {
+                if (mask & (1 << i)) {
+                    const Cand& cd = cands[static_cast<size_t>(sel[static_cast<size_t>(i)])];
+                    x0 = (std::max)(x0, cd.nx - 16);
+                    x1 = (std::min)(x1, cd.nx + 16);
+                    z0 = (std::max)(z0, cd.nz - 16);
+                    z1 = (std::min)(z1, cd.nz + 16);
+                    ++bits;
+                }
+            }
+            if (x0 >= x1 || z0 >= z1) continue;
+            const int lx0 = x0 - prefBaseX;
+            const int lx1 = x1 - prefBaseX;
+            const int lz0 = z0 - prefBaseZ;
+            const int lz1 = z1 - prefBaseZ;
+            if (lx0 < 0 || lz0 < 0 || lx1 > prefW || lz1 > prefH) continue;
+            const int64_t s =
+                prefix[static_cast<size_t>(lz1) * static_cast<size_t>(pstride) + lx1] -
+                prefix[static_cast<size_t>(lz0) * static_cast<size_t>(pstride) + lx1] -
+                prefix[static_cast<size_t>(lz1) * static_cast<size_t>(pstride) + lx0] +
+                prefix[static_cast<size_t>(lz0) * static_cast<size_t>(pstride) + lx0];
+            if (bits & 1) score += s;
+            else score -= s;
+        }
+        return score;
+    };
+    std::vector<int> sel(static_cast<size_t>(pick));
+    for (int i = 0; i < pick; ++i) sel[static_cast<size_t>(i)] = i;
+    int64_t best = unionScore(sel);
+    for (int pass = 0; pass < 2; ++pass) {
+        bool improved = false;
+        for (int si = 0; si < pick && !improved; ++si) {
+            for (int ci = 0; ci < poolN; ++ci) {
+                bool in = false;
+                for (int i = 0; i < pick; ++i) {
+                    if (sel[static_cast<size_t>(i)] == ci) {
+                        in = true;
+                        break;
+                    }
+                }
+                if (in) continue;
+                std::vector<int> trial = sel;
+                trial[static_cast<size_t>(si)] = ci;
+                const int64_t v = unionScore(trial);
+                if (v > best) {
+                    best = v;
+                    sel.swap(trial);
+                    improved = true;
+                    break;
+                }
+            }
+        }
+        if (!improved) break;
+    }
+    r.valid = true;
+    r.score = best;
+    for (int i = 0; i < pick; ++i) {
+        const Cand& cd = cands[static_cast<size_t>(sel[static_cast<size_t>(i)])];
+        r.nx.push_back(cd.nx);
+        r.nz.push_back(cd.nz);
+    }
+    return r;
+}
+
+bool scFastGeom(const ScFastCase& c, slime::FastEvalMeta& m)
+{
+    m = slime::FastEvalMeta{};
+    const int nMinX = scFastCeilDiv(c.centerX - c.scatter, 8);
+    const int nMaxX = scFastFloorDiv(c.centerX + c.scatter, 8);
+    const int nMinZ = scFastCeilDiv(c.centerZ - c.scatter, 8);
+    const int nMaxZ = scFastFloorDiv(c.centerZ + c.scatter, 8);
+    if (nMaxX < nMinX || nMaxZ < nMinZ) return false;
+    const int nxCount = nMaxX - nMinX + 1;
+    const int nzCount = nMaxZ - nMinZ + 1;
+    const int64_t total = static_cast<int64_t>(nxCount) * nzCount;
+    if (total < c.portalCount) return false;
+    int stride = 1;
+    if (c.candidateCap > 0 && total > c.candidateCap) {
+        stride = static_cast<int>(std::floor(std::sqrt(static_cast<double>(total) /
+                                                       static_cast<double>(c.candidateCap))));
+        if (stride < 1) stride = 1;
+        auto sampleCount = [&](int s) -> int64_t {
+            return static_cast<int64_t>((nxCount - 1) / s + 1) *
+                   static_cast<int64_t>((nzCount - 1) / s + 1);
+        };
+        while (stride > 1 && sampleCount(stride) < c.portalCount) --stride;
+        if (sampleCount(stride) < c.portalCount) stride = 1;
+    }
+    const int64_t sampled = static_cast<int64_t>((nxCount - 1) / stride + 1) *
+                            static_cast<int64_t>((nzCount - 1) / stride + 1);
+    if (sampled < c.portalCount) return false;
+    const int pick = static_cast<int>((std::min)(static_cast<int64_t>(c.portalCount), sampled));
+    m.nMinX = nMinX;
+    m.nMaxX = nMaxX;
+    m.nMinZ = nMinZ;
+    m.nMaxZ = nMaxZ;
+    m.stride = stride;
+    m.pick = pick;
+    m.poolN = static_cast<int>((std::min)(
+        sampled, static_cast<int64_t>((std::max)(pick + 8, pick * 4))));
+    return true;
+}
+
+} // namespace
+
+bool scCheckFastEval(SelfCheckLog& log, GpuSession& gpu)
+{
+    // 合成权重网格（已按 slime 清零的 chunk 权重，1e9 定点；负原点）与共享子格前缀。
+    const int gMinCX = -30;
+    const int gMinCZ = -28;
+    const int gw = 60;
+    const int gh = 56;
+    uint64_t rng = 0xF45E7E7A12345678ULL;
+    std::vector<int64_t> weights(static_cast<size_t>(gw) * static_cast<size_t>(gh), 0);
+    for (size_t i = 0; i < weights.size(); ++i) {
+        const uint64_t r = scRand(rng);
+        weights[i] = ((r % 100ULL) < 55ULL) ? 0
+                                             : static_cast<int64_t>(scRand(rng) % 3000000000ULL);
+    }
+    std::vector<int64_t> sharedPrefix;
+    scBuildSubcellPrefix(weights, gw, gh, sharedPrefix);
+
+    // 得分表：故意制造大量并列（-4..8）与少量大分，覆盖 tie 顺序与 int64 数值。
+    const int sNxMin = -20;
+    const int sNzMin = -20;
+    const int sNxCount = 41;
+    const int sNzCount = 41;
+    std::vector<int64_t> scores(static_cast<size_t>(sNxCount) * static_cast<size_t>(sNzCount));
+    for (int iz = 0; iz < sNzCount; ++iz) {
+        for (int ix = 0; ix < sNxCount; ++ix) {
+            const uint64_t r = scRand(rng);
+            int64_t v = static_cast<int64_t>(r % 13ULL) - 4;
+            if ((r % 37ULL) == 0ULL) v = static_cast<int64_t>(scRand(rng) % 1000000ULL);
+            scores[static_cast<size_t>(iz) * sNxCount + ix] = v;
+        }
+    }
+
+    const ScFastCase cases[] = {
+        { 0,  0,  64, 4, 1024 },  // 主场景：stride=1, poolN=16
+        { 24, -16, 64, 4, 1024 }, // 平移（非零/负原点）
+        { -40, 32, 80, 4, 1024 }, // 更大候选矩形
+        { 8, -8, 48, 8, 1024 },   // K=8 → poolN=32
+        { 0,  0,  64, 1, 1024 },  // K=1
+        { -24, 8, 64, 2, 64 },    // stride>1, cap=64
+        { 16, 16, 32, 8, 20 },    // stride=2, poolN=25
+        { 0,  0,  64, 4, 16 },    // stride=4
+        { -8, -8, 24, 4, 1024 },  // 小 scatter
+        { 0,  0,  8, 16, 1024 },  // 无效：候选 9 < K=16（pick=0）
+    };
+    const int caseCount = static_cast<int>(sizeof(cases) / sizeof(cases[0]));
+    const int positionCount = caseCount;
+    const int pickStride = 16;
+    size_t checked = 0;
+
+    // ---- A) 共享前缀模式（全局栅格模式语义：所有位置共享同一张表/同一份前缀） ----
+    {
+        std::vector<slime::FastEvalMeta> metas(static_cast<size_t>(positionCount));
+        for (int i = 0; i < positionCount; ++i) {
+            const bool ok = scFastGeom(cases[i], metas[static_cast<size_t>(i)]);
+            slime::FastEvalMeta& m = metas[static_cast<size_t>(i)];
+            if (!ok) {
+                m = slime::FastEvalMeta{};
+                m.pick = 0;
+                m.stride = 1;
+                continue;
+            }
+            m.scoreOff = 0;
+            m.scoreNxMin = sNxMin;
+            m.scoreNzMin = sNzMin;
+            m.scoreNxCount = sNxCount;
+            m.prefOff = 0;
+            m.prefBaseX = 2 * gMinCX;
+            m.prefBaseZ = 2 * gMinCZ;
+            m.prefW = 2 * gw;
+            m.prefH = 2 * gh;
+        }
+        slime::FastEvalRequest req;
+        req.meta = metas.data();
+        req.positionCount = positionCount;
+        req.pickStride = pickStride;
+        req.scores = scores.data();
+        req.scoreCount = static_cast<int64_t>(scores.size());
+        req.prefix = sharedPrefix.data();
+        req.prefixCount = static_cast<int64_t>(sharedPrefix.size());
+        req.sharedPrefix = true;
+        std::vector<int64_t> outScores;
+        std::vector<int32_t> outPicks;
+        std::vector<int32_t> outValid;
+        std::string e;
+        if (!gpu.fastEvalPositions(req, outScores, outPicks, outValid, &e)) {
+            return log.fail("fast_eval_positions（共享前缀）执行失败: " +
+                            (e.empty() ? std::string("未知错误") : e));
+        }
+        if (outScores.size() != static_cast<size_t>(positionCount) ||
+            outValid.size() != static_cast<size_t>(positionCount) ||
+            outPicks.size() != static_cast<size_t>(positionCount) * pickStride * 2) {
+            return log.fail("fast_eval_positions（共享前缀）输出规模不符");
+        }
+        for (int i = 0; i < positionCount; ++i) {
+            const ScFastRef ref = scFastRefEval(scores, sNxMin, sNzMin, sNxCount, sharedPrefix,
+                                                2 * gMinCX, 2 * gMinCZ, 2 * gw, 2 * gh, cases[i]);
+            const size_t at = static_cast<size_t>(i);
+            if ((outValid[at] != 0) != ref.valid) {
+                return log.fail("fast_eval_positions（共享前缀）valid 不一致: case " +
+                                std::to_string(i) + " gpu=" + std::to_string(outValid[at]) +
+                                " cpu=" + std::to_string(ref.valid ? 1 : 0));
+            }
+            if (!ref.valid) continue;
+            if (outScores[at] != ref.score) {
+                return log.fail("fast_eval_positions（共享前缀）得分不一致: case " +
+                                std::to_string(i) + " gpu=" + std::to_string(outScores[at]) +
+                                " cpu=" + std::to_string(ref.score));
+            }
+            const int pick = static_cast<int>(ref.nx.size());
+            for (int j = 0; j < pick; ++j) {
+                const size_t po = (at * static_cast<size_t>(pickStride) +
+                                   static_cast<size_t>(j)) * 2;
+                if (outPicks[po] != ref.nx[static_cast<size_t>(j)] ||
+                    outPicks[po + 1] != ref.nz[static_cast<size_t>(j)]) {
+                    return log.fail("fast_eval_positions（共享前缀）picks 不一致: case " +
+                                    std::to_string(i) + " slot " + std::to_string(j) +
+                                    " gpu=(" + std::to_string(outPicks[po]) + "," +
+                                    std::to_string(outPicks[po + 1]) + ") cpu=(" +
+                                    std::to_string(ref.nx[static_cast<size_t>(j)]) + "," +
+                                    std::to_string(ref.nz[static_cast<size_t>(j)]) + ")");
+                }
+            }
+            ++checked;
+        }
+    }
+
+    // ---- B) 逐位置前缀模式（局部/全图模式语义：每个位置独立权重子网格 + 前缀） ----
+    {
+        std::vector<slime::FastEvalMeta> metas(static_cast<size_t>(positionCount));
+        std::vector<int64_t> prefixAll;
+        std::vector<std::vector<int64_t>> perPrefix(static_cast<size_t>(positionCount));
+        std::vector<std::vector<int64_t>> perWeights(static_cast<size_t>(positionCount));
+        for (int i = 0; i < positionCount; ++i) {
+            const ScFastCase& c = cases[i];
+            slime::FastEvalMeta& m = metas[static_cast<size_t>(i)];
+            const bool ok = scFastGeom(c, m);
+            if (!ok) {
+                m = slime::FastEvalMeta{};
+                m.pick = 0;
+                m.stride = 1;
+                continue;
+            }
+            const int minCX = scFastFloorDiv(c.centerX - c.scatter - 128, 16);
+            const int maxCX = scFastFloorDiv(c.centerX + c.scatter + 127, 16);
+            const int minCZ = scFastFloorDiv(c.centerZ - c.scatter - 128, 16);
+            const int maxCZ = scFastFloorDiv(c.centerZ + c.scatter + 127, 16);
+            const int w = maxCX - minCX + 1;
+            const int h = maxCZ - minCZ + 1;
+            std::vector<int64_t>& pw = perWeights[static_cast<size_t>(i)];
+            pw.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+            for (int lz = 0; lz < h; ++lz) {
+                for (int lx = 0; lx < w; ++lx) {
+                    const int gx = minCX + lx - gMinCX;
+                    const int gz = minCZ + lz - gMinCZ;
+                    if (gx < 0 || gz < 0 || gx >= gw || gz >= gh) {
+                        return log.fail("fast_eval_positions 自检几何越出合成权重网格");
+                    }
+                    pw[static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                       static_cast<size_t>(lx)] =
+                        weights[static_cast<size_t>(gz) * static_cast<size_t>(gw) +
+                                static_cast<size_t>(gx)];
+                }
+            }
+            scBuildSubcellPrefix(pw, w, h, perPrefix[static_cast<size_t>(i)]);
+            m.scoreOff = 0;
+            m.scoreNxMin = sNxMin;
+            m.scoreNzMin = sNzMin;
+            m.scoreNxCount = sNxCount;
+            m.prefOff = static_cast<int32_t>(prefixAll.size());
+            m.prefBaseX = 2 * minCX;
+            m.prefBaseZ = 2 * minCZ;
+            m.prefW = 2 * w;
+            m.prefH = 2 * h;
+            prefixAll.insert(prefixAll.end(), perPrefix[static_cast<size_t>(i)].begin(),
+                             perPrefix[static_cast<size_t>(i)].end());
+        }
+        slime::FastEvalRequest req;
+        req.meta = metas.data();
+        req.positionCount = positionCount;
+        req.pickStride = pickStride;
+        req.scores = scores.data();
+        req.scoreCount = static_cast<int64_t>(scores.size());
+        req.prefix = prefixAll.data();
+        req.prefixCount = static_cast<int64_t>(prefixAll.size());
+        req.sharedPrefix = false;
+        std::vector<int64_t> outScores;
+        std::vector<int32_t> outPicks;
+        std::vector<int32_t> outValid;
+        std::string e;
+        if (!gpu.fastEvalPositions(req, outScores, outPicks, outValid, &e)) {
+            return log.fail("fast_eval_positions（逐位置前缀）执行失败: " +
+                            (e.empty() ? std::string("未知错误") : e));
+        }
+        for (int i = 0; i < positionCount; ++i) {
+            if (metas[static_cast<size_t>(i)].pick <= 0) continue;
+            const ScFastCase& c = cases[i];
+            const int minCX = scFastFloorDiv(c.centerX - c.scatter - 128, 16);
+            const int minCZ = scFastFloorDiv(c.centerZ - c.scatter - 128, 16);
+            const int w = metas[static_cast<size_t>(i)].prefW / 2;
+            const int h = metas[static_cast<size_t>(i)].prefH / 2;
+            const ScFastRef ref =
+                scFastRefEval(scores, sNxMin, sNzMin, sNxCount, perPrefix[static_cast<size_t>(i)],
+                              2 * minCX, 2 * minCZ, 2 * w, 2 * h, c);
+            const size_t at = static_cast<size_t>(i);
+            if ((outValid[at] != 0) != ref.valid || outScores[at] != ref.score) {
+                return log.fail("fast_eval_positions（逐位置前缀）结果不一致: case " +
+                                std::to_string(i) + " gpu score=" +
+                                std::to_string(outScores[at]) + " cpu=" +
+                                std::to_string(ref.score) + " valid=" +
+                                std::to_string(outValid[at]));
+            }
+            for (size_t j = 0; j < ref.nx.size(); ++j) {
+                const size_t po = (at * static_cast<size_t>(pickStride) + j) * 2;
+                if (outPicks[po] != ref.nx[j] || outPicks[po + 1] != ref.nz[j]) {
+                    return log.fail("fast_eval_positions（逐位置前缀）picks 不一致: case " +
+                                    std::to_string(i) + " slot " + std::to_string(j));
+                }
+            }
+            ++checked;
+        }
+    }
+
+    log.pass("fast_eval_positions：共享前缀 + 逐位置前缀 2 种模式 × " +
+             std::to_string(caseCount) + " 组位置（K=1/2/4/8、stride=1/2/4、poolN=16/25/32、"
+             "并列分/负原点/invalid）与 CPU 参考（候选排序+2 轮交换+容斥并集）逐项一致；共 " +
+             std::to_string(checked) + " 个有效位置");
+    return true;
+}
+
 // ---------- 自检条目：sample_ring_scores（Java + Bedrock） ----------
 bool scCheckSampleRing(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
 {
@@ -4664,8 +5290,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         } else {
             log.pass("设备能力校验：支持 cl_khr_fp64（GPU 群系权重必需）");
         }
-        // ---- 必需内核清单：全部 24 个；缺任一即失败并列出缺失内核名 ----
-        // （v3.19.x：含 sample_ring_scores_weighted 与 biome_weights_grid）
+        // ---- 必需内核清单：全部 25 个；缺任一即失败并列出缺失内核名 ----
+        // （v3.19.x：含 sample_ring_scores_weighted、biome_weights_grid 与 fast_eval_positions）
         struct KernelReq {
             const char* name;
             cl_kernel handle;
@@ -4695,6 +5321,7 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
             {"window_scores", m_impl->kWindowScores},
             {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
             {"biome_weights_grid", m_impl->kBiomeWeights},
+            {"fast_eval_positions", m_impl->kFastEval},
         };
         const int kernelCount = static_cast<int>(sizeof(kernels) / sizeof(kernels[0]));
         std::string missing, presentList;
@@ -4756,6 +5383,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         scCheckWindowScores(log, *this);
         // ---- (c) multi_farm_top_candidates ----
         scCheckMultiFarmTopK(log, *this);
+        // ---- (c0) v3.19.x：fast_eval_positions（快速档逐位置 GPU 评估）----
+        scCheckFastEval(log, *this);
         // ---- (c2) v3.19.x：biome_weights_grid（Java 1.18+ 群系权重）----
         scCheckBiomeWeights(log, *this);
         // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----

@@ -97,6 +97,7 @@ public:
     int failWordsAfter = -1;   // >=0：前 N 次 scanRectWords 成功，之后失败
     int failScoresAfter = -1;  // >=0：前 N 次 windowScores 成功，之后失败
     bool failWeights = false;
+    bool failFastEval = false;
     bool enforceScoreLimit = false;  // 按真实 GpuSession::windowScores 的显存公式限制候选数
     uint64_t vramBytes = 10ULL * 1024 * 1024 * 1024;
 
@@ -216,10 +217,139 @@ public:
         return true;
     }
 
+    // v3.19.x（strict-fast-eval）：快速档逐位置 GPU 评估的 mock（与内核同语义的 CPU 参考）：
+    // 抽样候选 top-poolN (score DESC, nz ASC, nx ASC) → 最多 2 轮局域交换 → 子格前缀 +
+    // 容斥并集评分。前缀由 planner 按 GPU 权重网格构建后经 req.prefix 传入（同真实路径）。
+    bool fastEvalPositions(const FastEvalRequest& req, std::vector<int64_t>& outScores,
+                           std::vector<int32_t>& outPicks, std::vector<int32_t>& outValid,
+                           std::string* err) const override
+    {
+        ++calls;
+        ++fastEvalCalls;
+        if (failFastEval) {
+            if (err) *err = "injected fast-eval failure";
+            return false;
+        }
+        if (!req.meta || req.positionCount <= 0 || req.pickStride <= 0) {
+            if (err) *err = "bad fastEval request";
+            return false;
+        }
+        const int n = req.positionCount;
+        fastEvalPositionsCount += n;
+        outScores.assign(static_cast<size_t>(n), 0);
+        outValid.assign(static_cast<size_t>(n), 0);
+        outPicks.assign(static_cast<size_t>(n) * static_cast<size_t>(req.pickStride) * 2, 0);
+        for (int p = 0; p < n; ++p) {
+            const FastEvalMeta& m = req.meta[p];
+            if (m.pick <= 0) continue;
+            const int nxCount = m.nMaxX - m.nMinX + 1;
+            const int nzCount = m.nMaxZ - m.nMinZ + 1;
+            const int stride = m.stride > 0 ? m.stride : 1;
+            const int snx = (nxCount - 1) / stride + 1;
+            const int snz = (nzCount - 1) / stride + 1;
+            struct C {
+                int nx, nz, fi;
+                int64_t s;
+            };
+            std::vector<C> cands;
+            cands.reserve(static_cast<size_t>(snx) * static_cast<size_t>(snz));
+            for (int iz = 0; iz < snz; ++iz) {
+                for (int ix = 0; ix < snx; ++ix) {
+                    const int nz = m.nMinZ + iz * stride;
+                    const int nx = m.nMinX + ix * stride;
+                    const size_t si = static_cast<size_t>(m.scoreOff) +
+                                      static_cast<size_t>((nz - m.scoreNzMin) * m.scoreNxCount +
+                                                          (nx - m.scoreNxMin));
+                    cands.push_back(C{ nx, nz, iz * snx + ix, req.scores[si] });
+                }
+            }
+            std::sort(cands.begin(), cands.end(), [](const C& a, const C& b) {
+                if (a.s != b.s) return a.s > b.s;
+                return a.fi < b.fi;
+            });
+            cands.resize(static_cast<size_t>(m.poolN));
+            const int pick = m.pick;
+            const int pstride = m.prefW + 1;
+            const int64_t* P = req.prefix + m.prefOff;
+            auto unionScore = [&](const std::vector<int>& sel) -> int64_t {
+                int64_t score = 0;
+                const int totalMask = 1 << pick;
+                for (int mask = 1; mask < totalMask; ++mask) {
+                    int x0 = -1000000000, x1 = 1000000000;
+                    int z0 = -1000000000, z1 = 1000000000;
+                    int bits = 0;
+                    for (int i = 0; i < pick; ++i) {
+                        if ((mask & (1 << i)) == 0) continue;
+                        const C& cd = cands[static_cast<size_t>(sel[static_cast<size_t>(i)])];
+                        x0 = (std::max)(x0, cd.nx - 16);
+                        x1 = (std::min)(x1, cd.nx + 16);
+                        z0 = (std::max)(z0, cd.nz - 16);
+                        z1 = (std::min)(z1, cd.nz + 16);
+                        ++bits;
+                    }
+                    if (x0 >= x1 || z0 >= z1) continue;
+                    const int lx0 = x0 - m.prefBaseX;
+                    const int lx1 = x1 - m.prefBaseX;
+                    const int lz0 = z0 - m.prefBaseZ;
+                    const int lz1 = z1 - m.prefBaseZ;
+                    if (lx0 < 0 || lz0 < 0 || lx1 > m.prefW || lz1 > m.prefH) continue;
+                    const int64_t s =
+                        P[static_cast<size_t>(lz1) * static_cast<size_t>(pstride) + lx1] -
+                        P[static_cast<size_t>(lz0) * static_cast<size_t>(pstride) + lx1] -
+                        P[static_cast<size_t>(lz1) * static_cast<size_t>(pstride) + lx0] +
+                        P[static_cast<size_t>(lz0) * static_cast<size_t>(pstride) + lx0];
+                    if (bits & 1) score += s;
+                    else score -= s;
+                }
+                return score;
+            };
+            std::vector<int> sel(static_cast<size_t>(pick));
+            for (int i = 0; i < pick; ++i) sel[static_cast<size_t>(i)] = i;
+            int64_t best = unionScore(sel);
+            for (int pass = 0; pass < 2; ++pass) {
+                bool improved = false;
+                for (int si = 0; si < pick && !improved; ++si) {
+                    for (int ci = 0; ci < m.poolN; ++ci) {
+                        bool in = false;
+                        for (int i = 0; i < pick; ++i) {
+                            if (sel[static_cast<size_t>(i)] == ci) {
+                                in = true;
+                                break;
+                            }
+                        }
+                        if (in) continue;
+                        std::vector<int> trial = sel;
+                        trial[static_cast<size_t>(si)] = ci;
+                        const int64_t v = unionScore(trial);
+                        if (v > best) {
+                            best = v;
+                            sel.swap(trial);
+                            improved = true;
+                            break;
+                        }
+                    }
+                }
+                if (!improved) break;
+            }
+            outScores[static_cast<size_t>(p)] = best;
+            outValid[static_cast<size_t>(p)] = 1;
+            for (int i = 0; i < pick; ++i) {
+                const C& cd = cands[static_cast<size_t>(sel[static_cast<size_t>(i)])];
+                const size_t po = (static_cast<size_t>(p) * static_cast<size_t>(req.pickStride) +
+                                   static_cast<size_t>(i)) * 2;
+                outPicks[po] = cd.nx;
+                outPicks[po + 1] = cd.nz;
+            }
+        }
+        return true;
+    }
+
     mutable std::atomic<int> calls{ 0 };
     mutable std::atomic<int> wordCalls{ 0 };
     mutable std::atomic<int> scoreCalls{ 0 };
     mutable std::atomic<int> weightCalls{ 0 };
+    mutable std::atomic<int> fastEvalCalls{ 0 };
+    mutable std::atomic<int> fastEvalPositionsCount{ 0 };
     mutable std::atomic<int> maxScoreCallCandidates{ 0 };
 
 private:
@@ -753,6 +883,13 @@ int main()
         check(gpuCounts.weight.load() == 0, "strict global: zero CPU chunkWeight calls");
         check(gpu.weightCalls.load() > 0 && gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
               "strict global: GPU APIs called");
+        check(rg.gpuFastEvalUsed && rg.gpuFastEvalPositions > 0,
+              "strict global: GPU fast-eval (candidate pool + local swap + union) used");
+        check(gpu.fastEvalCalls.load() > 0 &&
+                  gpu.fastEvalPositionsCount.load() == static_cast<int>(rg.gpuFastEvalPositions),
+              "strict global: GPU fast-eval positions counted");
+        check(rg.gpuFastEvalSkipReason.empty(),
+              "strict global: no fast-eval skip reason on success");
         check(gpu.scoreCalls.load() == 1, "strict global: small table fits in one GPU chunk");
         bool same = rc.best.size() == rg.best.size();
         for (size_t i = 0; same && i < rc.best.size(); ++i) same = samePlan(rc.best[i], rg.best[i]);
@@ -772,6 +909,8 @@ int main()
         check(rl.gpuUsed && rl.gpuScoreUsed && rl.gpuScoreSkipReason.empty(),
               "strict low vram: GPU bitmap + chunked score table used");
         check(gpuLow.scoreCalls.load() >= 2, "strict low vram: table split into multiple GPU chunks");
+        check(rl.gpuFastEvalUsed && rl.gpuFastEvalPositions > 0,
+              "strict low vram: GPU fast-eval used with chunked score table");
         check(lowCounts.slime.load() == 0, "strict low vram: zero CPU isSlimeChunk calls");
         check(lowCounts.weight.load() == 0 && gpuLow.weightCalls.load() > 0,
               "strict low vram: GPU biome weights, zero CPU chunkWeight calls");
@@ -823,6 +962,46 @@ int main()
         if (!localErr.empty())
             std::fprintf(stderr, "  strict local parity detail: %s\n", localErr.c_str());
         check(gpu.scoreCalls.load() - beforeLocal > 8, "strict parity: local score tables chunked");
+    }
+
+    // 16b) v3.19.x（strict-fast-eval）：GPU 快速评估阶段失败 = 严格计划失败（不 CPU eval 回退）；
+    //      K>8（poolN>32）超限批次沿用既有 CPU evaluateFastPosition，并在诊断中如实写明。
+    {
+        SynthMockGpu gpu(world);
+        gpu.failFastEval = true;
+        CpuCallbackCounts counts;
+        MultiFarmOptions o = countedSynthOptions(world, 512, 128, 2, 0, counts);
+        o.gpu = &gpu;
+        o.gpuRequired = true;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(!r.ok && r.best.empty(), "strict fast-eval fail: plan fails without CPU fallback");
+        check(r.error.find("strict GPU mode") != std::string::npos &&
+                  r.error.find("fast GPU evaluation") != std::string::npos,
+              "strict fast-eval fail: error names fast evaluation stage");
+        check(gpu.fastEvalCalls.load() > 0, "strict fast-eval fail: GPU fast-eval attempted");
+        check(counts.slime.load() == 0 && counts.weight.load() == 0,
+              "strict fast-eval fail: zero CPU bitmap/weight callbacks");
+        check(r.gpuUsed && r.gpuScoreUsed && !r.gpuFastEvalUsed && r.gpuFastEvalPositions == 0,
+              "strict fast-eval fail: partial GPU flags truthful");
+
+        // K=9 → pick=9 (>8) / poolN=25：GPU fast-eval 门限不满足 → 既有 CPU evaluateFastPosition。
+        SynthMockGpu gpuK9(world);
+        MultiFarmOptions c9 = synthOptions(world, 32, 16, 9, 0);
+        const MultiFarmResult rc9 = planMultiFarm(c9);
+        check(rc9.ok && !rc9.best.empty(), "K>8: CPU fast baseline converges");
+        CpuCallbackCounts k9counts;
+        MultiFarmOptions g9 = countedSynthOptions(world, 32, 16, 9, 0, k9counts);
+        g9.gpu = &gpuK9;
+        g9.gpuRequired = true;
+        const MultiFarmResult rg9 = planMultiFarm(g9);
+        check(rg9.ok && !rg9.best.empty(), "K>8: strict GPU plan ok via existing CPU eval");
+        check(!rg9.gpuFastEvalUsed && gpuK9.fastEvalCalls.load() == 0,
+              "K>8: GPU fast-eval not used (pick>8 / poolN limit)");
+        check(!rg9.gpuFastEvalSkipReason.empty(), "K>8: fast-eval skip reason recorded");
+        check(k9counts.slime.load() == 0 && k9counts.weight.load() == 0,
+              "K>8: GPU bitmap/weights still used (zero CPU callbacks)");
+        check(rc9.best.size() == rg9.best.size() && samePlan(rc9.best.front(), rg9.best.front()),
+              "K>8: strict plan identical to CPU baseline");
     }
 
     // 17) v3.19.0（strict-backend）：GPU 阶段失败 = 计划失败（严格模式绝不 CPU 回退）；
