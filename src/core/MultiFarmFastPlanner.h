@@ -80,8 +80,9 @@ bool fastGpuTileRasterParity(const MultiFarmOptions& opts, int batchPositions, s
 // - v3.19.x（strict-fast-eval）：严格全局栅格模式下，逐位置「候选抽样/排序 + 2 轮局域
 //   交换 + 并集评分」整体由 GPU 内核 `fast_eval_positions` 完成（内核/契约见
 //   docs/planning/strict_fast_eval_gpu_notes.md）；K<=8、poolN<=32；采样/细化/归并/
-//   工具人后处理与 CPU 快速档完全一致。局部（全图）模式本轮仍为既有 CPU
-//   evaluateFastPosition；K>8 等超限批次同样沿用旧 CPU eval 并在诊断中写明。
+//   工具人后处理与 CPU 快速档完全一致。v3.19.x（strict-fast-local-wire）：局部（全图）模式
+//   也已接入同一内核的 per-position 前缀模式（RasterStorage.weight → 子格前缀 + meta）。
+//   K>8 等超限批次仍沿用旧 CPU evaluateFastPosition 并在诊断中写明。
 //
 // fastGpuStrictScoreTableParity：严格模式分块 GPU 窗口得分表 vs CPU 逐窗口求和的逐项一致性
 // 探针。chunkCandidates 为每次 GPU 调用候选块上限（0 = 严格模式默认 1M），可传较小值强制
