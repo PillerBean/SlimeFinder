@@ -137,13 +137,14 @@ struct MultiFarmOptions {
     // 严格模式语义（planMultiFarm 精确档）：
     //  - 必须提供 opts.gpu 且 available()；否则启动前报错（error 含 "strict GPU mode"）。
     //  - GPU 位图 / GPU 群系权重网格（v3.19.x strict-biome）/ GPU 窗口得分表 / GPU 候选池
-    //    top-K 四个阶段必须全部成功并覆盖全部位置；
+    //    top-K / GPU 局域交换（v3.19.y strict-mf-local）五个阶段必须全部成功并覆盖全部位置；
     //    VRAM 不足时由规划器分块（tiling）调用现有 GPU 接口，而非退回 CPU；位置数 / 池条目
     //    数不再设上限（按批调用 multiFarmTopK）；SLIME_MULTI_NO_GPU_TOPK / SLIME_MULTI_PRUNE
     //    等研究开关在严格模式下被忽略；任一阶段失败 → ok=false 且 error 指明 stage/reason。
-    //  - 严格模式不构造 CPU frame/RMQ（候选池全部来自 GPU）。仍留在 CPU 的阶段（尚无 GPU
-    //    内核）：局部交换/并集评分（容斥/掩码）、上界剪枝、史莱姆位图展开、挂机点
-    //    覆盖后处理；这些不是失败回退，详见 MultiFarmPlanner.cpp 顶部 strict 注释。
+    //  - 严格模式不构造 CPU frame/RMQ 与 CPU 微格前缀（候选池/局域交换/并集评分全部来自
+    //    GPU）；仍留在 CPU 的阶段（尚无 GPU 内核）：fullCoverPrefix 构建与上界剪枝判定、
+    //    初始固定解、史莱姆位图展开、最终 buildScoreMap 与挂机点覆盖后处理；这些不是失败
+    //    回退，详见 MultiFarmPlanner.cpp 顶部 strict 注释。
     //  - 用户取消 / 时间预算仍按既有语义提前结束：complete=false 的 best-so-far 结果可以
     //    返回（cancelled/timeout 已由字段标明），这不属于 GPU→CPU 回退；完整完成时必有
     //    三个 GPU 阶段全覆盖（见 MultiFarmResult::gpuStrict 注释）。
@@ -167,7 +168,8 @@ struct MultiFarmResult {
     bool gpuRequested = false;
     // v3.19.0（strict-backend）：本次运行是否为严格单后端模式（opts.gpuRequired=true）。
     // 严格模式 ok=true 且 complete=true ⇒ 全部 GPU 阶段成功且无 skip 状态（gpuUsed/gpuScoreUsed/
-    // gpuTopKUsed 均为 true、三个 skipReason 为空、gpuTopKPositions == gpuTopKTotalPositions）；
+    // gpuTopKUsed/gpuLocalSearchUsed 均为 true、各 skipReason 为空、gpuTopKPositions ==
+    // gpuTopKTotalPositions == gpuLocalSearchPositions）；
     // 失败时 ok=false 且 error 形如 "strict GPU mode: <stage> failed: <reason>"，不会出现部分
     // 回退的 ok 结果（用户取消/时间预算的 best-so-far 为 complete=false 的既有取消语义）。
     bool gpuStrict = false;
@@ -182,6 +184,14 @@ struct MultiFarmResult {
     int64_t gpuTopKPoolEntries = 0;  // 位置数 × poolN
     int64_t gpuTopKUs = 0;           // GPU top-K 调用累计墙钟（微秒）
     std::string gpuTopKSkipReason;   // 未走 GPU 候选池的原因（空 = 全部由 GPU 产出）
+    // v3.19.y（strict-mf-local）：GPU 局域交换 + 精确并集评分（multi_farm_local_search）。
+    // 严格模式下局域交换（初始固定解/候选扫描/并集评分）全部由 GPU 完成：
+    // gpuLocalSearchUsed=true 且 gpuLocalSearchPositions == gpuTopKTotalPositions。
+    // gpuLocalSearchUs = 调用累计墙钟（GPU 微格前缀构建 + 局域交换 + 回读）。
+    bool gpuLocalSearchUsed = false;
+    int64_t gpuLocalSearchPositions = 0;
+    int64_t gpuLocalSearchUs = 0;
+    std::string gpuLocalSearchSkipReason; // 空 = 全部位置由 GPU 完成局域交换
     std::string gpuBitmapSkipReason; // 空 = 已用位图或未请求 GPU；否则为跳过原因（英文，供日志/诊断）
     std::string gpuScoreSkipReason;  // 空 = 已用 GPU 评分或未请求 GPU；否则为跳过原因
     // v3.19.x（strict-biome）：群系权重网格由 GPU 生成；gpuWeightCells = 本次 GPU

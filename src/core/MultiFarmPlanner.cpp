@@ -35,26 +35,30 @@
 //
 // v3.19.0（strict-backend，gpuRequired=true）：
 // - 严格单后端：必须提供已通过自检的 GPU 后端；GPU 位图、GPU 群系权重网格
-//   （v3.19.x strict-biome）、GPU 窗口得分表、GPU 候选池 top-K 四个阶段必须全部成功并覆盖
-//   全部位置。任何阶段门禁/失败 → ok=false，error 形如
-//   "strict GPU mode: <stage> failed: <reason>"（stage = backend / bitmap / biome-weight /
-//   window-score / candidate-pool），绝不回退 CPU 候选扫描/前缀和评分/位图/权重回调。
+//   （v3.19.x strict-biome）、GPU 窗口得分表、GPU 候选池 top-K、GPU 局域交换（v3.19.y
+//   strict-mf-local）五个阶段必须全部成功并覆盖全部位置。任何阶段门禁/失败 → ok=false，
+//   error 形如 "strict GPU mode: <stage> failed: <reason>"（stage = backend / bitmap /
+//   biome-weight / window-score / candidate-pool / local-search），绝不回退 CPU 候选扫描/
+//   前缀和评分/位图/权重回调。
 // - 消除的门禁：GPU 候选池不再限制位置数（旧 400000）与池条目数（旧 6000000），按环/按批
 //   （chunk）调用 multiFarmTopK；SLIME_MULTI_NO_GPU_TOPK 与 SLIME_MULTI_PRUNE 在严格模式被
 //   忽略；低显存/大范围不再跳过位图或窗口得分：位图按行带、窗口得分表按 2D 块在 GPU 上分块
 //   计算并拼回（仅用现有 scanRectWords / windowScores 接口）；候选池 top-K 覆盖全部位置时
 //   跳过 CPU frame/RMQ 构建（省掉 8B/候选复制与 RMQ 建树）。
+// - v3.19.y（strict-mf-local）：池上限由 32 扩到 64（K<=16 可用），并新增
+//   multi_farm_micro_prefix_rows/_cols + multi_farm_local_search：严格模式下微格前缀由 GPU
+//   从位图/权重构建，每位置的贪心交换（两趟、si/ci 升序、仅 v>best 提交）与精确并集评分
+//   （扫描线分解为互不相交矩形 + 前缀查询；K<=8 与 K>8 同一算法、逐位精确）全部在 GPU 上
+//   完成。CPU 不再构建 microPrefix；严格模式仍保留：fullCoverPrefix 构建 + 上界剪枝判定
+//   （必须与 CPU 串行逐位同计数）、初始固定解的 buildScoreMap、候选池/局域结果的轻量校验与
+//   offer 合并、史莱姆位图展开、最终 plan 的 buildScoreMap + 挂机点覆盖率后处理。
+// - 仍是 CPU 的阶段（没有对应 GPU 内核；不属于失败回退）：上界剪枝、史莱姆位图展开 /
+//   位图行带拼装、初始固定解与最终 buildScoreMap、挂机点覆盖后处理（工具人贪心）。
+//   群系权重不再属于 CPU 阶段：严格模式由 GpuScan::chunkWeights（Java 1.18+ multi-noise）生成。
 // - 仍保留的已知门禁（现有 GPU 内核无法表达，严格模式直接报 candidate-pool 错误并给原因，
 //   不回退 CPU）：候选点阵 > kMaxCandidates=20000（CPU 距离预筛；top-K 内核只接受每个位置
-//   一个矩形 bounds，无法表达圆盘候选集）与 poolN > 32（multi_farm_top_candidates 的固定
-//   上限；当前 K>8 需要 poolN>32，且内核无排除/阈值参数，重复调用无法拼出 >32 的精确池）。
-//   需要的新内核：a) poolN 扩展到 ≥256（或 per-position exclude / score-threshold 参数）；
-//   b) per-position candidate mask / 距离阈值；才能让大 scatter 与 K>8 也全 GPU。
-// - 仍是 CPU 的阶段（没有对应 GPU 内核；不属于失败回退）：局部交换 + 并集评分（容斥/掩码）、
-//   上界剪枝、史莱姆位图展开 / 位图行带拼装、挂机点覆盖后处理。要全 GPU 还需：
-//   multi_farm_union_score / multi_farm_swap_refine（每位置 poolN 候选 + K 选点，GPU 上做
-//   K 选点交换并返回最优分）、multi_farm_coverage_tools（挂机点覆盖）。
-//   群系权重不再属于 CPU 阶段：严格模式由 GpuScan::chunkWeights（Java 1.18+ multi-noise）生成。
+//   一个矩形 bounds，无法表达圆盘候选集）与 poolN > 64（K>16）。需要 per-position candidate
+//   mask / 距离阈值内核才能让大 scatter 也全 GPU。
 // - 测试/调优钩子：SLIME_MULTI_GPU_TOPK_BATCH = 单次 multiFarmTopK 调用的池条目上限
 //   （默认 1<<20；只影响分批，不改变后端/语义）。
 
@@ -288,6 +292,11 @@ struct WaveShared {
     // v3.18.5：GPU 预计算的每位置候选池（[gpuPoolN] 个，已按 betterSingle 排序）；nullptr = CPU 扫描。
     const Candidate* gpuPools = nullptr;
     int gpuPoolN = 0;
+    // v3.19.y（strict-mf-local）：GPU 预计算的每位置局域交换结果（nullptr = CPU 局域交换）。
+    // gpuLocalScores[i] = 位置 i 的最终并集得分；gpuLocalPickSlots[i*gpuLocalPick + j] = 选中池槽。
+    const int64_t* gpuLocalScores = nullptr;
+    const int32_t* gpuLocalPickSlots = nullptr;
+    int gpuLocalPick = 0;
     std::exception_ptr workerException;
     bool hasException = false;
 };
@@ -862,15 +871,49 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                   " exceeds kMaxCandidates " + std::to_string(kMaxCandidates) +
                   " (distance prefilter; GPU top-K accepts one rectangle per position and has no "
                   "disc mask)";
-        } else if (estPoolN <= 0 || estPoolN > 32) {
+        } else if (estPoolN <= 0 || estPoolN > 64) {
             why = "candidate poolN " + std::to_string(estPoolN) +
-                  " exceeds GPU top-K limit 32 (kernel max poolN; K>8 requires a wider-pool kernel)";
+                  " exceeds GPU top-K limit 64 (kernel max poolN; K>16 requires a wider-pool kernel)";
         }
         if (!why.empty()) {
             if (gpuStrict) return failStage("candidate-pool", why);
             disableGpuTopK(why);
         } else {
             gpuTopKActive = true;
+        }
+    }
+
+    // v3.19.y（strict-mf-local）：严格模式下局部交换 + 并集评分也必须由 GPU 完成
+    // （multi_farm_local_search + GPU 微格前缀，K<=16 / poolN<=64）。
+    // 微格前缀显存 = (2*cw+1)*(2*ch+1)*8B；与 CPU 容斥前缀同口径，超过 256MiB 或整卡显存
+    // 时严格模式直接报 local-search 阶段错误（绝不回退 CPU 容斥/掩码路径）。
+    // 非严格模式保持原有 CPU 容斥/掩码评分路径不变。
+    const bool gpuLocalSearchActive = gpuStrict;
+    bool gpuLocalSearchUsedAny = false;
+    int64_t gpuLocalSearchPositions = 0;
+    int64_t gpuLocalSearchUs = 0;
+    std::string gpuLocalSearchSkipReason;
+    {
+        const int64_t microCells = (2LL * cw + 1) * (2LL * ch + 1);
+        if (gpuLocalSearchActive) {
+            if (estPick > 16) {
+                return failStage("candidate-pool",
+                                 "local-search: pick " + std::to_string(estPick) +
+                                     " exceeds GPU local-search limit 16");
+            }
+            const int64_t microBytes = microCells * static_cast<int64_t>(sizeof(int64_t));
+            const int64_t vram = opts.gpu->globalMemBytes();
+            if (microBytes > 256LL * 1024 * 1024) {
+                return failStage("local-search",
+                                 "microcell prefix needs " + std::to_string(microBytes) +
+                                     " bytes (" + std::to_string(microCells) +
+                                     " cells), exceeds 256MiB strict GPU local-search budget");
+            }
+            if (vram > 0 && microBytes > vram) {
+                return failStage("local-search",
+                                 "microcell prefix needs " + std::to_string(microBytes) +
+                                     " bytes, exceeds GPU VRAM " + std::to_string(vram));
+            }
         }
     }
 
@@ -989,7 +1032,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     // 查询精确求并集得分（与掩码 OR 逐位同值）。额外内存约 (2·chunks+1)²·8B，超预算放弃。
     multifarm::MicrocellWeightPrefix microPrefix;
     bool microScoreUsed = false;
-    if (microScoreEnabled && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
+    // v3.19.y（strict-mf-local）：严格模式不再构建 CPU 微格前缀（改用 GPU 前缀 + GPU 局域交换）。
+    if (microScoreEnabled && !gpuStrict && scoreNxMax >= scoreNxMin && scoreNzMax >= scoreNzMin) {
         multifarm::GridView microGridView;
         microGridView.minCX = minCX;
         microGridView.minCZ = minCZ;
@@ -1476,10 +1520,14 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     abortState.opts = &opts;
     abortState.startMs = startMs;
 
+    // v3.19.y（strict-mf-local）：GPU 局域交换输出在归并时再次校验；非法结果计数后报错。
+    std::atomic<int64_t> invalidLocalResults{ 0 };
+
     // 单位置评估：只读取上面的只读数据 + 本线程 workspace；返回结果写入 out/picks。
     auto evaluatePosition = [&](const SmallRect& small, PositionWorkspace& ws, PositionResult& out,
                                 const Candidate* gpuPool, PickedCenter* picks,
-                                WorkerStats& stats) -> bool {
+                                WorkerStats& stats, const int64_t* gpuLocalScore,
+                                const int32_t* gpuLocalPickSlots, int gpuLocalPick) -> bool {
         out = PositionResult{};
         out.small = small;
         if (abortState.check()) return false;
@@ -1858,6 +1906,37 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             }
         }
 
+        // v3.19.y（strict-mf-local）：GPU 已给出该位置的局域最优选中槽与精确并集得分。
+        // 这里只做轻量校验（槽合法/互异、得分非负）并重建 picks —— 不再做任何 CPU 候选
+        // 扫描、容斥/掩码并集或局域交换（与 CPU 结果逐位一致，由 GPU 自检 + 对照测试保证）。
+        if (gpuLocalScore != nullptr) {
+            if (gpuLocalPickSlots == nullptr || gpuLocalPick != pick || pick < 1 ||
+                pick > 16 || poolN > 64) {
+                invalidLocalResults.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            std::array<uint8_t, 64> seen{};
+            for (int i = 0; i < pick; ++i) {
+                const int slot = gpuLocalPickSlots[i];
+                if (slot < 0 || slot >= poolN || seen[static_cast<size_t>(slot)] != 0) {
+                    invalidLocalResults.fetch_add(1, std::memory_order_relaxed);
+                    return false;
+                }
+                seen[static_cast<size_t>(slot)] = 1;
+                const Candidate& c = ws.candidates[static_cast<size_t>(slot)];
+                picks[static_cast<size_t>(i)].nx = c.nx;
+                picks[static_cast<size_t>(i)].nz = c.nz;
+            }
+            if (*gpuLocalScore < 0) {
+                invalidLocalResults.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            out.score = *gpuLocalScore;
+            out.pickCount = static_cast<int32_t>(pick);
+            out.valid = true;
+            return true;
+        }
+
         ws.selection.resize(static_cast<size_t>(pick));
         ws.inSelection.assign(ws.candidates.size(), 0);
         for (int i = 0; i < pick; ++i) {
@@ -2031,12 +2110,21 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         (wave.gpuPools && wave.gpuPoolN > 0)
                             ? wave.gpuPools + static_cast<size_t>(i) * static_cast<size_t>(wave.gpuPoolN)
                             : nullptr;
+                    const int64_t* localScore =
+                        (wave.gpuLocalScores && wave.gpuLocalPick > 0)
+                            ? wave.gpuLocalScores + static_cast<size_t>(i)
+                            : nullptr;
+                    const int32_t* localPicks =
+                        (wave.gpuLocalPickSlots && wave.gpuLocalPick > 0)
+                            ? wave.gpuLocalPickSlots +
+                                  static_cast<size_t>(i) * static_cast<size_t>(wave.gpuLocalPick)
+                            : nullptr;
                     evaluatePosition(wavePositions[i], ws,
                                      (*waveResults)[static_cast<size_t>(i)],
                                      gpuPool,
                                      wavePicks + static_cast<size_t>(i) *
                                                      static_cast<size_t>(pickAlloc),
-                                     stats);
+                                     stats, localScore, localPicks, wave.gpuLocalPick);
                 }
             } catch (...) {
                 {
@@ -2088,7 +2176,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     auto dispatchWave = [&](const SmallRect* wavePositions, int waveCount,
                             std::vector<PositionResult>& resultsOut, const Candidate* gpuPools,
-                            int gpuPoolN) {
+                            int gpuPoolN, const int64_t* localScores,
+                            const int32_t* localPickSlots, int localPick) {
         {
             std::lock_guard<std::mutex> lk(wave.mutex);
             wave.positions = wavePositions;
@@ -2097,6 +2186,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             wave.picks = dispatchPicks;
             wave.gpuPools = gpuPools;
             wave.gpuPoolN = gpuPoolN;
+            wave.gpuLocalScores = localScores;
+            wave.gpuLocalPickSlots = localPickSlots;
+            wave.gpuLocalPick = localPick;
             wave.nextIndex.store(0, std::memory_order_relaxed);
             wave.pending = workerCount;
             ++wave.generation;
@@ -2259,6 +2351,108 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         return true;
     };
 
+    // v3.19.y（strict-mf-local）：对一批位置调用 GPU 局域交换 + 精确并集评分。
+    // 输入 pool 来自 runGpuTopKBatch（同批、同 poolN，已按 betterSingle 排序）。
+    // 校验：输出规模、选择槽合法且互异、得分落在 [max 单选分, 单选分之和]（精确并集的
+    // 必要性质）；任何不符 → 严格模式报 local-search 阶段错误，绝不回退 CPU 评分。
+    auto runGpuLocalSearchBatch = [&](int count, const std::vector<Candidate>& pools, int poolNIn,
+                                      std::vector<int64_t>& scores,
+                                      std::vector<int32_t>& pickSlots,
+                                      std::string& why) -> bool {
+        scores.clear();
+        pickSlots.clear();
+        why.clear();
+        if (!gpuLocalSearchActive || count <= 0) {
+            why = "GPU local search inactive";
+            return false;
+        }
+        const int pick = estPick;
+        if (pick < 1 || pick > 16 || poolNIn != estPoolN || poolNIn > 64 ||
+            pools.size() != static_cast<size_t>(count) * static_cast<size_t>(poolNIn)) {
+            why = "unexpected local-search pick/pool shape";
+            return false;
+        }
+        const size_t poolTotal = static_cast<size_t>(count) * static_cast<size_t>(poolNIn);
+        std::vector<int32_t> poolFlat(poolTotal);
+        const int64_t nxCountTable = static_cast<int64_t>(scoreNxMax) - scoreNxMin + 1;
+        for (size_t e = 0; e < poolTotal; ++e) {
+            const Candidate& c = pools[e];
+            if (c.nx < scoreNxMin || c.nx > scoreNxMax || c.nz < scoreNzMin ||
+                c.nz > scoreNzMax) {
+                why = "candidate pool entry outside score table";
+                return false;
+            }
+            const int64_t flat = (static_cast<int64_t>(c.nz) - scoreNzMin) * nxCountTable +
+                                 (static_cast<int64_t>(c.nx) - scoreNxMin);
+            if (flat < 0 || flat > static_cast<int64_t>(INT32_MAX)) {
+                why = "candidate flat index out of range";
+                return false;
+            }
+            poolFlat[e] = static_cast<int32_t>(flat);
+        }
+        MultiFarmLocalSearchRequest req;
+        req.slimeWords = bits.words.data();
+        req.wpr = bits.wpr;
+        req.chunkWeights = chunkWeightGrid.data();
+        req.regionMinCX = minCX;
+        req.regionMinCZ = minCZ;
+        req.regionW = static_cast<int>(cw);
+        req.regionH = static_cast<int>(ch);
+        req.poolIndices = poolFlat.data();
+        req.nxMin = scoreNxMin;
+        req.nzMin = scoreNzMin;
+        req.nxCount = static_cast<int>(nxCountTable);
+        req.positionCount = count;
+        req.pick = pick;
+        req.poolN = poolNIn;
+        std::vector<int64_t> outScores;
+        std::vector<int32_t> outPicks;
+        std::string err;
+        const int64_t t0 = nowUs();
+        const bool ok = opts.gpu->multiFarmLocalSearch(req, outScores, outPicks, &err);
+        gpuLocalSearchUs += nowUs() - t0;
+        if (!ok) {
+            why = err.empty() ? "GPU local search failed" : err;
+            return false;
+        }
+        const size_t wantScores = static_cast<size_t>(count);
+        const size_t wantPicks = static_cast<size_t>(count) * static_cast<size_t>(pick);
+        if (outScores.size() != wantScores || outPicks.size() != wantPicks) {
+            why = "GPU local search output size mismatch (" + std::to_string(outScores.size()) +
+                  "/" + std::to_string(outPicks.size()) + " != " + std::to_string(wantScores) +
+                  "/" + std::to_string(wantPicks) + ")";
+            return false;
+        }
+        for (int p = 0; p < count; ++p) {
+            std::array<uint8_t, 64> seen{};
+            int64_t sumSingles = 0;
+            int64_t maxSingle = 0;
+            for (int i = 0; i < pick; ++i) {
+                const int slot = outPicks[static_cast<size_t>(p) * static_cast<size_t>(pick) +
+                                          static_cast<size_t>(i)];
+                if (slot < 0 || slot >= poolNIn || seen[static_cast<size_t>(slot)] != 0) {
+                    why = "GPU local search pick invalid or duplicated";
+                    return false;
+                }
+                seen[static_cast<size_t>(slot)] = 1;
+                const int64_t ss =
+                    pools[static_cast<size_t>(p) * static_cast<size_t>(poolNIn) +
+                          static_cast<size_t>(slot)]
+                        .singleScore;
+                sumSingles += ss;
+                if (ss > maxSingle) maxSingle = ss;
+            }
+            const int64_t sc = outScores[static_cast<size_t>(p)];
+            if (sc < 0 || sc < maxSingle || sc > sumSingles) {
+                why = "GPU local search score outside [max single, sum singles] bounds";
+                return false;
+            }
+        }
+        scores = std::move(outScores);
+        pickSlots = std::move(outPicks);
+        return true;
+    };
+
     // v3.19.0（strict-backend）：跨环累积 GPU top-K 批。每个 GPU 批可覆盖多个连续环（位置仍按
     // 「环序 + 环内海螺序」排列），一次 multiFarmTopK 处理整批 —— 既去掉了旧位置数/条目数门禁，
     // 也避免逐环调用时 GpuSession 每次重传整张得分表的开销。环位置数 ≤ maxRing，posCap 保证
@@ -2289,14 +2483,27 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
 
     // 评估一段连续位置：保持原有波次上限 / 串行-并行归并 / 剪枝 / 进度语义。
     // blockPools 非空时逐位置提供 GPU top-K 候选池（长度 blockCount*blockPoolN）。
+    // blockLocalScores / blockLocalPickSlots 非空时逐位置提供 GPU 局域交换结果
+    // （v3.19.y strict-mf-local；长度 blockCount / blockCount*blockLocalPick）。
     auto evaluatePositionBlock = [&](const SmallRect* blockPos, int blockCount,
-                                     const Candidate* blockPools, int blockPoolN) {
+                                     const Candidate* blockPools, int blockPoolN,
+                                     const int64_t* blockLocalScores,
+                                     const int32_t* blockLocalPickSlots, int blockLocalPick) {
         for (int base = 0; base < blockCount; base += maxWavePositions) {
             const int cnt = (std::min)(maxWavePositions, blockCount - base);
             const SmallRect* wavePos = blockPos + base;
             const Candidate* waveGpuPools =
                 (blockPools && blockPoolN > 0)
                     ? blockPools + static_cast<size_t>(base) * static_cast<size_t>(blockPoolN)
+                    : nullptr;
+            const int64_t* waveLocalScores =
+                (blockLocalScores && blockLocalPick > 0)
+                    ? blockLocalScores + static_cast<size_t>(base)
+                    : nullptr;
+            const int32_t* waveLocalPickSlots =
+                (blockLocalPickSlots && blockLocalPick > 0)
+                    ? blockLocalPickSlots + static_cast<size_t>(base) *
+                                                 static_cast<size_t>(blockLocalPick)
                     : nullptr;
             waveResults.assign(static_cast<size_t>(cnt), PositionResult{});
             wavePicks.resize(static_cast<size_t>(cnt) * static_cast<size_t>(pickAlloc));
@@ -2312,9 +2519,16 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                         (waveGpuPools && blockPoolN > 0)
                             ? waveGpuPools + static_cast<size_t>(i) * static_cast<size_t>(blockPoolN)
                             : nullptr;
+                    const int64_t* localScore =
+                        (waveLocalScores && blockLocalPick > 0) ? waveLocalScores + i : nullptr;
+                    const int32_t* localPicks =
+                        (waveLocalPickSlots && blockLocalPick > 0)
+                            ? waveLocalPickSlots +
+                                  static_cast<size_t>(i) * static_cast<size_t>(blockLocalPick)
+                            : nullptr;
                     evaluatePosition(wavePos[i], ws, waveResults[i], gpuPool,
                                      ws.serialPicks.data(),
-                                     workerStats[0]);
+                                     workerStats[0], localScore, localPicks, blockLocalPick);
                     if (profile) tEvalUs += nowUs() - tEval0;
                     if (!waveResults[i].valid) {
                         // v3.15.2（brute）：被上界剪枝的位置在旧路径里会产生 valid 结果，
@@ -2338,7 +2552,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                 }
             } else {
                 const int64_t tEval0 = profile ? nowUs() : 0;
-                dispatchWave(wavePos, cnt, waveResults, waveGpuPools, blockPoolN);
+                dispatchWave(wavePos, cnt, waveResults, waveGpuPools, blockPoolN,
+                             waveLocalScores, waveLocalPickSlots, blockLocalPick);
                 if (profile) tEvalUs += nowUs() - tEval0;
                 const int64_t tPlan0 = profile ? nowUs() : 0;
                 for (int i = 0; i < cnt; ++i) {
@@ -2385,7 +2600,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             ringCursor += step;
             if (streamPositions.empty()) continue;
             evaluatePositionBlock(streamPositions.data(),
-                                  static_cast<int>(streamPositions.size()), nullptr, 0);
+                                  static_cast<int>(streamPositions.size()), nullptr, 0,
+                                  nullptr, nullptr, 0);
             if (cancelledByUser || outOfTime || abortState.stop.load(std::memory_order_relaxed))
                 break;
             continue;
@@ -2445,13 +2661,35 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
             }
         }
         if (batchGpuOk && gpuTopKActive) {
+            // v3.19.y（strict-mf-local）：严格模式在同一批上先做 GPU 局域交换 + 精确并集
+            // 评分，再把结果交给既有的归并/剪枝/offer 路径（剪枝判定与 CPU 串行逐位一致）。
+            std::vector<int64_t> batchLocalScores;
+            std::vector<int32_t> batchLocalPickSlots;
+            if (gpuLocalSearchActive) {
+                std::string localWhy;
+                if (!runGpuLocalSearchBatch(static_cast<int>(batchPositions.size()), batchPools,
+                                            batchPoolN, batchLocalScores, batchLocalPickSlots,
+                                            localWhy)) {
+                    // 严格模式：GPU 局域交换失败/校验不符 ⇒ 立即终止并报 stage，绝不回退 CPU。
+                    stopWorkers();
+                    return failStage("local-search", localWhy);
+                }
+                gpuLocalSearchUsedAny = true;
+                gpuLocalSearchPositions += static_cast<int64_t>(batchPositions.size());
+            }
             int offset = 0;
             for (int count : batchCounts) {
                 evaluatePositionBlock(
                     batchPositions.data() + offset, count,
                     batchPools.data() +
                         static_cast<size_t>(offset) * static_cast<size_t>(batchPoolN),
-                    batchPoolN);
+                    batchPoolN,
+                    gpuLocalSearchActive ? batchLocalScores.data() + offset : nullptr,
+                    gpuLocalSearchActive
+                        ? batchLocalPickSlots.data() +
+                              static_cast<size_t>(offset) * static_cast<size_t>(estPick)
+                        : nullptr,
+                    gpuLocalSearchActive ? estPick : 0);
                 offset += count;
                 if (cancelledByUser || outOfTime ||
                     abortState.stop.load(std::memory_order_relaxed))
@@ -2460,7 +2698,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
         } else {
             // CPU 候选扫描（非严格模式刚回退）：整批按原位置顺序评估（波次内顺序不变）。
             evaluatePositionBlock(batchPositions.data(),
-                                  static_cast<int>(batchPositions.size()), nullptr, 0);
+                                  static_cast<int>(batchPositions.size()), nullptr, 0,
+                                  nullptr, nullptr, 0);
         }
         if (cancelledByUser || outOfTime || abortState.stop.load(std::memory_order_relaxed))
             break;
@@ -2478,14 +2717,28 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     result.gpuTopKPoolEntries = gpuTopKPoolEntries;
     result.gpuTopKUs = gpuTopKUs;
     result.gpuTopKSkipReason = gpuTopKSkipReason;
+    result.gpuLocalSearchUsed = gpuLocalSearchUsedAny;
+    result.gpuLocalSearchPositions = gpuLocalSearchPositions;
+    result.gpuLocalSearchUs = gpuLocalSearchUs;
+    result.gpuLocalSearchSkipReason = gpuLocalSearchSkipReason;
     result.scoreStats = scoreStats;   // v3.15.2（sim-upper）：最终逐位置得分统计
+    if (gpuStrict && invalidLocalResults.load(std::memory_order_relaxed) != 0) {
+        return failStage("local-search",
+                         "GPU local-search result failed per-position validation (" +
+                             std::to_string(invalidLocalResults.load(std::memory_order_relaxed)) +
+                             " positions)");
+    }
     if (gpuStrict && result.complete) {
-        // v3.19.0 不变量：严格模式「完整完成」必须意味着三个 GPU 阶段全部成功且覆盖全部位置。
+        // v3.19.0 不变量：严格模式「完整完成」必须意味着全部 GPU 阶段成功且覆盖全部位置。
+        // v3.19.y：新增 GPU 局域交换阶段（local-search）。
         // 取消/时间预算的 best-so-far 结果 complete=false，不在此列（属既有取消语义）。
         if (!result.gpuUsed || !result.gpuWeightUsed || !result.gpuScoreUsed || !gpuTopKUsedAny ||
             !result.gpuBitmapSkipReason.empty() || !result.gpuScoreSkipReason.empty() ||
             !result.gpuWeightSkipReason.empty() || !gpuTopKSkipReason.empty() ||
-            result.gpuWeightCells != chunkCells || gpuTopKPositions != totalSmallSquares) {
+            result.gpuWeightCells != chunkCells || gpuTopKPositions != totalSmallSquares ||
+            (gpuLocalSearchActive &&
+             (!gpuLocalSearchUsedAny || gpuLocalSearchPositions != totalSmallSquares ||
+              !gpuLocalSearchSkipReason.empty()))) {
             return failStage("invariant", "strict run completed without full GPU stage coverage");
         }
     }
@@ -2499,6 +2752,12 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     if (opts.progress) progressNow(1.0);
     result.ok = true;
     result.elapsedMs = nowMs() - startMs;
+    if (gpuLocalSearchUsedAny) {
+        std::fprintf(stderr,
+                     "[multi-farm][gpu] local search used (%lld positions, %lld us; micro prefix on GPU)\n",
+                     static_cast<long long>(gpuLocalSearchPositions),
+                     static_cast<long long>(gpuLocalSearchUs));
+    }
     if (profile) {
         int64_t tCandidateUs = 0;
         int64_t tMasksUs = 0;
@@ -2512,7 +2771,8 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                      "[multi-profile] total=%lldms cand=%lldms masks=%lldms score=%lldms plan=%lldms "
                      "eval=%lldms tools=%lldms accepted=%d small=%d threads=%d "
                      "pruned=%lld prune_mode=%d frame=%d micro=%d gpu_topk=%d "
-                     "gpu_topk_pos=%lld gpu_topk_us=%lld\n",
+                     "gpu_topk_pos=%lld gpu_topk_us=%lld gpu_local=%d gpu_local_pos=%lld "
+                     "gpu_local_us=%lld\n",
                      static_cast<long long>(result.elapsedMs),
                      static_cast<long long>(tCandidateUs / 1000),
                      static_cast<long long>(tMasksUs / 1000),
@@ -2523,7 +2783,9 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
                      workerCount, static_cast<long long>(prunedPositions.load(std::memory_order_relaxed)),
                      pruneMode, cpuScoreFrameUsed ? 1 : 0, microScoreUsed ? 1 : 0,
                      gpuTopKUsedAny ? 1 : 0, static_cast<long long>(gpuTopKPositions),
-                     static_cast<long long>(gpuTopKUs));
+                     static_cast<long long>(gpuTopKUs), gpuLocalSearchUsedAny ? 1 : 0,
+                     static_cast<long long>(gpuLocalSearchPositions),
+                     static_cast<long long>(gpuLocalSearchUs));
     }
     return result;
 }

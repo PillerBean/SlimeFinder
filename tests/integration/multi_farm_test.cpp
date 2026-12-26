@@ -1,6 +1,7 @@
 // v3.15.0：多人农场核心冒烟/回归测试（不依赖 GUI）。
 #include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPlanner.h"
+#include "mock_local_search.h"
 
 #include <algorithm>
 #include <atomic>
@@ -129,12 +130,17 @@ public:
     mutable int topKCalls = 0;
     mutable int topKPositionsSeen = 0;
     mutable int topKMaxPoolN = 0;
+    mutable int localSearchCalls = 0;
+    mutable int localSearchPositionsSeen = 0;
+    mutable int localSearchMaxPoolN = 0;
     bool failBitmap = false;
     bool failScore = false;
     bool failTopK = false;
     bool failWeight = false;
+    bool failLocalSearch = false;
     mutable int weightCalls = 0;
     int failTopKAtCall = -1;   // 1-based；-1 = 不注入
+    int failLocalSearchAtCall = -1; // 1-based；-1 = 不注入
     bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&, std::string*) const override
     {
         return false;
@@ -245,7 +251,7 @@ public:
             return false;
         }
         if (!req.scores || !req.bounds || req.positionCount <= 0 || req.poolN < 1 ||
-            req.poolN > 32 || req.nxCount <= 0 || req.nzCount <= 0)
+            req.poolN > 64 || req.nxCount <= 0 || req.nzCount <= 0)
             return false;
         const size_t total = static_cast<size_t>(req.positionCount) * static_cast<size_t>(req.poolN);
         outScores.assign(total, -1);
@@ -278,6 +284,21 @@ public:
             }
         }
         return true;
+    }
+    // v3.19.y（strict-mf-local）：模拟 GPU 局域交换 + 精确并集评分（与 CPU 求解逐位一致）。
+    bool multiFarmLocalSearch(const MultiFarmLocalSearchRequest& req,
+                              std::vector<int64_t>& outScores, std::vector<int32_t>& outPicks,
+                              std::string* err) const override
+    {
+        ++localSearchCalls;
+        localSearchPositionsSeen = req.positionCount;
+        localSearchMaxPoolN = (std::max)(localSearchMaxPoolN, req.poolN);
+        if (failLocalSearch ||
+            (failLocalSearchAtCall > 0 && localSearchCalls == failLocalSearchAtCall)) {
+            if (err) *err = "injected local-search failure";
+            return false;
+        }
+        return slime_test::mockMultiFarmLocalSearch(req, outScores, outPicks, err);
     }
 
 private:
@@ -878,6 +899,13 @@ int main()
         check(rs.gpuTopKTotalPositions == 961 && rs.gpuTopKPositions == 961,
               "strict: gpu top-K covers all 961 positions");
         check(rs.gpuTopKPoolEntries == 961 * 16, "strict: gpu top-K pool entries recorded");
+        check(rs.gpuLocalSearchUsed && rs.gpuLocalSearchPositions == 961 &&
+                  rs.gpuLocalSearchSkipReason.empty(),
+              "strict: GPU local search covers all 961 positions (no skip)");
+        check(gpu.localSearchCalls == 1 && gpu.localSearchPositionsSeen == 961 &&
+                  gpu.localSearchMaxPoolN == 16,
+              "strict: one local-search call with poolN=16 for the whole batch");
+        check(!rc.gpuLocalSearchUsed, "strict: CPU baseline does not claim GPU local search");
         check(gpu.bitmapCalls == 1 && gpu.scoreCalls == 1 && gpu.topKCalls == 1,
               "strict: normal-vram path uses one bitmap/score/top-K call");
         check(samePlanSet(rs, rc), "strict: equals cpu baseline");
@@ -929,6 +957,10 @@ int main()
               "strict chunk: all 625 positions pooled across chunks");
         check(rs.gpuTopKPoolEntries == 625 * 10,
               "strict chunk: pool entries summed across chunks");
+        check(rs.gpuLocalSearchUsed && rs.gpuLocalSearchPositions == 625 &&
+                  rs.gpuLocalSearchSkipReason.empty() && gpu.localSearchCalls > 1 &&
+                  gpu.localSearchCalls == gpu.topKCalls,
+              "strict chunk: local search follows every top-K batch and covers all 625 positions");
         check(samePlanSet(rs, rc), "strict chunk: equals cpu baseline");
     }
 
@@ -962,35 +994,61 @@ int main()
         check(rr.ok && rr.complete && !rr.best.empty(), "relaxed mid-run top-K failure: fallback ok");
         check(rr.gpuTopKUsed && !rr.gpuTopKSkipReason.empty(),
               "relaxed mid-run top-K failure: partial gpu use + reason");
+        check(!rr.gpuLocalSearchUsed, "relaxed mid-run top-K failure: no GPU local search claim");
         check(rr.gpuTopKPositions > 0 && rr.gpuTopKPositions < rr.gpuTopKTotalPositions &&
                   gpuFallback.topKCalls == 3 && gpuFallback.topKPositionsSeen <= 96,
               "relaxed mid-run top-K failure: earlier batches gpu, rest cpu");
         check(samePlanSet(rr, rc), "relaxed mid-run top-K failure: equals cpu baseline");
     }
 
-    // 25) v3.19.0：现有 top-K 内核无法表达的两类门禁在严格模式下必须报 candidate-pool 错误
-    //     （不得悄悄回退 CPU）：poolN>32（K>8）与候选点阵>20000（距离预筛路径）。
+    // 25) v3.19.y（strict-mf-local）：K>8 / poolN>32 现由加宽的 top-K（poolN<=64）+
+    //     GPU 局域交换（扫描线并集，K<=16）覆盖；K>16 / poolN>64 仍是显式 candidate-pool
+    //     门禁；候选点阵 > kMaxCandidates 的距离预筛门禁保持不变（均不得回退 CPU）。
     {
-        // (a) K=9 ⇒ pick=9, poolN=max(17,36)=36 > 32
-        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(9, 64, 32, 1));
-        check(rc.ok && !rc.best.empty(), "strict gate K>8: cpu baseline ok");
-        MockGpu gpu;
-        MultiFarmOptions s = strictGpuOptions(9, 64, 32, 1);
-        s.gpu = &gpu;
-        s.gpuRequired = true;
-        const MultiFarmResult rs = planMultiFarm(s);
-        check(!rs.ok && rs.error.find("strict GPU mode") != std::string::npos &&
-                  rs.error.find("candidate-pool") != std::string::npos &&
-                  rs.error.find("poolN") != std::string::npos,
-              "strict gate K>8: candidate-pool error names poolN");
-        check(gpu.topKCalls == 0, "strict gate K>8: no top-K call / no cpu candidate scan");
-        MockGpu gpu2;
-        MultiFarmOptions r = strictGpuOptions(9, 64, 32, 1);
-        r.gpu = &gpu2;
-        const MultiFarmResult rr = planMultiFarm(r);
-        check(rr.ok && !rr.gpuTopKUsed && !rr.gpuTopKSkipReason.empty(),
-              "relaxed gate K>8: falls back to cpu candidate pool");
-        check(samePlanSet(rr, rc), "relaxed gate K>8: equals cpu baseline");
+        // (a) K=9/12/16 ⇒ poolN=36/48/64：严格 GPU 与 CPU 基线逐位一致（含 K>8 并集评分）。
+        for (int k : { 9, 12, 16 }) {
+            const int poolN = (std::max)(k + 8, k * 4);
+            const MultiFarmResult rc = planMultiFarm(strictGpuOptions(k, 64, 32, 1));
+            check(rc.ok && rc.complete && !rc.best.empty(), "strict K>8: cpu baseline ok");
+            MockGpu gpu;
+            MultiFarmOptions s = strictGpuOptions(k, 64, 32, 1);
+            s.gpu = &gpu;
+            s.gpuRequired = true;
+            const MultiFarmResult rs = planMultiFarm(s);
+            check(rs.ok && rs.complete && !rs.best.empty(),
+                  "strict K>8: gpu plan ok/complete (K=9/12/16 now supported)");
+            check(rs.gpuStrict && rs.gpuTopKUsed && rs.gpuLocalSearchUsed &&
+                      rs.gpuTopKPositions == 81 && rs.gpuLocalSearchPositions == 81 &&
+                      rs.gpuTopKPoolEntries == 81 * poolN &&
+                      gpu.localSearchMaxPoolN == poolN &&
+                      rs.gpuLocalSearchSkipReason.empty(),
+                  "strict K>8: widened top-K + GPU local search cover all 81 positions");
+            check(samePlanSet(rs, rc), "strict K>8: equals cpu baseline (plans+ties)");
+            MockGpu gpuRelaxed;
+            MultiFarmOptions r = strictGpuOptions(k, 64, 32, 1);
+            r.gpu = &gpuRelaxed;
+            const MultiFarmResult rr = planMultiFarm(r);
+            check(rr.ok && rr.gpuTopKUsed && !rr.gpuLocalSearchUsed,
+                  "relaxed K>8: GPU top-K used, CPU local search kept");
+            check(samePlanSet(rr, rc), "relaxed K>8: equals cpu baseline");
+        }
+        // K=17 ⇒ poolN=max(25,68)=68 > 64：仍是显式 candidate-pool 门禁（不回退 CPU）。
+        MockGpu gpu17;
+        MultiFarmOptions s17 = strictGpuOptions(17, 64, 32, 1);
+        s17.gpu = &gpu17;
+        s17.gpuRequired = true;
+        const MultiFarmResult rs17 = planMultiFarm(s17);
+        check(!rs17.ok && rs17.error.find("strict GPU mode") != std::string::npos &&
+                  rs17.error.find("candidate-pool") != std::string::npos &&
+                  rs17.error.find("poolN") != std::string::npos,
+              "strict gate K>16: candidate-pool error names poolN");
+        check(gpu17.topKCalls == 0, "strict gate K>16: no top-K call / no cpu candidate scan");
+        MockGpu gpu17r;
+        MultiFarmOptions r17 = strictGpuOptions(17, 64, 32, 1);
+        r17.gpu = &gpu17r;
+        const MultiFarmResult rr17 = planMultiFarm(r17);
+        check(rr17.ok && !rr17.gpuTopKUsed && !rr17.gpuTopKSkipReason.empty(),
+              "relaxed gate K>16: falls back to cpu candidate pool");
 
         // (b) scatterHalf=576 ⇒ 候选点阵 145×145 = 21025 > 20000（距离预筛）
         const MultiFarmResult rcBig = planMultiFarm(strictGpuOptions(1, 576, 576, 1));
@@ -1031,6 +1089,9 @@ int main()
         check(rv.gpuBitmapSkipReason.empty() && rv.gpuScoreSkipReason.empty() &&
                   rv.gpuTopKSkipReason.empty(),
               "strict low-vram: no skip reasons");
+        check(rv.gpuLocalSearchUsed && rv.gpuLocalSearchPositions == 169 &&
+                  rv.gpuLocalSearchSkipReason.empty(),
+              "strict low-vram: GPU local search covers all 169 positions (prefix on GPU)");
         check(tiny.bitmapCalls > 1, "strict low-vram: bitmap tiled into row bands");
         check(tiny.scoreCalls > 1, "strict low-vram: window scores tiled into blocks");
         check(samePlanSet(rv, rc), "strict low-vram: equals cpu baseline");
@@ -1090,8 +1151,48 @@ int main()
         check(!rt.cancelled && rt.gpuUsed && rt.gpuScoreUsed,
               "strict fail: earlier gpu stages recorded, not cancelled");
 
-        // 非严格模式同一 top-K 失败：回退 CPU 候选扫描且结果与基线一致。
+        // v3.19.y（strict-mf-local）：GPU 局域交换失败 → local-search 阶段错误（绝不回退 CPU）。
+        MockGpu gpuLocal;
+        gpuLocal.failLocalSearch = true;
+        MultiFarmOptions sl = strictGpuOptions(2, 128, 32, 1);
+        sl.gpu = &gpuLocal;
+        sl.gpuRequired = true;
+        const MultiFarmResult rl = planMultiFarm(sl);
+        check(!rl.ok && !rl.cancelled &&
+                  rl.error.find("strict GPU mode") != std::string::npos &&
+                  rl.error.find("local-search") != std::string::npos &&
+                  rl.error.find("injected local-search failure") != std::string::npos,
+              "strict fail: local-search failure reported with stage+reason");
+        check(gpuLocal.localSearchCalls == 1 && rl.gpuUsed && rl.gpuScoreUsed,
+              "strict fail: local-search attempted after top-K, earlier stages recorded");
+
+        // 分批（chunked）时的中途 local-search 失败：立即终止，不回退 CPU。
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "30");
+        MockGpu gpuLocalMid;
+        gpuLocalMid.failLocalSearchAtCall = 2;
+        MultiFarmOptions slm = strictGpuOptions(2, 128, 32, 1);
+        slm.gpu = &gpuLocalMid;
+        slm.gpuRequired = true;
+        const MultiFarmResult rlm = planMultiFarm(slm);
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "");
+        check(!rlm.ok && rlm.error.find("local-search") != std::string::npos &&
+                  rlm.error.find("injected local-search failure") != std::string::npos,
+              "strict mid-run local-search failure: error names stage+reason");
+        check(gpuLocalMid.topKCalls == 2 && gpuLocalMid.localSearchCalls == 2,
+              "strict mid-run local-search failure: stops at first failing batch");
+
         const MultiFarmResult rc = planMultiFarm(strictGpuOptions(2, 128, 32, 1));
+        // 非严格模式不调用 GPU 局域交换（保持 CPU 容斥/掩码评分路径）；注入失败也不影响结果。
+        MockGpu gpuLocalRelaxed;
+        gpuLocalRelaxed.failLocalSearch = true;
+        MultiFarmOptions srl = strictGpuOptions(2, 128, 32, 1);
+        srl.gpu = &gpuLocalRelaxed;
+        const MultiFarmResult rlr = planMultiFarm(srl);
+        check(rlr.ok && !rlr.gpuLocalSearchUsed && gpuLocalRelaxed.localSearchCalls == 0 &&
+                  samePlanSet(rlr, rc),
+              "relaxed: local search stays on CPU (GPU method not called), equals baseline");
+
+        // 非严格模式同一 top-K 失败：回退 CPU 候选扫描且结果与基线一致。
         MockGpu gpuFallback;
         gpuFallback.failTopK = true;
         MultiFarmOptions rf = strictGpuOptions(2, 128, 32, 1);
@@ -1118,6 +1219,8 @@ int main()
         setEnvVarLocal("SLIME_MULTI_PRUNE", "");
         check(rs.ok && rs.gpuTopKUsed && rs.prunedPositions == rc.prunedPositions,
               "strict: ignores SLIME_MULTI_PRUNE=0 (pruning/micro stay active)");
+        check(rs.gpuLocalSearchUsed && rs.gpuLocalSearchPositions == 961,
+              "strict: GPU local search active with pruning enabled");
         check(samePlanSet(rs, rc), "strict: SLIME_MULTI_PRUNE=0 result equals baseline");
     }
 
@@ -1138,6 +1241,9 @@ int main()
         check(rs.ok && rs.complete && !rs.best.empty(), "strict >400k: plan ok/complete");
         check(rs.gpuUsed && rs.gpuScoreUsed && rs.gpuTopKUsed,
               "strict >400k: all gpu stages used");
+        check(rs.gpuLocalSearchUsed && rs.gpuLocalSearchPositions == 403225 &&
+                  gpu.localSearchCalls >= 2 && rs.gpuLocalSearchSkipReason.empty(),
+              "strict >400k: GPU local search covers all 403225 positions across batches");
         check(rs.gpuTopKTotalPositions == 403225 && rs.gpuTopKPositions == 403225,
               "strict >400k: 403225 positions pooled (old 400000 cap removed)");
         check(rs.gpuTopKPoolEntries == 403225 * 9 && gpu.topKCalls >= 2 &&

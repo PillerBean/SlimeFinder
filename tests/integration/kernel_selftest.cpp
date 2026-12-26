@@ -604,7 +604,7 @@ void sectionGpuSelfCheck(bool requireGpu)
     std::string report, scerr;
     const bool ok = gpu->selfCheck(&report, &scerr);
     std::printf("%s", report.c_str());
-    expect(ok, "GPU 严格自检通过（设备类型/24 个必需内核/数值 parity/有界分配回读）" +
+    expect(ok, "GPU 严格自检通过（设备类型/27 个必需内核/数值 parity/有界分配回读）" +
                    (scerr.empty() ? std::string() : "：" + scerr));
     expect(report.find("[FAIL]") == std::string::npos, "GPU 自检报告无 FAIL 项");
     expect(report.find("结果: PASS") != std::string::npos, "GPU 自检报告结论为 PASS");

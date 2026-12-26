@@ -113,7 +113,33 @@ struct MultiFarmTopKRequest {
     int nzCount = 0;
     const int32_t* bounds = nullptr; // 4 ints per position: minNx,maxNx,minNz,maxNz inclusive
     int positionCount = 0;
-    int poolN = 0;                   // 1..32; each position must have >= poolN candidates
+    int poolN = 0;                   // 1..64; each position must have >= poolN candidates
+};
+
+// v3.19.y（strict-mf-local）：穷举多人农场 GPU 局域交换 + 精确并集评分。
+// 输入：规划器的区块网格（slimeWords/wpr 打包位图 + chunkWeights 1e9 定点权重，
+//   区域原点 regionMinCX/regionMinCZ、尺寸 regionW x regionH）；每位置的 top-K 候选池
+//   poolIndices（positionCount*poolN，得分表 flat 索引；flat=(nz-nzMin)*nxCount+(nx-nxMin)）。
+// GPU 按与 CPU 完全相同的贪心规则（初始选池槽 0..pick-1；两趟；si 升序、ci 升序；
+//   仅 v>best 才交换并结束本趟）求局部最优，并用 8 格微格前缀 + 扫描线精确计算窗口并集
+//   （与 CPU 容斥/掩码路径逐位同值；K>8 同样适用）。
+// 输出：outScores[positionCount]=最终精确并集得分；
+//   outPicks[positionCount*pick]=按选择顺序的池槽下标（0..poolN-1，互不相同）。
+struct MultiFarmLocalSearchRequest {
+    const uint64_t* slimeWords = nullptr;
+    int wpr = 0;
+    const int64_t* chunkWeights = nullptr;
+    int regionMinCX = 0;
+    int regionMinCZ = 0;
+    int regionW = 0;
+    int regionH = 0;
+    const int32_t* poolIndices = nullptr;
+    int nxMin = 0;
+    int nzMin = 0;
+    int nxCount = 0;
+    int positionCount = 0;
+    int pick = 0;   // 1..32; each position must have >= pick candidates
+    int poolN = 0;  // pick..64
 };
 
 class GpuScan {
@@ -203,6 +229,18 @@ public:
                                std::string* err) const
     {
         (void)req; (void)outScores; (void)outIndices; (void)err;
+        return false;
+    }
+
+    // v3.19.y（strict-mf-local）：穷举多人农场 GPU 局域交换 + 精确并集评分。
+    // 默认不支持（返回 false）→ 严格模式必须报 local-search 阶段错误；非严格模式继续
+    // 走 CPU 容斥/掩码评分路径（既有行为不变）。
+    virtual bool multiFarmLocalSearch(const struct MultiFarmLocalSearchRequest& req,
+                                      std::vector<int64_t>& outScores,
+                                      std::vector<int32_t>& outPicks,
+                                      std::string* err) const
+    {
+        (void)req; (void)outScores; (void)outPicks; (void)err;
         return false;
     }
 
