@@ -126,6 +126,18 @@ struct MultiFarmOptions {
     const GpuScan* gpu = nullptr;
     // v3.19.0（strict-backend）：GPU 模式下自检已通过；任何 GPU 阶段失败/不可执行都必须
     // 报错终止，不得改走 CPU（历史 gpu 非空但允许回退的测试/探针保持默认 false）。
+    // 严格模式语义（planMultiFarm 精确档）：
+    //  - 必须提供 opts.gpu 且 available()；否则启动前报错（error 含 "strict GPU mode"）。
+    //  - GPU 位图 / GPU 窗口得分表 / GPU 候选池 top-K 三个阶段必须全部成功并覆盖全部位置；
+    //    VRAM 不足时由规划器分块（tiling）调用现有 GPU 接口，而非退回 CPU；位置数 / 池条目
+    //    数不再设上限（按批调用 multiFarmTopK）；SLIME_MULTI_NO_GPU_TOPK / SLIME_MULTI_PRUNE
+    //    等研究开关在严格模式下被忽略；任一阶段失败 → ok=false 且 error 指明 stage/reason。
+    //  - 严格模式不构造 CPU frame/RMQ（候选池全部来自 GPU）。仍留在 CPU 的阶段（尚无 GPU
+    //    内核）：局部交换/并集评分（容斥/掩码）、上界剪枝、史莱姆位图展开/权重网格、挂机点
+    //    覆盖后处理；这些不是失败回退，详见 MultiFarmPlanner.cpp 顶部 strict 注释。
+    //  - 用户取消 / 时间预算仍按既有语义提前结束：complete=false 的 best-so-far 结果可以
+    //    返回（cancelled/timeout 已由字段标明），这不属于 GPU→CPU 回退；完整完成时必有
+    //    三个 GPU 阶段全覆盖（见 MultiFarmResult::gpuStrict 注释）。
     bool gpuRequired = false;
     std::function<bool(int chunkX, int chunkZ)> isSlimeChunk;
     std::function<double(int chunkX, int chunkZ)> chunkWeight;
@@ -144,6 +156,12 @@ struct MultiFarmResult {
     // v3.15.3：GPU 使用诊断 —— GUI 结果文本 / 无界面探针 / 日志据此说明「是否用、为何没用」。
     // 只做展示，不参与规划决策；gpuRequested = 调用方传入了 opts.gpu（GPU 已启用且检测可用）。
     bool gpuRequested = false;
+    // v3.19.0（strict-backend）：本次运行是否为严格单后端模式（opts.gpuRequired=true）。
+    // 严格模式 ok=true 且 complete=true ⇒ 全部 GPU 阶段成功且无 skip 状态（gpuUsed/gpuScoreUsed/
+    // gpuTopKUsed 均为 true、三个 skipReason 为空、gpuTopKPositions == gpuTopKTotalPositions）；
+    // 失败时 ok=false 且 error 形如 "strict GPU mode: <stage> failed: <reason>"，不会出现部分
+    // 回退的 ok 结果（用户取消/时间预算的 best-so-far 为 complete=false 的既有取消语义）。
+    bool gpuStrict = false;
     bool gpuUsed = false;        // GPU 位图预取成功（slime words）
     bool gpuScoreUsed = false;   // GPU 窗口加权评分成功
     int64_t gpuBitmapCells = 0;      // 本轮计划预取的区块格数（cw*ch）

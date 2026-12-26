@@ -185,6 +185,51 @@ public:
     }
 };
 
+// v3.19.0（strict-backend）：带 GPU top-K 的 MockGpu —— 严格模式要求位图/窗口得分/候选池
+// 三阶段全部由 GPU 完成；该 mock 的 top-K 与 multi_farm_test.cpp 的 MockGpu 同构
+// （score desc，flat index asc == nz asc,nx asc），用于严格模式与旧 CPU 基线的逐位对照。
+class MockGpuTopK : public MockGpu {
+public:
+    bool multiFarmTopK(const MultiFarmTopKRequest& req, std::vector<int64_t>& outScores,
+                       std::vector<int32_t>& outIndices, std::string*) const override
+    {
+        if (!req.scores || !req.bounds || req.positionCount <= 0 || req.poolN < 1 ||
+            req.poolN > 32 || req.nxCount <= 0 || req.nzCount <= 0)
+            return false;
+        const size_t total = static_cast<size_t>(req.positionCount) * static_cast<size_t>(req.poolN);
+        outScores.assign(total, -1);
+        outIndices.assign(total, -1);
+        for (int p = 0; p < req.positionCount; ++p) {
+            const int minNx = req.bounds[p * 4 + 0];
+            const int maxNx = req.bounds[p * 4 + 1];
+            const int minNz = req.bounds[p * 4 + 2];
+            const int maxNz = req.bounds[p * 4 + 3];
+            std::vector<std::pair<int64_t, int32_t>> cand;
+            for (int nz = minNz; nz <= maxNz; ++nz) {
+                if (nz < req.nzMin || nz >= req.nzMin + req.nzCount) return false;
+                for (int nx = minNx; nx <= maxNx; ++nx) {
+                    if (nx < req.nxMin || nx >= req.nxMin + req.nxCount) return false;
+                    const int32_t idx = (nz - req.nzMin) * req.nxCount + (nx - req.nxMin);
+                    cand.emplace_back(req.scores[idx], idx);
+                }
+            }
+            if (static_cast<int>(cand.size()) < req.poolN) return false;
+            std::partial_sort(cand.begin(), cand.begin() + req.poolN, cand.end(),
+                              [](const auto& a, const auto& b) {
+                                  if (a.first != b.first) return a.first > b.first;
+                                  return a.second < b.second;
+                              });
+            for (int r = 0; r < req.poolN; ++r) {
+                outScores[static_cast<size_t>(p) * static_cast<size_t>(req.poolN) + r] =
+                    cand[static_cast<size_t>(r)].first;
+                outIndices[static_cast<size_t>(p) * static_cast<size_t>(req.poolN) + r] =
+                    cand[static_cast<size_t>(r)].second;
+            }
+        }
+        return true;
+    }
+};
+
 MultiFarmOptions makeOptions(const Case& c)
 {
     MultiFarmOptions o;
@@ -323,6 +368,37 @@ int main()
     MockGpu gpu;
     compareGpuPath(Case{ 128, 32, 2, 1, false }, gpu);
     compareGpuPath(Case{ 160, 48, 4, 4, false }, gpu);
+
+    // v3.19.0（strict-backend）：严格 GPU 模式（gpuRequired + 带 top-K 的 MockGpu）与旧 CPU
+    // 基线逐位一致；严格模式忽略 SLIME_MULTI_PRUNE=0（仍走默认 prune/micro 档、仍用 GPU）。
+    {
+        const Case strictCases[] = { { 128, 32, 2, 1, false }, { 160, 40, 4, 1, false },
+                                     { 160, 48, 4, 4, false } };
+        for (const Case& c : strictCases) {
+            const RunResult base = runWith(0, c);
+            const RunResult opt = runWith(1, c);
+            MockGpuTopK strictGpu;
+            MultiFarmOptions opts = makeOptions(c);
+            opts.gpu = &strictGpu;
+            opts.gpuRequired = true;
+            const RunResult strict = runOptions(0, opts);   // env=0 必须被严格模式忽略
+            check(base.r.ok && opt.r.ok && strict.r.ok && strict.r.complete,
+                  "strict GpuTopK: runs ok/complete");
+            check(strict.r.gpuStrict && strict.r.gpuUsed && strict.r.gpuScoreUsed &&
+                      strict.r.gpuTopKUsed,
+                  "strict GpuTopK: all gpu stages used");
+            check(strict.r.gpuBitmapSkipReason.empty() && strict.r.gpuScoreSkipReason.empty() &&
+                      strict.r.gpuTopKSkipReason.empty(),
+                  "strict GpuTopK: no skip state on success");
+            // 串行时剪枝计数可逐位复现；并行只比较最终方案集合（pruned 计数依赖线程调度）。
+            if (c.threads == 1) {
+                check(strict.r.prunedPositions == opt.r.prunedPositions,
+                      "strict GpuTopK: SLIME_MULTI_PRUNE=0 ignored (pruning active)");
+            }
+            check(samePlanSet(strict.r, base.r),
+                  "strict GpuTopK: equals old cpu baseline (plans+ties)");
+        }
+    }
 
     if (g_fail == 0) {
         std::printf("multi_farm_prune_equiv_tests: OK (pruned positions=%lld)\n",
