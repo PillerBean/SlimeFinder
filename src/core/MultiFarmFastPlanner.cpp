@@ -50,8 +50,10 @@
 // - v3.19.x（strict-biome）：全局栅格与局部瓦片的群系权重网格也由 GPU chunkWeights 生成
 //   （Java 1.18+ multi-noise；tiled，per-seed 表在 GpuSession 内缓存），不再调用 CPU
 //   chunkWeight；严格成功时 result.gpuWeightUsed==true 且 gpuWeightCells>0。
-// - 仍留在 CPU 的只有：候选抽样/排序与局域交换/并集评分（无对应 GPU 内核）、采样调度/
-//   归并/工具人等宿主逻辑；详见交付说明。
+// - v3.19.x（strict-fast-eval）：严格全局栅格模式的候选抽样/排序 + 2 轮局域交换 + 并集
+//   评分由 GPU 内核 fast_eval_positions 整体完成（K<=8、poolN<=32；详见
+//   docs/planning/strict_fast_eval_gpu_notes.md）。仍留在 CPU：采样调度/归并/工具人
+//   后处理（仅新最优/同分方案），以及局部（全图）模式与 K>8 超限批次的既有 CPU eval。
 // - 非严格 GPU 模式（gpuRequired=false，gpu 非空）与纯 CPU 模式保持原有回退/行为不变。
 
 #include "core/MultiFarmFastPlanner.h"

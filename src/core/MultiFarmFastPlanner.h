@@ -77,8 +77,11 @@ bool fastGpuTileRasterParity(const MultiFarmOptions& opts, int batchPositions, s
 //   CPU 窗口得分；范围/预算/瓦片收益门槛/VRAM/整表容量上限不再触发 CPU 后端；
 // - v3.19.x（strict-biome）：群系权重（含 large/single）不再调用 CPU chunkWeight；严格成功时
 //   result.gpuWeightUsed==true、gpuWeightCells>0、gpuWeightSkipReason 为空。
-// - 仍为 CPU 的阶段：候选抽样/排序、局域交换/并集评分、采样调度/归并/工具人（无对应
-//   GPU 内核）；见交付说明。
+// - v3.19.x（strict-fast-eval）：严格全局栅格模式下，逐位置「候选抽样/排序 + 2 轮局域
+//   交换 + 并集评分」整体由 GPU 内核 `fast_eval_positions` 完成（内核/契约见
+//   docs/planning/strict_fast_eval_gpu_notes.md）；K<=8、poolN<=32；采样/细化/归并/
+//   工具人后处理与 CPU 快速档完全一致。局部（全图）模式本轮仍为既有 CPU
+//   evaluateFastPosition；K>8 等超限批次同样沿用旧 CPU eval 并在诊断中写明。
 //
 // fastGpuStrictScoreTableParity：严格模式分块 GPU 窗口得分表 vs CPU 逐窗口求和的逐项一致性
 // 探针。chunkCandidates 为每次 GPU 调用候选块上限（0 = 严格模式默认 1M），可传较小值强制
