@@ -60,3 +60,6 @@ desktop.ini
 timing_samples.tsv
 timing_predictions.tsv
 __pycache__/
+
+# standalone GPU biome-weight feasibility prototype output (tools/biome_gpu)
+/build_biome_gpu/
