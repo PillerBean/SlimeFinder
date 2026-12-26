@@ -121,20 +121,40 @@ public:
     explicit MockGpu(uint64_t vramBytes) : m_vram(vramBytes) {}
     bool available() const noexcept override { return true; }
     uint64_t globalMemBytes() const noexcept override { return m_vram; }
+    // v3.19.0（strict-backend）测试钩子：调用计数 + 可控失败注入（默认全部 0/false，不影响既有测试）。
+    mutable int bitmapCalls = 0;
+    mutable int scoreCalls = 0;
+    mutable int topKCalls = 0;
+    mutable int topKPositionsSeen = 0;
+    mutable int topKMaxPoolN = 0;
+    bool failBitmap = false;
+    bool failScore = false;
+    bool failTopK = false;
+    int failTopKAtCall = -1;   // 1-based；-1 = 不注入
     bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&, std::string*) const override
     {
         return false;
     }
     bool scanRectWords(Version, int64_t, int, int, int w, int h,
-                       std::vector<uint64_t>& out, std::string*) const override
+                       std::vector<uint64_t>& out, std::string* err) const override
     {
+        ++bitmapCalls;
+        if (failBitmap) {
+            if (err) *err = "injected bitmap failure";
+            return false;
+        }
         const int wpr = (w + 63) / 64;
         out.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), ~0ULL);
         return true;
     }
     bool windowScores(const WindowScoreParams& p, std::vector<int64_t>& out,
-                      std::string*) const override
+                      std::string* err) const override
     {
+        ++scoreCalls;
+        if (failScore) {
+            if (err) *err = "injected window-score failure";
+            return false;
+        }
         const int nxCount = p.nxMax - p.nxMin + 1;
         const int nzCount = p.nzMax - p.nzMin + 1;
         if (nxCount <= 0 || nzCount <= 0) return false;
@@ -178,8 +198,15 @@ public:
     // v3.18.5：模拟 GPU 候选池 top-K（按 score desc / flat index asc = nz asc,nx asc）。
     // 用于在不依赖真实 OpenCL 设备的情况下覆盖 planner 的 GPU 候选池分支与结果等价性。
     bool multiFarmTopK(const MultiFarmTopKRequest& req, std::vector<int64_t>& outScores,
-                       std::vector<int32_t>& outIndices, std::string*) const override
+                       std::vector<int32_t>& outIndices, std::string* err) const override
     {
+        ++topKCalls;
+        topKPositionsSeen = req.positionCount;
+        topKMaxPoolN = (std::max)(topKMaxPoolN, req.poolN);
+        if (failTopK || (failTopKAtCall > 0 && topKCalls == failTopKAtCall)) {
+            if (err) *err = "injected top-K failure";
+            return false;
+        }
         if (!req.scores || !req.bounds || req.positionCount <= 0 || req.poolN < 1 ||
             req.poolN > 32 || req.nxCount <= 0 || req.nzCount <= 0)
             return false;
@@ -219,6 +246,29 @@ public:
 private:
     uint64_t m_vram = 0;
 };
+
+// v3.19.0（strict-backend）：全史莱姆（与 MockGpu 全 1 位图一致）+ 确定性变化权重，
+// 使严格 GPU 路径与纯 CPU 精确档可以逐位对照，并让上界剪枝在部分用例中真正触发。
+static double strictHashWeight(int cx, int cz)
+{
+    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) ^
+                 static_cast<uint32_t>(cz);
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    static const double kWeights[5] = { 0.0, 0.25, 0.5, 0.75, 1.0 };
+    return kWeights[h % 5];
+}
+
+static MultiFarmOptions strictGpuOptions(int portalCount, int searchHalf, int scatterHalf,
+                                         int threads)
+{
+    MultiFarmOptions o = unlimitedOptions(portalCount, searchHalf, scatterHalf, threads);
+    o.chunkWeight = [](int cx, int cz) { return strictHashWeight(cx, cz); };
+    return o;
+}
 
 int main()
 {
@@ -765,6 +815,298 @@ int main()
         check(std::abs(fresh.mean - 250.0) < 1e-12, "Welford mean");
         check(std::abs(fresh.variance() - (50000.0 / 3.0)) < 1e-9, "Welford sample variance");
         check(fresh.sampleCount >= 2 && fresh.stddev() > 0.0, "Welford stddev");
+    }
+
+    // 22) v3.19.0（strict-backend）：严格 GPU 模式成功路径。三阶段必用、无 skip 状态、
+    //     不建 CPU frame/RMQ；结果与纯 CPU 精确档逐位一致（含同分方案集合与顺序）。
+    {
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(4, 160, 40, 1));
+        check(rc.ok && rc.complete && !rc.best.empty(), "strict: cpu baseline ok");
+        check(!rc.gpuStrict, "strict: cpu baseline gpuStrict=false");
+
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(4, 160, 40, 4);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        check(rs.ok && rs.complete && !rs.best.empty(), "strict: gpu plan ok/complete");
+        check(rs.gpuStrict, "strict: gpuStrict flag set");
+        check(rs.gpuUsed && rs.gpuScoreUsed && rs.gpuTopKUsed, "strict: all gpu stages used");
+        check(rs.gpuBitmapSkipReason.empty() && rs.gpuScoreSkipReason.empty() &&
+                  rs.gpuTopKSkipReason.empty(),
+              "strict: no skip reasons on success");
+        check(rs.gpuTopKTotalPositions == 961 && rs.gpuTopKPositions == 961,
+              "strict: gpu top-K covers all 961 positions");
+        check(rs.gpuTopKPoolEntries == 961 * 16, "strict: gpu top-K pool entries recorded");
+        check(gpu.bitmapCalls == 1 && gpu.scoreCalls == 1 && gpu.topKCalls == 1,
+              "strict: normal-vram path uses one bitmap/score/top-K call");
+        check(samePlanSet(rs, rc), "strict: equals cpu baseline");
+    }
+
+    // 23) v3.19.0：严格模式忽略禁用/研究开关（SLIME_MULTI_NO_GPU_TOPK）且不产生 skip 状态；
+    //     非严格模式仍按旧语义尊重该开关（回退 CPU 候选池，结果一致）。
+    {
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(4, 160, 40, 1));
+        setEnvVarLocal("SLIME_MULTI_NO_GPU_TOPK", "1");
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(4, 160, 40, 1);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        setEnvVarLocal("SLIME_MULTI_NO_GPU_TOPK", "");
+        check(rs.ok && rs.gpuUsed && rs.gpuScoreUsed && rs.gpuTopKUsed,
+              "strict: ignores SLIME_MULTI_NO_GPU_TOPK");
+        check(rs.gpuTopKSkipReason.empty(), "strict: env switch leaves no skip reason");
+        check(samePlanSet(rs, rc), "strict: env-off result equals cpu baseline");
+
+        setEnvVarLocal("SLIME_MULTI_NO_GPU_TOPK", "1");
+        MockGpu gpu2;
+        MultiFarmOptions r2 = strictGpuOptions(4, 160, 40, 1);
+        r2.gpu = &gpu2;
+        const MultiFarmResult rr = planMultiFarm(r2);
+        setEnvVarLocal("SLIME_MULTI_NO_GPU_TOPK", "");
+        check(rr.ok && !rr.gpuTopKUsed && !rr.gpuTopKSkipReason.empty(),
+              "relaxed: SLIME_MULTI_NO_GPU_TOPK still disables gpu top-K");
+        check(samePlanSet(rr, rc), "relaxed: env-off result equals cpu baseline");
+    }
+
+    // 24) v3.19.0：GPU top-K 按批（chunk）调用（SLIME_MULTI_GPU_TOPK_BATCH 测试钩子缩小批），
+    //     批可跨连续环累积（posCap 至少一个最大环 = 96；每批约 81~96 个位置 / 8 次调用），
+    //     位置数/池条目数上限已删除；多批结果与 CPU 基线逐位一致，统计跨批累计正确。
+    {
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(2, 128, 32, 1));
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "30");   // poolN=10：条目预算 3 → posCap 取 maxRing=96
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(2, 128, 32, 2);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "");
+        check(rs.ok && rs.complete && !rs.best.empty(), "strict chunk: plan ok");
+        check(gpu.topKCalls > 1, "strict chunk: multiple top-K calls issued");
+        check(gpu.topKPositionsSeen <= 96, "strict chunk: each top-K call bounded (<= maxRing)");
+        check(rs.gpuTopKPositions == 625 && rs.gpuTopKTotalPositions == 625,
+              "strict chunk: all 625 positions pooled across chunks");
+        check(rs.gpuTopKPoolEntries == 625 * 10,
+              "strict chunk: pool entries summed across chunks");
+        check(samePlanSet(rs, rc), "strict chunk: equals cpu baseline");
+    }
+
+    // 24b) v3.19.0：GPU top-K 中途失败 —— 严格模式必须报 candidate-pool 阶段错误（绝不回退）；
+    //      非严格模式从下一批起回退 CPU 候选扫描（frame 未建时经 GPU 分数缓存），结果仍与基线一致。
+    {
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(2, 128, 32, 1));
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "30");
+        MockGpu gpuFail;
+        gpuFail.failTopKAtCall = 3;
+        MultiFarmOptions sf = strictGpuOptions(2, 128, 32, 1);
+        sf.gpu = &gpuFail;
+        sf.gpuRequired = true;
+        const MultiFarmResult rf = planMultiFarm(sf);
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "");
+        check(!rf.ok && !rf.cancelled, "strict mid-run top-K failure: fails, not cancelled");
+        check(rf.error.find("strict GPU mode") != std::string::npos &&
+                  rf.error.find("candidate-pool") != std::string::npos &&
+                  rf.error.find("injected top-K failure") != std::string::npos,
+              "strict mid-run top-K failure: error names stage+reason");
+        check(gpuFail.topKCalls == 3 && gpuFail.topKPositionsSeen <= 96,
+              "strict mid-run top-K failure: stops at first failing batch");
+
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "30");
+        MockGpu gpuFallback;
+        gpuFallback.failTopKAtCall = 3;
+        MultiFarmOptions sr = strictGpuOptions(2, 128, 32, 1);
+        sr.gpu = &gpuFallback;
+        const MultiFarmResult rr = planMultiFarm(sr);
+        setEnvVarLocal("SLIME_MULTI_GPU_TOPK_BATCH", "");
+        check(rr.ok && rr.complete && !rr.best.empty(), "relaxed mid-run top-K failure: fallback ok");
+        check(rr.gpuTopKUsed && !rr.gpuTopKSkipReason.empty(),
+              "relaxed mid-run top-K failure: partial gpu use + reason");
+        check(rr.gpuTopKPositions > 0 && rr.gpuTopKPositions < rr.gpuTopKTotalPositions &&
+                  gpuFallback.topKCalls == 3 && gpuFallback.topKPositionsSeen <= 96,
+              "relaxed mid-run top-K failure: earlier batches gpu, rest cpu");
+        check(samePlanSet(rr, rc), "relaxed mid-run top-K failure: equals cpu baseline");
+    }
+
+    // 25) v3.19.0：现有 top-K 内核无法表达的两类门禁在严格模式下必须报 candidate-pool 错误
+    //     （不得悄悄回退 CPU）：poolN>32（K>8）与候选点阵>20000（距离预筛路径）。
+    {
+        // (a) K=9 ⇒ pick=9, poolN=max(17,36)=36 > 32
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(9, 64, 32, 1));
+        check(rc.ok && !rc.best.empty(), "strict gate K>8: cpu baseline ok");
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(9, 64, 32, 1);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        check(!rs.ok && rs.error.find("strict GPU mode") != std::string::npos &&
+                  rs.error.find("candidate-pool") != std::string::npos &&
+                  rs.error.find("poolN") != std::string::npos,
+              "strict gate K>8: candidate-pool error names poolN");
+        check(gpu.topKCalls == 0, "strict gate K>8: no top-K call / no cpu candidate scan");
+        MockGpu gpu2;
+        MultiFarmOptions r = strictGpuOptions(9, 64, 32, 1);
+        r.gpu = &gpu2;
+        const MultiFarmResult rr = planMultiFarm(r);
+        check(rr.ok && !rr.gpuTopKUsed && !rr.gpuTopKSkipReason.empty(),
+              "relaxed gate K>8: falls back to cpu candidate pool");
+        check(samePlanSet(rr, rc), "relaxed gate K>8: equals cpu baseline");
+
+        // (b) scatterHalf=576 ⇒ 候选点阵 145×145 = 21025 > 20000（距离预筛）
+        const MultiFarmResult rcBig = planMultiFarm(strictGpuOptions(1, 576, 576, 1));
+        check(rcBig.ok && !rcBig.best.empty(), "strict gate scatter>20k: cpu baseline ok");
+        MockGpu gpuBig;
+        MultiFarmOptions sb = strictGpuOptions(1, 576, 576, 1);
+        sb.gpu = &gpuBig;
+        sb.gpuRequired = true;
+        const MultiFarmResult rsb = planMultiFarm(sb);
+        check(!rsb.ok && rsb.error.find("strict GPU mode") != std::string::npos &&
+                  rsb.error.find("candidate-pool") != std::string::npos &&
+                  rsb.error.find("20000") != std::string::npos,
+              "strict gate scatter>20k: candidate-pool error names 20000");
+        check(gpuBig.topKCalls == 0,
+              "strict gate scatter>20k: no top-K call / no cpu candidate scan");
+    }
+
+    // 26) v3.19.0：低显存严格模式不跳过/不回退 —— 规划器用现有 scanRectWords/windowScores
+    //     做行带位图 + 2D 窗口得分分块（全部 GPU）；结果与 CPU 基线、普通显存严格模式逐位一致。
+    {
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(2, 64, 16, 1));
+        check(rc.ok && !rc.best.empty(), "strict low-vram: cpu baseline ok");
+        MockGpu normal;
+        MultiFarmOptions sn = strictGpuOptions(2, 64, 16, 1);
+        sn.gpu = &normal;
+        sn.gpuRequired = true;
+        const MultiFarmResult rn = planMultiFarm(sn);
+        check(rn.ok && rn.gpuTopKUsed, "strict low-vram: normal-vram strict baseline ok");
+
+        MockGpu tiny(32ULL * 1024);   // 32KB：位图上限 455 格 < 625 格；窗口得分整表放不下
+        MultiFarmOptions sv = strictGpuOptions(2, 64, 16, 1);
+        sv.gpu = &tiny;
+        sv.gpuRequired = true;
+        const MultiFarmResult rv = planMultiFarm(sv);
+        check(rv.ok && rv.complete && !rv.best.empty(), "strict low-vram: tiled plan ok");
+        check(rv.gpuUsed && rv.gpuScoreUsed && rv.gpuTopKUsed,
+              "strict low-vram: all gpu stages used");
+        check(rv.gpuBitmapSkipReason.empty() && rv.gpuScoreSkipReason.empty() &&
+                  rv.gpuTopKSkipReason.empty(),
+              "strict low-vram: no skip reasons");
+        check(tiny.bitmapCalls > 1, "strict low-vram: bitmap tiled into row bands");
+        check(tiny.scoreCalls > 1, "strict low-vram: window scores tiled into blocks");
+        check(samePlanSet(rv, rc), "strict low-vram: equals cpu baseline");
+        check(samePlanSet(rv, rn), "strict low-vram: equals normal-vram strict");
+    }
+
+    // 27) v3.19.0：严格模式任一 GPU 阶段失败/缺失 ⇒ error 指明 stage，绝不产出 CPU 回退的 ok 结果。
+    {
+        MultiFarmOptions noGpu = strictGpuOptions(2, 128, 32, 1);
+        noGpu.gpuRequired = true;
+        const MultiFarmResult r0 = planMultiFarm(noGpu);
+        check(!r0.ok && r0.gpuStrict, "strict fail: missing gpu rejected");
+        check(r0.error.find("strict GPU mode") != std::string::npos &&
+                  r0.error.find("backend") != std::string::npos,
+              "strict fail: missing gpu error names backend");
+
+        MockGpu gpuBitmap;
+        gpuBitmap.failBitmap = true;
+        MultiFarmOptions sb = strictGpuOptions(2, 128, 32, 1);
+        sb.gpu = &gpuBitmap;
+        sb.gpuRequired = true;
+        const MultiFarmResult rb = planMultiFarm(sb);
+        check(!rb.ok && rb.error.find("bitmap") != std::string::npos,
+              "strict fail: bitmap failure reported with stage");
+
+        MockGpu gpuScore;
+        gpuScore.failScore = true;
+        MultiFarmOptions ss = strictGpuOptions(2, 128, 32, 1);
+        ss.gpu = &gpuScore;
+        ss.gpuRequired = true;
+        const MultiFarmResult rsc = planMultiFarm(ss);
+        check(!rsc.ok && rsc.error.find("window-score") != std::string::npos,
+              "strict fail: window-score failure reported with stage");
+
+        MockGpu gpuTopK;
+        gpuTopK.failTopK = true;
+        MultiFarmOptions st = strictGpuOptions(2, 128, 32, 1);
+        st.gpu = &gpuTopK;
+        st.gpuRequired = true;
+        const MultiFarmResult rt = planMultiFarm(st);
+        check(!rt.ok && rt.error.find("candidate-pool") != std::string::npos,
+              "strict fail: candidate-pool failure reported with stage");
+        check(!rt.cancelled && rt.gpuUsed && rt.gpuScoreUsed,
+              "strict fail: earlier gpu stages recorded, not cancelled");
+
+        // 非严格模式同一 top-K 失败：回退 CPU 候选扫描且结果与基线一致。
+        const MultiFarmResult rc = planMultiFarm(strictGpuOptions(2, 128, 32, 1));
+        MockGpu gpuFallback;
+        gpuFallback.failTopK = true;
+        MultiFarmOptions rf = strictGpuOptions(2, 128, 32, 1);
+        rf.gpu = &gpuFallback;
+        const MultiFarmResult rfb = planMultiFarm(rf);
+        check(rfb.ok && rfb.gpuScoreUsed && !rfb.gpuTopKUsed &&
+                  rfb.gpuTopKSkipReason.find("injected top-K failure") != std::string::npos,
+              "relaxed fail: top-K failure falls back to cpu with reason");
+        check(samePlanSet(rfb, rc), "relaxed fail: fallback equals cpu baseline");
+    }
+
+    // 23b) v3.19.0：严格模式忽略 SLIME_MULTI_PRUNE（研究开关不得关掉 micro/prune 或改变后端）。
+    //      该用例 CPU 精确档默认会剪枝 15 个位置；env=0 的严格运行仍必须剪枝同样数量。
+    {
+        MultiFarmOptions cpu = strictGpuOptions(4, 160, 40, 1);
+        const MultiFarmResult rc = planMultiFarm(cpu);
+        check(rc.ok && rc.prunedPositions > 0, "strict prune env: baseline triggers pruning");
+        setEnvVarLocal("SLIME_MULTI_PRUNE", "0");
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(4, 160, 40, 1);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        setEnvVarLocal("SLIME_MULTI_PRUNE", "");
+        check(rs.ok && rs.gpuTopKUsed && rs.prunedPositions == rc.prunedPositions,
+              "strict: ignores SLIME_MULTI_PRUNE=0 (pruning/micro stay active)");
+        check(samePlanSet(rs, rc), "strict: SLIME_MULTI_PRUNE=0 result equals baseline");
+    }
+
+    // 26b) v3.19.0：删除位置数上限（旧 totalPosEst>400000 门禁）—— 403225 个位置的严格
+    //      GPU top-K 全量完成；旧实现在该规模会整段回退 CPU（严格模式则必须失败）。这里
+    //      K=1、scatterHalf=8（poolN=9）以便在测试时间内跑完，并与 CPU 基线逐位对照。
+    {
+        const int searchHalf = 2544;   // freeHalf = 2536 → 317 环 → 1+4*317*318 = 403225 位置
+        const int scatterHalf = 8;
+        MultiFarmOptions cpu = strictGpuOptions(1, searchHalf, scatterHalf, 1);
+        const MultiFarmResult rc = planMultiFarm(cpu);
+        check(rc.ok && rc.complete && !rc.best.empty(), "strict >400k: cpu baseline ok");
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(1, searchHalf, scatterHalf, 1);
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        const MultiFarmResult rs = planMultiFarm(s);
+        check(rs.ok && rs.complete && !rs.best.empty(), "strict >400k: plan ok/complete");
+        check(rs.gpuUsed && rs.gpuScoreUsed && rs.gpuTopKUsed,
+              "strict >400k: all gpu stages used");
+        check(rs.gpuTopKTotalPositions == 403225 && rs.gpuTopKPositions == 403225,
+              "strict >400k: 403225 positions pooled (old 400000 cap removed)");
+        check(rs.gpuTopKPoolEntries == 403225 * 9 && gpu.topKCalls >= 2 &&
+                  gpu.topKCalls <= 16 && gpu.topKPositionsSeen <= 116508,
+              "strict >400k: >3.6M pool entries pooled in a few multi-ring batches");
+        check(samePlanSet(rs, rc), "strict >400k: equals cpu baseline");
+    }
+
+    // 26c) v3.19.0：严格模式下用户取消仍保持既有 best-so-far 语义（complete=false、cancelled=true），
+    //      这是取消语义而非 GPU→CPU 回退：不产生 skip 原因，也不应误报为阶段错误。
+    {
+        std::atomic<bool> cancel{ true };
+        MockGpu gpu;
+        MultiFarmOptions s = strictGpuOptions(2, 128, 32, 1);
+        s.cancel = &cancel;
+        s.gpu = &gpu;
+        s.gpuRequired = true;
+        s.timeBudgetMs = 0;
+        const MultiFarmResult r = planMultiFarm(s);
+        check(r.ok && r.cancelled && !r.complete && !r.best.empty(),
+              "strict cancel: best-so-far returned as cancelled/not complete");
+        check(r.gpuUsed && r.gpuScoreUsed, "strict cancel: earlier gpu stages used");
+        check(r.gpuTopKSkipReason.empty(), "strict cancel: no fake gpu skip reason");
     }
 
     if (g_fail == 0) {
