@@ -421,6 +421,59 @@ int main(int argc, char** argv)
                     (long long)rg.gpuWeightCells, rg.gpuScoreUsed ? 1 : 0, rg.complete ? 1 : 0);
     }
 
+    // ---- 7) optional exact benchmark: SLIME_MF_EXACT_BENCH=searchHalf,scatterHalf,K ------
+    // v3.19.y（strict-mf-local）证据：同一真实群系种子下 CPU 精确档 vs 严格 GPU 精确档。
+    // 例：SLIME_MF_EXACT_BENCH=1024,256,4（+ SLIME_MULTI_PROFILE=1 看分阶段耗时）。
+    {
+        const char* benchEnv = std::getenv("SLIME_MF_EXACT_BENCH");
+        if (benchEnv && *benchEnv) {
+            int sh = 512, sc = 128, k = 4;
+            if (std::sscanf(benchEnv, "%d,%d,%d", &sh, &sc, &k) != 3 || sh <= 0 || sc <= 0 ||
+                k <= 0 || sc > sh) {
+                check(false, "exact bench: bad SLIME_MF_EXACT_BENCH (want searchHalf,scatterHalf,K)");
+            } else {
+                std::printf("\n--- exact benchmark: searchHalf=%d scatterHalf=%d K=%d ---\n", sh, sc,
+                            k);
+                const int v = versionId("1.21.3");
+                auto map = std::make_shared<BiomeMap>();
+                check(map->init(v, 42, WorldGenOptions{}), "bench: CPU BiomeMap init");
+                Counts cpuCounts;
+                MultiFarmOptions cpu = makeBiomeOptions(v, 42, k, sh, sc,
+                                                        MultiFarmSearchMode::Exhaustive, 0, map,
+                                                        &cpuCounts);
+                const double tc0 = nowMs();
+                const MultiFarmResult rc = planMultiFarm(cpu);
+                const double cpuMs = nowMs() - tc0;
+                Counts gpuCounts;
+                MultiFarmOptions go = makeBiomeOptions(v, 42, k, sh, sc,
+                                                       MultiFarmSearchMode::Exhaustive, 0, map,
+                                                       &gpuCounts);
+                go.gpu = gpu.get();
+                go.gpuRequired = true;
+                const double tg0 = nowMs();
+                const MultiFarmResult rg = planMultiFarm(go);
+                const double gpuMs = nowMs() - tg0;
+                check(rc.ok && rc.complete && !rc.best.empty(), "exact bench: CPU baseline ok");
+                check(rg.ok && rg.complete && !rg.best.empty(),
+                      "exact bench: strict GPU ok" +
+                          (rg.ok ? std::string() : " err=" + rg.error));
+                check(rg.gpuStrict && rg.gpuLocalSearchUsed &&
+                          rg.gpuLocalSearchPositions == rg.gpuTopKTotalPositions &&
+                          rg.gpuLocalSearchSkipReason.empty(),
+                      "exact bench: GPU local search covers all positions");
+                check(gpuCounts.weight.load() == 0 && gpuCounts.slime.load() == 0,
+                      "exact bench: zero CPU weight/slime callbacks");
+                check(samePlanSet(rc, rg), "exact bench: strict GPU plans bit-identical to CPU");
+                std::printf(
+                    "  exact-bench %d/%d/K%d: CPU %.1f ms | GPU(strict) %.1f ms | positions=%lld "
+                    "| gpu_topk_us=%lld gpu_local_us=%lld | speedup=%.2fx\n",
+                    sh, sc, k, cpuMs, gpuMs, (long long)rg.gpuTopKTotalPositions,
+                    (long long)rg.gpuTopKUs, (long long)rg.gpuLocalSearchUs,
+                    gpuMs > 0.0 ? cpuMs / gpuMs : 0.0);
+            }
+        }
+    }
+
     std::printf("\n=== strict-biome probe: %s (%d failures) ===\n", g_fail == 0 ? "PASS" : "FAIL",
                 g_fail);
     return g_fail == 0 ? 0 : 1;
