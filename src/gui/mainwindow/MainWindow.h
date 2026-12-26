@@ -563,6 +563,10 @@ private:
     int64_t m_lastMultiGpuTopKPoolEntries = 0;
     bool m_lastMultiGpuWeightUsed = false;      // v3.19.x：群系权重网格由 GPU 生成
     int64_t m_lastMultiGpuWeightCells = 0;
+    bool m_lastMultiGpuLocalUsed = false;       // v3.19.y：精确档局域交换+并集评分由 GPU 完成
+    int64_t m_lastMultiGpuLocalPositions = 0;
+    bool m_lastMultiGpuFastEvalUsed = false;    // v3.19.x：快速档候选评估由 GPU 完成
+    int64_t m_lastMultiGpuFastEvalPositions = 0;
     bool m_lastMultiGpuTierFast = false;
     int64_t m_lastMultiGpuBitmapCells = 0;
     int64_t m_lastMultiGpuScoreCandidates = 0;

@@ -722,6 +722,10 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     m_lastMultiGpuTopKPoolEntries = result.gpuTopKPoolEntries;
     m_lastMultiGpuWeightUsed = result.gpuWeightUsed;
     m_lastMultiGpuWeightCells = result.gpuWeightCells;
+    m_lastMultiGpuLocalUsed = result.gpuLocalSearchUsed;
+    m_lastMultiGpuLocalPositions = result.gpuLocalSearchPositions;
+    m_lastMultiGpuFastEvalUsed = result.gpuFastEvalUsed;
+    m_lastMultiGpuFastEvalPositions = result.gpuFastEvalPositions;
     m_lastMultiGpuBitmapCells = result.gpuBitmapCells;
     m_lastMultiGpuScoreCandidates = result.gpuScoreCandidates;
     m_lastMultiGpuTierFast =
@@ -964,6 +968,14 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     if (result.gpuWeightUsed) {
         lines << slime::ui::t("ui.multiFarm.result.gpuWeights")
                      .arg(static_cast<qlonglong>(result.gpuWeightCells));
+    }
+    if (result.gpuLocalSearchUsed) {
+        lines << slime::ui::t("ui.multiFarm.result.gpuLocalSearch")
+                     .arg(static_cast<qlonglong>(result.gpuLocalSearchPositions));
+    }
+    if (result.gpuFastEvalUsed) {
+        lines << slime::ui::t("ui.multiFarm.result.gpuFastEval")
+                     .arg(static_cast<qlonglong>(result.gpuFastEvalPositions));
     }
     // v3.18.5：精确档候选池 top-K 的 GPU 使用情况（不掩盖仍由 CPU 做的部分）。
     if (!fastTier) {

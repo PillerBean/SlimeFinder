@@ -98,7 +98,7 @@ try {
     # v3.18.5：多传送门农场正式化后的取消/完成状态（与单人共用同一运行状态机）。
     $multiCancel = Run-Scenario "multi_cancel" 7000 @{
         SLIME_QML_AUTOSTART = "1"; SLIME_QML_MODE = "2"; SLIME_QML_SEED = "52";
-        SLIME_QML_MULTI_HALF = "512"; SLIME_QML_CANCEL_AFTER = "2500"; SLIME_QML_GPU_ENABLED = "0"
+        SLIME_QML_MULTI_HALF = "256"; SLIME_QML_CANCEL_AFTER = "2500"; SLIME_QML_GPU_ENABLED = "0"
     }
     Assert-Multi $multiCancel 'QML_MULTI\s+running' "multi_cancel"
     Assert-Multi $multiCancel 'QML_MULTI\s+cancelled' "multi_cancel"

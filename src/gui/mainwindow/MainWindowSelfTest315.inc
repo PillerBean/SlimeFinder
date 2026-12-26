@@ -2291,7 +2291,8 @@ int MainWindow::runMultiFarmProbe()
         std::fprintf(stderr,
                      "[MULTIPROBE] gpu_flags requested=%d used=%d score=%d tier=%s bitmap_cells=%lld "
                      "score_candidates=%lld topk=%d topk_pos=%lld topk_pool=%lld "
-                     "weight=%d weight_cells=%lld skip_reason='%s'\n",
+                     "weight=%d weight_cells=%lld local=%d local_pos=%lld "
+                     "fast_eval=%d fast_eval_pos=%lld skip_reason='%s'\n",
                      m_lastMultiGpuRequested ? 1 : 0, m_lastMultiGpuUsed ? 1 : 0,
                      m_lastMultiGpuScoreUsed ? 1 : 0, m_lastMultiGpuTierFast ? "fast" : "exact",
                      static_cast<long long>(m_lastMultiGpuBitmapCells),
@@ -2301,6 +2302,10 @@ int MainWindow::runMultiFarmProbe()
                      static_cast<long long>(m_lastMultiGpuTopKPoolEntries),
                      m_lastMultiGpuWeightUsed ? 1 : 0,
                      static_cast<long long>(m_lastMultiGpuWeightCells),
+                     m_lastMultiGpuLocalUsed ? 1 : 0,
+                     static_cast<long long>(m_lastMultiGpuLocalPositions),
+                     m_lastMultiGpuFastEvalUsed ? 1 : 0,
+                     static_cast<long long>(m_lastMultiGpuFastEvalPositions),
                      m_lastMultiGpuSkipReason.toUtf8().constData());
         if (gpuWanted && exactTier && m_gpuAvailable) {
             const bool gpuProbeOk =

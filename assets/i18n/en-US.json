@@ -1409,5 +1409,7 @@
   "ui.multiFarm.result.gpuTopKSkip": "Candidate pool extraction did not use GPU: %1",
   "ui.multiFarm.result.gpuStrictFailed": "GPU: GPU-mode execution failed; stopped (no CPU fallback): %1",
   "ui.multiFarm.result.gpuWeights": "GPU: used for biome weight generation (%1 chunks).",
+  "ui.multiFarm.result.gpuLocalSearch": "GPU: used for candidate-pool local swap and union scoring (%1 positions).",
+  "ui.multiFarm.result.gpuFastEval": "GPU: used for fast-tier candidate evaluation (candidate pool, local swap, union score; %1 positions).",
   "ui.multiFarm.result.gpuTopKPartial": "GPU: candidate pool extraction covered %1 / %2 positions (the rest fell back to CPU)."
 }
