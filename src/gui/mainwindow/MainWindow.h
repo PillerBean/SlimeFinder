@@ -561,6 +561,8 @@ private:
     bool m_lastMultiGpuTopKUsed = false;        // v3.18.5：精确档候选池 top-K 由 GPU 产出
     int64_t m_lastMultiGpuTopKPositions = 0;
     int64_t m_lastMultiGpuTopKPoolEntries = 0;
+    bool m_lastMultiGpuWeightUsed = false;      // v3.19.x：群系权重网格由 GPU 生成
+    int64_t m_lastMultiGpuWeightCells = 0;
     bool m_lastMultiGpuTierFast = false;
     int64_t m_lastMultiGpuBitmapCells = 0;
     int64_t m_lastMultiGpuScoreCandidates = 0;

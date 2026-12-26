@@ -1408,5 +1408,6 @@
   "ui.multiFarm.result.gpuTopK": "GPU：已用於多人候選池預篩（%1 個位置 / %2 個候選；候選掃描不再由 CPU 執行）。",
   "ui.multiFarm.result.gpuTopKSkip": "候選池預篩未用 GPU：%1",
   "ui.multiFarm.result.gpuStrictFailed": "GPU：GPU 模式執行失敗，已停止（未回退 CPU）：%1",
+  "ui.multiFarm.result.gpuWeights": "GPU：已用於群系權重生成（%1 個區塊）。",
   "ui.multiFarm.result.gpuTopKPartial": "GPU：候選池預篩覆蓋 %1 / %2 個位置（其餘回退 CPU）。"
 }

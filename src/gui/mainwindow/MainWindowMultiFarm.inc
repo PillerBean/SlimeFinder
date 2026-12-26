@@ -720,6 +720,8 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     m_lastMultiGpuTopKUsed = result.gpuTopKUsed;
     m_lastMultiGpuTopKPositions = result.gpuTopKPositions;
     m_lastMultiGpuTopKPoolEntries = result.gpuTopKPoolEntries;
+    m_lastMultiGpuWeightUsed = result.gpuWeightUsed;
+    m_lastMultiGpuWeightCells = result.gpuWeightCells;
     m_lastMultiGpuBitmapCells = result.gpuBitmapCells;
     m_lastMultiGpuScoreCandidates = result.gpuScoreCandidates;
     m_lastMultiGpuTierFast =
@@ -958,6 +960,10 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
                          .arg(QString::fromStdString(result.gpuBitmapSkipReason));
     } else {
         lines << slime::ui::t("ui.multiFarm.result.gpuUnavailableCpu");
+    }
+    if (result.gpuWeightUsed) {
+        lines << slime::ui::t("ui.multiFarm.result.gpuWeights")
+                     .arg(static_cast<qlonglong>(result.gpuWeightCells));
     }
     // v3.18.5：精确档候选池 top-K 的 GPU 使用情况（不掩盖仍由 CPU 做的部分）。
     if (!fastTier) {
