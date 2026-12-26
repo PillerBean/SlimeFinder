@@ -708,6 +708,35 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     m_w->progress->setRange(0, 1000);
     m_w->progress->setValue(result.ok ? 1000 : 0);
 
+    // v3.19.0（strict-backend）：失败路径也必须如实镜像 GPU 诊断（请求/使用/阶段原因），
+    // 不能因为提前 return 而保留上一次搜索的 m_lastMultiGpu* 旧值。
+    m_lastMultiGpuRequested = result.gpuRequested;
+    m_lastMultiGpuUsed = result.gpuUsed;
+    m_lastMultiGpuScoreUsed = result.gpuScoreUsed;
+    m_lastMultiGpuTopKUsed = result.gpuTopKUsed;
+    m_lastMultiGpuTopKPositions = result.gpuTopKPositions;
+    m_lastMultiGpuTopKPoolEntries = result.gpuTopKPoolEntries;
+    m_lastMultiGpuBitmapCells = result.gpuBitmapCells;
+    m_lastMultiGpuScoreCandidates = result.gpuScoreCandidates;
+    m_lastMultiGpuTierFast =
+        m_w->multiMode &&
+        static_cast<slime::MultiFarmSearchMode>(m_w->multiMode->currentData().toInt()) ==
+            slime::MultiFarmSearchMode::FastFullMap;
+    m_lastMultiGpuSkipReason.clear();
+    if (!result.gpuBitmapSkipReason.empty())
+        m_lastMultiGpuSkipReason = QString::fromStdString(result.gpuBitmapSkipReason);
+    if (!result.gpuScoreSkipReason.empty()) {
+        if (!m_lastMultiGpuSkipReason.isEmpty()) m_lastMultiGpuSkipReason += QStringLiteral("; ");
+        m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuScoreSkipReason);
+    }
+    if (!result.gpuTopKSkipReason.empty()) {
+        if (!m_lastMultiGpuSkipReason.isEmpty()) m_lastMultiGpuSkipReason += QStringLiteral("; ");
+        m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuTopKSkipReason);
+    }
+    if (result.gpuRequested && !result.ok && m_lastMultiGpuSkipReason.isEmpty())
+        m_lastMultiGpuSkipReason = QString::fromStdString(result.error);
+    m_activeSearchUsesGpu = result.gpuUsed || result.gpuScoreUsed || result.gpuTopKUsed;
+
     if (!result.ok) {
         m_multiPlans.clear();
         m_multiResultState = QStringLiteral("failed");
@@ -723,6 +752,10 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
         if (m_w->resultView) {
             m_w->resultView->show();
             m_w->resultView->setPlainText(slime::ui::t("ui.multiFarm.failed").arg(msg));
+            if (result.gpuRequested) {
+                m_w->resultView->append(
+                    slime::ui::t("ui.multiFarm.result.gpuStrictFailed").arg(msg));
+            }
         }
         appendMultiFarmStreamLine(slime::ui::t("ui.multiFarm.streamFailed").arg(msg),
                                   result.elapsedMs, true);
@@ -873,6 +906,10 @@ void MainWindow::onMultiFarmFinished(const MultiFarmResult& result)
     if (!result.gpuScoreSkipReason.empty()) {
         if (!m_lastMultiGpuSkipReason.isEmpty()) m_lastMultiGpuSkipReason += QStringLiteral("; ");
         m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuScoreSkipReason);
+    }
+    if (!result.gpuTopKSkipReason.empty()) {
+        if (!m_lastMultiGpuSkipReason.isEmpty()) m_lastMultiGpuSkipReason += QStringLiteral("; ");
+        m_lastMultiGpuSkipReason += QString::fromStdString(result.gpuTopKSkipReason);
     }
     if (fastTier) {
         lines << slime::ui::t("ui.multiFarm.result.fastTier");

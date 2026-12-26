@@ -1407,5 +1407,6 @@
   "ui.multiFarm.result.noPlanBudget": "Time budget expired before any plan was found; try a larger budget or search range.",
   "ui.multiFarm.result.gpuTopK": "GPU: used for multi-farm candidate pool extraction (%1 positions / %2 candidates; candidate scanning no longer runs on CPU).",
   "ui.multiFarm.result.gpuTopKSkip": "Candidate pool extraction did not use GPU: %1",
+  "ui.multiFarm.result.gpuStrictFailed": "GPU: GPU-mode execution failed; stopped (no CPU fallback): %1",
   "ui.multiFarm.result.gpuTopKPartial": "GPU: candidate pool extraction covered %1 / %2 positions (the rest fell back to CPU)."
 }
