@@ -393,9 +393,9 @@ void MainWindow::startSearch()
         opt.gpuScan = gpuScanForNewRun();
         if (needProbe && !m_uiQuiet) QApplication::restoreOverrideCursor();
         if (opt.gpuScan) {
-            Logger::info("本次搜索启用 GPU 扫描加速（区域达到阈值时由引擎自动使用，失败自动回退 CPU）");
+            Logger::info("本次搜索启用 GPU 模式（自检已通过；严格 GPU，失败将终止而不回退 CPU）");
         } else {
-            Logger::info("GPU 已勾选但不可用，本次搜索使用 CPU"
+            Logger::info("GPU 自检未通过/不可用，本次搜索整次使用 CPU"
                          + (m_gpuProbeReason.empty() ? std::string() : "：" + m_gpuProbeReason));
         }
     } else {
@@ -2049,7 +2049,6 @@ void MainWindow::copyResults()
     QApplication::clipboard()->setText(m_lastResultText);
     setStatus(slime::ui::tr(slime::ui::t("ui.a48bb5b20557")));
 }
-
 
 
 

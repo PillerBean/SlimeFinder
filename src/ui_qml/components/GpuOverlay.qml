@@ -66,12 +66,12 @@ Item {
                 spacing: 8
                 Rectangle {
                     width: 10; height: 10; radius: 5
-                    color: backend.gpuAvailable ? Theme.brand500
+                    color: (backend.gpuEnabled && backend.gpuAvailable) ? Theme.brand500
                            : (backend.gpuEnabled ? Theme.amber : Theme.faint)
                 }
                 Text {
-                    text: backend.gpuAvailable ? backend.tr("可用", backend.languageRevision) : (backend.gpuEnabled ? backend.tr("已启用 · 未就绪", backend.languageRevision) : backend.tr("未启用", backend.languageRevision))
-                    color: backend.gpuAvailable ? Theme.brand600 : Theme.ink2
+                    text: (backend.gpuEnabled && backend.gpuAvailable) ? backend.tr("可用", backend.languageRevision) : (backend.gpuEnabled ? backend.tr("已启用 · 未就绪", backend.languageRevision) : backend.tr("未启用", backend.languageRevision))
+                    color: (backend.gpuEnabled && backend.gpuAvailable) ? Theme.brand600 : Theme.ink2
                     font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
@@ -132,7 +132,7 @@ Item {
             }
 
             Text {
-                text: backend.tr("GPU 检测通过不会自动启用；如需 GPU，请在左侧硬件面板切换。", backend.languageRevision)
+                text: backend.tr("GPU 自检通过不会自动启用；如需 GPU，请在左侧硬件面板切换。GPU 开启后搜索严格使用 GPU，仅自检失败时整次使用 CPU。", backend.languageRevision)
                 color: Theme.muted; wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily; font.pixelSize: 10
                 Layout.fillWidth: true

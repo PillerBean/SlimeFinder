@@ -2168,7 +2168,7 @@ QString QmlUiBridge::gpuSummary() const
             out += tr(QStringLiteral("显存：%1 GB\n")).arg(QString::number(vram / (1024.0 * 1024.0 * 1024.0), 'f', 1));
         const uint32_t cu = m_window->m_gpuScan->computeUnits();
         if (cu > 0) out += tr(QStringLiteral("计算单元：%1 CU\n")).arg(cu);
-        out += tr(QStringLiteral("\nGPU 不一定比 CPU 快；密集图案、缓存构建或内存不足时会自动回退 CPU，结果不受影响。"));
+        out += tr(QStringLiteral("\nGPU 模式先做真实 GPU 自检（设备/内核/正确性）；自检通过后，搜索与规划的计算严格在 GPU 上执行，即使比 CPU 慢也不回退。只有自检不通过时，本次才会整次使用 CPU。"));
     } else {
         out += tr(QStringLiteral("状态：未启用 / 未探测\n\n"));
         if (!m_window->m_gpuProbeReason.empty())

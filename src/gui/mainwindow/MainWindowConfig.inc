@@ -338,7 +338,7 @@ void MainWindow::startGpuProbeAsync()
     if (m_w->gpuStatus) m_w->gpuStatus->setText(slime::ui::t("ui.1410899e1131"));
     updateGpuStatusUi();
     QApplication::processEvents(QEventLoop::AllEvents, 20);
-    Logger::info("GPU 后台检测中（界面不阻塞；无驱动将自动回退 CPU）…");
+    Logger::info("GPU 后台自检中（界面不阻塞；仅自检失败时整次改用 CPU）…");
     // 崩溃标记：探测期间进程异常退出时，下次启动不再自动触碰 GPU。
     { std::ofstream marker(gpuSessionMarkerPath(), std::ios::trunc); marker << "probe\n"; }
     try {
@@ -346,6 +346,21 @@ void MainWindow::startGpuProbeAsync()
             std::string err;
             try {
                 std::unique_ptr<slime::GpuScan> scan = slimegpu::createGpuScanAdapter(&err);
+                // v3.19.0（strict-backend）：真实 GPU 自检（设备/内核/parity/分配）在后台线程完成。
+                if (scan && scan->available()) {
+                    std::string report, selfErr;
+                    bool ok = scan->isGpuDevice();
+                    if (!ok) selfErr = "不是真实的物理 GPU 设备（拒绝 OpenCL CPU/加速器设备）";
+                    if (ok) ok = scan->selfCheck(&report, &selfErr);
+                    if (!ok) {
+                        if (err.empty()) err = selfErr.empty() ? "GPU 自检失败" : selfErr;
+                        else err += "；" + selfErr;
+                        scan.reset();
+                    } else if (!report.empty()) {
+                        std::fprintf(stderr, "[gpu] self-check PASS\n%s\n", report.c_str());
+                        std::fflush(stderr);
+                    }
+                }
                 return std::make_pair(std::shared_ptr<slime::GpuScan>(std::move(scan)), err);
             } catch (const std::exception& e) {
                 err = std::string("OpenCL 探测异常：") + e.what();
@@ -400,9 +415,9 @@ void MainWindow::finishGpuProbeAsync()
     m_gpuProbeReason = std::move(result.second);
     if (!m_gpuAvailable) m_gpuScan.reset();
     if (m_gpuAvailable) {
-        Logger::info("GPU 可用性检测结果：可用（OpenCL 就绪）");
+        Logger::info("GPU 自检结果：通过（真实 GPU、必需内核、CPU/GPU parity、分配契约）");
     } else {
-        Logger::info("GPU 可用性检测结果：不可用，将使用纯 CPU 路径" +
+        Logger::info("GPU 自检结果：不可用，本次将使用纯 CPU 路径" +
                      (m_gpuProbeReason.empty() ? std::string() : "：" + m_gpuProbeReason));
     }
     applyGpuRuntimeTuningEnv();
@@ -503,7 +518,7 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
     m_gpuAvailable = false;
     if (m_w && m_w->gpuStatus) m_w->gpuStatus->setText(slime::ui::t("ui.1410899e1131"));
     QApplication::processEvents(QEventLoop::AllEvents, 20); // 让“检测中”先上屏
-    Logger::info("GPU 初始化中（用户勾选启用；无驱动将自动回退 CPU）…");
+    Logger::info("GPU 初始化/自检中（用户勾选启用；仅自检失败时整次改用 CPU）…");
     std::string err;
     { std::ofstream marker(gpuSessionMarkerPath(), std::ios::trunc); marker << "probe\n"; }
     try {
@@ -518,11 +533,26 @@ void MainWindow::ensureGpuScanOnce(bool forceRetry)
     m_gpuAvailable = static_cast<bool>(m_gpuScan) && m_gpuScan->available();
     m_gpuProbeReason = err;
     if (m_gpuAvailable) {
-        Logger::info("GPU 可用性检测结果：可用（OpenCL 就绪）");
+        // v3.19.0（strict-backend）：真实 GPU + 内核清单 + CPU/GPU parity + 分配契约自检。
+        // 自检通过后，GPU 模式不再接受任何 CPU 回退；自检失败是唯一允许整次转 CPU 的入口。
+        std::string report, selfErr;
+        bool selfOk = m_gpuScan->isGpuDevice();
+        if (!selfOk) selfErr = "不是真实的物理 GPU 设备（拒绝 OpenCL CPU/加速器设备）";
+        if (selfOk) selfOk = m_gpuScan->selfCheck(&report, &selfErr);
+        if (!selfOk) {
+            m_gpuAvailable = false;
+            m_gpuProbeReason = selfErr.empty() ? "GPU 自检失败" : selfErr;
+            m_gpuScan.reset();
+        } else if (!report.empty()) {
+            std::fprintf(stderr, "[gpu] self-check PASS\n%s\n", report.c_str());
+        }
+    }
+    if (m_gpuAvailable) {
+        Logger::info("GPU 自检结果：通过（真实 GPU、必需内核、CPU/GPU parity、分配契约）");
     } else {
         m_gpuScan.reset();
-        Logger::info("GPU 可用性检测结果：不可用，将使用纯 CPU 路径" +
-                     (err.empty() ? std::string() : "：" + err));
+        Logger::info("GPU 自检结果：不可用，本次将使用纯 CPU 路径" +
+                     (m_gpuProbeReason.empty() ? std::string() : "：" + m_gpuProbeReason));
     }
     { std::error_code ec; std::filesystem::remove(gpuSessionMarkerPath(), ec); }
     applyGpuRuntimeTuningEnv();   // v3.15.4：探测结果变化后同步次级选项环境变量

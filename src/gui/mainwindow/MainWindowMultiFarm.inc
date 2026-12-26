@@ -511,7 +511,8 @@ void MainWindow::runMultiFarmSearch()
 
     m_multiFarmCancel.store(false, std::memory_order_relaxed);
     m_multiFarmSearching = true;
-    m_activeSearchUsesGpu = gpuAccelerationEnabled() && m_gpuScan && m_gpuAvailable;
+    // v3.19.0（strict-backend）：GPU 模式下自检已通过，本次搜索严格 GPU；注入即为 GPU 模式。
+    m_activeSearchUsesGpu = (gpu != nullptr);
     m_exactProgress = 0.0;
     m_exactProgressValid = false;
     m_multiStreamLastMs = 0;
@@ -593,6 +594,8 @@ void MainWindow::runMultiFarmSearch()
         // v3.15.5：版本兜底（GUI 入口已拦截；核心再校验一次 <1.18 直接失败，不消耗预算）。
         opt.javaVersionId = mapVersionId;
         opt.gpu = gpu;
+        // v3.19.0（strict-backend）：GPU 模式下自检已通过，规划器不得再回退 CPU。
+        opt.gpuRequired = (gpu != nullptr);
         opt.cancel = &m_multiFarmCancel;
         auto biome = std::make_shared<slime::BiomeMap>();
         if (!biome->init(mapVersionId, seed, multiWorldGen)) {
