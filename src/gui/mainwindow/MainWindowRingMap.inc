@@ -1450,6 +1450,15 @@ void MainWindow::runRingSearch()
                         if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
                         return static_cast<double>((*data)[static_cast<size_t>(iz) * gw + ix]);
                     };
+                    // v3.19.0（strict-ring-weighted）：把同一份粗粒度群系权重网格交给 GPU 加权采样
+                    //   （sample_ring_scores_weighted 用 stepBlocks=gs + floorDiv 逐值复现上面的 weightAt；
+                    //   values 的生命周期由 weightAt 闭包里的 shared_ptr 保证）。
+                    o.weightGrid.stepBlocks = gs;
+                    o.weightGrid.x0 = c64x0;
+                    o.weightGrid.z0 = c64z0;
+                    o.weightGrid.w = gw;
+                    o.weightGrid.h = gh;
+                    o.weightGrid.values = data->data();
                     std::fprintf(stderr,
                                  "[环形] 权重网格准备完成：%.1f ms（%s），join 等待 %.1f ms\n",
                                  wgPrep.elapsedMs, wgPrep.cacheHit ? "缓存命中" : "新生成",

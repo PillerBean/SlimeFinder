@@ -1584,13 +1584,89 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         //     Σ_{史莱姆区块 (cx,cz)} kernSum[(cx-anchorX)+k][(cz-anchorZ)+k] * 1
         //   这与 GPU sampleRingScores(centers=锚点, kernel=kernSum) 的定义逐项相同（非加权），
         //   因此可直接由 GPU 批量算全部锚点，再按 CPU 同样的全序保留全局 top-M 命中。
-        //   加权版需要“核 × 逐区块权重”的采样内核，现有 sampleRingScores 不支持 ⇒ 明确失败。
+        // v3.19.0（strict-ring-weighted）：加权粗扫同样由 GPU 完成 ——
+        //   CPU 散射的锚点分数 = Σ_{史莱姆区块} kernSum * wm，wm = round(clamp(weightAt(cx*16+8,
+        //   cz*16+8),0,4)*1000)（逐区块）。把权重做成 int32 千分比表：
+        //     * GUI 默认：AfkWeightGrid（粗粒度群系网格，stepBlocks=gs）→ 与 weightAt 的
+        //       floorDiv(bx,gs) 映射逐值一致，表很小（与范围无关）；
+        //     * 其它调用方：按 weightAt 铺逐区块表（仅对史莱姆区块调用，与 CPU emitChunk 一致）。
+        //   然后 sample_ring_scores_weighted 用与 CPU 相同的 +0.5 方块中心 kernSum 逐项累加，
+        //   与 CPU 散射的 int32 sc 逐值一致（整数加法顺序无关）。
+        std::vector<int32_t> gpuWeightTable;
+        int gpuWeightStep = 16, gpuWeightOX = 0, gpuWeightOZ = 0, gpuWeightW = 0, gpuWeightH = 0;
         if (weighted) {
-            strictGpuFail(opt,
-                          "加权环形大范围/精确粗扫（无预筛种子路径）需要 GPU 加权采样内核："
-                          "现有 sampleRingScores 只接受统一核、没有逐区块权重输入；"
-                          "当前 GPU 层未提供 weightedSampleRingScores，已中止");
-            return none;
+            if (opt.weightGrid.valid()) {
+                gpuWeightStep = opt.weightGrid.stepBlocks;
+                gpuWeightOX = opt.weightGrid.x0;
+                gpuWeightOZ = opt.weightGrid.z0;
+                gpuWeightW = opt.weightGrid.w;
+                gpuWeightH = opt.weightGrid.h;
+                gpuWeightTable.resize(static_cast<size_t>(gpuWeightW) * gpuWeightH);
+                for (size_t i = 0; i < gpuWeightTable.size(); ++i) {
+                    const double wv = static_cast<double>(opt.weightGrid.values[i]);
+                    gpuWeightTable[i] = static_cast<int32_t>(
+                        std::lround((std::max)(0.0, (std::min)(4.0, wv)) * kWeightScale));
+                }
+            } else {
+                // 任意 weightAt 回调：铺逐区块权重表（只对史莱姆区块调用 weightAt，与 CPU emitChunk 一致）。
+                const int tableW = spanX + 2 * k;
+                const int tableH = spanZ + 2 * k;
+                const int tableX0 = ax0 - k;
+                const int tableZ0 = az0 - k;
+                const long long tableCells = static_cast<long long>(tableW) * tableH;
+                const long long kMaxDenseWeightCells = 64LL * 1000 * 1000;   // 256MB int32 上限
+                if (tableCells > kMaxDenseWeightCells) {
+                    strictGpuFail(opt, "加权环形粗扫的逐区块权重表过大（" + std::to_string(tableCells) +
+                                           " 格 > 64M）；请提供 AfkWeightGrid 粗网格（GUI 默认提供），"
+                                           "否则无法在 GPU 上精确复现 CPU 加权粗扫；已中止");
+                    return none;
+                }
+                gpuWeightStep = 16;
+                gpuWeightOX = tableX0;
+                gpuWeightOZ = tableZ0;
+                gpuWeightW = tableW;
+                gpuWeightH = tableH;
+                gpuWeightTable.assign(static_cast<size_t>(tableCells), kWeightScale);
+                const auto chunkWeightAt = [&](int cx, int cz) -> int32_t {
+                    const double wv = opt.weightAt(cx * 16 + 8, cz * 16 + 8);
+                    return static_cast<int32_t>(
+                        std::lround((std::max)(0.0, (std::min)(4.0, wv)) * kWeightScale));
+                };
+                const int wordCount = (tableW + 63) / 64;
+                std::vector<uint64_t> wbuf(static_cast<size_t>(wordCount), 0);
+                std::vector<uint8_t> bbuf;
+                if (!haveRowWords) bbuf.assign(static_cast<size_t>(tableW), 0);
+                for (int j = 0; j < tableH; ++j) {
+                    if (cancelRequested(cancel)) return none;
+                    const int cz = tableZ0 + j;
+                    int32_t* row = gpuWeightTable.data() + static_cast<size_t>(j) * tableW;
+                    if (haveRowWords) {
+                        opt.rowSlimeWords(cz, tableX0, tableW, wbuf.data());
+                        if ((tableW & 63) != 0)
+                            wbuf.back() &= (1ULL << (tableW & 63)) - 1ULL;
+                        for (int w = 0; w < wordCount; ++w) {
+                            uint64_t bits = wbuf[static_cast<size_t>(w)];
+                            while (bits != 0) {
+                                const int bit = ctz64(bits);
+                                bits &= bits - 1;
+                                const int i = w * 64 + bit;
+                                if (i >= tableW) break;
+                                row[i] = chunkWeightAt(tableX0 + i, cz);
+                            }
+                        }
+                    } else if (haveRowSlime) {
+                        opt.rowSlime(cz, tableX0, tableW, bbuf.data());
+                        for (int i = 0; i < tableW; ++i)
+                            if (bbuf[static_cast<size_t>(i)] != 0) row[i] = chunkWeightAt(tableX0 + i, cz);
+                    } else {
+                        for (int i = 0; i < tableW; ++i)
+                            if (isSlime(tableX0 + i, cz)) row[i] = chunkWeightAt(tableX0 + i, cz);
+                    }
+                }
+            }
+            std::fprintf(stderr, "[环形] GPU 加权粗扫权重表：%dx%d（step=%d，%s）\n", gpuWeightW,
+                         gpuWeightH, gpuWeightStep,
+                         opt.weightGrid.valid() ? "GUI 群系网格" : "逐区块 weightAt");
         }
         // 与 CPU 流式分支相同的 Mplan 公式（非种子模式下 M 只由输入参数决定）。
         size_t Mplan = (static_cast<long long>(spanX) * spanZ <= 40000LL) ? 200 : 48;
@@ -1603,7 +1679,6 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         heap.reserve(Mplan);
         std::vector<std::pair<int, int>> batchCenters;
         std::vector<int32_t> flat;
-        std::vector<int32_t> scores;
         {
             GpuBusyScope busy(opt);
             for (long long base = 0; base < anchorTotal; base += batchSize) {
@@ -1622,16 +1697,46 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
                     flat[2 * t] = batchCenters[t].first;
                     flat[2 * t + 1] = batchCenters[t].second;
                 }
-                slime::SampleRingRequest req;
-                req.version = opt.version;
-                req.worldSeed = opt.worldSeed;
-                req.centers = flat.data();
-                req.count = static_cast<int>(cnt);
-                req.k = k;
-                req.kk = kk;
-                req.kernel = kernSum.data();
+                std::vector<int32_t> scores;
                 std::string gerr;
-                bool ok = opt.gpuScan->sampleRingScores(req, scores, &gerr);
+                bool ok = false;
+                if (weighted) {
+                    slime::WeightedSampleRingRequest wreq;
+                    wreq.version = opt.version;
+                    wreq.worldSeed = opt.worldSeed;
+                    wreq.centers = flat.data();
+                    wreq.count = static_cast<int>(cnt);
+                    wreq.k = k;
+                    wreq.kk = kk;
+                    wreq.kernel = kernSum.data();
+                    wreq.weightMilli = gpuWeightTable.data();
+                    wreq.weightStepBlocks = gpuWeightStep;
+                    wreq.weightOriginGX = gpuWeightOX;
+                    wreq.weightOriginGZ = gpuWeightOZ;
+                    wreq.weightW = gpuWeightW;
+                    wreq.weightH = gpuWeightH;
+                    wreq.defaultWeightMilli = kWeightScale;
+                    std::vector<int32_t> outBlocks, outWsum;
+                    ok = opt.gpuScan->sampleRingScoresWeighted(wreq, outBlocks, outWsum, &gerr);
+                    if (ok && (outWsum.size() != static_cast<size_t>(cnt) ||
+                               outBlocks.size() != static_cast<size_t>(cnt))) {
+                        ok = false;
+                        gerr = "GPU 加权采样输出数量不符（期望 " + std::to_string(cnt) + "，实际 blocks=" +
+                               std::to_string(outBlocks.size()) + " wsum=" +
+                               std::to_string(outWsum.size()) + "）";
+                    }
+                    if (ok) scores.swap(outWsum);
+                } else {
+                    slime::SampleRingRequest req;
+                    req.version = opt.version;
+                    req.worldSeed = opt.worldSeed;
+                    req.centers = flat.data();
+                    req.count = static_cast<int>(cnt);
+                    req.k = k;
+                    req.kk = kk;
+                    req.kernel = kernSum.data();
+                    ok = opt.gpuScan->sampleRingScores(req, scores, &gerr);
+                }
                 if (ok && scores.size() != static_cast<size_t>(cnt)) {
                     ok = false;
                     gerr = "GPU 采样输出数量不符（期望 " + std::to_string(cnt) + "，实际 " +
@@ -1639,8 +1744,10 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
                 }
                 if (!ok) {
                     if (opt.gpuActivity) opt.gpuActivity->failures.fetch_add(1, std::memory_order_relaxed);
-                    strictGpuFail(opt, "环形大范围粗扫 GPU sampleRingScores 失败：" +
-                                           (gerr.empty() ? std::string("内核返回失败") : gerr));
+                    strictGpuFail(opt,
+                                  std::string(weighted ? "环形大范围加权粗扫 GPU sampleRingScoresWeighted 失败："
+                                                       : "环形大范围粗扫 GPU sampleRingScores 失败：") +
+                                      (gerr.empty() ? std::string("内核返回失败") : gerr));
                     return none;
                 }
                 if (opt.gpuActivity) opt.gpuActivity->recordSampleOk();
@@ -1662,8 +1769,9 @@ std::vector<AfkCandidate> AfkPlanner::planChunkCoarse(const AfkPlanOptions& opt,
         if (cancelRequested(cancel)) return none;
         hits.assign(heap.begin(), heap.end());
         std::fprintf(stderr,
-                     "[环形] GPU 粗扫（sampleRingScores）：锚点 %lld（步长 %d），候选 %zu（%.1f ms）\n",
-                     anchorTotal, stride, hits.size(),
+                     "[环形] GPU 粗扫（%s）：锚点 %lld（步长 %d），候选 %zu（%.1f ms）\n",
+                     weighted ? "sampleRingScoresWeighted" : "sampleRingScores", anchorTotal, stride,
+                     hits.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stageT0).count());
     } else {
     // v3.15.5（单人农场 CPU 精确性能研究）：列带入桶边界 LUT。

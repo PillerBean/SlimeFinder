@@ -5235,8 +5235,10 @@ class RingStrictFakeGpu final : public slime::GpuScan {
 public:
     mutable std::atomic<int> annulusCalls{ 0 };
     mutable std::atomic<int> sampleCalls{ 0 };
+    mutable std::atomic<int> weightedCalls{ 0 };
     mutable std::atomic<bool> failAnnulus{ false };
     mutable std::atomic<bool> failSample{ false };
+    mutable std::atomic<bool> failWeighted{ false };
     mutable std::atomic<bool> busyViolation{ false };
     const slime::AfkGpuActivity* activity = nullptr;
 
@@ -5329,6 +5331,53 @@ public:
         }
         return true;
     }
+    bool sampleRingScoresWeighted(const slime::WeightedSampleRingRequest& req,
+                                  std::vector<int32_t>& outBlocks, std::vector<int32_t>& outWsum,
+                                  std::string* err) const override
+    {
+        weightedCalls.fetch_add(1, std::memory_order_relaxed);
+        if (activity && !activity->busy()) busyViolation.store(true);
+        if (failWeighted.load()) {
+            if (err) *err = "fake sampleRingScoresWeighted failure";
+            return false;
+        }
+        if (!req.centers || req.count <= 0 || !req.kernel || req.kk != 2 * req.k + 1 ||
+            !req.weightMilli || req.weightStepBlocks <= 0 || req.weightW <= 0 || req.weightH <= 0) {
+            if (err) *err = "fake weighted sample bad args";
+            return false;
+        }
+        outBlocks.assign(static_cast<size_t>(req.count), 0);
+        outWsum.assign(static_cast<size_t>(req.count), 0);
+        const auto fdiv = [](int a, int b) {
+            int q = a / b;
+            const int r = a % b;
+            if (r != 0 && ((r < 0) != (b < 0))) --q;
+            return q;
+        };
+        for (int i = 0; i < req.count; ++i) {
+            const int cx = req.centers[i * 2];
+            const int cz = req.centers[i * 2 + 1];
+            int blocks = 0, wsum = 0;
+            for (int dj = -req.k; dj <= req.k; ++dj) {
+                for (int di = -req.k; di <= req.k; ++di) {
+                    const int wv = req.kernel[static_cast<size_t>(dj + req.k) * req.kk + (di + req.k)];
+                    if (wv == 0) continue;
+                    const int x = cx + di, z = cz + dj;
+                    if (!slime::SlimeEngine::isSlimeChunk(req.version, req.worldSeed, x, z)) continue;
+                    blocks += wv;
+                    const int gx = fdiv(x * 16 + 8, req.weightStepBlocks) - req.weightOriginGX;
+                    const int gz = fdiv(z * 16 + 8, req.weightStepBlocks) - req.weightOriginGZ;
+                    const int wm = (gx >= 0 && gz >= 0 && gx < req.weightW && gz < req.weightH)
+                                       ? req.weightMilli[static_cast<size_t>(gz) * req.weightW + gx]
+                                       : req.defaultWeightMilli;
+                    wsum += wv * wm;
+                }
+            }
+            outBlocks[static_cast<size_t>(i)] = blocks;
+            outWsum[static_cast<size_t>(i)] = wsum;
+        }
+        return true;
+    }
 };
 
 bool sameRingCandidates(const std::vector<slime::AfkCandidate>& a,
@@ -5406,7 +5455,8 @@ slime::AfkPlanOptions ringStrictBaseOptions(int span, int radius, int topN)
 //   * GPU failures in strict mode abort with gpuError (no CPU fallback); non-strict still falls back.
 //   * unweighted scatter: sampleRingScores parity with CPU scatter sampling.
 //   * unweighted large streaming coarse: sampleRingScores anchors parity with CPU convolution.
-//   * weighted streaming coarse: missing weighted sample kernel -> loud failure in strict mode.
+//   * weighted streaming coarse: sampleRingScoresWeighted (per-chunk table & AfkWeightGrid) parity,
+//     weighted kernel failure -> loud abort.
 static void testRingStrictGpu()
 {
     std::printf("\n[50] strict GPU ring backend (fake provider)\n");
@@ -5584,23 +5634,102 @@ static void testRingStrictGpu()
         std::printf("      streaming: %zu cands, sample calls=%d\n", gpu.size(), fake.sampleCalls.load());
     }
 
-    // G) strict weighted streaming coarse: no weighted sample kernel exists in the GPU layer ->
-    //    must fail loudly with the exact missing capability, never quietly run the CPU convolution.
+    // G) strict weighted streaming coarse: arbitrary weightAt -> per-chunk int32 weight table ->
+    //    GPU sampleRingScoresWeighted; must be bit-identical to the CPU convolution/top-M.
     {
         slime::AfkPlanOptions o = ringStrictBaseOptions(150, 128, 4);
         o.weightAt = [](int bx, int bz) { return testRingStrictWeight(bx, bz); };
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU weighted streaming plan has results");
         RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
         std::string gerr;
-        o.gpuScan = &fake;
-        o.gpuRequired = true;
-        o.gpuError = &gerr;
-        const auto gpu = slime::AfkPlanner::plan(o, pred);
-        CHECK(gpu.empty(), "strict ring: weighted streaming returns no CPU-fallback results");
-        CHECK(gerr.find("weightedSampleRingScores") != std::string::npos,
-              "strict ring: weighted streaming names the missing GPU weighted sampling kernel");
-        CHECK(fake.sampleCalls.load() == 0 && fake.annulusCalls.load() == 0,
-              "strict ring: weighted streaming does not call a wrong GPU kernel");
-        std::printf("      weighted streaming: '%s'\n", gerr.c_str());
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: weighted GPU streaming has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why),
+              "strict ring: weighted GPU streaming == CPU convolution (parity)");
+        if (!why.empty()) std::printf("      weighted streaming parity: %s\n", why.c_str());
+        CHECK(fake.weightedCalls.load() > 0 && fake.sampleCalls.load() == 0 && act.sampleUsed.load(),
+              "strict ring: weighted streaming used GPU sampleRingScoresWeighted");
+        CHECK(act.sampleCalls.load() == fake.weightedCalls.load(),
+              "strict ring: activity counts weighted sample calls");
+        std::printf("      weighted streaming: %zu cands, weighted calls=%d\n", gpu.size(),
+                    fake.weightedCalls.load());
+
+        // weighted kernel failure -> strict abort (no CPU convolution fallback).
+        RingStrictFakeGpu bad;
+        bad.failWeighted.store(true);
+        std::string werr;
+        slime::AfkPlanOptions wo = o;
+        wo.gpuScan = &bad;
+        wo.gpuRequired = true;
+        wo.gpuError = &werr;
+        const auto failed = slime::AfkPlanner::plan(wo, pred);
+        CHECK(failed.empty() && werr.find("sampleRingScoresWeighted") != std::string::npos,
+              "strict ring: weighted sample failure aborts loudly (no CPU fallback)");
+    }
+
+    // G2) structured coarse biome-weight grid (GUI AfkWeightGrid: stepBlocks=64) ->
+    //     no per-chunk table; weightAt uses floorDiv(bx,gs) exactly like the GUI lambda.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(150, 128, 4);
+        const int gs = 64;
+        const int padBlocks = o.radius + 16;
+        const auto fdiv = [](int a, int b) {
+            int q = a / b;
+            const int r = a % b;
+            if (r != 0 && ((r < 0) != (b < 0))) --q;
+            return q;
+        };
+        const int gx0 = fdiv(o.area.minX * 16 - padBlocks, gs) - 1;
+        const int gz0 = fdiv(o.area.minZ * 16 - padBlocks, gs) - 1;
+        const int gx1 = fdiv(o.area.maxX * 16 + 15 + padBlocks, gs) + 1;
+        const int gz1 = fdiv(o.area.maxZ * 16 + 15 + padBlocks, gs) + 1;
+        const int gw = gx1 - gx0 + 1, gh = gz1 - gz0 + 1;
+        std::vector<float> wg(static_cast<size_t>(gw) * gh);
+        const float cellWeights[8] = {0.0f, 0.5f, 1.0f, 1.25f, 2.0f, 0.0f, 1.0f, 1.5f};
+        for (int iz = 0; iz < gh; ++iz)
+            for (int ix = 0; ix < gw; ++ix)
+                wg[static_cast<size_t>(iz) * gw + ix] = cellWeights[(ix * 7 + iz * 11) & 7];
+        o.weightAt = [wg, gs, gx0, gz0, gw, gh, fdiv](int bx, int bz) -> double {
+            const int ix = fdiv(bx, gs) - gx0, iz = fdiv(bz, gs) - gz0;
+            if (ix < 0 || iz < 0 || ix >= gw || iz >= gh) return 1.0;
+            return static_cast<double>(wg[static_cast<size_t>(iz) * gw + ix]);
+        };
+        o.weightGrid.stepBlocks = gs;
+        o.weightGrid.x0 = gx0;
+        o.weightGrid.z0 = gz0;
+        o.weightGrid.w = gw;
+        o.weightGrid.h = gh;
+        o.weightGrid.values = wg.data();
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU gridded-weight streaming plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: gridded weighted GPU streaming has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why),
+              "strict ring: AfkWeightGrid (step=64) GPU == CPU weightAt (parity)");
+        if (!why.empty()) std::printf("      gridded weighted parity: %s\n", why.c_str());
+        CHECK(fake.weightedCalls.load() > 0 && act.sampleUsed.load(),
+              "strict ring: AfkWeightGrid path used GPU weighted sampling");
+        std::printf("      gridded weighted: %zu cands, grid %dx%d, weighted calls=%d\n", gpu.size(), gw,
+                    gh, fake.weightedCalls.load());
     }
 }
 

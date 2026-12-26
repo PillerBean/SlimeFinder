@@ -77,6 +77,31 @@ struct SampleRingRequest {
     const int32_t* kernel = nullptr;  // kk*kk；kernSum 行主序
 };
 
+// v3.19.0（strict-ring-weighted）：带逐区块/粗网格权重的环形采样请求（加权流式/精确粗扫）。
+//   weightMilli: int32 千分比权重表（0..4000），按 weightStepBlocks 方块步长映射：
+//     weight(chunk x,z) = weightMilli[(floorDiv(z*16+8, step)-originGZ)*weightW
+//                                    + (floorDiv(x*16+8, step)-originGX)]
+//   越界取 defaultWeightMilli（与 CPU weightAt 越界返回 1.0 ⇒ 1000 一致）。
+//   weightStepBlocks=16 表示逐区块表；>16 表示 GUI 粗粒度群系权重网格（gs）。
+//   outBlocks = Σ kern（未加权覆盖）；outWsum = Σ kern×weightMilli（加权排序分），
+//   两者与 CPU planChunkCoarse 的 int32 sc 口径一致（加/乘顺序不同但整数模 2^32 结果相同）。
+struct WeightedSampleRingRequest {
+    Version version = Version::Java;
+    int64_t worldSeed = 0;
+    const int32_t* centers = nullptr;
+    int count = 0;
+    int k = 0;
+    int kk = 0;
+    const int32_t* kernel = nullptr;
+    const int32_t* weightMilli = nullptr;
+    int weightStepBlocks = 16;
+    int weightOriginGX = 0;
+    int weightOriginGZ = 0;
+    int weightW = 0;
+    int weightH = 0;
+    int defaultWeightMilli = 1000;
+};
+
 // v3.18.5: exhaustive multi-farm candidate-pool top-K precomputation (GPU).
 struct MultiFarmTopKRequest {
     const int64_t* scores = nullptr; // row-major [nzCount][nxCount], scores[iz*nxCount+ix]
@@ -110,6 +135,16 @@ public:
                                   std::string* err) const
     {
         (void)req; (void)out; (void)err;
+        return false;
+    }
+
+    // v3.19.0（strict-ring-weighted）：加权环形采样（内核×逐区块/粗网格权重）。
+    // 默认不支持 → 调用方回退 CPU；严格 GPU 模式下调用失败必须中止。
+    virtual bool sampleRingScoresWeighted(const struct WeightedSampleRingRequest& req,
+                                          std::vector<int32_t>& outBlocks,
+                                          std::vector<int32_t>& outWsum, std::string* err) const
+    {
+        (void)req; (void)outBlocks; (void)outWsum; (void)err;
         return false;
     }
 

@@ -102,6 +102,17 @@ struct AfkGpuActivity {
     }
 };
 
+// v3.19.0（strict-ring-weighted）：可选的结构化群系权重网格（GUI 的 rankingGridScale 网格）。
+//   weightAt 的等价映射：grid[floorDiv(bx, stepBlocks)-x0][floorDiv(bz, stepBlocks)-z0]，
+//   越界 1.0。提供后 GPU 加权采样直接携带该（很小、与范围无关的）网格，不必为全图铺逐区块表。
+struct AfkWeightGrid {
+    int stepBlocks = 0;   // 方块步长（GUI gs: 64/128/256/...）
+    int x0 = 0, z0 = 0;   // 网格原点（网格坐标）
+    int w = 0, h = 0;
+    const float* values = nullptr;   // row-major [h][w]；生命周期由调用方（weightAt 闭包）保证
+    bool valid() const noexcept { return stepBlocks > 0 && w > 0 && h > 0 && values != nullptr; }
+};
+
 struct AfkPlanOptions {
     Rect area;                  // 候选挂机点范围（区块坐标，含边界）
     int radius = 128;           // 外半径（方块）：生物刷新的最大距离（默认 128）
@@ -151,6 +162,9 @@ struct AfkPlanOptions {
     // v3.5.2（任务 3）：群系权重回调（方块坐标 → 权重，0 = 该群系不刷史莱姆）。
     // 为空 = 纯面积模式；非空 = 按加权覆盖排序，且计算窗口收窄到 1024 方块。
     std::function<double(int blockX, int blockZ)> weightAt;
+    // v3.19.0：与 weightAt 等价的粗网格（若提供，GPU 加权采样直接使用；不提供则按 weightAt 铺
+    //   逐区块权重表，受限于范围大小）。
+    AfkWeightGrid weightGrid;
     // v3.5.15：可选的「整行批量判定」回调（cz, cx0, n, out）—— 提供时占用图按行走它，
     //   比逐点 isSlime 快数倍（Java 版直接用 SlimeEngine::fillSlimeRowJava）。须线程安全。
     std::function<void(int cz, int cx0, int n, uint8_t* out)> rowSlime;
