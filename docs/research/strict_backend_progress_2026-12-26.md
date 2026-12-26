@@ -85,3 +85,67 @@
 - 精确档局部/快速档局部与环形残余仍在后续工作流尝试中；若无法在本次完成，将在最终总结列出所需内核/原因。
 - 非严格（旧探针/旧测试默认 `gpuRequired=false`）仍保留历史 CPU 回退行为；GUI 生产入口在 GPU 自检通过后一律 `gpuRequired=true`。
 - CPU 模式无自动 GPU 计算；显式「检测一次」/启用流程才会触碰 OpenCL；PDH GPU 利用率监控非计算。
+
+## 4. 最终集成状态（2026-12-26 晚，`feat/strict-backend`）
+
+在上述分支/提交基础上又合并了两个高价值增量；当前主分支 **28 个必需内核**（含 `fast_eval_positions`、
+`multi_farm_micro_prefix_rows/_cols`、`multi_farm_local_search`）：
+
+| 增量 | 状态/证据 |
+|---|---|
+| `feat/strict-fast-local` → fast2（已合并） | `fast_eval_positions` 内核 + 严格 global fast 路径接入；真实 GPU half128/scatter64/K4：profile `total` **4.13s → 1.56s/1.72s**，CPU cand/masks/score 线程累计 **22.1s/4.9s/17.6s → 0/0/0**，`fast_eval≈1.17–1.40s`、`merge≈0.27–0.32s`；与 CPU baseline 逐位一致（含 ties） |
+| `feat/strict-mf-local` → merge（已合并，`8dfb800`） | GPU microcell 前缀 + GPU `multi_farm_local_search`（2 趟贪心交换 + x-sweep 精确并集）；严格精确 K≤16/poolN≤64 全 GPU local；K=9/12/16 与 CPU 逐位一致；local 阶段 2092ms 线程累计 → 130ms（K=8）、41ms → 5.3ms（K=4）；`frame=0,micro=0,score=0,cand=0` 为默认严格精确 profile |
+| `feat/strict-ring-height`（**未合并**） | 尝试 GPU 环形高度/严格统计/权重窗口（6 个新内核，30 必需的内核分支）；range200 与 CPU 基本一致、height ~7×，但 range20 最终 x 出现 -136 vs CPU -135 的 tie 排序偏差（1e9 定点→浮点量化）；为保持逐位 parity 不合并，留作后续（`C:\Temp\sf_wt_ring3`，提交 `60a233f`） |
+
+### 4.1 最终真实 GPU 探针（clean build 之后，AMD RX 6750 GRE）
+
+- **多人精确默认**（half128/scatter64/K4）：`total≈915–925ms`，GPU topK≈807ms、**GPU local≈15ms**、
+  GPU 权重 74529 格、GPU 位图/窗口表；`frame=0,micro=0,score=0,cand≈20ms,tools≈28–32ms`；
+  `RESULT 37984.925186` 与 CPU/旧路径一致；报告含 GPU 位图+评分、群系权重、候选池 topK、局域交换/并集评分四行。
+- **K=9**（half16/scatter8）：严格成功（不再报 poolN 错误），`RESULT 13087.057957`，GPU local 55ms。
+- **多人快速**（half128/scatter64/K4）：`total≈1.27s`、`fast_eval≈1.07s`、`cand=0/masks=0/score=0`、
+  merge≈157ms；`RESULT 37984.925186`、small `[1024,-2048..2048,-1024]` 与 CPU fast baseline 一致。
+- **环形**（Java 1.18+ weighted，range20/200，GPU strict）：range20 与 CPU 逐位一致（annulus 513 次）；
+  range200 GPU weighted streaming + GPU refine 与 CPU 一致（`(-1610,-831) 9965/9251.455231`，513 次
+  weighted sample）；range1000 预筛 seed + GPU k3/refine 一致（ring2 分支证据，已合并）。
+- `slime_gpu_selftest --require-gpu`：ALL PASS（合并后 **84 checks, 0 failures**）；
+  `slime_kernel_tests --require-gpu --correct-only`：21/21；`slime_tests --unit`：全部通过；
+  `slime_multi_farm_tests` / `_fast_tests` / `_prune_equiv_tests` / `_prune_tests` / `_stream_tests` /
+  `_tools_tests` / `slime_afk_cancel_tests` / `slime_ring_synthetic_tests` / `slime_search_job_tests` /
+  `slime_memory_budget_tests` / `slime_multi_farm_biome_gpu_probe`：全部 exit 0 / PASS。
+- **clean rebuild**（`cmake --build build --target clean` 后全量 468 targets）：exit 0。
+  （注意本机 ninja 不记录 header 依赖，改头文件后必须 clean build，否则 vtable/结构体错位。）
+- `SLIME_UI315_GPU=1`（真实 GPU）：UI315 ALL PASS，`UI315 FAIL=0`；QML state matrix：ALL PASS
+  （multi_cancel 在当前整合后改为 half=256 以保留取消场景）；audit corruption CLEAN；
+  reference 91/91；projection geometry PASS；UI text 1413 keys ×3。
+
+### 4.2 仍未能 GPU 化 / 明确失败（最终披露）
+
+- **精确档**：`fullCoverPrefix` 构建 + 剪枝决策、初始固定解 `buildScoreMap`、最终 plan 的
+  `buildScoreMap`/AFK 工具人贪心、host 校验/offer 合并仍 CPU（默认 K4 下约数十 ms 量级）；
+  **scatter 候选 >20000** 的 distance-prefilter 语义未 GPU 化（仍显式报错，无 CPU 回退）；
+  **K>16（poolN>64）** 仍显式报错；精确档 `>32M` 区块格仍为输入校验上限（未取消）。
+- **快速档**：**local(full-map) 模式**仍走旧 CPU `evaluateFastPosition`（`fast_eval_positions` 的逐位置前缀
+  模式已实现并自检，但未接入 local；global 模式已接入）；K>8/poolN>32 batch 仍 legacy CPU eval
+  （有 skip 原因、非后端回退）；host 一次 8-block 前缀构建、merge/`buildTools`、采样/细化调度仍在 CPU。
+- **环形**：高度细化/严格统计/投影/AFK 联合精修/Bedrock 分层等仍 CPU（ring-height 分支因 parity gap
+  未合并）；旧版 Java 1.0–1.17.1 加权环形图层链未 GPU 化；ring 粗权重网格的 `gs>64` CPU 口径 bug
+  未修（GPU kernel 复刻 clamp）；prescan 8M 命中上限仍可能提阈值/跳 band；seed cache 读写 CPU。
+- **图案/扫描/构建**：严格模式图案/扫描/构建已无 CPU 计算回退；H1/H1-phase 的 host rare-hit 预处理、
+  host top-K/排序、cache 写入、hit merge 等 host 事务仍 CPU。
+- **GPU 能力边界**：仅 AMD gfx1031 实测；NVIDIA/Intel 未验证（自检会实际 parity；失败则回退 CPU 模式）；
+  无 `cl_khr_fp64` 的 GPU 自检失败（不能做加权/群系权重），只可 CPU 模式；无真实 GPU/驱动/设备崩溃
+  时自检失败才允许整次 CPU。
+- `feat/strict-backend` 之外的非严格测试/探针默认 `gpuRequired=false`，保留历史 CPU 回退；GUI 生产入口
+  在自检通过后全部 `gpuRequired=true`。
+
+### 4.3 分支/回滚
+
+- 主开发分支：`feat/strict-backend`（基于 `main@4190d02`；tag `checkpoint/strict-backend-base`、
+  `checkpoint/strict-backend-progress-1`）。原 `main` 未变。
+- 工作流分支/worktrees：`feat/strict-selftest`、`feat/strict-pattern`、`feat/strict-ring`、
+  `feat/strict-ring-weighted`、`feat/strict-fast`、`feat/strict-fast-local`、
+  `feat/strict-mf-exact`、`feat/strict-mf-local`、`feat/strict-biome`、`feat/strict-biome-prod`、
+  `feat/strict-merge`；未合并：`feat/strict-ring-height`。worktrees 位于 `C:\Temp\sf_wt_*`。
+- 未发布任何 Release、未改 `version.json/version-beta.json`；仅刷新本地 `dist\SlimeFinderQML` 并保留
+  用户配置。
