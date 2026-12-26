@@ -2346,7 +2346,7 @@ QString QmlUiBridge::aboutSummary() const
                           "许可：PolyForm Noncommercial 1.0.0\n"
                           "发布页：GitHub Releases\n\n"
                           "严格 GPU / CPU 单后端正式版：真实 GPU 自检通过后严格使用 GPU；自检失败才整次改用 CPU。\n"
-                          "经典 Widgets 界面仍可通过 --classic 使用（经典界面沿用旧行为）。");
+                          "经典 Widgets 界面仅作兼容保留，可通过 --classic 使用。");
 }
 
 QString QmlUiBridge::resourceText() const
