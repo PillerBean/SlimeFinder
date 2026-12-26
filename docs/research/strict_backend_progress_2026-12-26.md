@@ -19,6 +19,7 @@
 | `6fc0863`, `b0bfc96` (`feat/strict-biome`) | 独立原型：Java 1.18+ 群系 GPU 采样（57/57、87,888 样本 0 mismatch，2.67M benchmark 0 mismatch）；可行性报告 + 原始证据 + tools |
 | `55d6cf2` (`feat/strict-biome-prod`) | 生产化 GPU 群系权重：`GpuBiomeWeight.h`、`GpuBiome.cpp`、`biome_kernel.cl`（独立 program，cubiomes 噪声/spline/btree 打包 + 1e9 定点 LUT）；`GpuScan::chunkWeights`；自检强制 `cl_khr_fp64` + 7×535 样本 parity；exact/fast GPU 权重网格/分块；GUI 传 worldGen/weightY；`gpuWeightUsed/gpuWeightCells` |
 | `a94d9db`, `a86f442`, `3bd0956` | 失败路径如实镜像 GPU 诊断 + 严格失败结果文案；测试/生物群系文件审计清理；报告 GPU 权重行 + probe `weight/weight_cells` |
+| `a3bca38`, `2a639df`, `6f74e96`, `9fc8f4a` (`feat/strict-fast-local`) | 新增 `fast_eval_positions` 内核（每位置 32 workgroup：抽样候选 top-poolN + 2 轮局域交换 + 子格前缀容斥并集评分；全整数确定性）；`FastEvalRequest/fastEvalPositions` API + selfCheck + 严格 global fast 路径接入；fast 全局模式 CPU 候选/掩码/局域搜索/并集评分全部移除 |
 
 > 注：分支上的提交顺序/哈希以 `git log --oneline` 为准；worktrees 保留在 `C:\Temp\sf_wt_*`，
 > 每个工作流均可单独回滚。
@@ -38,6 +39,7 @@
   - probe `total≈593–852ms`（波动）、`cand=19ms`、`gpu_topk≈438–453ms`、`score`(CPU局部/并集)≈381–386ms 线程累计、`tools≈37ms`；`frame=0`（严格不建 CPU RMQ）。
 - **多人精确大位置**（half256/scatter32/K4，923521 位置）：GPU topK 分块 923521 位置/14776336 候选，`total≈2.59s`，结果 `38151.964969` 与旧 CPU 一致。
 - **多人快速**（half128/scatter64/K4，strict）：真实 GPU 成功（`gpu=1,gpu_score=1,strict=1`），GPU 权重/位图/窗口表/局部 tile；`total≈4.1s`，剩余 CPU `cand/score` 仍占主导（局部/并集/工具人）。
+- **多人快速 + GPU fast_eval**（fast-local 之后，half128/scatter64/K4，1.21.3 seed42）：profile `total` 由 4.13s → **1.56s / 1.72s**（两跑）；`cand/masks/score` 线程累计由 22.1s/4.9s/17.6s → **0**；`fast_eval≈1.17–1.40s`、`merge≈0.27–0.32s`；结果与 CPU baseline **逐位一致**；相对 CPU 12.5–18.8s 约 7–12×。剩余：local(full-map) 模式仍用旧 CPU `evaluateFastPosition`（内核支持但未接线）、host 一次前缀、merge/`buildTools`、K>8/poolN>32 legacy。
 - **环形**：范围20 strict weighted GPU（annulus 513 次）结果与 CPU 逐位一致；范围200 现在 GPU weighted streaming + GPU refine 成功（`(-1610,-831) 9965/9251.455231`，513 次 weighted sample），不再因缺 weighted 内核失败；范围1000 prescan seed + GPU k3/refine 结果一致。
 - **图案/扫描**：真实 GPU 40×40 拆片/命中上限 dense/分片、GPU build parity 在 `slime_tests --unit` group50 中通过。
 
@@ -50,10 +52,12 @@
 
 - 已 GPU：位图、群系权重、窗口得分、候选 topK、剪枝所需上界的数据来自 GPU 表。
 - 仍 CPU：`fullCoverPrefix`/`microPrefix` 构建、逐位置局部交换 + 容斥/mask 并集评分、初始解/最终 plan `ScoreMap`、AFK 工具人覆盖、部分 host 校验/拷贝。
+- 正在集成（`feat/strict-mf-local`，基于 fast2 合并）：GPU microcell 前缀（`multi_farm_micro_prefix_rows/_cols`）、GPU `multi_farm_local_search`（2 趟贪心 + x-sweep 精确并集）与 poolN≤64/K≤16；实测 local 阶段线程累计 2092ms → 130ms（K=8）/41ms → 5.3ms（K=4）。合并完成后以最终结果为准。
 - 尚未支持（严格模式明确失败，无 CPU 回退）：
   - K>8 → `poolN>32`（`multi_farm_top_candidates` local-memory 上限）；
   - scatter 候选 >20000（CPU distance-prefilter 的圆盘最近点语义，现有 GPU topK 只有矩形；尚未实现 GPU distance prefilter）。
 - 精确档 `>32M` 区块格仍为输入校验上限（非回退）；用户希望尝试取消，尚未实现。
+- 局部搜索/并集/micro 前缀的 GPU 化工作流（`feat/strict-mf-local`）合并完成后，精确档剩余 CPU 将缩小为 fullCoverPrefix/剪枝/初始解/最终 ScoreMap+tools 等；以合并后结果为准。
 
 ### 3.2 多人快速全图档
 
@@ -65,6 +69,7 @@
 
 - 已 GPU：预筛（`prescanSeeds`）、加权/非加权 exact coverage（annulus）、weighted streaming/sampling、scatter sampling、refine/polish、k3 upper-bound、biome 权重（Java 1.18+ 通过 `chunkWeights` 可复用，环形接线仍在后续）。
 - 仍 CPU：高度细化/高度种子、严格 1 格统计 `measureStrictForCandidates`、投影/AFK 联合精修/Bedrock 分层、环形权重网格构造/占用前缀（annulus 的 CPU prefix）、k3 `w` 表、GPU-refine 元数据、seed cache 读写。
+- 尝试分支 `feat/strict-ring-height`（未合并）：实现并自检了 `ring_biome_weight_windows` / `ring_strict_stats` / `ring_slime_chunks_batch` / `ring_blocks_batch` / `ring_height_eval_batch` / `ring_height_profile_batch`，range200 的 strict stats/height 与 CPU 基本一致、height 约 7×；但 **range20 的最终 x 出现 -136 vs CPU -135 的 tie 排序偏差**（1e9 定点权重→浮点量化造成近并列候选顺序变化），未达到逐位 parity，故未合并到主线；需要双精度权重或 tolerant ordering 后再评估。因此当前主线环形的高度/严格统计仍为 CPU。
 - **旧版加权环形（Java 1.0–1.17.1）**：群系图层（cubiomes layers）未 GPU 化；当前仅 Java 1.18+ 权重内核；旧版加权仍未解决。
 - 环形粗权重网格 `gs>64` 的既有 CPU 口径 bug（`BiomeMap::genAreaAtY` 把非 {1,4,16,64} 的 scale 静默改成 4，而 `MainWindowRingMap.inc` 按 gs 索引）仍存在；GPU kernel 复刻该 clamp。接入 ring GPU 权重前需先修 CPU 口径/平台约定。
 - 预筛 band 8M 命中上限仍可能触发 adapter 提阈值/跳 band（非后端回退，但会影响质量/完整性；待加 truncated 标志/分块）。
