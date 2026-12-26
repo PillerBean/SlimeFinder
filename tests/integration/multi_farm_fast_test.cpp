@@ -84,9 +84,20 @@ struct SynthWorld {
 class SynthMockGpu final : public GpuScan {
 public:
     explicit SynthMockGpu(const SynthWorld& world) : m_world(world) {}
-    bool available() const noexcept override { return true; }
-    uint64_t globalMemBytes() const noexcept override { return 10ULL * 1024 * 1024 * 1024; }
+    bool available() const noexcept override { return availableFlag; }
+    bool isGpuDevice() const noexcept override { return gpuDeviceFlag; }
+    uint64_t globalMemBytes() const noexcept override { return vramBytes; }
     uint32_t computeUnits() const noexcept override { return 18; }
+
+    // v3.19.0（strict-backend）测试钩子：失败注入 / 低显存模拟 / 调用计数。
+    bool availableFlag = true;
+    bool gpuDeviceFlag = true;
+    bool failWords = false;
+    bool failScores = false;
+    int failWordsAfter = -1;   // >=0：前 N 次 scanRectWords 成功，之后失败
+    int failScoresAfter = -1;  // >=0：前 N 次 windowScores 成功，之后失败
+    bool enforceScoreLimit = false;  // 按真实 GpuSession::windowScores 的显存公式限制候选数
+    uint64_t vramBytes = 10ULL * 1024 * 1024 * 1024;
 
     bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&,
                   std::string*) const override
@@ -97,7 +108,9 @@ public:
     bool scanRectWords(Version, int64_t, int minX, int minZ, int w, int h,
                        std::vector<uint64_t>& out, std::string*) const override
     {
+        if (failWords || (failWordsAfter >= 0 && wordCalls.load() >= failWordsAfter)) return false;
         ++calls;
+        ++wordCalls;
         const int wpr = (w + 63) / 64;
         out.assign(static_cast<size_t>(wpr) * static_cast<size_t>(h), 0);
         for (int lz = 0; lz < h; ++lz) {
@@ -114,9 +127,22 @@ public:
                       std::string*) const override
     {
         ++calls;
+        ++scoreCalls;
+        if (failScores || (failScoresAfter >= 0 && scoreCalls.load() > failScoresAfter)) return false;
         const int nxCount = p.nxMax - p.nxMin + 1;
         const int nzCount = p.nzMax - p.nzMin + 1;
         if (nxCount <= 0 || nzCount <= 0) return false;
+        const int64_t count = static_cast<int64_t>(nxCount) * static_cast<int64_t>(nzCount);
+        int prevMax = maxScoreCallCandidates.load(std::memory_order_relaxed);
+        while (count > prevMax &&
+               !maxScoreCallCandidates.compare_exchange_weak(prevMax, static_cast<int>(count)))
+            ;
+        if (enforceScoreLimit) {
+            // 模拟真实 GpuSession::windowScores 的候选容量检查（候选数 > 显存/区域自适应上限 → 失败）。
+            const int64_t cells = static_cast<int64_t>(p.regionW) * static_cast<int64_t>(p.regionH);
+            const int64_t limit = multiFarmGpuScoreCandidateLimit(vramBytes, cells);
+            if (count > limit) return false;
+        }
         const auto fd = [](int a, int b) {
             const int q = a / b;
             const int r = a % b;
@@ -159,6 +185,9 @@ public:
     }
 
     mutable std::atomic<int> calls{ 0 };
+    mutable std::atomic<int> wordCalls{ 0 };
+    mutable std::atomic<int> scoreCalls{ 0 };
+    mutable std::atomic<int> maxScoreCallCandidates{ 0 };
 
 private:
     const SynthWorld& m_world;
@@ -179,6 +208,28 @@ MultiFarmOptions synthOptions(const SynthWorld& world, int searchHalf, int scatt
     o.timeBudgetMs = budgetMs;
     o.isSlimeChunk = [&world](int cx, int cz) { return world.isSlime(cx, cz); };
     o.chunkWeight = [&world](int cx, int cz) { return world.weight(cx, cz); };
+    return o;
+}
+
+// v3.19.0（strict-backend）：统计 CPU 回调调用次数的选项包装。
+// 严格 GPU 模式应 0 次 isSlimeChunk（位图全部来自 GPU）；chunkWeight 仍为 CPU 群系权重。
+struct CpuCallbackCounts {
+    std::atomic<int> slime{ 0 };
+    std::atomic<int> weight{ 0 };
+};
+
+MultiFarmOptions countedSynthOptions(const SynthWorld& world, int searchHalf, int scatterHalf,
+                                     int portalCount, int64_t budgetMs, CpuCallbackCounts& counts)
+{
+    MultiFarmOptions o = synthOptions(world, searchHalf, scatterHalf, portalCount, budgetMs);
+    o.isSlimeChunk = [&world, &counts](int cx, int cz) {
+        counts.slime.fetch_add(1, std::memory_order_relaxed);
+        return world.isSlime(cx, cz);
+    };
+    o.chunkWeight = [&world, &counts](int cx, int cz) {
+        counts.weight.fetch_add(1, std::memory_order_relaxed);
+        return world.weight(cx, cz);
+    };
     return o;
 }
 
@@ -603,6 +654,280 @@ int main()
         check(fastGpuTileWorthwhile(1000, 4000), "gpu limits: heavy overlap tile worthwhile");
         check(!fastGpuTileWorthwhile(4000, 4000), "gpu limits: zero-overlap tile rejected");
         check(!fastGpuTileWorthwhile(5000, 4000), "gpu limits: bbox larger than sum rejected");
+    }
+
+    // 14) v3.19.0（strict-backend）：严格 GPU 入口门禁（不触碰任何计算 / 不退回 CPU）。
+    {
+        SynthMockGpu gpu(world);
+        CpuCallbackCounts counts;
+        MultiFarmOptions o = countedSynthOptions(world, 512, 128, 2, 500, counts);
+        o.gpu = nullptr;
+        o.gpuRequired = true;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(!r.ok && !r.error.empty(), "strict gate: gpuRequired without GPU fails");
+        check(r.error.find("strict GPU mode") != std::string::npos,
+              "strict gate: error names strict GPU mode");
+        check(r.best.empty(), "strict gate: no plan returned without GPU");
+        check(counts.slime.load() == 0 && counts.weight.load() == 0,
+              "strict gate: no CPU callbacks invoked without GPU");
+
+        SynthMockGpu down(world);
+        down.availableFlag = false;
+        o.gpu = &down;
+        const MultiFarmResult r2 = planMultiFarm(o);
+        check(!r2.ok && r2.error.find("strict GPU mode") != std::string::npos,
+              "strict gate: unavailable GPU fails");
+        check(down.calls.load() == 0, "strict gate: unavailable GPU adapter not called");
+
+        SynthMockGpu cpuDev(world);
+        cpuDev.gpuDeviceFlag = false;
+        o.gpu = &cpuDev;
+        const MultiFarmResult r3 = planMultiFarm(o);
+        check(!r3.ok && r3.error.find("not a hardware GPU") != std::string::npos,
+              "strict gate: non-GPU device rejected");
+        check(cpuDev.calls.load() == 0, "strict gate: non-GPU device adapter not called");
+        check(counts.slime.load() == 0 && counts.weight.load() == 0,
+              "strict gate: rejects happen before any CPU callback");
+    }
+
+    // 15) v3.19.0（strict-backend）：严格 GPU 中等范围（全局栅格）成功路径 + 低显存分块。
+    //     - 严格模式与 CPU 快速档逐位一致（不限时收敛，含同分 tie 顺序）；
+    //     - GPU 位图 + GPU 窗口得分表（含低显存强制分块）真实使用，无 CPU isSlimeChunk；
+    //     - 非严格模式下同一低显存 fake 仍保留「超上限 → CPU 前缀和评分」旧行为。
+    {
+        CpuCallbackCounts cpuCounts;
+        MultiFarmOptions cpu = countedSynthOptions(world, 512, 128, 2, 0, cpuCounts);
+        const MultiFarmResult rc = planMultiFarm(cpu);
+        check(rc.ok && rc.complete && !rc.best.empty(), "strict global: CPU baseline converged");
+
+        SynthMockGpu gpu(world);
+        CpuCallbackCounts gpuCounts;
+        MultiFarmOptions o = countedSynthOptions(world, 512, 128, 2, 0, gpuCounts);
+        o.gpu = &gpu;
+        o.gpuRequired = true;
+        const MultiFarmResult rg = planMultiFarm(o);
+        check(rg.ok && rg.complete && !rg.best.empty(), "strict global: GPU plan converged");
+        check(rg.gpuRequested && rg.gpuUsed && rg.gpuScoreUsed,
+              "strict global: bitmap + score table used");
+        check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty(),
+              "strict global: no skip reasons on success");
+        check(rg.gpuBitmapCells > 0 && rg.gpuScoreCandidates > 0,
+              "strict global: diagnostic counters");
+        check(gpuCounts.slime.load() == 0, "strict global: zero CPU isSlimeChunk calls");
+        check(gpuCounts.weight.load() > 0, "strict global: CPU biome weights still used");
+        check(gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
+              "strict global: GPU APIs called");
+        check(gpu.scoreCalls.load() == 1, "strict global: small table fits in one GPU chunk");
+        bool same = rc.best.size() == rg.best.size();
+        for (size_t i = 0; same && i < rc.best.size(); ++i) same = samePlan(rc.best[i], rg.best[i]);
+        check(same, "strict global: plans bit-identical to CPU fast mode (incl. ties)");
+
+        // 低显存：整表候选 16,641 > 真实 GpuSession 候选上限（~8,633）；严格模式按块调用
+        // window_scores（fake 强制同一上限），不得改走 CPU；结果仍与 CPU 基线逐位一致。
+        SynthMockGpu gpuLow(world);
+        gpuLow.vramBytes = 1ULL * 1024 * 1024;
+        gpuLow.enforceScoreLimit = true;
+        CpuCallbackCounts lowCounts;
+        MultiFarmOptions lo = countedSynthOptions(world, 512, 128, 2, 0, lowCounts);
+        lo.gpu = &gpuLow;
+        lo.gpuRequired = true;
+        const MultiFarmResult rl = planMultiFarm(lo);
+        check(rl.ok && rl.complete && !rl.best.empty(), "strict low vram: chunked plan converged");
+        check(rl.gpuUsed && rl.gpuScoreUsed && rl.gpuScoreSkipReason.empty(),
+              "strict low vram: GPU bitmap + chunked score table used");
+        check(gpuLow.scoreCalls.load() >= 2, "strict low vram: table split into multiple GPU chunks");
+        check(lowCounts.slime.load() == 0, "strict low vram: zero CPU isSlimeChunk calls");
+        check(samePlan(rc.best.front(), rl.best.front()), "strict low vram: plan bit-identical to CPU");
+
+        // 非严格模式（历史行为）：同一低显存 fake 下整表超限 → 记录 skip reason 并改用
+        // CPU 前缀和评分（gpuUsed=true, gpuScoreUsed=false），既有行为保持不变。
+        SynthMockGpu gpuLoose(world);
+        gpuLoose.vramBytes = 1ULL * 1024 * 1024;
+        gpuLoose.enforceScoreLimit = true;
+        CpuCallbackCounts looseCounts;
+        MultiFarmOptions nn = countedSynthOptions(world, 512, 128, 2, 0, looseCounts);
+        nn.gpu = &gpuLoose;
+        nn.gpuRequired = false;
+        const MultiFarmResult rn = planMultiFarm(nn);
+        check(rn.ok && rn.complete && !rn.best.empty(), "non-strict low vram: CPU scoring fallback plan ok");
+        check(rn.gpuUsed && !rn.gpuScoreUsed && !rn.gpuScoreSkipReason.empty(),
+              "non-strict low vram: CPU scoring fallback recorded");
+        check(gpuLoose.scoreCalls.load() == 0, "non-strict low vram: no window_scores call over limit");
+        check(samePlan(rc.best.front(), rn.best.front()), "non-strict low vram: fallback parity with CPU");
+    }
+
+    // 16) v3.19.0（strict-backend）：严格分块得分表 / 严格局部路径一致性探针（强制小块切分）。
+    {
+        SynthMockGpu gpu(world);
+        MultiFarmOptions o = synthOptions(world, 1024, 128, 2, 0);
+        o.gpu = &gpu;
+        std::string err;
+        const int before = gpu.scoreCalls.load();
+        check(fastGpuStrictScoreTableParity(o, 4096, &err),
+              "strict parity: chunked global score table == CPU");
+        if (!err.empty()) std::fprintf(stderr, "  strict chunk parity detail: %s\n", err.c_str());
+        check(gpu.scoreCalls.load() - before > 8,
+              "strict parity: forced chunking split into many GPU calls");
+
+        // chunk 上限小于单行候选数（1024 范围 nxCount=257 > 100）：强制走 x 切分分支。
+        std::string xErr;
+        const int beforeX = gpu.scoreCalls.load();
+        check(fastGpuStrictScoreTableParity(o, 100, &xErr),
+              "strict parity: chunked score table (x-split path) == CPU");
+        if (!xErr.empty()) std::fprintf(stderr, "  strict x-split parity detail: %s\n", xErr.c_str());
+        check(gpu.scoreCalls.load() - beforeX > 100,
+              "strict parity: x-split path produced many small GPU calls");
+
+        std::string localErr;
+        const int beforeLocal = gpu.scoreCalls.load();
+        check(fastGpuStrictLocalParity(o, 4, 256, &localErr),
+              "strict parity: local GPU tile + chunked scores + evaluate == CPU");
+        if (!localErr.empty())
+            std::fprintf(stderr, "  strict local parity detail: %s\n", localErr.c_str());
+        check(gpu.scoreCalls.load() - beforeLocal > 8, "strict parity: local score tables chunked");
+    }
+
+    // 17) v3.19.0（strict-backend）：GPU 阶段失败 = 计划失败（严格模式绝不 CPU 回退）；
+    //     非严格模式保持原有 CPU 回退。
+    {
+        // 17a 位图失败：初始解 GPU 位图就失败 → ok=false；无 CPU isSlimeChunk。
+        SynthMockGpu gpu(world);
+        gpu.failWords = true;
+        CpuCallbackCounts counts;
+        MultiFarmOptions o = countedSynthOptions(world, 1024, 128, 2, 1000, counts);
+        o.gpu = &gpu;
+        o.gpuRequired = true;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(!r.ok && r.best.empty(), "strict bitmap fail: plan fails without CPU fallback");
+        check(r.error.find("strict GPU mode") != std::string::npos &&
+                  r.error.find("bitmap") != std::string::npos,
+              "strict bitmap fail: error / stage clear");
+        check(!r.gpuUsed && !r.gpuScoreUsed, "strict bitmap fail: no GPU stage claimed");
+        check(!r.gpuBitmapSkipReason.empty() && !r.gpuScoreSkipReason.empty(),
+              "strict bitmap fail: skip reasons populated");
+        check(counts.slime.load() == 0 && gpu.wordCalls.load() == 0 && gpu.scoreCalls.load() == 0,
+              "strict bitmap fail: no CPU callback / no GPU success");
+
+        // 17b 全局窗口得分失败（严格）：位图成功 → 得分失败 → 失败；非严格同 fake 回退 CPU。
+        SynthMockGpu gpuFailScore(world);
+        gpuFailScore.failScores = true;
+        CpuCallbackCounts c2;
+        MultiFarmOptions o2 = countedSynthOptions(world, 1024, 128, 2, 500, c2);
+        o2.gpu = &gpuFailScore;
+        o2.gpuRequired = true;
+        const MultiFarmResult r2 = planMultiFarm(o2);
+        check(!r2.ok && r2.best.empty(), "strict score fail: plan fails (no CPU score fallback)");
+        check(r2.error.find("strict GPU mode") != std::string::npos &&
+                  r2.error.find("window-score") != std::string::npos,
+              "strict score fail: error names window-score stage");
+        check(r2.gpuUsed && !r2.gpuScoreUsed, "strict score fail: bitmap used, score not used");
+        check(r2.gpuBitmapSkipReason.empty() && !r2.gpuScoreSkipReason.empty(),
+              "strict score fail: score skip reason populated, bitmap not blamed");
+        check(c2.slime.load() == 0, "strict score fail: zero CPU isSlimeChunk calls");
+        check(gpuFailScore.scoreCalls.load() >= 1, "strict score fail: GPU window_scores attempted");
+
+        SynthMockGpu gpuLooseFail(world);
+        gpuLooseFail.failScores = true;
+        CpuCallbackCounts c3;
+        MultiFarmOptions o3 = countedSynthOptions(world, 1024, 128, 2, 500, c3);
+        o3.gpu = &gpuLooseFail;
+        o3.gpuRequired = false;
+        const MultiFarmResult r3 = planMultiFarm(o3);
+        check(r3.ok && !r3.best.empty(), "non-strict score fail: CPU prefix fallback plan ok");
+        check(r3.gpuUsed && !r3.gpuScoreUsed && !r3.gpuScoreSkipReason.empty(),
+              "non-strict score fail: fallback recorded truthfully");
+        check(c3.slime.load() > 0, "non-strict score fail: CPU callbacks used for fallback");
+    }
+
+    // 18) v3.19.0（strict-backend）：全图（局部栅格模式）严格 GPU 成功/失败路径。
+    //     - 成功：单点/稠密 GPU 瓦片位图 + 逐位置分块 GPU window_scores，无 CPU isSlimeChunk；
+    //     - 失败：局部 GPU 位图/得分失败 → 计划失败，不静默回退 CPU。
+    {
+        SynthMockGpu gpu(world);
+        CpuCallbackCounts counts;
+        MultiFarmOptions o = countedSynthOptions(world, 30000000, 128, 4, 300, counts);
+        o.gpu = &gpu;
+        o.gpuRequired = true;
+        const int64_t t0 = nowMsSteady();
+        const MultiFarmResult r = planMultiFarm(o);
+        const int64_t elapsed = nowMsSteady() - t0;
+        check(plansWellFormed(r, 4, 30000000, 128), "strict full map: valid plan");
+        check(!r.complete, "strict full map: small budget not complete");
+        check(r.gpuRequested && r.gpuUsed && r.gpuScoreUsed,
+              "strict full map: GPU bitmap+score used");
+        check(r.gpuBitmapSkipReason.empty() && r.gpuScoreSkipReason.empty(),
+              "strict full map: no skip reasons on success");
+        check(counts.slime.load() == 0, "strict full map: zero CPU isSlimeChunk calls");
+        check(counts.weight.load() > 0, "strict full map: CPU biome weights recorded");
+        check(gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
+              "strict full map: GPU bitmap + window_scores called");
+        check(elapsed <= 300 * 3 / 2 + 700, "strict full map: budget respected (+GPU overhead grace)");
+
+        // 中等范围但预算很紧：CPU 估算（global 建表时间 > 预算 30%）会选局部模式。
+        // 严格模式下该路径同样是 GPU（单点 GPU 瓦片 + 逐位置 GPU window_scores），
+        // 绝不因预算/估算改走 CPU 位图或 CPU 前缀和评分。
+        SynthMockGpu gpuMed(world);
+        CpuCallbackCounts medCounts;
+        MultiFarmOptions mo = countedSynthOptions(world, 4096, 128, 2, 200, medCounts);
+        mo.gpu = &gpuMed;
+        mo.gpuRequired = true;
+        const MultiFarmResult rm = planMultiFarm(mo);
+        check(rm.ok && !rm.best.empty(), "strict tight-budget medium: local GPU plan ok");
+        check(rm.gpuUsed && rm.gpuScoreUsed, "strict tight-budget medium: GPU bitmap+score used");
+        check(medCounts.slime.load() == 0, "strict tight-budget medium: zero CPU isSlimeChunk calls");
+        check(gpuMed.scoreCalls.load() > 0,
+              "strict tight-budget medium: per-position GPU window_scores called");
+
+        // 局部 GPU 位图在初始解之后失败（前 1 次 scanRectWords 成功）：计划失败，不 CPU 回退。
+        SynthMockGpu badTile(world);
+        badTile.failWordsAfter = 1;
+        CpuCallbackCounts badCounts;
+        MultiFarmOptions b = countedSynthOptions(world, 30000000, 128, 4, 300, badCounts);
+        b.gpu = &badTile;
+        b.gpuRequired = true;
+        const MultiFarmResult rb = planMultiFarm(b);
+        check(!rb.ok && rb.best.empty(), "strict full map: local GPU bitmap failure fails plan");
+        check(rb.error.find("strict GPU mode") != std::string::npos &&
+                  rb.error.find("bitmap") != std::string::npos,
+              "strict full map: bitmap failure error clear");
+        check(badCounts.slime.load() == 0, "strict full map: no CPU bitmap fallback on failure");
+        check(!rb.gpuScoreSkipReason.empty(),
+              "strict full map: later-stage skip reason populated on local bitmap failure");
+
+        // 局部 GPU 窗口得分失败（首个 window_scores 调用失败）：计划失败，不 CPU 评分回退。
+        SynthMockGpu badScore(world);
+        badScore.failScoresAfter = 0;
+        CpuCallbackCounts badScoreCounts;
+        MultiFarmOptions b2 = countedSynthOptions(world, 30000000, 128, 4, 300, badScoreCounts);
+        b2.gpu = &badScore;
+        b2.gpuRequired = true;
+        const MultiFarmResult rb2 = planMultiFarm(b2);
+        check(!rb2.ok && rb2.best.empty(), "strict full map: local GPU score failure fails plan");
+        check(rb2.error.find("strict GPU mode") != std::string::npos &&
+                  rb2.error.find("window scoring") != std::string::npos,
+              "strict full map: window scoring failure error clear");
+        check(rb2.gpuUsed && !rb2.gpuScoreUsed, "strict full map: partial GPU flags truthful");
+        check(badScoreCounts.slime.load() == 0,
+              "strict full map: no CPU bitmap fallback on score failure");
+        check(!rb2.gpuScoreSkipReason.empty(), "strict full map: score skip reason on failure");
+    }
+
+    // 19) v3.19.0（strict-backend）：取消语义：预先取消的严格 GPU 全图计划仍返回中心可行解
+    //     （快速档承诺不为空），该解位图同样来自 GPU（无 CPU isSlimeChunk），skip reason 如实。
+    {
+        SynthMockGpu gpu(world);
+        CpuCallbackCounts counts;
+        MultiFarmOptions o = countedSynthOptions(world, 30000000, 128, 4, 0, counts);
+        std::atomic<bool> cancel{ true };
+        o.cancel = &cancel;
+        o.gpu = &gpu;
+        o.gpuRequired = true;
+        const MultiFarmResult r = planMultiFarm(o);
+        check(r.ok && !r.best.empty() && r.cancelled, "strict pre-cancel: non-empty cancelled plan");
+        check(counts.slime.load() == 0, "strict pre-cancel: zero CPU isSlimeChunk calls");
+        check(r.gpuUsed && !r.gpuScoreUsed, "strict pre-cancel: initial GPU bitmap, no score table yet");
+        check(!r.gpuScoreSkipReason.empty(), "strict pre-cancel: skip reason explains early end");
+        check(gpu.scoreCalls.load() == 0, "strict pre-cancel: no window_scores call before cancel");
     }
 
     if (g_fail == 0) {

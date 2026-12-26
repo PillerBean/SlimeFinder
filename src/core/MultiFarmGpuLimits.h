@@ -56,6 +56,14 @@ constexpr int64_t kFastGpuReadbackBytesPerSecond = 5LL * 1000 * 1000 * 1000;
 // 单个 GPU 局部瓦片的区块格上限（约 17 B/格峰值：位图 1B + 权重 8B + 前缀在位置侧）。
 constexpr int64_t kFastGpuTileMaxCells = 2LL * 1024 * 1024;
 
+// ---------------------------------------------------------------- v3.19.0（strict-backend）
+//
+// 严格 GPU 快速档的窗口得分分块上限：每次 GPU window_scores 调用的候选数上限（输出 8 MB）。
+// 严格模式下不再用「整表 64 MB / 显存候选上限」决定是否改走 CPU；改为把候选矩形按
+// nz 带（必要时再按 x）切块，每块只上传覆盖该块候选窗口的最小栅格切片并调用同一内核，
+// 结果拼回完整表。分块只是 GPU 工作量的切分，不改变任何得分（与 CPU 逐窗口求和逐位一致）。
+constexpr int64_t kStrictGpuScoreChunkCandidates = 1LL << 20;
+
 } // namespace multifarm_gpu_limits
 
 // 瓦片共享收益门槛：并集 bbox 至少比「逐位置栅格面积之和」小 25% 才值得走 GPU 瓦片

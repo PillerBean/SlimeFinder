@@ -68,4 +68,30 @@ bool fastGpuScoreTableParity(const MultiFarmOptions& opts, std::string* err);
 // 前缀和。需要 opts.gpu 非空且瓦片路径可行；否则返回 false 并在 err 说明。
 bool fastGpuTileRasterParity(const MultiFarmOptions& opts, int batchPositions, std::string* err);
 
+// v3.19.0（strict-backend）：严格 GPU 快速档（MultiFarmOptions::gpuRequired=true）说明：
+// - 只走 GPU 路径：全局栅格模式用 GPU 位图 + 分块 GPU window_scores 得分表；局部（全图/
+//   超大范围）模式用 GPU 稠密瓦片/单点 GPU 瓦片位图 + 逐位置分块 GPU window_scores 得分表；
+// - 任一必需 GPU 阶段失败/缺失（GPU 未提供、不可用、位图失败、得分失败、显存连最小分块
+//   都放不下等）→ 整个计划失败，error / gpu*SkipReason 写明原因，绝不改走 CPU 位图或
+//   CPU 窗口得分；范围/预算/瓦片收益门槛/VRAM/整表容量上限不再触发 CPU 后端；
+// - 仍为 CPU 的阶段：群系权重回调 chunkWeight（无 GPU 群系内核）、候选抽样/排序、
+//   局域交换/并集评分、采样调度/归并/工具人（无对应 GPU 内核）；见交付说明。
+//
+// fastGpuStrictScoreTableParity：严格模式分块 GPU 窗口得分表 vs CPU 逐窗口求和的逐项一致性
+// 探针。chunkCandidates 为每次 GPU 调用候选块上限（0 = 严格模式默认 1M），可传较小值强制
+// 验证 nz 带/x 切分、子区域重打包与拼接；需要 opts.gpu 可用且全局栅格内存可行。
+bool fastGpuStrictScoreTableParity(const MultiFarmOptions& opts, int64_t chunkCandidates,
+                                   std::string* err);
+
+// fastGpuStrictLocalParity：严格局部路径（全图/超大范围模式）一致性探针。对中心附近
+// positions（1..64）个 8 格点阵位置依次验证：
+//  1) 单点 GPU 瓦片栅格 == CPU 回调栅格（slime / 权重前缀和逐位一致）；
+//  2) 分块 GPU 窗口得分表 == CPU 前缀和 singleWindowScore（整个候选矩形逐项一致）；
+//  3) evaluateFastPosition 的 CPU 评分与 GPU 表评分结果（得分/候选/局部搜索结果）逐位一致。
+// 若这些位置可聚成稠密簇，还会用簇的 union GPU 瓦片（superset source）重算并逐项验证
+// 得分表切片路径（严格模式局部路径对密集成簇位置实际使用的分支）同样与 CPU 一致。
+// chunkCandidates 语义同 fastGpuStrictScoreTableParity（可传小值强制分块）。
+bool fastGpuStrictLocalParity(const MultiFarmOptions& opts, int positions, int64_t chunkCandidates,
+                              std::string* err);
+
 } // namespace slime
