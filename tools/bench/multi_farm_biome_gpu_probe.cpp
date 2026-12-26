@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "core/BiomeMap.h"
+#include "core/MultiFarmFastPlanner.h"
 #include "core/GpuBiomeWeight.h"
 #include "core/MultiFarmPlanner.h"
 #include "core/SpawnWeights.h"
@@ -459,13 +460,34 @@ int main(int argc, char** argv)
               "strict GPU fast/local ok" + (rg.ok ? std::string() : " err=" + rg.error));
         check(rg.gpuStrict && rg.gpuUsed && rg.gpuWeightUsed && rg.gpuWeightCells > 0,
               "strict GPU fast/local: bitmap + GPU weights used");
-        check(!rg.gpuFastEvalUsed && !rg.gpuFastEvalSkipReason.empty(),
-              "strict GPU fast/local: legacy CPU fast-eval (not yet wired), skip reason recorded");
+        check(rg.gpuFastEvalUsed && rg.gpuFastEvalPositions > 0 &&
+                  rg.gpuFastEvalSkipReason.empty(),
+              "strict GPU fast/local: fast_eval_positions (per-position prefix) used");
+        check(rg.gpuFastEvalPositions == rg.scoreStats.sampleCount,
+              "strict GPU fast/local: all evaluated positions came from GPU fast-eval (CPU eval=0)");
         check(gpuCounts.weight.load() == 0 && gpuCounts.slime.load() == 0,
               "strict GPU fast/local: zero CPU weight/slime callbacks (weights=" +
                   std::to_string(gpuCounts.weight.load()) + ")");
-        std::printf("  fast/local: %.1f ms | gpuWeightCells=%lld gpuScoreUsed=%d complete=%d\n", ms,
-                    (long long)rg.gpuWeightCells, rg.gpuScoreUsed ? 1 : 0, rg.complete ? 1 : 0);
+        std::printf("  fast/local: %.1f ms | gpuWeightCells=%lld gpuScoreUsed=%d complete=%d | "
+                    "gpuFastEvalPositions=%lld gpuFastEvalUs=%lld samples=%lld\n",
+                    ms, (long long)rg.gpuWeightCells, rg.gpuScoreUsed ? 1 : 0,
+                    rg.complete ? 1 : 0, (long long)rg.gpuFastEvalPositions,
+                    (long long)rg.gpuFastEvalUs, (long long)rg.scoreStats.sampleCount);
+
+        // v3.19.x（strict-fast-local-wire）：per-position 前缀模式 fast_eval_positions 与
+        // CPU evaluateFastPosition 的逐位对拍（真实 GPU 内核 + 实际 RasterStorage.weight 前缀）。
+        {
+            Counts parityCounts;
+            MultiFarmOptions po = makeBiomeOptions(v, 42, 4, 4096, 128,
+                                                   MultiFarmSearchMode::FastFullMap, 300, map,
+                                                   &parityCounts);
+            po.gpu = gpu.get();
+            po.gpuRequired = true;
+            std::string perr;
+            const bool par = fastGpuStrictLocalParity(po, 4, 0, &perr);
+            check(par, "strict GPU fast/local: per-position fast-eval parity vs CPU" +
+                           (perr.empty() ? std::string() : " (" + perr + ")"));
+        }
     }
 
     // ---- 7) optional exact benchmark: SLIME_MF_EXACT_BENCH=searchHalf,scatterHalf,K ------

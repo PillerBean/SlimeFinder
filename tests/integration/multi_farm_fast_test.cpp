@@ -1080,6 +1080,12 @@ int main()
         check(counts.weight.load() == 0, "strict full map: zero CPU chunkWeight calls");
         check(gpu.weightCalls.load() > 0 && gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
               "strict full map: GPU bitmap + window_scores called");
+        check(r.gpuFastEvalUsed && r.gpuFastEvalPositions > 0,
+              "strict full map: GPU fast-eval (per-position prefix) used");
+        check(gpu.fastEvalCalls.load() > 0 &&
+                  gpu.fastEvalPositionsCount.load() == static_cast<int>(r.gpuFastEvalPositions),
+              "strict full map: GPU fast-eval positions counted");
+        check(r.gpuFastEvalSkipReason.empty(), "strict full map: no fast-eval skip reason");
         check(elapsed <= 300 * 3 / 2 + 700, "strict full map: budget respected (+GPU overhead grace)");
 
         // 中等范围但预算很紧：CPU 估算（global 建表时间 > 预算 30%）会选局部模式。
@@ -1098,6 +1104,10 @@ int main()
               "strict tight-budget medium: GPU biome weights, zero CPU chunkWeight calls");
         check(gpuMed.scoreCalls.load() > 0,
               "strict tight-budget medium: per-position GPU window_scores called");
+        check(rm.gpuFastEvalUsed && rm.gpuFastEvalPositions > 0,
+              "strict tight-budget medium: GPU fast-eval used");
+        check(rm.gpuFastEvalSkipReason.empty(),
+              "strict tight-budget medium: no fast-eval skip reason");
 
         // 局部 GPU 位图在初始解之后失败（前 1 次 scanRectWords 成功）：计划失败，不 CPU 回退。
         SynthMockGpu badTile(world);
@@ -1151,6 +1161,45 @@ int main()
         check(badWeightCounts.weight.load() == 0 && badWeight.weightCalls.load() >= 1,
               "strict full map: GPU weight attempted, zero CPU chunkWeight fallback");
         check(!rb3.gpuWeightSkipReason.empty(), "strict full map: weight skip reason populated");
+
+        // v3.19.x（strict-fast-local-wire）：局部 GPU fast-eval 失败 = 严格计划失败（不 CPU eval 回退）。
+        SynthMockGpu badEval(world);
+        badEval.failFastEval = true;
+        CpuCallbackCounts badEvalCounts;
+        MultiFarmOptions b4 = countedSynthOptions(world, 30000000, 128, 4, 300, badEvalCounts);
+        b4.gpu = &badEval;
+        b4.gpuRequired = true;
+        const MultiFarmResult rb4 = planMultiFarm(b4);
+        check(!rb4.ok && rb4.best.empty(),
+              "strict full map: local GPU fast-eval failure fails plan");
+        const std::string fastEvalErrMsg =
+            "strict full map: fast-eval failure error names stage: " + rb4.error;
+        check(rb4.error.find("strict GPU mode") != std::string::npos &&
+                  rb4.error.find("fast GPU evaluation") != std::string::npos,
+              fastEvalErrMsg.c_str());
+        check(badEval.fastEvalCalls.load() > 0 && !rb4.gpuFastEvalUsed &&
+                  rb4.gpuFastEvalPositions == 0,
+              "strict full map: fast-eval attempted + flags truthful on failure");
+        check(badEvalCounts.slime.load() == 0 && badEvalCounts.weight.load() == 0,
+              "strict full map: zero CPU bitmap/weight callbacks on fast-eval failure");
+        check(rb4.gpuUsed && rb4.gpuScoreUsed,
+              "strict full map: earlier GPU stages used before fast-eval failure");
+
+        // K=9（pick>8）：局部严格批次沿用既有 CPU evaluateFastPosition（skip reason 如实），
+        // GPU 位图/权重/窗口得分表仍全部为 GPU；结果合法。
+        SynthMockGpu gpuK9Local(world);
+        CpuCallbackCounts k9LocalCounts;
+        MultiFarmOptions k9l = countedSynthOptions(world, 4096, 128, 9, 200, k9LocalCounts);
+        k9l.gpu = &gpuK9Local;
+        k9l.gpuRequired = true;
+        const MultiFarmResult rk9l = planMultiFarm(k9l);
+        check(rk9l.ok && !rk9l.best.empty(),
+              "K>8 local: strict GPU plan ok via existing CPU eval");
+        check(!rk9l.gpuFastEvalUsed && gpuK9Local.fastEvalCalls.load() == 0,
+              "K>8 local: GPU fast-eval not used");
+        check(!rk9l.gpuFastEvalSkipReason.empty(), "K>8 local: fast-eval skip reason recorded");
+        check(k9LocalCounts.slime.load() == 0 && k9LocalCounts.weight.load() == 0,
+              "K>8 local: GPU bitmap/weights still used");
     }
 
     // 19) v3.19.0（strict-backend）：取消语义：预先取消的严格 GPU 全图计划仍返回中心可行解
