@@ -69,13 +69,16 @@ bool fastGpuScoreTableParity(const MultiFarmOptions& opts, std::string* err);
 bool fastGpuTileRasterParity(const MultiFarmOptions& opts, int batchPositions, std::string* err);
 
 // v3.19.0（strict-backend）：严格 GPU 快速档（MultiFarmOptions::gpuRequired=true）说明：
-// - 只走 GPU 路径：全局栅格模式用 GPU 位图 + 分块 GPU window_scores 得分表；局部（全图/
-//   超大范围）模式用 GPU 稠密瓦片/单点 GPU 瓦片位图 + 逐位置分块 GPU window_scores 得分表；
+// - 只走 GPU 路径：全局栅格模式用 GPU 位图 + GPU 群系权重网格 + 分块 GPU window_scores 得分表；
+//   局部（全图/超大范围）模式用 GPU 稠密瓦片/单点 GPU 瓦片位图 + 逐瓦片 GPU 群系权重网格 +
+//   逐位置分块 GPU window_scores 得分表；
 // - 任一必需 GPU 阶段失败/缺失（GPU 未提供、不可用、位图失败、得分失败、显存连最小分块
 //   都放不下等）→ 整个计划失败，error / gpu*SkipReason 写明原因，绝不改走 CPU 位图或
 //   CPU 窗口得分；范围/预算/瓦片收益门槛/VRAM/整表容量上限不再触发 CPU 后端；
-// - 仍为 CPU 的阶段：群系权重回调 chunkWeight（无 GPU 群系内核）、候选抽样/排序、
-//   局域交换/并集评分、采样调度/归并/工具人（无对应 GPU 内核）；见交付说明。
+// - v3.19.x（strict-biome）：群系权重（含 large/single）不再调用 CPU chunkWeight；严格成功时
+//   result.gpuWeightUsed==true、gpuWeightCells>0、gpuWeightSkipReason 为空。
+// - 仍为 CPU 的阶段：候选抽样/排序、局域交换/并集评分、采样调度/归并/工具人（无对应
+//   GPU 内核）；见交付说明。
 //
 // fastGpuStrictScoreTableParity：严格模式分块 GPU 窗口得分表 vs CPU 逐窗口求和的逐项一致性
 // 探针。chunkCandidates 为每次 GPU 调用候选块上限（0 = 严格模式默认 1M），可传较小值强制

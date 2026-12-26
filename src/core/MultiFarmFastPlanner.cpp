@@ -47,13 +47,17 @@
 //   回退都不存在：GPU 前置失败 → 整个计划失败（error / gpu*SkipReason 写明原因），不返回
 //   「半 GPU 半 CPU」的成功结果；范围、预算、瓦片收益门槛、VRAM/整表容量上限都不再触发
 //   CPU 路径（大范围走局部 GPU 瓦片 + 逐位置 GPU window_scores；大表按块调用同一内核）。
-// - 仍留在 CPU 的只有：群系权重回调 chunkWeight（无 GPU 群系内核）、候选抽样/排序与
-//   局域交换/并集评分（无对应 GPU 内核）、采样调度/归并/工具人等宿主逻辑；详见交付说明。
+// - v3.19.x（strict-biome）：全局栅格与局部瓦片的群系权重网格也由 GPU chunkWeights 生成
+//   （Java 1.18+ multi-noise；tiled，per-seed 表在 GpuSession 内缓存），不再调用 CPU
+//   chunkWeight；严格成功时 result.gpuWeightUsed==true 且 gpuWeightCells>0。
+// - 仍留在 CPU 的只有：候选抽样/排序与局域交换/并集评分（无对应 GPU 内核）、采样调度/
+//   归并/工具人等宿主逻辑；详见交付说明。
 // - 非严格 GPU 模式（gpuRequired=false，gpu 非空）与纯 CPU 模式保持原有回退/行为不变。
 
 #include "core/MultiFarmFastPlanner.h"
 
 #include "core/BiomeMap.h"
+#include "core/MultiFarmGpuWeights.h"
 #include "core/MultiFarmGpuLimits.h"
 
 #include <algorithm>
@@ -422,6 +426,10 @@ struct FastGpuRuntime {
     int64_t scoreCalls = 0;      // v3.19.0：window_scores 调用次数（严格模式分块诊断）
     int64_t tileBatches = 0;     // 走 GPU 局部瓦片的批次数
     int64_t tilePositions = 0;   // 走 GPU 局部瓦片的位置数
+    // v3.19.x（strict-biome）：GPU 群系权重网格诊断
+    bool weightUsed = false;
+    int64_t weightCells = 0;
+    std::string weightSkipReason;
     bool tileDisabled = false;   // 瓦片路径失败后本轮禁用（避免重复失败开销）
     std::string bitmapSkipReason;
     std::string scoreSkipReason;
@@ -937,6 +945,9 @@ struct FastGlobalGridGpu {
     bool wantWeights = false;  // 额外物化 int64 权重数组（GPU window_scores 输入）
     bool bitmapUsed = false;
     std::string bitmapErr;
+    // v3.19.x（strict-biome）：全局栅格权重由 GPU 生成（严格模式）
+    bool weightUsed = false;
+    int64_t weightCells = 0;
     std::vector<uint64_t> words;    // GPU 位图 word（wantBitmap 成功时；否则 CPU 打包）
     std::vector<int64_t> weights;   // 仅 wantWeights
 };
@@ -1046,9 +1057,43 @@ bool buildGlobalGrid(const MultiFarmOptions& opts, FastAbort& abort, GlobalGrid&
     }
 
     // ---- 2) 权重前缀和（权重只在史莱姆区块上生效；GPU 表需要时同步物化权重数组） ----
+    // v3.19.x（strict-biome）：严格模式下整张权重网格由 GPU 生成（Java 1.18+
+    // multi-noise，tiled chunkWeights）；不再调用 CPU chunkWeight 回调。
     if (gpuOpt && gpuOpt->wantWeights)
         gpuOpt->weights.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
     const int stride = h + 1;
+    if (strictGpu) {
+        if (!gpuOpt || !opts.gpu) {
+            if (errOut) *errOut = "biome-weight: strict GPU weight stage not configured";
+            return false;
+        }
+        std::vector<int64_t> gpuWeights;
+        std::string weightErr;
+        int64_t weightCells = 0;
+        if (!computeGpuChunkWeightGrid(*opts.gpu, opts, grid.minCX, grid.minCZ, w, h, gpuWeights,
+                                       &weightErr, &weightCells)) {
+            if (errOut) *errOut = "biome-weight: " + weightErr;
+            return false;
+        }
+        gpuOpt->weightUsed = true;
+        gpuOpt->weightCells = weightCells;
+        if (gpuOpt->wantWeights) gpuOpt->weights = gpuWeights;
+        for (int lx = 0; lx < w; ++lx) {
+            const int64_t* prevRow = grid.prefix.data() + static_cast<size_t>(lx) * stride;
+            int64_t* curRow = grid.prefix.data() + static_cast<size_t>(lx + 1) * stride;
+            int64_t rowAcc = 0;
+            for (int lz = 0; lz < h; ++lz) {
+                const size_t at = static_cast<size_t>(lz) * static_cast<size_t>(w) +
+                                  static_cast<size_t>(lx);
+                // CPU build() only adds weight on slime chunks; mirror that in the prefix.
+                const int64_t wv = grid.slime[at] ? gpuWeights[at] : 0;
+                if (gpuOpt->wantWeights) gpuOpt->weights[at] = wv;
+                rowAcc += wv;
+                curRow[lz + 1] = prevRow[lz + 1] + rowAcc;
+            }
+        }
+        return true;
+    }
     int64_t cellsDone = 0;
     for (int lx = 0; lx < w; ++lx) {
         if ((cellsDone & 4095) == 0 && abort.check()) return false;
@@ -1130,6 +1175,17 @@ void clusterDenseTileTasks(const SmallRect* tasks, int count, std::vector<std::p
 
 enum class GpuTileBuildStatus { NotApplicable, Ok, Aborted, Failed };
 
+// v3.19.x（strict-biome）：局部瓦片构建同时包含 GPU 位图与 GPU 群系权重；tileErr 以
+// "biome-weight: " 开头时属于群系权重阶段，否则归为位图阶段（严格失败 error 的 stage 名）。
+std::string fastTileFailureText(const char* bitmapPrefix, const std::string& tileErr)
+{
+    static const char kPrefix[] = "biome-weight: ";
+    if (tileErr.rfind(kPrefix, 0) == 0)
+        return std::string("biome-weight failed: ") + tileErr.substr(sizeof(kPrefix) - 1);
+    return std::string(bitmapPrefix) +
+           (tileErr.empty() ? std::string("unknown GPU error") : tileErr);
+}
+
 // v3.19.0（strict-backend）：为给定区块矩形构建 GPU 瓦片（一次 scanRectWords + 一次按区块
 // 去重的权重回调）。严格模式与普通模式共用；严格模式的单位置栅格、剩余位置也走这里
 // （不再调用 CPU isSlimeChunk 回调）。tile.words 保留 GPU 打包位图，供严格模式
@@ -1179,19 +1235,36 @@ GpuTileBuildStatus buildGpuTileRegion(const MultiFarmOptions& opts, int minCX, i
                 ((word >> (static_cast<unsigned>(lx) & 63U)) & 1ULL) ? 1 : 0;
         }
     }
-    // 权重回调按区块去重：瓦片 bbox 内每个史莱姆区块只调用一次（串行调用线程）。
-    int64_t slimeSeen = 0;
-    for (int lx = 0; lx < w; ++lx) {
-        const int cx = minCX + lx;
-        for (int lz = 0; lz < h; ++lz) {
-            const size_t at =
-                static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx);
-            if (!tile.slime[at]) continue;
-            if ((slimeSeen++ & 511) == 0 && abort.check()) return GpuTileBuildStatus::Aborted;
-            const double wvRaw = opts.chunkWeight(cx, minCZ + lz);
-            if (wvRaw > 0.0 && std::isfinite(wvRaw)) {
-                tile.weight[at] =
-                    static_cast<int64_t>(std::llround(wvRaw * static_cast<double>(kWeightScale)));
+    // 权重：CPU 路径按区块去重，瓦片 bbox 内每个史莱姆区块只调用一次；严格 GPU 模式
+    // （v3.19.x strict-biome）用 GPU chunkWeights 整块生成，非史莱姆格清零以与 CPU
+    // RasterStorage::build() 的前缀和口径逐位一致。
+    if (gpuRt.strict) {
+        std::vector<int64_t> gpuWeights;
+        std::string weightErr;
+        int64_t weightCells = 0;
+        if (!computeGpuChunkWeightGrid(*opts.gpu, opts, minCX, minCZ, w, h, gpuWeights,
+                                       &weightErr, &weightCells)) {
+            if (err) *err = "biome-weight: " + weightErr;
+            return GpuTileBuildStatus::Failed;
+        }
+        for (size_t at = 0; at < tile.weight.size(); ++at)
+            tile.weight[at] = tile.slime[at] ? gpuWeights[at] : 0;
+        gpuRt.weightUsed = true;
+        gpuRt.weightCells += weightCells;
+    } else {
+        int64_t slimeSeen = 0;
+        for (int lx = 0; lx < w; ++lx) {
+            const int cx = minCX + lx;
+            for (int lz = 0; lz < h; ++lz) {
+                const size_t at =
+                    static_cast<size_t>(lz) * static_cast<size_t>(w) + static_cast<size_t>(lx);
+                if (!tile.slime[at]) continue;
+                if ((slimeSeen++ & 511) == 0 && abort.check()) return GpuTileBuildStatus::Aborted;
+                const double wvRaw = opts.chunkWeight(cx, minCZ + lz);
+                if (wvRaw > 0.0 && std::isfinite(wvRaw)) {
+                    tile.weight[at] =
+                        static_cast<int64_t>(std::llround(wvRaw * static_cast<double>(kWeightScale)));
+                }
             }
         }
     }
@@ -2055,6 +2128,9 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     result.gpuRequested = gpuRt.requested;
     result.gpuUsed = false;
     result.gpuScoreUsed = false;
+    // v3.19.x（strict-biome）：与精确档一致，fast 结果也必须如实报告严格模式标志
+    // （此前 fast 只设置了 gpuRt.strict，未回填 result.gpuStrict）。
+    result.gpuStrict = opts.gpuRequired;
 
     auto fail = [&](const char* why) {
         result.ok = false;
@@ -2069,12 +2145,17 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
         result.gpuScoreUsed = gpuRt.scoreUsed;
         result.gpuBitmapCells = gpuRt.bitmapCells;
         result.gpuScoreCandidates = gpuRt.scoreUsed ? gpuRt.scoreCandidates : 0;
+        result.gpuWeightUsed = gpuRt.weightUsed;
+        result.gpuWeightCells = gpuRt.weightCells;
         if (!gpuRt.bitmapUsed && gpuRt.bitmapSkipReason.empty())
             gpuRt.bitmapSkipReason = "strict GPU mode: " + why;
         if (!gpuRt.scoreUsed && gpuRt.scoreSkipReason.empty())
             gpuRt.scoreSkipReason = "strict GPU mode: " + why;
+        if (!gpuRt.weightUsed && gpuRt.weightSkipReason.empty())
+            gpuRt.weightSkipReason = "strict GPU mode: " + why;
         result.gpuBitmapSkipReason = gpuRt.bitmapSkipReason;
         result.gpuScoreSkipReason = gpuRt.scoreSkipReason;
+        result.gpuWeightSkipReason = gpuRt.weightSkipReason;
         // 失败的计划不返回任何部分结果（调用方以 ok=false + error 判定；不伪装成功）。
         result.best.clear();
         result.complete = false;
@@ -2179,8 +2260,7 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             const GpuTileBuildStatus st =
                 buildGpuSingleTile(opts, small, initAbort, gpuRt, initTile, &tileErr);
             if (st != GpuTileBuildStatus::Ok) {
-                return failStrict("initial solution GPU bitmap failed: " +
-                                  (tileErr.empty() ? std::string("unknown GPU error") : tileErr));
+                return failStrict(fastTileFailureText("initial solution GPU bitmap failed: ", tileErr));
             }
             gpuStorage.buildFromTile(opts, small, initTile);
         } else {
@@ -2306,6 +2386,10 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             buildGlobalGrid(opts, abortState, grid, &gridGpu, gpuRt.strict, &globalErr);
         globalBuildUs = nowUs() - t0;
         if (gridGpu.bitmapUsed) gpuRt.noteBitmapUsed(static_cast<int64_t>(grid.w) * grid.h);
+        if (gridGpu.weightUsed) {
+            gpuRt.weightUsed = true;
+            gpuRt.weightCells += gridGpu.weightCells;
+        }
         if (built) {
             useGlobal = true;
         } else {
@@ -2318,6 +2402,11 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
             // 只有明确 GPU 阶段错误（globalErr 非空）才硬失败。这样不会把主阶段软截止误判成
             // 严格 GPU 失败，也不会因此改走 CPU（中止后主搜索不再执行）。
             if (gpuRt.strict && !globalErr.empty()) {
+                if (globalErr.rfind("biome-weight: ", 0) == 0) {
+                    const std::string wmsg = globalErr.substr(std::strlen("biome-weight: "));
+                    gpuRt.weightSkipReason = "strict GPU mode: " + wmsg;
+                    return failStrict("biome-weight failed: " + wmsg);
+                }
                 // v3.19.0（strict-backend）：全局 GPU 位图是必需阶段；失败即计划失败，
                 // 不改走 CPU isSlimeChunk 位图。取消/超时仍按快速档语义返回当前已知解。
                 if (gpuRt.bitmapSkipReason.empty()) gpuRt.bitmapSkipReason = globalErr;
@@ -2527,9 +2616,8 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                                                abortState, gpuRt, gpuTileScratch, &tileErr);
                         if (st == GpuTileBuildStatus::Aborted) return false;
                         if (st != GpuTileBuildStatus::Ok) {
-                            abortState.fail("local position GPU bitmap failed: " +
-                                            (tileErr.empty() ? std::string("unknown GPU error")
-                                                             : tileErr));
+                            abortState.fail(fastTileFailureText(
+                                "local position GPU bitmap failed: ", tileErr));
                             return false;
                         }
                         storages[static_cast<size_t>(i)].buildFromTile(
@@ -2595,9 +2683,8 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                                 return false;
                             } else if (status == GpuTileBuildStatus::Failed) {
                                 // v3.19.0：严格模式不接受「瓦片失败后改走 CPU」的静默回退。
-                                abortState.fail("dense GPU tile bitmap failed: " +
-                                                (tileErr.empty() ? std::string("unknown GPU error")
-                                                                 : tileErr));
+                                abortState.fail(fastTileFailureText(
+                                    "dense GPU tile bitmap failed: ", tileErr));
                                 return false;
                             } else {
                                 // NotApplicable（与分簇门槛不一致的防御分支）：仍逐个用 GPU 位图。
@@ -3044,6 +3131,11 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
                     "strict GPU mode: run ended before GPU window scoring (cancelled or time "
                     "budget exhausted)";
             }
+            if (!gpuRt.weightUsed && gpuRt.weightSkipReason.empty()) {
+                gpuRt.weightSkipReason =
+                    "strict GPU mode: run ended before GPU biome weights were materialized "
+                    "(cancelled or time budget exhausted)";
+            }
         } else {
         if (!gpuRt.bitmapUsed) {
             if (!gpuRt.tileSkipReason.empty()) {
@@ -3071,9 +3163,15 @@ MultiFarmResult planMultiFarmFast(const MultiFarmOptions& opts)
     result.gpuScoreCandidates = gpuRt.scoreUsed ? gpuRt.scoreCandidates : 0;
     result.gpuBitmapSkipReason = gpuRt.bitmapSkipReason;
     result.gpuScoreSkipReason = gpuRt.scoreSkipReason;
+    result.gpuWeightUsed = gpuRt.weightUsed;
+    result.gpuWeightCells = gpuRt.weightCells;
+    result.gpuWeightSkipReason = gpuRt.weightSkipReason;
     result.cancelled = cancelledByUser;
     result.complete = !cancelledByUser && !outOfTime && converged && anySmall;
     result.scoreStats = merger.stats();   // v3.15.2（sim-upper）：最终逐采样位置得分统计
+    if (gpuRt.strict && result.complete && !gpuRt.weightUsed) {
+        return failStrict("biome-weight failed: strict run completed without full GPU weight coverage");
+    }
     if (result.best.empty()) {
         if (gpuRt.strict) return failStrict("run ended before any feasible plan was found");
         return fail("no feasible plan");

@@ -4,6 +4,8 @@
 分支/worktree：`feat/strict-biome`（基于 `682baca`，隔离 worktree `C:\Temp\sf_wt_biome`）
 性质：**独立可行性/原型研究**，未改任何生产 planner / GUI / GpuSession；原型只在 `tools/biome_gpu/`。
 状态：**1.18+ 路径已验证可行（逐位一致）**；1.0–1.17 图层链未移植（仅加权环形需要）。
+后续：`feat/strict-biome-prod` 已把 1.18+ 路径生产化接入 multi-farm exact/fast，见
+`docs/planning/strict_biome_prod_notes.md`（API、selfCheck、planner 接线与剩余边界）。
 
 ---
 

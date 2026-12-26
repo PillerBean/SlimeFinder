@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "core/GpuBiomeWeight.h"
+
 namespace slimegpu {
 
 // 设备信息（用于展示/选优，均为普通类型，便于跨模块使用）
@@ -74,8 +76,9 @@ public:
     // v3.19.0（strict-backend）：严格自检。实际执行并 CPU 对拍：
     //   - 设备必须是真实 CL_DEVICE_TYPE_GPU（非 CPU / 加速器）
     //   - 所有模式必需的内核都必须存在（缺任一 → 失败并给出内核名）
-    //   - Java/Bedrock 字节与打包字扫描、window_scores、multi_farm_top_candidates、
-    //     sample_ring_scores、annulus_cov、pattern_stream、density_stream(_h1)、
+//   - Java/Bedrock 字节与打包字扫描、window_scores、multi_farm_top_candidates、
+//     biome_weights_grid（v3.19.x，Java 1.18+ 群系权重；同时强制 cl_khr_fp64）、
+//     sample_ring_scores、annulus_cov、pattern_stream、density_stream(_h1)、
     //     H1 相位（fill1/stage1、fill15/stage15、packed fillc15/stagec15）等 CPU parity
     //   - 一次有界（≤64MiB，按 maxMemAlloc 收缩）的分配/写入/回读探针
     // report 非空时写入逐项 PASS/FAIL 人类可读报告；失败时 err 给出首个具体原因。
@@ -204,6 +207,15 @@ public:
                        std::vector<int64_t>& outScores, std::vector<int32_t>& outIndices,
                        std::string* err);
 
+    // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格在 GPU 上生成。
+    // 输入见 core/GpuBiomeWeight.h（默认/巨大化、large biomes、single biome；scale 1/4）。
+    // 输出 w*h 个 int64（行主序，1e9 定点），逐格等于 CPU 回调
+    //   llround(spawnWeight(biomeAtY(bx, weightY, bz, scale), platform) * 1e9)
+    // 负 biome id → 0；非正/非有限权重 → 0。需要 biome_weights_grid 内核与
+    // cl_khr_fp64（自检强制）；失败返回 false 并写入 err（严格模式不得回退 CPU）。
+    bool chunkWeights(const slime::ChunkWeightRequest& req, std::vector<int64_t>& out,
+                      std::string* err);
+
     // v3.7.6：环形覆盖（占用图逐行前缀和 → 每个候选中心的环带格数）
     bool annulusCoverage(const int* pref2d, int w, int h, int originX, int originZ, int step, int nx,
                          int nz, int firstX, int firstZ, int innerRadius, int outerRadius,
@@ -230,6 +242,7 @@ private:
     bool initImpl(std::string* err); // init() 的内部实现（由 init 的异常兜底包裹）
 
     bool buildProgram(std::string* err);
+    bool buildBiomeProgram(std::string* err);
     bool ensureOutBuffer(size_t bytes, std::string* err);
     bool runScan(int version, int64_t seed, int minX, int minZ, int w, int h,
                  std::vector<uint8_t>& out, std::string* err);

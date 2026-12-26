@@ -183,6 +183,29 @@ public:
         }
         return true;
     }
+    // v3.19.x（strict-biome）：严格模式 GPU 群系权重（与 hashWeight 回调同口径）。
+    bool chunkWeights(const ChunkWeightRequest& req, std::vector<int64_t>& out,
+                      std::string*) const override
+    {
+        if (req.w <= 0 || req.h <= 0 || req.stepX != 16 || req.stepZ != 16 || req.scale != 1 ||
+            req.worldGenType != 0 || req.weightY != -63)
+            return false;
+        const auto fd = [](int a, int b) {
+            const int q = a / b;
+            const int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        out.assign(static_cast<size_t>(req.w) * static_cast<size_t>(req.h), 0);
+        for (int iz = 0; iz < req.h; ++iz) {
+            for (int ix = 0; ix < req.w; ++ix) {
+                const int cx = fd(req.originBlockX + ix * req.stepX, 16);
+                const int cz = fd(req.originBlockZ + iz * req.stepZ, 16);
+                out[static_cast<size_t>(iz) * req.w + static_cast<size_t>(ix)] =
+                    static_cast<int64_t>(std::llround(hashWeight(cx, cz) * 1e9));
+            }
+        }
+        return true;
+    }
 };
 
 // v3.19.0（strict-backend）：带 GPU top-K 的 MockGpu —— 严格模式要求位图/窗口得分/候选池
@@ -253,6 +276,7 @@ MultiFarmOptions makeOptions(const Case& c)
         o.isSlimeChunk = [](int, int) { return true; };
     }
     o.chunkWeight = [](int cx, int cz) { return hashWeight(cx, cz); };
+    o.javaVersionId = 5; // 1.18.2: GPU biome weights need a concrete 1.18+ version id
     return o;
 }
 

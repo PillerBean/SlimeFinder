@@ -114,6 +114,8 @@ static bool plansWellFormed(const MultiFarmResult& r, int portalCount, int searc
     return true;
 }
 
+static double strictHashWeight(int cx, int cz);
+
 class MockGpu : public GpuScan {
 public:
     MockGpu() = default;
@@ -130,6 +132,8 @@ public:
     bool failBitmap = false;
     bool failScore = false;
     bool failTopK = false;
+    bool failWeight = false;
+    mutable int weightCalls = 0;
     int failTopKAtCall = -1;   // 1-based；-1 = 不注入
     bool scanRect(Version, int64_t, int, int, int, int, std::vector<uint8_t>&, std::string*) const override
     {
@@ -191,6 +195,39 @@ public:
                     }
                 }
                 out[static_cast<size_t>(iz) * nxCount + ix] = total;
+            }
+        }
+        return true;
+    }
+    // v3.19.x（strict-biome）：严格模式的 GPU 群系权重网格（1e9 定点）。
+    // 与 strictGpuOptions() 的 chunkWeight 回调同口径（strictHashWeight）。
+    bool chunkWeights(const ChunkWeightRequest& req, std::vector<int64_t>& out,
+                      std::string* err) const override
+    {
+        ++weightCalls;
+        if (failWeight) {
+            if (err) *err = "injected biome-weight failure";
+            return false;
+        }
+        if (req.w <= 0 || req.h <= 0 || req.stepX <= 0 || req.stepZ <= 0 || req.scale != 1 ||
+            req.worldGenType != 0 || req.weightY != -63 || req.javaVersionId != 5) {
+            if (err) *err = "unexpected chunkWeights request";
+            return false;
+        }
+        const auto fd = [](int a, int b) {
+            const int q = a / b;
+            const int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        out.assign(static_cast<size_t>(req.w) * static_cast<size_t>(req.h), 0);
+        for (int iz = 0; iz < req.h; ++iz) {
+            for (int ix = 0; ix < req.w; ++ix) {
+                const int bx = req.originBlockX + ix * req.stepX;
+                const int bz = req.originBlockZ + iz * req.stepZ;
+                const int cx = fd(bx, 16);
+                const int cz = fd(bz, 16);
+                out[static_cast<size_t>(iz) * req.w + static_cast<size_t>(ix)] =
+                    static_cast<int64_t>(std::llround(strictHashWeight(cx, cz) * 1e9));
             }
         }
         return true;
@@ -267,6 +304,7 @@ static MultiFarmOptions strictGpuOptions(int portalCount, int searchHalf, int sc
 {
     MultiFarmOptions o = unlimitedOptions(portalCount, searchHalf, scatterHalf, threads);
     o.chunkWeight = [](int cx, int cz) { return strictHashWeight(cx, cz); };
+    o.javaVersionId = 5; // 1.18.2: GPU biome weights need a concrete 1.18+ version id
     return o;
 }
 
@@ -832,8 +870,10 @@ int main()
         check(rs.ok && rs.complete && !rs.best.empty(), "strict: gpu plan ok/complete");
         check(rs.gpuStrict, "strict: gpuStrict flag set");
         check(rs.gpuUsed && rs.gpuScoreUsed && rs.gpuTopKUsed, "strict: all gpu stages used");
+        check(rs.gpuWeightUsed && rs.gpuWeightCells > 0 && gpu.weightCalls == 1,
+              "strict: GPU biome weight grid used exactly once (CPU chunkWeight bypassed)");
         check(rs.gpuBitmapSkipReason.empty() && rs.gpuScoreSkipReason.empty() &&
-                  rs.gpuTopKSkipReason.empty(),
+                  rs.gpuTopKSkipReason.empty() && rs.gpuWeightSkipReason.empty(),
               "strict: no skip reasons on success");
         check(rs.gpuTopKTotalPositions == 961 && rs.gpuTopKPositions == 961,
               "strict: gpu top-K covers all 961 positions");
@@ -1015,6 +1055,20 @@ int main()
         const MultiFarmResult rb = planMultiFarm(sb);
         check(!rb.ok && rb.error.find("bitmap") != std::string::npos,
               "strict fail: bitmap failure reported with stage");
+
+        // v3.19.x（strict-biome）：GPU 群系权重失败 → biome-weight 阶段失败（绝不回退 CPU）。
+        MockGpu gpuWeight;
+        gpuWeight.failWeight = true;
+        MultiFarmOptions sw = strictGpuOptions(2, 128, 32, 1);
+        sw.gpu = &gpuWeight;
+        sw.gpuRequired = true;
+        const MultiFarmResult rw = planMultiFarm(sw);
+        check(!rw.ok && rw.error.find("strict GPU mode") != std::string::npos &&
+                  rw.error.find("biome-weight") != std::string::npos &&
+                  rw.error.find("injected biome-weight failure") != std::string::npos,
+              "strict fail: biome-weight failure reported with stage+reason");
+        check(gpuWeight.weightCalls == 1 && !rw.gpuWeightSkipReason.empty(),
+              "strict fail: biome-weight attempted once, skip reason populated");
 
         MockGpu gpuScore;
         gpuScore.failScore = true;

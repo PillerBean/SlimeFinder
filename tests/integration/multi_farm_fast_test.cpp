@@ -96,6 +96,7 @@ public:
     bool failScores = false;
     int failWordsAfter = -1;   // >=0：前 N 次 scanRectWords 成功，之后失败
     int failScoresAfter = -1;  // >=0：前 N 次 windowScores 成功，之后失败
+    bool failWeights = false;
     bool enforceScoreLimit = false;  // 按真实 GpuSession::windowScores 的显存公式限制候选数
     uint64_t vramBytes = 10ULL * 1024 * 1024 * 1024;
 
@@ -184,9 +185,41 @@ public:
         return true;
     }
 
+    // v3.19.x（strict-biome）：严格模式整网格 GPU 群系权重（与 SynthWorld::weight 同口径）。
+    bool chunkWeights(const ChunkWeightRequest& req, std::vector<int64_t>& out,
+                      std::string* err) const override
+    {
+        ++weightCalls;
+        if (failWeights) {
+            if (err) *err = "injected biome-weight failure";
+            return false;
+        }
+        if (req.w <= 0 || req.h <= 0 || req.stepX != 16 || req.stepZ != 16 || req.scale != 1 ||
+            req.worldGenType != 0 || req.weightY != -63 || req.javaVersionId != 5) {
+            if (err) *err = "unexpected chunkWeights request";
+            return false;
+        }
+        const auto fd = [](int a, int b) {
+            const int q = a / b;
+            const int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        out.assign(static_cast<size_t>(req.w) * static_cast<size_t>(req.h), 0);
+        for (int iz = 0; iz < req.h; ++iz) {
+            for (int ix = 0; ix < req.w; ++ix) {
+                const int cx = fd(req.originBlockX + ix * req.stepX, 16);
+                const int cz = fd(req.originBlockZ + iz * req.stepZ, 16);
+                out[static_cast<size_t>(iz) * req.w + static_cast<size_t>(ix)] =
+                    static_cast<int64_t>(std::llround(m_world.weight(cx, cz) * 1e9));
+            }
+        }
+        return true;
+    }
+
     mutable std::atomic<int> calls{ 0 };
     mutable std::atomic<int> wordCalls{ 0 };
     mutable std::atomic<int> scoreCalls{ 0 };
+    mutable std::atomic<int> weightCalls{ 0 };
     mutable std::atomic<int> maxScoreCallCandidates{ 0 };
 
 private:
@@ -208,11 +241,12 @@ MultiFarmOptions synthOptions(const SynthWorld& world, int searchHalf, int scatt
     o.timeBudgetMs = budgetMs;
     o.isSlimeChunk = [&world](int cx, int cz) { return world.isSlime(cx, cz); };
     o.chunkWeight = [&world](int cx, int cz) { return world.weight(cx, cz); };
+    o.javaVersionId = 5; // 1.18.2: GPU biome weights need a concrete 1.18+ version id
     return o;
 }
 
 // v3.19.0（strict-backend）：统计 CPU 回调调用次数的选项包装。
-// 严格 GPU 模式应 0 次 isSlimeChunk（位图全部来自 GPU）；chunkWeight 仍为 CPU 群系权重。
+// 严格 GPU 模式应 0 次 isSlimeChunk 且 0 次 chunkWeight（位图 + 群系权重均来自 GPU）。
 struct CpuCallbackCounts {
     std::atomic<int> slime{ 0 };
     std::atomic<int> weight{ 0 };
@@ -709,13 +743,15 @@ int main()
         check(rg.ok && rg.complete && !rg.best.empty(), "strict global: GPU plan converged");
         check(rg.gpuRequested && rg.gpuUsed && rg.gpuScoreUsed,
               "strict global: bitmap + score table used");
-        check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty(),
+        check(rg.gpuWeightUsed && rg.gpuWeightCells > 0, "strict global: GPU biome weight grid used");
+        check(rg.gpuBitmapSkipReason.empty() && rg.gpuScoreSkipReason.empty() &&
+                  rg.gpuWeightSkipReason.empty(),
               "strict global: no skip reasons on success");
         check(rg.gpuBitmapCells > 0 && rg.gpuScoreCandidates > 0,
               "strict global: diagnostic counters");
         check(gpuCounts.slime.load() == 0, "strict global: zero CPU isSlimeChunk calls");
-        check(gpuCounts.weight.load() > 0, "strict global: CPU biome weights still used");
-        check(gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
+        check(gpuCounts.weight.load() == 0, "strict global: zero CPU chunkWeight calls");
+        check(gpu.weightCalls.load() > 0 && gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
               "strict global: GPU APIs called");
         check(gpu.scoreCalls.load() == 1, "strict global: small table fits in one GPU chunk");
         bool same = rc.best.size() == rg.best.size();
@@ -737,6 +773,8 @@ int main()
               "strict low vram: GPU bitmap + chunked score table used");
         check(gpuLow.scoreCalls.load() >= 2, "strict low vram: table split into multiple GPU chunks");
         check(lowCounts.slime.load() == 0, "strict low vram: zero CPU isSlimeChunk calls");
+        check(lowCounts.weight.load() == 0 && gpuLow.weightCalls.load() > 0,
+              "strict low vram: GPU biome weights, zero CPU chunkWeight calls");
         check(samePlan(rc.best.front(), rl.best.front()), "strict low vram: plan bit-identical to CPU");
 
         // 非严格模式（历史行为）：同一低显存 fake 下整表超限 → 记录 skip reason 并改用
@@ -855,11 +893,13 @@ int main()
         check(!r.complete, "strict full map: small budget not complete");
         check(r.gpuRequested && r.gpuUsed && r.gpuScoreUsed,
               "strict full map: GPU bitmap+score used");
-        check(r.gpuBitmapSkipReason.empty() && r.gpuScoreSkipReason.empty(),
+        check(r.gpuWeightUsed && r.gpuWeightCells > 0, "strict full map: GPU biome weights used");
+        check(r.gpuBitmapSkipReason.empty() && r.gpuScoreSkipReason.empty() &&
+                  r.gpuWeightSkipReason.empty(),
               "strict full map: no skip reasons on success");
         check(counts.slime.load() == 0, "strict full map: zero CPU isSlimeChunk calls");
-        check(counts.weight.load() > 0, "strict full map: CPU biome weights recorded");
-        check(gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
+        check(counts.weight.load() == 0, "strict full map: zero CPU chunkWeight calls");
+        check(gpu.weightCalls.load() > 0 && gpu.wordCalls.load() > 0 && gpu.scoreCalls.load() > 0,
               "strict full map: GPU bitmap + window_scores called");
         check(elapsed <= 300 * 3 / 2 + 700, "strict full map: budget respected (+GPU overhead grace)");
 
@@ -875,6 +915,8 @@ int main()
         check(rm.ok && !rm.best.empty(), "strict tight-budget medium: local GPU plan ok");
         check(rm.gpuUsed && rm.gpuScoreUsed, "strict tight-budget medium: GPU bitmap+score used");
         check(medCounts.slime.load() == 0, "strict tight-budget medium: zero CPU isSlimeChunk calls");
+        check(medCounts.weight.load() == 0 && gpuMed.weightCalls.load() > 0,
+              "strict tight-budget medium: GPU biome weights, zero CPU chunkWeight calls");
         check(gpuMed.scoreCalls.load() > 0,
               "strict tight-budget medium: per-position GPU window_scores called");
 
@@ -910,6 +952,26 @@ int main()
         check(badScoreCounts.slime.load() == 0,
               "strict full map: no CPU bitmap fallback on score failure");
         check(!rb2.gpuScoreSkipReason.empty(), "strict full map: score skip reason on failure");
+
+        // v3.19.x（strict-biome）：局部 GPU 群系权重失败（初始解瓦片）→ biome-weight 阶段失败，
+        // 绝不回退 CPU chunkWeight；error 点名阶段与注入原因。
+        SynthMockGpu badWeight(world);
+        badWeight.failWeights = true;
+        CpuCallbackCounts badWeightCounts;
+        MultiFarmOptions b3 = countedSynthOptions(world, 30000000, 128, 4, 300, badWeightCounts);
+        b3.gpu = &badWeight;
+        b3.gpuRequired = true;
+        const MultiFarmResult rb3 = planMultiFarm(b3);
+        check(!rb3.ok && rb3.best.empty(), "strict full map: local GPU weight failure fails plan");
+        const std::string bwMsg =
+            "strict full map: biome-weight failure error names stage+reason: " + rb3.error;
+        check(rb3.error.find("strict GPU mode") != std::string::npos &&
+                  rb3.error.find("biome-weight") != std::string::npos &&
+                  rb3.error.find("injected biome-weight failure") != std::string::npos,
+              bwMsg.c_str());
+        check(badWeightCounts.weight.load() == 0 && badWeight.weightCalls.load() >= 1,
+              "strict full map: GPU weight attempted, zero CPU chunkWeight fallback");
+        check(!rb3.gpuWeightSkipReason.empty(), "strict full map: weight skip reason populated");
     }
 
     // 19) v3.19.0（strict-backend）：取消语义：预先取消的严格 GPU 全图计划仍返回中心可行解
@@ -925,6 +987,8 @@ int main()
         const MultiFarmResult r = planMultiFarm(o);
         check(r.ok && !r.best.empty() && r.cancelled, "strict pre-cancel: non-empty cancelled plan");
         check(counts.slime.load() == 0, "strict pre-cancel: zero CPU isSlimeChunk calls");
+        check(counts.weight.load() == 0 && gpu.weightCalls.load() > 0,
+              "strict pre-cancel: initial GPU weights, zero CPU chunkWeight calls");
         check(r.gpuUsed && !r.gpuScoreUsed, "strict pre-cancel: initial GPU bitmap, no score table yet");
         check(!r.gpuScoreSkipReason.empty(), "strict pre-cancel: skip reason explains early end");
         check(gpu.scoreCalls.load() == 0, "strict pre-cancel: no window_scores call before cancel");

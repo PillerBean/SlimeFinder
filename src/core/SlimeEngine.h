@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "core/GpuBiomeWeight.h"
+
 namespace slime {
 
 class CacheManager;
@@ -142,6 +144,18 @@ public:
                               std::string* err) const
     {
         (void)p; (void)out; (void)err;
+        return false;
+    }
+
+    // v3.19.x（strict-biome）：整网格群系权重在 GPU 上生成（Java 1.18+ multi-noise）。
+    // 输出 w*h 个 int64，单位 1e9 定点；逐格等于
+    //   llround(spawnWeight(biomeAtY(bx, weightY, bz, scale), platform) * 1e9)
+    // 且与 MultiFarmPlanner 的 chunkWeight 回调网格逐位一致（负 biome id → 0；
+    // 非正/非有限权重 → 0）。默认不支持（返回 false）；严格模式不得回退 CPU。
+    virtual bool chunkWeights(const struct ChunkWeightRequest& req, std::vector<int64_t>& out,
+                              std::string* err) const
+    {
+        (void)req; (void)out; (void)err;
         return false;
     }
 

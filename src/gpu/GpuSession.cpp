@@ -5,6 +5,12 @@
 #include "utils/SehGuard.h"
 #include "gpu/ClApi.h"
 #include "slime_kernel_embed.h" // 生成的 kSlimeKernelSource（源自 slime_kernel.cl）
+#include "biome_kernel_embed.h" // v3.19.x: kBiomeKernelSource（源自 biome_kernel.cl）
+
+#include "core/BiomeMap.h"     // v3.19.x: selfCheck CPU reference for biome weights
+#include "core/GpuBiomeWeight.h"
+#include "core/SpawnWeights.h"
+#include "gpu/GpuBiome.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -17,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -243,6 +250,30 @@ struct GpuSession::Impl {
     cl_kernel kBedrock = nullptr;
     cl_mem outBuf = nullptr;
     size_t outCap = 0;
+
+    // v3.19.x（strict-biome）：Java 1.18+ 群系权重（独立 OpenCL program，需 cl_khr_fp64）。
+    cl_program biomeProgram = nullptr;
+    cl_kernel kBiomeWeights = nullptr;
+    std::string biomeBuildError; // 若构建失败：原因（用于 selfCheck / chunkWeights 报错）
+    // 最近一次 chunkWeights 的 per-seed 表缓存（同一 seed/version/worldgen/platform 复用）。
+    bool biomeCacheValid = false;
+    int biomeJavaVersionId = -1;
+    int64_t biomeSeed = 0;
+    int biomeWorldGenType = -1;
+    int biomeSingleBiomeId = -1;
+    int biomeWeightPlatform = -1;
+    int biomeBtLen = 0;
+    int biomeBtOrder = 0;
+    int biomeBtPlus1 = 0;
+    int biomeSplRoot = -1;
+    int biomeSingleIdArg = -1;
+    uint64_t biomeVoronoiSha = 0;
+    // 0 octData, 1 perm, 2 permH2, 3 octStart, 4 octCount, 5 noiseAmp,
+    // 6 splLoc, 7 splDer, 8 splMeta, 9 btSteps, 10 btParam, 11 btNodes, 12 weightLut
+    cl_mem biomeBuf[13] = {};
+    cl_mem biomeOutBuf = nullptr;
+    size_t biomeOutCap = 0;
+
     cl_platform_id platform = nullptr;
     cl_device_id device = nullptr;
 };
@@ -273,6 +304,12 @@ GpuSession::~GpuSession()
     if (m_impl->kMultiFarmTopK) m_impl->api.pfnReleaseKernel(m_impl->kMultiFarmTopK);
     if (m_impl->prefBuf) m_impl->api.pfnReleaseMemObject(m_impl->prefBuf);
     if (m_impl->kBedrock) m_impl->api.pfnReleaseKernel(m_impl->kBedrock);
+    // v3.19.x（strict-biome）：群系权重 program / kernel / 缓存缓冲。
+    for (cl_mem m : m_impl->biomeBuf)
+        if (m) m_impl->api.pfnReleaseMemObject(m);
+    if (m_impl->biomeOutBuf) m_impl->api.pfnReleaseMemObject(m_impl->biomeOutBuf);
+    if (m_impl->kBiomeWeights) m_impl->api.pfnReleaseKernel(m_impl->kBiomeWeights);
+    if (m_impl->biomeProgram) m_impl->api.pfnReleaseProgram(m_impl->biomeProgram);
     if (m_impl->program) m_impl->api.pfnReleaseProgram(m_impl->program);
     if (m_impl->outBuf) m_impl->api.pfnReleaseMemObject(m_impl->outBuf);
     if (m_impl->queue) m_impl->api.pfnReleaseCommandQueue(m_impl->queue);
@@ -614,8 +651,68 @@ bool GpuSession::buildProgram(std::string* err)
         if (err) *err = m_lastError;
         return false;
     }
+    // v3.19.x（strict-biome）：独立编译群系权重 program。失败不阻止主 program
+    // 初始化（其余 GPU 内核仍可用）；selfCheck 会因缺 kernel / fp64 而失败，
+    // 带权重的严格任务因此不会启动（不静默回退 CPU）。
+    {
+        std::string biomeErr;
+        if (!buildBiomeProgram(&biomeErr)) {
+            m_impl->biomeBuildError = biomeErr;
+            if (dbgEnv()) std::fprintf(stderr, "[gpu-dbg] biome program unavailable: %s\n", biomeErr.c_str());
+        }
+    }
     // v3.3.1：GPU 密度匹配内核开发已暂停（代码移至 src/gpu/experimental/，作为 v3.4.0 起点），
     // 本模块只保留扫描内核；密度匹配恒走 CPU 路径（引擎侧接口默认返回 false）。
+    return true;
+}
+
+// v3.19.x（strict-biome）：编译独立的 biome_weights_grid 程序。
+// 需要 cl_khr_fp64；缺失/编译失败时仅记录 biomeBuildError（不使主会话失败）。
+bool GpuSession::buildBiomeProgram(std::string* err)
+{
+    auto fail = [&](const std::string& why) {
+        m_impl->biomeBuildError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_impl) return false;
+    if (m_impl->kBiomeWeights) return true;
+    if (m_device.extensions.find("cl_khr_fp64") == std::string::npos) {
+        return fail("设备不支持 cl_khr_fp64（GPU 群系权重需要双精度）");
+    }
+    // 与主 program 的 makeKernel 相同的诊断开关：自检必须能验证「缺
+    // biome_weights_grid 时失败并点名」。
+    if (envDisablesKernel("biome_weights_grid"))
+        return fail("内核已被 SLIME_GPU_DISABLE_KERNELS 禁用: biome_weights_grid");
+    cl_int rc = CL_SUCCESS;
+    const char* src = kBiomeKernelSource;
+    const size_t srcLen = std::strlen(src);
+    cl_program prog = m_impl->api.pfnCreateProgramWithSource(m_impl->ctx, 1, &src, &srcLen, &rc);
+    if (!prog || rc != CL_SUCCESS) {
+        return fail(std::string("群系权重 program clCreateProgramWithSource 失败: ") + clErrorText(rc));
+    }
+    // 与主 program 相同的默认构建选项（AMD 默认 OpenCL C 2.0；CL1.2 也可编译本 kernel）。
+    // FP_CONTRACT OFF 写在 kernel 源码中，用于跨厂商逐位 parity。
+    rc = m_impl->api.pfnBuildProgram(prog, 1, &m_impl->device, nullptr, nullptr, nullptr);
+    const std::string log = buildLog(m_impl->api, prog, m_impl->device);
+    if (rc != CL_SUCCESS) {
+        std::string why = std::string("群系权重内核编译失败: ") + clErrorText(rc);
+        if (!log.empty()) why += "\n--- biome build log ---\n" + log;
+        m_impl->api.pfnReleaseProgram(prog);
+        return fail(why);
+    }
+    cl_kernel k = nullptr;
+    rc = CL_SUCCESS;
+    k = m_impl->api.pfnCreateKernel(prog, "biome_weights_grid", &rc);
+    if (!k || rc != CL_SUCCESS) {
+        if (k) m_impl->api.pfnReleaseKernel(k);
+        m_impl->api.pfnReleaseProgram(prog);
+        return fail(std::string("clCreateKernel(biome_weights_grid) 失败: ") + clErrorText(rc));
+    }
+    m_impl->biomeProgram = prog;
+    m_impl->kBiomeWeights = k;
+    m_impl->biomeBuildError.clear();
+    if (err) err->clear();
     return true;
 }
 
@@ -2925,6 +3022,200 @@ bool GpuSession::multiFarmTopK(const int64_t* scores, int nxMin, int nzMin, int 
     return true;
 }
 
+// =====================================================================================
+// v3.19.x（strict-biome）：Java 1.18+ 群系权重网格（GPU）
+//
+// 独立 biome_weights_grid kernel；输入是 per-seed noise/spline/btree 表
+// （由 GpuBiome 从 cubiomes 打包）与 256 项 1e9 定点权重 LUT。输出逐格等于
+// CPU 回调 llround(spawnWeight(biomeAtY(bx, weightY, bz, scale), platform)*1e9)。
+// 同一 seed/version/worldgen/platform 的 per-seed 表与 LUT 缓存在会话内复用；
+// 输出缓冲按需增长。调用与其它 GpuSession 接口一样由 m_impl->mu 串行化。
+// =====================================================================================
+bool GpuSession::chunkWeights(const slime::ChunkWeightRequest& req, std::vector<int64_t>& out,
+                              std::string* err)
+{
+    out.clear();
+    auto fail = [&](const std::string& why) {
+        m_lastError = why;
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_ready || !m_impl) return fail("GPU 会话未就绪，无法生成群系权重");
+    if (!m_impl->kBiomeWeights || !m_impl->biomeProgram) {
+        return fail("GPU 群系权重内核不可用（需要 cl_khr_fp64 的设备）" +
+                    (m_impl->biomeBuildError.empty() ? std::string()
+                                                     : ": " + m_impl->biomeBuildError));
+    }
+    if (req.w <= 0 || req.h <= 0) return fail("GPU 群系权重网格尺寸非法");
+    if (req.scale != 1 && req.scale != 4)
+        return fail("GPU 群系权重只支持 scale 1 或 4（收到 " + std::to_string(req.scale) + "）");
+    if (req.worldGenType < 0 || req.worldGenType > 2)
+        return fail("GPU 群系权重 worldGenType 非法");
+    if (req.worldGenType == 2 && (req.singleBiomeId < 0 || req.singleBiomeId > 255))
+        return fail("GPU 群系权重 singleBiomeId 非法");
+    if (req.stepX <= 0 || req.stepZ <= 0) return fail("GPU 群系权重步长必须为正");
+    const int64_t cells64 = static_cast<int64_t>(req.w) * static_cast<int64_t>(req.h);
+    if (cells64 <= 0 || cells64 > static_cast<int64_t>((std::numeric_limits<int>::max)()))
+        return fail("GPU 群系权重网格过大");
+    {
+        const int64_t lx = static_cast<int64_t>(req.originBlockX) +
+                           static_cast<int64_t>(req.w - 1) * static_cast<int64_t>(req.stepX);
+        const int64_t lz = static_cast<int64_t>(req.originBlockZ) +
+                           static_cast<int64_t>(req.h - 1) * static_cast<int64_t>(req.stepZ);
+        const int64_t lo = (std::numeric_limits<int>::min)();
+        const int64_t hi = (std::numeric_limits<int>::max)();
+        if (req.originBlockX < lo || req.originBlockX > hi || req.originBlockZ < lo ||
+            req.originBlockZ > hi || lx < lo || lx > hi || lz < lo || lz > hi)
+            return fail("GPU 群系权重方块坐标越界 int32");
+    }
+
+    std::lock_guard<std::mutex> lock(m_impl->mu);
+    const size_t cells = static_cast<size_t>(cells64);
+    const size_t outBytes = cells * sizeof(cl_long);
+
+    const bool cacheHit = m_impl->biomeCacheValid &&
+                          m_impl->biomeJavaVersionId == req.javaVersionId &&
+                          m_impl->biomeSeed == req.seed &&
+                          m_impl->biomeWorldGenType == req.worldGenType &&
+                          m_impl->biomeSingleBiomeId == req.singleBiomeId &&
+                          m_impl->biomeWeightPlatform == req.weightPlatform;
+    if (!cacheHit) {
+        m_impl->biomeCacheValid = false;
+        for (cl_mem& m : m_impl->biomeBuf) {
+            if (m) m_impl->api.pfnReleaseMemObject(m);
+            m = nullptr;
+        }
+        BiomeGpuData data;
+        std::string berr;
+        if (!buildBiomeGpuData(req, data, &berr))
+            return fail("构建 GPU 群系权重表失败: " + berr);
+
+        // 空表（single-biome 不需要 noise/spline/btree）用 4 字节占位，kernel 不会读取。
+        auto mk = [&](cl_mem_flags fl, size_t bytes, const void* ptr) -> cl_mem {
+            cl_int rc = CL_SUCCESS;
+            if (bytes == 0) {
+                static const uint32_t dummy = 0;
+                return m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                                                   4, const_cast<uint32_t*>(&dummy), &rc);
+            }
+            return m_impl->api.pfnCreateBuffer(m_impl->ctx, fl | CL_MEM_COPY_HOST_PTR, bytes,
+                                               const_cast<void*>(ptr), &rc);
+        };
+        cl_mem b[13] = {};
+        b[0] = mk(CL_MEM_READ_ONLY, data.octData.size() * sizeof(double), data.octData.data());
+        b[1] = mk(CL_MEM_READ_ONLY, data.perm.size(), data.perm.data());
+        b[2] = mk(CL_MEM_READ_ONLY, data.permH2.size(), data.permH2.data());
+        b[3] = mk(CL_MEM_READ_ONLY, data.octStart.size() * sizeof(int32_t), data.octStart.data());
+        b[4] = mk(CL_MEM_READ_ONLY, data.octCount.size() * sizeof(int32_t), data.octCount.data());
+        b[5] = mk(CL_MEM_READ_ONLY, data.noiseAmp.size() * sizeof(double), data.noiseAmp.data());
+        b[6] = mk(CL_MEM_READ_ONLY, data.splLoc.size() * sizeof(float), data.splLoc.data());
+        b[7] = mk(CL_MEM_READ_ONLY, data.splDer.size() * sizeof(float), data.splDer.data());
+        b[8] = mk(CL_MEM_READ_ONLY, data.splMeta.size() * sizeof(int32_t), data.splMeta.data());
+        b[9] = mk(CL_MEM_READ_ONLY, data.btSteps.size() * sizeof(uint32_t), data.btSteps.data());
+        b[10] = mk(CL_MEM_READ_ONLY, data.btParam.size() * sizeof(int32_t), data.btParam.data());
+        b[11] = mk(CL_MEM_READ_ONLY, data.btNodes.size() * sizeof(uint64_t), data.btNodes.data());
+        b[12] = mk(CL_MEM_READ_ONLY, data.weightLut.size() * sizeof(int64_t), data.weightLut.data());
+        bool ok = true;
+        for (cl_mem m : b)
+            if (!m) ok = false;
+        if (!ok) {
+            for (cl_mem m : b)
+                if (m) m_impl->api.pfnReleaseMemObject(m);
+            return fail("GPU 群系权重表缓冲分配失败（显存不足？）");
+        }
+        for (int i = 0; i < 13; ++i) m_impl->biomeBuf[i] = b[i];
+        m_impl->biomeJavaVersionId = req.javaVersionId;
+        m_impl->biomeSeed = req.seed;
+        m_impl->biomeWorldGenType = req.worldGenType;
+        m_impl->biomeSingleBiomeId = req.singleBiomeId;
+        m_impl->biomeWeightPlatform = req.weightPlatform;
+        m_impl->biomeCacheValid = true;
+        // kernel 标量参数（非 per-call 几何部分）随缓存保存，避免下次重新打包。
+        m_impl->biomeBtLen = data.btLen;
+        m_impl->biomeBtOrder = data.btOrder;
+        m_impl->biomeBtPlus1 = data.btPlus1;
+        m_impl->biomeSplRoot = data.splRoot;
+        m_impl->biomeVoronoiSha = data.voronoiSha;
+        m_impl->biomeSingleIdArg = data.singleBiomeId;
+    }
+
+    if (m_impl->biomeOutCap < outBytes || !m_impl->biomeOutBuf) {
+        if (m_impl->biomeOutBuf) {
+            m_impl->api.pfnReleaseMemObject(m_impl->biomeOutBuf);
+            m_impl->biomeOutBuf = nullptr;
+            m_impl->biomeOutCap = 0;
+        }
+        cl_int rc = CL_SUCCESS;
+        m_impl->biomeOutBuf = m_impl->api.pfnCreateBuffer(m_impl->ctx, CL_MEM_WRITE_ONLY,
+                                                          outBytes, nullptr, &rc);
+        if (!m_impl->biomeOutBuf || rc != CL_SUCCESS) {
+            if (m_impl->biomeOutBuf) {
+                m_impl->api.pfnReleaseMemObject(m_impl->biomeOutBuf);
+                m_impl->biomeOutBuf = nullptr;
+            }
+            return fail(std::string("GPU 群系权重输出缓冲分配失败: ") + clErrorText(rc));
+        }
+        m_impl->biomeOutCap = outBytes;
+    }
+
+    cl_kernel k = m_impl->kBiomeWeights;
+    cl_int rc = CL_SUCCESS;
+    cl_uint ai = 0;
+    auto argMem = [&](cl_mem m) {
+        rc = m_impl->api.pfnSetKernelArg(k, ai++, sizeof(cl_mem), &m);
+        return rc == CL_SUCCESS;
+    };
+    auto argInt = [&](cl_int v) {
+        rc = m_impl->api.pfnSetKernelArg(k, ai++, sizeof(cl_int), &v);
+        return rc == CL_SUCCESS;
+    };
+    auto argULong = [&](cl_ulong v) {
+        rc = m_impl->api.pfnSetKernelArg(k, ai++, sizeof(cl_ulong), &v);
+        return rc == CL_SUCCESS;
+    };
+    bool ok = argMem(m_impl->biomeOutBuf) && argMem(m_impl->biomeBuf[12]) &&
+              argMem(m_impl->biomeBuf[0]) && argMem(m_impl->biomeBuf[1]) &&
+              argMem(m_impl->biomeBuf[2]) && argMem(m_impl->biomeBuf[3]) &&
+              argMem(m_impl->biomeBuf[4]) && argMem(m_impl->biomeBuf[5]) &&
+              argMem(m_impl->biomeBuf[6]) && argMem(m_impl->biomeBuf[7]) &&
+              argMem(m_impl->biomeBuf[8]) && argMem(m_impl->biomeBuf[9]) &&
+              argMem(m_impl->biomeBuf[10]) && argMem(m_impl->biomeBuf[11]);
+    ok = ok && argInt(static_cast<cl_int>(m_impl->biomeBtLen)) &&
+         argInt(static_cast<cl_int>(m_impl->biomeBtOrder)) &&
+         argInt(static_cast<cl_int>(m_impl->biomeBtPlus1)) &&
+         argInt(static_cast<cl_int>(m_impl->biomeSplRoot)) &&
+         argULong(static_cast<cl_ulong>(m_impl->biomeVoronoiSha)) &&
+         argInt(static_cast<cl_int>(req.originBlockX)) &&
+         argInt(static_cast<cl_int>(req.originBlockZ)) &&
+         argInt(static_cast<cl_int>(req.weightY)) &&
+         argInt(static_cast<cl_int>(req.w)) &&
+         argInt(static_cast<cl_int>(req.h)) &&
+         argInt(static_cast<cl_int>(req.stepX)) &&
+         argInt(static_cast<cl_int>(req.stepZ)) &&
+         argInt(static_cast<cl_int>(req.scale)) &&
+         argInt(static_cast<cl_int>(m_impl->biomeSingleIdArg));
+    if (!ok) return fail(std::string("GPU 群系权重 clSetKernelArg 失败: ") + clErrorText(rc));
+
+    const size_t local = (std::min<size_t>)(64, m_device.maxWorkGroupSize ? m_device.maxWorkGroupSize : 64);
+    const size_t localSafe = local ? local : 1;
+    const size_t global = ((cells + localSafe - 1) / localSafe) * localSafe;
+    rc = m_impl->api.pfnEnqueueNDRangeKernel(m_impl->queue, k, 1, nullptr, &global, &localSafe,
+                                              0, nullptr, nullptr);
+    if (rc == CL_SUCCESS) rc = m_impl->api.pfnFinish(m_impl->queue);
+    if (rc != CL_SUCCESS) return fail(std::string("GPU 群系权重 kernel 执行失败: ") + clErrorText(rc));
+
+    out.resize(cells);
+    rc = m_impl->api.pfnEnqueueReadBuffer(m_impl->queue, m_impl->biomeOutBuf, CL_TRUE, 0, outBytes,
+                                          out.data(), 0, nullptr, nullptr);
+    if (rc == CL_SUCCESS) rc = m_impl->api.pfnFinish(m_impl->queue);
+    if (rc != CL_SUCCESS) {
+        out.clear();
+        return fail(std::string("GPU 群系权重回读失败: ") + clErrorText(rc));
+    }
+    if (err) err->clear();
+    return true;
+}
+
 bool GpuSession::sampleRingScores(bool bedrock, int64_t worldSeed, const int32_t* centers, int count,
                                   int k, int kk, const int32_t* kernel, std::vector<int32_t>& out,
                                   std::string* err)
@@ -3052,9 +3343,11 @@ bool GpuSession::scanBedrock(int minX, int minZ, int w, int h,
 //
 // 设计要点：
 //   * 自检必须「真的在 GPU 上执行」并逐项与 CPU 参考对拍，而不是只做 clCreateKernel 成功检查；
-//   * GpuSession 不链接 slime_core，因此下面用独立的教科书式 Java LCG / 完整 MT19937 参考
-//     （与 CPU 引擎公式一致，但不复用 GPU 内核的批量/捷径代码）；
-//   * 全部 22 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名；
+//   * 扫描/图案/topK 的参考实现仍用独立的教科书式 Java LCG / 完整 MT19937（不复用 GPU 内核
+//     的批量/捷径代码）；仅 v3.19.x 的 biome_weights_grid 校验复用 core 的真实
+//     BiomeMap::biomeAtY + spawnWeight（独立 CPU cubiomes 路径，同样不复用 GPU kernel 代码）；
+//   * 全部 23 个内核都是「必需」：缺任一 → selfCheck 立即失败并在 err 中指出内核名
+//     （含 v3.19.x 的 biome_weights_grid；它还需要 cl_khr_fp64，缺失同样自检失败）；
 //   * 失败后 available() 仍可为 true（诊断用），但 selfCheckPassed()==false，GUI 不注入；
 //   * 只读 GPU 输出 + CPU 参考，不读写任何搜索范围相关状态；额外分配探针大小有界（≤64MiB）
 //     且按 CL_DEVICE_MAX_MEM_ALLOC_SIZE 收缩，与搜索范围无关。
@@ -4023,6 +4316,113 @@ bool scCheckH1PhaseScanCounts(SelfCheckLog& log, GpuSession& gpu, int64_t seed)
 
 } // namespace
 
+// ---------- v3.19.x（strict-biome）：GPU 群系权重 vs CPU BiomeMap+spawnWeight ----------
+// Independent reference path: real slime::BiomeMap (cubiomes CPU, single-point
+// biomeAtY) + slime::spawnWeight + the same llround(1e9) quantisation the
+// planners use. Covers all 1.18+ biome-tree families, both weight platforms,
+// default/large/single world types, scale 1 (voronoi) and scale 4, negative
+// coordinates and multi-farm chunk centres.
+bool scCheckBiomeWeights(SelfCheckLog& log, GpuSession& gpu)
+{
+    struct Fixture {
+        const char* tag;
+        const char* versionLabel;
+        int64_t seed;
+        int wgType;      // 0 default, 1 large, 2 single
+        int singleId;
+        int y;
+        int scale;
+        int originX, originZ;
+        int w, h;
+        int step;
+        int platform;    // 0 Java, 1 Bedrock
+    };
+    const Fixture fixtures[] = {
+        {"1.21.3 default scale4 Y=39", "1.21.3", 42, 0, 1, 39, 4, -514, -398, 17, 13, 4, 0},
+        {"1.21.3 multi-farm Y=-63 scale1", "1.21.3", 42, 0, 1, -63, 1, -16 * 7 + 8, -16 * 5 + 8,
+         13, 9, 16, 0},
+        {"1.18.2 multi-farm negative seed", "1.18.2", -1234567890123456LL, 0, 1, -63, 1,
+         16 * 1000 + 8, -16 * 1000 + 8, 7, 5, 16, 0},
+        {"1.21.5 large_biomes scale4 Y=-55", "1.21.5", 987654321098765LL, 1, 1, -55, 4, -1000,
+         968, 11, 7, 4, 0},
+        {"26.3 default multi-farm", "26.3", 42, 0, 1, -63, 1, 16 * 3 + 8, -16 * 4 + 8, 6, 5, 16, 0},
+        {"26.3 single_biome swamp", "26.3", 42, 2, 6, -63, 1, -16 * 2 + 8, 16 * 5 + 8, 5, 4, 16, 0},
+        {"1.21.3 Bedrock-weight multi-farm", "1.21.3", 42, 0, 1, -63, 1, 16 * 5 + 8,
+         -16 * 6 + 8, 7, 5, 16, 1},
+    };
+    size_t totalSamples = 0;
+    for (const Fixture& f : fixtures) {
+        int versionId = -1;
+        for (const auto& v : slime::javaVersionOptions())
+            if (std::strcmp(v.label, f.versionLabel) == 0) versionId = v.id;
+        if (versionId < 0) return log.fail(std::string("群系权重自检：未知版本标签 ") + f.versionLabel);
+
+        slime::WorldGenOptions wg;
+        wg.type = static_cast<slime::WorldGenType>(f.wgType);
+        wg.singleBiomeId = f.singleId;
+        slime::BiomeMap map;
+        if (!map.init(versionId, f.seed, wg))
+            return log.fail(std::string("群系权重自检：CPU BiomeMap.init 失败 (") + f.tag + ")");
+
+        const size_t n = static_cast<size_t>(f.w) * static_cast<size_t>(f.h);
+        std::vector<int64_t> want(n, 0);
+        const slime::Platform platform =
+            f.platform == 1 ? slime::Platform::Bedrock : slime::Platform::Java;
+        for (int iz = 0; iz < f.h; ++iz) {
+            for (int ix = 0; ix < f.w; ++ix) {
+                const int bx = f.originX + ix * f.step;
+                const int bz = f.originZ + iz * f.step;
+                const int id = map.biomeAtY(bx, f.y, bz, f.scale);
+                double w = id < 0 ? 0.0 : slime::spawnWeight(id, platform);
+                if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
+                want[static_cast<size_t>(iz) * f.w + static_cast<size_t>(ix)] =
+                    static_cast<int64_t>(std::llround(w * 1000000000.0));
+            }
+        }
+        slime::ChunkWeightRequest req;
+        req.javaVersionId = versionId;
+        req.seed = f.seed;
+        req.worldGenType = f.wgType;
+        req.singleBiomeId = f.singleId;
+        req.weightY = f.y;
+        req.scale = f.scale;
+        req.originBlockX = f.originX;
+        req.originBlockZ = f.originZ;
+        req.w = f.w;
+        req.h = f.h;
+        req.stepX = f.step;
+        req.stepZ = f.step;
+        req.weightPlatform = f.platform;
+        std::vector<int64_t> got;
+        std::string e;
+        if (!gpu.chunkWeights(req, got, &e))
+            return log.fail(std::string("chunkWeights 执行失败 [") + f.tag + "]: " +
+                            (e.empty() ? "未知错误" : e));
+        if (got.size() != n)
+            return log.fail(std::string("chunkWeights 输出数量不符 [") + f.tag + "]: " +
+                            std::to_string(got.size()) + " != " + std::to_string(n));
+        size_t mism = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (got[i] != want[i]) ++mism;
+        if (mism != 0) {
+            size_t first = 0;
+            while (first < n && got[first] == want[first]) ++first;
+            return log.fail(std::string("chunkWeights 与 CPU 不一致 [") + f.tag + "]: " +
+                            std::to_string(mism) + "/" + std::to_string(n) +
+                            "，首个 @ix=" + std::to_string(first % f.w) + ",iz=" +
+                            std::to_string(first / f.w) + " cpu=" + std::to_string(want[first]) +
+                            " gpu=" + std::to_string(got[first]));
+        }
+        totalSamples += n;
+    }
+    const int fixtureCount = static_cast<int>(sizeof(fixtures) / sizeof(fixtures[0]));
+    log.pass("biome_weights_grid：Java 1.18+ 群系权重 GPU 与 CPU BiomeMap+spawnWeight 逐位一致"
+             "（" + std::to_string(fixtureCount) + " 组 × " + std::to_string(totalSamples) +
+             " 样本；1.18.2/1.21.3/1.21.5/26.3；default/large/single；scale1 voronoi + scale4；"
+             "Java+Bedrock 权重 LUT；负坐标/多农场 chunk 中心）");
+    return true;
+}
+
 bool GpuSession::selfCheck(std::string* report, std::string* err)
 {
     m_selfCheckPassed.store(false, std::memory_order_relaxed);
@@ -4071,7 +4471,14 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         }
         log.pass("设备类型校验：所选设备为真实 CL_DEVICE_TYPE_GPU（非 CPU/加速器回退）");
 
-        // ---- 必需内核清单：全部 22 个；缺任一即失败并列出缺失内核名 ----
+        // v3.19.x（strict-biome）：GPU 群系权重需要 cl_khr_fp64（双精度 multi-noise）。
+        if (m_device.extensions.find("cl_khr_fp64") == std::string::npos) {
+            log.fail("设备不支持 cl_khr_fp64：无法运行 GPU 群系权重（加权 multi-farm 不能以严格 GPU 模式启动）");
+        } else {
+            log.pass("设备能力校验：支持 cl_khr_fp64（GPU 群系权重必需）");
+        }
+
+        // ---- 必需内核清单：全部 23 个；缺任一即失败并列出缺失内核名 ----
         struct KernelReq {
             const char* name;
             cl_kernel handle;
@@ -4099,6 +4506,7 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
             {"sample_ring_scores", m_impl->kSampleRing},
             {"window_scores", m_impl->kWindowScores},
             {"multi_farm_top_candidates", m_impl->kMultiFarmTopK},
+            {"biome_weights_grid", m_impl->kBiomeWeights},
         };
         const int kernelCount = static_cast<int>(sizeof(kernels) / sizeof(kernels[0]));
         std::string missing, presentList;
@@ -4116,6 +4524,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         if (!missing.empty()) {
             log.fail("必需内核缺失 " + std::to_string(missingCount) + " 个: " + missing +
                      "（内核编译/创建失败或被诊断开关禁用；GPU 模式拒绝降级）");
+            if (m_impl->kBiomeWeights == nullptr && !m_impl->biomeBuildError.empty())
+                log.info("biome_weights_grid 构建信息: " + m_impl->biomeBuildError);
             return finish();
         }
         log.pass("必需内核全部存在（" + std::to_string(kernelCount) + " 个）: " + presentList);
@@ -4158,6 +4568,8 @@ bool GpuSession::selfCheck(std::string* report, std::string* err)
         scCheckWindowScores(log, *this);
         // ---- (c) multi_farm_top_candidates ----
         scCheckMultiFarmTopK(log, *this);
+        // ---- (c2) v3.19.x：biome_weights_grid（Java 1.18+ 群系权重）----
+        scCheckBiomeWeights(log, *this);
         // ---- (d) sample_ring_scores / annulus_cov / pattern_stream ----
         scCheckSampleRing(log, *this, javaSeed);
         scCheckAnnulus(log, *this);

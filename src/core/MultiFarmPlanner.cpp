@@ -34,10 +34,11 @@
 // - 受控开关 SLIME_MULTI_PRUNE：0=旧路径，1=全部（默认），2=仅窗口表，3=窗口表+容斥。
 //
 // v3.19.0（strict-backend，gpuRequired=true）：
-// - 严格单后端：必须提供已通过自检的 GPU 后端；GPU 位图、GPU 窗口得分表、GPU 候选池 top-K
-//   三个阶段必须全部成功并覆盖全部位置。任何阶段门禁/失败 → ok=false，error 形如
-//   "strict GPU mode: <stage> failed: <reason>"（stage = backend / bitmap / window-score /
-//   candidate-pool），绝不回退 CPU 候选扫描/前缀和评分/位图。
+// - 严格单后端：必须提供已通过自检的 GPU 后端；GPU 位图、GPU 群系权重网格
+//   （v3.19.x strict-biome）、GPU 窗口得分表、GPU 候选池 top-K 四个阶段必须全部成功并覆盖
+//   全部位置。任何阶段门禁/失败 → ok=false，error 形如
+//   "strict GPU mode: <stage> failed: <reason>"（stage = backend / bitmap / biome-weight /
+//   window-score / candidate-pool），绝不回退 CPU 候选扫描/前缀和评分/位图/权重回调。
 // - 消除的门禁：GPU 候选池不再限制位置数（旧 400000）与池条目数（旧 6000000），按环/按批
 //   （chunk）调用 multiFarmTopK；SLIME_MULTI_NO_GPU_TOPK 与 SLIME_MULTI_PRUNE 在严格模式被
 //   忽略；低显存/大范围不再跳过位图或窗口得分：位图按行带、窗口得分表按 2D 块在 GPU 上分块
@@ -50,15 +51,17 @@
 //   需要的新内核：a) poolN 扩展到 ≥256（或 per-position exclude / score-threshold 参数）；
 //   b) per-position candidate mask / 距离阈值；才能让大 scatter 与 K>8 也全 GPU。
 // - 仍是 CPU 的阶段（没有对应 GPU 内核；不属于失败回退）：局部交换 + 并集评分（容斥/掩码）、
-//   上界剪枝、史莱姆位图展开 / 权重网格 / 位图行带拼装、挂机点覆盖后处理。要全 GPU 还需：
+//   上界剪枝、史莱姆位图展开 / 位图行带拼装、挂机点覆盖后处理。要全 GPU 还需：
 //   multi_farm_union_score / multi_farm_swap_refine（每位置 poolN 候选 + K 选点，GPU 上做
-//   K 选点交换并返回最优分）、multi_farm_coverage_tools（挂机点覆盖）；权重来自 BiomeMap CPU 回调。
+//   K 选点交换并返回最优分）、multi_farm_coverage_tools（挂机点覆盖）。
+//   群系权重不再属于 CPU 阶段：严格模式由 GpuScan::chunkWeights（Java 1.18+ multi-noise）生成。
 // - 测试/调优钩子：SLIME_MULTI_GPU_TOPK_BATCH = 单次 multiFarmTopK 调用的池条目上限
 //   （默认 1<<20；只影响分批，不改变后端/语义）。
 
 #include "core/MultiFarmPlanner.h"
 
 #include "core/BiomeMap.h"
+#include "core/MultiFarmGpuWeights.h"
 #include "core/MultiFarmFastPlanner.h"
 #include "core/MultiFarmGpuLimits.h"
 #include "core/MultiFarmPrune.h"
@@ -543,13 +546,31 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     }
 
     // v3.15.x（perf-multi-farm）：权重网格在启动阶段一次算好，之后所有线程只读。
+    // v3.19.x（strict-biome）：严格模式下整张权重网格由 GPU 生成（Java 1.18+
+    // multi-noise）；不再调用 CPU chunkWeight 回调。非严格/CPU 模式保持原路径不变。
     std::vector<int64_t> chunkWeightGrid(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
-    for (int lz = 0; lz < static_cast<int>(ch); ++lz) {
-        for (int lx = 0; lx < static_cast<int>(cw); ++lx) {
-            double w = opts.chunkWeight(minCX + lx, minCZ + lz);
-            if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
-            chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) + static_cast<size_t>(lx)] =
-                static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
+    if (gpuStrict) {
+        int64_t gpuCells = 0;
+        std::string weightErr;
+        if (!computeGpuChunkWeightGrid(*opts.gpu, opts, minCX, minCZ, static_cast<int>(cw),
+                                       static_cast<int>(ch), chunkWeightGrid, &weightErr,
+                                       &gpuCells)) {
+            result.gpuWeightSkipReason = "strict GPU mode: " + weightErr;
+            return failStage("biome-weight", weightErr);
+        }
+        result.gpuWeightUsed = true;
+        result.gpuWeightCells = gpuCells;
+        std::fprintf(stderr, "[multi-farm][gpu] biome weight grid used (%lld cells, on GPU)\n",
+                     static_cast<long long>(gpuCells));
+    } else {
+        for (int lz = 0; lz < static_cast<int>(ch); ++lz) {
+            for (int lx = 0; lx < static_cast<int>(cw); ++lx) {
+                double w = opts.chunkWeight(minCX + lx, minCZ + lz);
+                if (!(w > 0.0) || !std::isfinite(w)) w = 0.0;
+                chunkWeightGrid[static_cast<size_t>(lz) * static_cast<size_t>(cw) +
+                                static_cast<size_t>(lx)] =
+                    static_cast<int64_t>(std::llround(w * static_cast<double>(kWeightScale)));
+            }
         }
     }
 
@@ -2461,9 +2482,10 @@ MultiFarmResult planMultiFarm(const MultiFarmOptions& opts)
     if (gpuStrict && result.complete) {
         // v3.19.0 不变量：严格模式「完整完成」必须意味着三个 GPU 阶段全部成功且覆盖全部位置。
         // 取消/时间预算的 best-so-far 结果 complete=false，不在此列（属既有取消语义）。
-        if (!result.gpuUsed || !result.gpuScoreUsed || !gpuTopKUsedAny ||
+        if (!result.gpuUsed || !result.gpuWeightUsed || !result.gpuScoreUsed || !gpuTopKUsedAny ||
             !result.gpuBitmapSkipReason.empty() || !result.gpuScoreSkipReason.empty() ||
-            !gpuTopKSkipReason.empty() || gpuTopKPositions != totalSmallSquares) {
+            !result.gpuWeightSkipReason.empty() || !gpuTopKSkipReason.empty() ||
+            result.gpuWeightCells != chunkCells || gpuTopKPositions != totalSmallSquares) {
             return failStage("invariant", "strict run completed without full GPU stage coverage");
         }
     }
