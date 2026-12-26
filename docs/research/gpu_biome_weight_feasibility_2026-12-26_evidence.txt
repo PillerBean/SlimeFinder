@@ -1,0 +1,89 @@
+﻿=== Device (biome_ocl_info.exe) ===
+platform[0] AMD Accelerated Parallel Processing | vendor=Advanced Micro Devices, Inc. | version=OpenCL 2.1 AMD-APP (3652.0)
+  GPU[0] gfx1031
+      available=1 | version=OpenCL 2.0 AMD-APP (3652.0) | OpenCL C=OpenCL C 2.0  | driver=3652.0 (PAL,LC)
+      computeUnits=18 clock=2189MHz maxWG=256 | global=10.0 GiB maxAlloc=8.3 GiB
+      cl_khr_fp64=1 | DOUBLE_FP_CONFIG=0x3f | prefVecWidthDouble=1
+      extensions=cl_khr_fp64 cl_khr_global_int32_base_atomics cl_khr_global_int32_extended_atomics cl_khr_local_int32_base_atomics cl_khr_local_int32_extended_atomics cl_khr_int64_base_atomics cl_khr_int64_extended_atomics cl_khr_3d_image_writes cl_khr_byte_addressable_store cl_khr_fp16 cl_khr_gl_sharing cl_amd_device_attribute_query cl_amd_media_ops cl_amd_media_ops2 cl_khr_d3d10_sharing cl_khr_d3d11_sharing cl_khr_dx9_media_sharing cl_khr_image2d_from_buffer cl_khr_subgroups cl_khr_gl_event cl_khr_depth_images cl_khr_mipmap_image cl_khr_mipmap_image_writes cl_amd_copy_buffer_p2p cl_amd_planar_yuv
+
+=== Parity (post-cleanup full suite, --no-bench) ===
+=== SlimeFinder GPU biome-weight feasibility probe ===
+[clamp] BiomeMap::genAreaAtY(256, origin=(-32768,-32768), 16x16) == genAreaAtY(4, same origin, 16x16): YES (scale silently coerced to 4)
+actual sampled block x for requested gs=256: -32768..-32708, i.e. a dense 1:4 patch (not a 256-block grid)
+=== Parity: scale 4 ring/strict grid, all 1.18+ versions ===
+=== Parity: multi-farm chunkWeight (Y=-63, scale 1, 16 stride) ===
+=== Parity: multi-farm large biomes + height-layer Y values ===
+=== Parity: large biomes + weird coordinates ===
+=== Parity: ring coarse ranking grid (BiomeMap::genAreaAtY scale clamp) ===
+=== PASS (failures=0) ===
+PASS cases: 57; samples: 17012; FAIL: 0
+
+=== Benchmarks (three complete runs; timings in ms unless stated) ===
+--- final_run_1.txt ---
+[init] OpenCL module load + kernel build: 3050 ms (one-time per process)
+[init] buildGpuData (cubiomes setup+seed+flatten): 0.05 ms/seed
+[bench scale4] n=262144 | CPU genAreaAtY(4) 179.4 ms (ok) | GPU kernel 9.20 ms + read 1.03 ms + upload 1.29 ms | GPU/CPU x19.50
+              parity mismatches=0
+[bench mf]     n=262144 chunks | CPU pointwise biomeAtY  1138.2 ms (ok) | GPU kernel 11.20 ms + read 0.93 ms + upload 3.93 ms | GPU/CPU x101.60
+              parity mismatches=0
+[bench coarse] n=262144 requested gs=256 (effective 4) | CPU genAreaAtY(256) 126.6 ms (ok) | GPU kernel 7.33 ms + read 1.24 ms + upload 0.76 ms | GPU/CPU x17.26
+              parity mismatches=0
+[bench mf-1M] n=1048576 chunks | CPU pointwise biomeAtY 5030.6 ms (ok) | GPU kernel 44.35 ms + read 2.89 ms + upload 63.10 ms | GPU/CPU x113.43
+              parity mismatches=0
+[bench ring-916] n=839056 cells | CPU genAreaAtY(4) 660.1 ms (ok) | GPU kernel 27.50 ms + read 2.59 ms + upload 1.11 ms | GPU/CPU x24.00
+              parity mismatches=0
+
+--- final_run_2.txt ---
+[init] OpenCL module load + kernel build: 4036 ms (one-time per process)
+[init] buildGpuData (cubiomes setup+seed+flatten): 0.04 ms/seed
+[bench scale4] n=262144 | CPU genAreaAtY(4) 267.4 ms (ok) | GPU kernel 9.22 ms + read 1.07 ms + upload 64.91 ms | GPU/CPU x28.99
+              parity mismatches=0
+[bench mf]     n=262144 chunks | CPU pointwise biomeAtY  1216.7 ms (ok) | GPU kernel 11.33 ms + read 1.15 ms + upload 97.34 ms | GPU/CPU x107.42
+              parity mismatches=0
+[bench coarse] n=262144 requested gs=256 (effective 4) | CPU genAreaAtY(256) 149.9 ms (ok) | GPU kernel 7.32 ms + read 1.02 ms + upload 1.01 ms | GPU/CPU x20.48
+              parity mismatches=0
+[bench mf-1M] n=1048576 chunks | CPU pointwise biomeAtY 3232.7 ms (ok) | GPU kernel 44.32 ms + read 2.73 ms + upload 1.16 ms | GPU/CPU x72.94
+              parity mismatches=0
+[bench ring-916] n=839056 cells | CPU genAreaAtY(4) 425.8 ms (ok) | GPU kernel 27.45 ms + read 2.70 ms + upload 1.07 ms | GPU/CPU x15.51
+              parity mismatches=0
+
+--- final_run_3.txt ---
+[init] OpenCL module load + kernel build: 5011 ms (one-time per process)
+[init] buildGpuData (cubiomes setup+seed+flatten): 0.03 ms/seed
+[bench scale4] n=262144 | CPU genAreaAtY(4) 317.2 ms (ok) | GPU kernel 9.29 ms + read 1.17 ms + upload 1.88 ms | GPU/CPU x34.16
+              parity mismatches=0
+[bench mf]     n=262144 chunks | CPU pointwise biomeAtY  998.9 ms (ok) | GPU kernel 11.27 ms + read 1.23 ms + upload 1.12 ms | GPU/CPU x88.61
+              parity mismatches=0
+[bench coarse] n=262144 requested gs=256 (effective 4) | CPU genAreaAtY(256) 213.8 ms (ok) | GPU kernel 7.38 ms + read 1.18 ms + upload 1.75 ms | GPU/CPU x28.95
+              parity mismatches=0
+[bench mf-1M] n=1048576 chunks | CPU pointwise biomeAtY 4437.7 ms (ok) | GPU kernel 44.54 ms + read 3.39 ms + upload 1.80 ms | GPU/CPU x99.63
+              parity mismatches=0
+[bench ring-916] n=839056 cells | CPU genAreaAtY(4) 723.2 ms (ok) | GPU kernel 27.68 ms + read 2.95 ms + upload 4.39 ms | GPU/CPU x26.13
+              parity mismatches=0
+
+=== FP_CONTRACT OFF removed: full parity (no-bench) ===
+=== SlimeFinder GPU biome-weight feasibility probe ===
+=== Parity: scale 4 ring/strict grid, all 1.18+ versions ===
+=== Parity: multi-farm chunkWeight (Y=-63, scale 1, 16 stride) ===
+=== Parity: multi-farm large biomes + height-layer Y values ===
+=== Parity: large biomes + weird coordinates ===
+=== Parity: ring coarse ranking grid (BiomeMap::genAreaAtY scale clamp) ===
+=== PASS (failures=0) ===
+
+=== CL1.2 quick suite ===
+PASS cases: 57; FAIL: 0
+=== SlimeFinder GPU biome-weight feasibility probe ===
+=== Parity: scale 4 ring/strict grid, all 1.18+ versions ===
+=== Parity: multi-farm chunkWeight (Y=-63, scale 1, 16 stride) ===
+=== Parity: multi-farm large biomes + height-layer Y values ===
+=== Parity: large biomes + weird coordinates ===
+=== Parity: ring coarse ranking grid (BiomeMap::genAreaAtY scale clamp) ===
+=== PASS (failures=0) ===
+
+=== Clamp demonstration: bench coarse stepped by requested gs (full_run.txt) vs effective 4 (final_run_3.txt) ===
+--- old: stepped by requested gs (full_run.txt) ---
+[bench coarse] n=65536 gs=256 | CPU genAreaAtY(256) 35.2 ms (ok) | GPU kernel 6.10 ms + read 0.60 ms + upload 0.95 ms | GPU/CPU x5.77
+              parity mismatches=62911
+--- fixed: stepped by effective 4 (final_run_3.txt) ---
+[bench coarse] n=262144 requested gs=256 (effective 4) | CPU genAreaAtY(256) 213.8 ms (ok) | GPU kernel 7.38 ms + read 1.18 ms + upload 1.75 ms | GPU/CPU x28.95
+              parity mismatches=0
