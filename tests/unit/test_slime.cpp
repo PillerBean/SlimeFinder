@@ -5731,6 +5731,84 @@ static void testRingStrictGpu()
         std::printf("      gridded weighted: %zu cands, grid %dx%d, weighted calls=%d\n", gpu.size(), gw,
                     gh, fake.weightedCalls.load());
     }
+
+    // H) K3 seed mode (seedCandidates): first-pass + 3x3 polish refineChunk on GPU vs CPU.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(150, 128, 4);
+        o.weightAt = [](int bx, int bz) { return testRingStrictWeight(bx, bz); };
+        std::vector<std::pair<int, int>> allSlime;
+        for (int cz = o.area.minZ; cz <= o.area.maxZ; ++cz)
+            for (int cx = o.area.minX; cx <= o.area.maxX; ++cx)
+                if (pred(cx, cz)) allSlime.emplace_back(cx, cz);
+        std::vector<std::pair<int, int>> seeds;
+        const size_t step = (std::max)(size_t(1), allSlime.size() / 80);
+        for (size_t i = 0; i < allSlime.size() && seeds.size() < 80; i += step)
+            seeds.push_back(allSlime[i]);
+        o.seedCandidates = seeds;
+        CHECK(!seeds.empty(), "strict ring: seed mode fixture has slime seeds");
+        const auto cpu = slime::AfkPlanner::plan(o, pred);
+        CHECK(!cpu.empty(), "strict ring: CPU seed-mode plan has results");
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::plan(go, pred);
+        std::string why;
+        CHECK(gerr.empty(), "strict ring: seed-mode GPU plan has no error");
+        CHECK(sameRingCandidates(cpu, gpu, &why), "strict ring: seed-mode GPU refine+polish == CPU (parity)");
+        if (!why.empty()) std::printf("      seed-mode parity: %s\n", why.c_str());
+        CHECK(fake.weightedCalls.load() >= 256 && act.sampleUsed.load(),
+              "strict ring: seed-mode refine+polish used GPU weighted sampling");
+        std::printf("      seed mode: %zu seeds -> %zu cands, weighted calls=%d\n", seeds.size(), gpu.size(),
+                    fake.weightedCalls.load());
+    }
+
+    // I) k3 upper-bound filter: 36 offset samples on GPU sampleRingScores vs CPU isSlime.
+    {
+        slime::AfkPlanOptions o = ringStrictBaseOptions(80, 128, 4);
+        std::vector<std::pair<int, int>> seeds;
+        for (int cz = o.area.minZ; cz <= o.area.maxZ && seeds.size() < 60; ++cz)
+            for (int cx = o.area.minX; cx <= o.area.maxX && seeds.size() < 60; ++cx)
+                if (pred(cx, cz)) seeds.emplace_back(cx, cz);
+        CHECK(seeds.size() >= 10, "strict ring: k3 fixture has seeds");
+        const int lowerBound = 5000;
+        const auto cpu = slime::AfkPlanner::k3UpperBoundSeeds(o, seeds, pred, lowerBound);
+        RingStrictFakeGpu fake;
+        slime::AfkGpuActivity act;
+        fake.activity = &act;
+        std::string gerr;
+        slime::AfkPlanOptions go = o;
+        go.gpuScan = &fake;
+        go.gpuRequired = true;
+        go.gpuActivity = &act;
+        go.gpuError = &gerr;
+        const auto gpu = slime::AfkPlanner::k3UpperBoundSeeds(go, seeds, pred, lowerBound);
+        bool same = cpu.size() == gpu.size();
+        if (same) same = std::equal(cpu.begin(), cpu.end(), gpu.begin());
+        CHECK(gerr.empty(), "strict ring: k3 GPU filter has no error");
+        CHECK(same, "strict ring: k3 GPU filter == CPU filter (same seeds, same order)");
+        CHECK(fake.sampleCalls.load() == 36 && act.sampleUsed.load() && act.sampleCalls.load() == 36,
+              "strict ring: k3 filter used 36 GPU sampleRingScores calls");
+        std::printf("      k3 filter: %zu -> %zu seeds (CPU) / %zu (GPU), 36 GPU calls\n", seeds.size(),
+                    cpu.size(), gpu.size());
+
+        // k3 GPU failure aborts loudly.
+        RingStrictFakeGpu bad;
+        bad.failSample.store(true);
+        std::string kerr;
+        slime::AfkPlanOptions ko = o;
+        ko.gpuScan = &bad;
+        ko.gpuRequired = true;
+        ko.gpuError = &kerr;
+        const auto failed = slime::AfkPlanner::k3UpperBoundSeeds(ko, seeds, pred, lowerBound);
+        CHECK(failed.empty() && kerr.find("k3") != std::string::npos,
+              "strict ring: k3 GPU failure aborts loudly");
+    }
 }
 
 

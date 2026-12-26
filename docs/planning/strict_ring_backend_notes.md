@@ -1,105 +1,81 @@
 # 严格 GPU / CPU 单后端：单人环形（ring）实现与剩余缺口
 
-日期：2026-12-26
-范围：`src/core/AfkPlanner.*`、`src/gui/mainwindow/MainWindowRingMap.inc`、环形测试。
-分支：`feat/strict-ring`（基线 `682baca`）。
+日期：2026-12-26（续）
+分支：`feat/strict-ring-weighted`（基线 `a94d9db`，含 `3a76d4a` 的 ring 严格化）
+范围：`src/core/AfkPlanner.*`、`src/gui/mainwindow/MainWindowRingMap.inc`、
+`src/core/SlimeEngine.h`、`src/gpu/{slime_kernel.cl,GpuSession.*,GpuScanAdapter.cpp}`、环形/GPU 自检测试。
 
-## 1. 已落地的严格语义
+## 1. 本轮新增：GPU 加权采样内核
 
-- `MainWindowRingMap.inc` 在 `o.gpuScan = gpuScanForNewRun()` 后立即
-  `o.gpuRequired = (o.gpuScan != nullptr)`；`state->options.gpuActivity/gpuError`
-  指向 `RingSearchResult` 内的观测/错误缓冲，随 `AfkPlanOptions` 按值复制共享。
-- `AfkPlanner::plan` / `planChunkCoarse` 入口：`gpuRequired` 时校验
-  GPU 会话非空、`available()`、`isGpuDevice()`，且拒绝 `cache` 输入；失败写
-  `gpuError` 并返回空（GUI 在 `finishRingSearch` 中以错误反馈/进度流水显示，**不回退 CPU**）。
-- 预筛（K3 / phase）：`gpuRequired` 时跳过种子缓存、缓存位图预筛、CPU 正方形预筛；
-  只调 `prescanSeeds`。失败（非取消）立即中止。取消、范围小于 15×15 窗口、
-  GPU 成功但“没有候选/没有分散种子”按语义空结果处理（继续 GPU 规划，不记失败）。
-- 环形覆盖（`annulusCoverage`）：
-  - 非加权：沿用 `occ.sum` 前缀；
-  - **加权**：传入 `wt.sum`（千分比整数前缀，0..4000），`annulus_cov` 只对前缀值做环带求和，
-    与 CPU `annulusRows(occ,&wt,…)` 逐值一致（同一条 `annulusBoth`/`DiskRows` 几何）。
-- 加权小窗口路由：`plan()` 对加权模式在窗口 ≤ `min(maxWindowBlocks,1024)` 时走
-  `planExactBlockLevel`（CPU 与 GPU 走同一路径），因此加权小块级覆盖可与 CPU 逐位对比。
-  `forceCoarse` / 大窗口仍走区块级粗扫（回归表期望值不变）。
-- 精确路径（小窗口）：粗扫 `annulusCoverage`；`gpuRequired` 时 ±coarseStep 的 1 格精修
-  也走 GPU `annulusCoverage`（加权两次调用：occ + wt；非加权一次）。
-- 采样/撒点（>20M 采样与 fast 撒点）：`sampleRingScores`；严格模式下不再因 `opt.cache`
-  跳过 GPU（`gpuScoreCenters`），失败即中止，CPU 抽样分支不可达。
-- 无种子、非抽样的大范围/精确粗扫（非加权，`gpuRequired`）：用 `sampleRingScores`
-  在粗扫锚点格批量打分（262144 中心/批），全局 top-M 堆与 CPU 卷积 top-M 数学等价
-  （`kernSum` 逐项一致）；GPU 失败立即中止。
-- 指标：`AfkGpuActivity` 记录 `prescanUsed/coverageUsed/sampleUsed/calls/failures` 与
-  `busyDepth`；`ringSearchUsesGpuNow()` 由 busy 驱动（仅 GPU 内核执行期间显示 GPU，
-  CPU 精修/统计期间不冒充 GPU）；进度来源区分 CPU 预筛/缓存/GPU，快速/精确档有 GPU
-  覆盖/采样时来源为 GPU；遥测与耗时样本按实际 GPU 阶段上报（不再把 CPU 预筛/缓存位图标 GPU）。
+`sample_ring_scores_weighted`（`src/gpu/slime_kernel.cl`）：与 `sample_ring_scores` 相同的
+centers/kernel 定义（`kernSum` = +0.5 方块中心的 4 子偏移环带核之和），对每个命中区块再乘
+该区块的千分比权重（`0..4000`，int32）：
 
-## 2. 严格 GPU 运行中仍为 CPU 的阶段（本分支未消除）
-
-以下阶段没有 GPU 实现、且不在 `SampleRingRequest`/`AnnulusCoverageRequest` 的现有能力内；
-本分支保留其为 CPU 计算（**未静默伪装成 GPU**），要满足“全部计算在 GPU”还需新内核：
-
-1. **区块精修 `refineChunk` + 抛光**（`planChunkCoarse` 的种子/抽样/流式路径以及加权
-   区块粗扫的 1 格精修）：CPU 建 (2k+1)² 窗口占用并累加 256 个子偏移核。K3 默认路径
-   （`seedCandidates` 非空）目前只把 `prescanSeeds` 放 GPU，之后精修/抛光仍 CPU。
-2. **高度精修 / 高度种子候选**（`HeightRefiner`、`refineFixedHeightWeighted`、2D 加权排序）。
-3. **严格 1 格统计** `measureStrictForCandidates`（逐格 `isSlime` + 逐格 `weightAt`）。
-4. **可刷怪面积投影** `previewSlimeFarmProjection`、Bedrock 多层农场 `BedrockFarmAnalyzer`。
-5. **群系权重网格** `prepareRingWeightGrid` / `BiomeMap`（加权覆盖的输入）。
-6. **占用图/前缀和构建**：`annulusCoverage` 的现有接口要求调用方传 `pref2d`，CPU 负责
-   铺占用图与二维前缀（加权还需逐格 `weightAt`）；GPU 只做环带求和。
-7. **H1/H1-phase 预筛的 host 侧 rare-hit 预处理与 top-K 排序**（`src/gpu` 层 + 适配器）。
-8. **K3 上界复核** `k3UpperBoundSeeds`。
-
-## 3. 严格模式下明确失败（未回退 CPU）的路径
-
-- 加权、无种子、非抽样、窗口 > 1024 方块（走区块级流式加权粗扫）：现有
-  `sampleRingScores` 只接受统一核，没有逐区块权重输入；`annulusCoverage` 的加权前缀
-  需要整窗前缀（大范围不可行）。→ `gpuError` 明确要求 `weightedSampleRingScores`。
-- 任意 `annulusCoverage` / `sampleRingScores` 调用失败（严格模式）。
-- GPU 预筛失败（非取消/非语义空）。
-- 缺 GPU 会话、`available()==false`、非物理 GPU、严格模式传 `cache` 输入。
-
-## 4. 请求的 GPU 层能力（未改 `src/gpu/*`）
-
-### 4.1 加权采样内核（消除“加权流式粗扫”失败 + 加权采样捷径）
-
-```c
-__kernel void sample_ring_scores_weighted(
-    int version, long worldSeed,
-    __global const int* centers, int count,      // x,z 交错（区块坐标）
-    __global const int* kern, int k, int kk,     // (2k+1)^2 权重（kernSum / 子偏移核）
-    __global const int* chunkWeightsMilli,       // [regionH][wpr*64] 或 [regionH][regionW]
-    int wpr, int regionMinCX, int regionMinCZ, int regionW, int regionH,
-    __global long* outBlocks, __global long* outWsum);
+```
+weight(chunk x,z) =
+  weightMilli[(floorDiv(z*16+8, weightStepBlocks) - weightOriginGZ) * weightW
+            + (floorDiv(x*16+8, weightStepBlocks) - weightOriginGX)]
+  （越界取 defaultWeightMilli = 1000，等价 CPU weightAt 越界返回 1.0）
+outBlocks = Σ kern；outWsum = Σ kern × weightMilli（int32 累加，与 CPU sc 同口径）
 ```
 
-每个中心：对 (dj,di)∈[-k,k]²，若 `slime(center+offset)`：
-`outBlocks += kern`，`outWsum += kern * chunkWeightsMilli[offset]`（0..4000）。
-权重表越界按 1000（或由调用方保证窗口覆盖）。这样：
-- 加权流式粗扫可用锚点批量打分（与 CPU 散射卷积逐项一致）；
-- 加权采样/撒点可用加权核（若希望采样阶段也按权重，而非当前 CPU 采样口径）。
+- `weightStepBlocks=16` → 逐区块权重表；`64/128/256/...` → GUI `rankingGridScale` 群系网格
+  （`floorDiv(bx, gs)` 映射与 GUI `weightAt` lambda 逐值一致）。
+- API：`slime::WeightedSampleRingRequest` + `GpuScan::sampleRingScoresWeighted`
+  → `GpuSession::sampleRingScoresWeighted` → `GpuScanAdapter` 同名转发。
+- 严格自检：`GpuSession::selfCheck` 现在要求 **23** 个必需内核（含
+  `sample_ring_scores_weighted`）；新增 `scCheckSampleRingWeighted`：
+  Java+Bedrock × 6 中心（负坐标/跨相位边界）× 2 组权重网格（step=13 任意粗网格、step=64
+  生产档；含负原点、越界默认权重、0/4000 权重、0/负核权）与 CPU 逐值对拍。
+- `AfkPlanOptions::weightGrid`（`AfkWeightGrid`）：GUI 把已有粗粒度群系网格（gs/x0/z0/w/h/
+  float 值）挂到 options；`AfkPlanner` 转 int32 千分比表后直接喂 GPU（与范围无关，很小）。
 
-### 4.2 区块精修内核（消除 `refineChunk` 的 256×kk² CPU 累加）
+### 已 GPU 化的严格 ring 阶段
 
-```c
-__kernel void refine_chunks(
-    int version, long worldSeed,
-    __global const int* centers, int count,      // 候选所在区块
-    int k, int kk,
-    __global const short* subKernelsT,           // kk*kk*256 int16，现有 subOffsetKernelsT
-    __global const int* chunkWeightsMilli, int wpr, int regionMinCX, int regionMinCZ,
-    int regionW, int regionH,                    // 加权时非空；非加权用 0/1
-    __global int* outBlocks, __global long* outWsum,
-    __global int* outBestX, __global int* outBestZ); // 中心区块内最佳 1 格偏移（tie: |sx-8|+|sz-8|）
-```
+1. **加权流式/精确粗扫**（无种子、非抽样、窗口 >1024）：`sampleRingScoresWeighted`
+   批量锚点（262144/批）+ 全局 top-M；逐值复现 CPU 散射 `kernSum × wm`（含 +0.5 几何与 int32
+   溢出语义）。任意 `weightAt` 回调时按 `weightAt` 铺逐区块表（上限 64M 格；超过则严格报错，
+   提示提供 `AfkWeightGrid`）；GUI 默认走 `AfkWeightGrid` 不受此上限。
+2. **1 格精修 + 3×3 抛光**（`refineChunk` 的 GPU 版，严格模式）：对每个中心区块调用 256 次
+   `sampleRingScores(Weighted)`（kernel = `subOffsetKernels[sidx]`，sidx=sz*16+sx），按 CPU 完全
+   相同判据（crit 降序、`|sx-8|+|sz-8|` 升序、sidx 升序）选点；chunks/centroid 用与 CPU 相同
+   公式（`isSlime`）。覆盖：种子模式（K3）、抽样/撒点、流式粗扫、加权流式粗扫、抛光。
+3. **k3 上界复核** `k3UpperBoundSeeds`（严格模式）：36 个 offset 的 `w` 核切片走
+   `sampleRingScores`，36 次采样 × seeds；与 CPU 同一张整数核，best 逐值一致、过滤集合/顺序一致。
+4. 已有（`3a76d4a`）：精确小块级加权覆盖/精修（`annulusCoverage` + 权重前缀）、
+   非加权流式粗扫（`sampleRingScores`）、采样/撒点、严格失败不回退、GUI `gpuRequired` 与
+   指标/遥测；K3 预筛 GPU-only、无缓存/CPU 回退。
 
-每 work-group 处理一个中心区块：读 (2k+1)² 占用与权重、对 256 个子偏移累加；
-输出选定 (x,z) 的 blocks/wsum。可一次覆盖 K3 种子精修与 9 格抛光。
+## 2. 严格 GPU 运行中仍为 CPU 的阶段（剩余）
 
-### 4.3 其他（如要求“全 GPU”）
+1. **高度精修 / 高度种子候选**：`HeightRefiner`、`refineFixedHeightWeighted`、2D 加权种子排序
+   （K3 预筛后的 top48 高度精修，GUI 中通常最耗时）。
+2. **严格 1 格统计** `measureStrictForCandidates`（逐格 `isSlime` + 逐格 `weightAt`）。
+3. **可刷怪面积投影** `previewSlimeFarmProjection`、Bedrock 多层农场 `BedrockFarmAnalyzer`、
+   AFK 联合精修（GUI 的 ±16 邻域 refine）。
+4. **群系权重网格** `prepareRingWeightGrid` / `BiomeMap`（加权输入；CPU 生成后上传）。
+5. **占用图/前缀和构建**：`annulusCoverage` 的现有接口要求 `pref2d`；精确小块级路径的
+   occupancy + 加权前缀仍 CPU 构建。
+6. **GPU 精修的元数据**：`gpuRefineChunks` 的 chunks/centroid 复算（每候选 (2k+1)² 次 `isSlime`）
+   与 `subK32` 转换仍 CPU（只影响展示/打平；数值已由 GPU 给出）。
+7. **k3 核表 `w` 预处理**（36×16×16×289 距离判定，约数 ms～几十 ms）仍 CPU。
+8. **预筛 host 侧**：`GpuScanAdapter::prescanSeeds` 的 8M 命中上限仍会升阈值/跳 band（`src/gpu`，
+   无 truncated 标志）；`PrescanParams` 无 `gpuRequired` 字段（ring worker 用 `gpuStrict` 门控）。
+9. 最终排序/去重/截断、结果文案、UI 刷新（宿主工作）。
 
-- `prescanSeeds` 的 8M 命中上限：`src/gpu/GpuScanAdapter.cpp` 目前会升阈值/跳过 band
-  （质量降级且无 truncated 标记）。需要按命中数分块/流式回传，并暴露截断标志；
-  `PrescanParams` 没有 `gpuRequired` 字段（本分支在 ring worker 侧用 `gpuStrict` 门控）。
-- 严格 1 格统计 / 高度 / 投影 / 群系权重 / 前缀和：分别需要对应 GPU 内核或前缀内核。
+## 3. 验证
+
+- `slime_tests --unit 50`：新增/更新 fake GPU 测试：加权/非加权精确、散射/流式采样、
+  加权流式（逐区块表与 `AfkWeightGrid`）、**种子模式 GPU 精修+抛光**、**k3 GPU 过滤** 全 parity；
+  annulus/sample/加权采样/k3 失败均严格报错不回退。
+- `slime_gpu_selftest --require-gpu`：81 项全过（23 必需内核；加权采样 24 个块数+加权分对拍）。
+- `slime_kernel_tests --require-gpu`：23 项全过（含 `sample_ring_scores_weighted`）。
+- 真实 GPU ring probe：range 20（annulus 513 次）与 range 200（`sampleRingScoresWeighted`
+  513 次；权重网格 28×28 step=256）均成功，候选与 CPU 模式逐字段一致：
+  range20 `(-135,44) 7303/7232.779014`、`(-228,-34) 7182/7112.942472`；
+  range200 `(-1610,-831) 9965/9251.455231`、`(-1616,-797) 9689/9086.949694`。
+- range 1000（GPU prescan 3 seeds）：GPU 精修/k3 结果与加入 GPU refine 前的 CPU refine 结果一致
+  （`(15460,11123) 10550/10336.327294`、`(4671,-13107) 10526/10311.040619`），sample calls 1060。
+  （CPU 模式 range 1000 的 CPU 正方形预筛会找到 4000 个种子，与 GPU prescan 的 3 个不同；
+  预筛来源差异属既有行为，不是本次加权/精修改动。）
+- `slime_tests --unit` 全量、ring synthetic、afk cancel、i18n、`SlimeFinder` 构建通过。
