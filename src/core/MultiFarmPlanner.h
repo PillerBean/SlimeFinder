@@ -123,17 +123,26 @@ struct MultiFarmOptions {
     // 任何工作/不消耗预算。**-1 = 未指定**（旧测试/探针向后兼容，按锁定 1.18+ 几何处理；
     // GUI 入口不会走这个分支）。
     int javaVersionId = -1;
+    // v3.19.x（strict-biome）：GPU 群系权重参数，严格模式（gpuRequired）下整网格由
+    // GpuScan::chunkWeights 在 GPU 生成，不再调用 chunkWeight 回调。
+    //   worldGenType: 0=DefaultOrAmplified, 1=LargeBiomes, 2=SingleBiome
+    //   singleBiomeId: 仅 worldGenType==2 使用（与 WorldGenOptions 同义）
+    //   weightY: 权重采样方块 Y（multi-farm 锁定 -63）
+    int worldGenType = 0;
+    int singleBiomeId = 1;
+    int weightY = -63;
     const GpuScan* gpu = nullptr;
     // v3.19.0（strict-backend）：GPU 模式下自检已通过；任何 GPU 阶段失败/不可执行都必须
     // 报错终止，不得改走 CPU（历史 gpu 非空但允许回退的测试/探针保持默认 false）。
     // 严格模式语义（planMultiFarm 精确档）：
     //  - 必须提供 opts.gpu 且 available()；否则启动前报错（error 含 "strict GPU mode"）。
-    //  - GPU 位图 / GPU 窗口得分表 / GPU 候选池 top-K 三个阶段必须全部成功并覆盖全部位置；
+    //  - GPU 位图 / GPU 群系权重网格（v3.19.x strict-biome）/ GPU 窗口得分表 / GPU 候选池
+    //    top-K 四个阶段必须全部成功并覆盖全部位置；
     //    VRAM 不足时由规划器分块（tiling）调用现有 GPU 接口，而非退回 CPU；位置数 / 池条目
     //    数不再设上限（按批调用 multiFarmTopK）；SLIME_MULTI_NO_GPU_TOPK / SLIME_MULTI_PRUNE
     //    等研究开关在严格模式下被忽略；任一阶段失败 → ok=false 且 error 指明 stage/reason。
     //  - 严格模式不构造 CPU frame/RMQ（候选池全部来自 GPU）。仍留在 CPU 的阶段（尚无 GPU
-    //    内核）：局部交换/并集评分（容斥/掩码）、上界剪枝、史莱姆位图展开/权重网格、挂机点
+    //    内核）：局部交换/并集评分（容斥/掩码）、上界剪枝、史莱姆位图展开、挂机点
     //    覆盖后处理；这些不是失败回退，详见 MultiFarmPlanner.cpp 顶部 strict 注释。
     //  - 用户取消 / 时间预算仍按既有语义提前结束：complete=false 的 best-so-far 结果可以
     //    返回（cancelled/timeout 已由字段标明），这不属于 GPU→CPU 回退；完整完成时必有
@@ -175,6 +184,11 @@ struct MultiFarmResult {
     std::string gpuTopKSkipReason;   // 未走 GPU 候选池的原因（空 = 全部由 GPU 产出）
     std::string gpuBitmapSkipReason; // 空 = 已用位图或未请求 GPU；否则为跳过原因（英文，供日志/诊断）
     std::string gpuScoreSkipReason;  // 空 = 已用 GPU 评分或未请求 GPU；否则为跳过原因
+    // v3.19.x（strict-biome）：群系权重网格由 GPU 生成；gpuWeightCells = 本次 GPU
+    // 生成的权重格数（精确档为整张 chunk 网格，快速档为全局栅格 + 局部瓦片总数）。
+    bool gpuWeightUsed = false;
+    int64_t gpuWeightCells = 0;
+    std::string gpuWeightSkipReason; // 空 = 已用 GPU 权重；非空 = 原因（非严格/失败诊断）
     int64_t elapsedMs = 0;
     // v3.15.2（brute）：被可证明上界剪枝的位置数（只做统计/研究，不参与任何判定）。
     int64_t prunedPositions = 0;

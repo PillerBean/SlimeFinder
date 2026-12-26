@@ -604,12 +604,13 @@ void sectionGpuSelfCheck(bool requireGpu)
     std::string report, scerr;
     const bool ok = gpu->selfCheck(&report, &scerr);
     std::printf("%s", report.c_str());
-    expect(ok, "GPU 严格自检通过（设备类型/23 个必需内核/数值 parity/有界分配回读）" +
+    expect(ok, "GPU 严格自检通过（设备类型/24 个必需内核/数值 parity/有界分配回读）" +
                    (scerr.empty() ? std::string() : "：" + scerr));
     expect(report.find("[FAIL]") == std::string::npos, "GPU 自检报告无 FAIL 项");
     expect(report.find("结果: PASS") != std::string::npos, "GPU 自检报告结论为 PASS");
     expect(report.find("window_scores：") != std::string::npos &&
                report.find("multi_farm_top_candidates：") != std::string::npos &&
+               report.find("biome_weights_grid：") != std::string::npos &&
                report.find("sample_ring_scores：") != std::string::npos &&
                report.find("sample_ring_scores_weighted：") != std::string::npos &&
                report.find("pattern_stream：") != std::string::npos &&

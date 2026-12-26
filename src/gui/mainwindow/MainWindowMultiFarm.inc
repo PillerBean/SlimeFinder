@@ -593,6 +593,10 @@ void MainWindow::runMultiFarmSearch()
         opt.timeBudgetMs = budgetMs;
         // v3.15.5：版本兜底（GUI 入口已拦截；核心再校验一次 <1.18 直接失败，不消耗预算）。
         opt.javaVersionId = mapVersionId;
+        // v3.19.x（strict-biome）：GPU 群系权重网格参数（与 CPU chunkWeight 回调同口径）。
+        opt.worldGenType = static_cast<int>(multiWorldGen.type);
+        opt.singleBiomeId = multiWorldGen.singleBiomeId;
+        opt.weightY = weightY;
         opt.gpu = gpu;
         // v3.19.0（strict-backend）：GPU 模式下自检已通过，规划器不得再回退 CPU。
         opt.gpuRequired = (gpu != nullptr);

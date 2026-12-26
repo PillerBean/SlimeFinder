@@ -137,6 +137,17 @@ public:
                                         outScores, outIndices, err);
     }
 
+    // v3.19.x（strict-biome）：Java 1.18+ 群系权重整网格（GPU multi-noise）。
+    bool chunkWeights(const slime::ChunkWeightRequest& req, std::vector<int64_t>& out,
+                      std::string* err) const override
+    {
+        if (!m_session || !m_session->available()) {
+            if (err) *err = "GPU 会话不可用";
+            return false;
+        }
+        return m_session->chunkWeights(req, out, err);
+    }
+
     bool prescanSeeds(const slime::PrescanParams& p, const std::atomic<bool>& cancel,
                              std::vector<slime::PrescanSeed>& out, std::string* err) const override
     {

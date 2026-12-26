@@ -91,6 +91,7 @@ add_library(slime_core STATIC
     src/core/MemoryBudget.cpp
     src/core/AfkPlanner.cpp       # v3.5.2（任务 1）：环形覆盖挂机点规划（1/16 区块精度）
     src/core/MultiFarmPlanner.cpp # v3.15.0：多人农场核心
+    src/core/MultiFarmGpuWeights.cpp # v3.19.x：GPU 群集权重整网格（严格 multi-farm）
     src/core/MultiFarmTools.cpp   # v3.15.2：多人农场挂机点（24 格禁刷球/128 球/Y 自动）模型与后处理
     src/core/MultiFarmFastPlanner.cpp # v3.15.x：多人农场快速全图档（粗→细采样）
     src/core/MultiFarmPredictor.cpp # v3.15.2（sim-upper）：模拟上界 V1 纯计算模型
@@ -140,6 +141,25 @@ add_custom_command(
 )
 add_custom_target(slime_kernel_embed DEPENDS ${SLIME_GPU_GEN}/slime_kernel_embed.h)
 
+# v3.19.x (strict-biome): Java 1.18+ GPU biome weight kernel is a **separate**
+# OpenCL program because it needs cl_khr_fp64 + FP_CONTRACT OFF; devices without
+# fp64 must still be able to run the other GPU kernels (and fail only the biome
+# self-check / weighted features, not all GPU acceleration).
+add_custom_command(
+    OUTPUT ${SLIME_GPU_GEN}/biome_kernel_embed.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SLIME_GPU_GEN}
+    COMMAND ${CMAKE_COMMAND} -DKERNEL_IN=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/biome_kernel.cl
+            -DKERNEL_OUT=${SLIME_GPU_GEN}/biome_kernel_embed.h
+            -DKERNEL_PREFIX=kBiomeKernel
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/embed_kernel.cmake
+    DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/biome_kernel.cl
+        ${CMAKE_CURRENT_SOURCE_DIR}/scripts/build/embed_kernel.cmake
+    COMMENT "嵌入 biome_kernel.cl -> biome_kernel_embed.h"
+    VERBATIM
+)
+add_custom_target(slime_biome_kernel_embed DEPENDS ${SLIME_GPU_GEN}/biome_kernel_embed.h)
+
 # ---------------------------------------------------------------- 头文件依赖跟踪（E3.3.1 重要）
 # 背景：Ninja 通过 msvc_deps_prefix 匹配 cl.exe /showIncludes 的输出前缀，二者必须逐字节一致。
 # 中文（本地化）MSVC 输出的是 GBK 字节，而写进 rules.ninja 的必须是可读文本，两者不匹配时
@@ -151,20 +171,25 @@ file(GLOB_RECURSE SLIME_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.inc
 )
-list(APPEND SLIME_HEADERS ${SLIME_GPU_GEN}/slime_kernel_embed.h)
+list(APPEND SLIME_HEADERS ${SLIME_GPU_GEN}/slime_kernel_embed.h ${SLIME_GPU_GEN}/biome_kernel_embed.h)
 
 add_library(slime_gpu STATIC
     src/gpu/ClApi.cpp
     src/gpu/GpuSession.cpp
     src/gpu/GpuSessionDescribe.cpp
     src/gpu/GpuScanAdapter.cpp
+    src/gpu/GpuBiome.cpp
 )
-add_dependencies(slime_gpu slime_kernel_embed)
+add_dependencies(slime_gpu slime_kernel_embed slime_biome_kernel_embed)
 target_include_directories(slime_gpu PRIVATE
     ${SLIME_GPU_GEN}
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/OpenCL-Headers
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cubiomes
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+# v3.19.x: GpuBiome packs cubiomes noise tables and builds the spawn-weight
+# LUT via core's SpawnWeights, so slime_gpu now links slime_core/cubiomes.
+target_link_libraries(slime_gpu PRIVATE slime_core cubiomes)
 if(WIN32)
     target_link_libraries(slime_gpu PRIVATE version) # GetFileVersionInfo*
 endif()
@@ -739,6 +764,19 @@ if(MSVC)
     endif()
 endif()
 
+# v3.19.x（strict-biome）：真 GPU 群系权重 / 严格 multi-farm 探针（API parity、exact、fast）。
+add_executable(slime_multi_farm_biome_gpu_probe
+    tools/bench/multi_farm_biome_gpu_probe.cpp
+)
+target_include_directories(slime_multi_farm_biome_gpu_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(slime_multi_farm_biome_gpu_probe PRIVATE slime_core slime_gpu)
+if(MSVC)
+    target_compile_options(slime_multi_farm_biome_gpu_probe PRIVATE /utf-8 /EHsc /permissive- /O2)
+endif()
+if(WIN32)
+    target_link_libraries(slime_multi_farm_biome_gpu_probe PRIVATE dbghelp)
+endif()
+
 # ---------------------------------------------------------------- E3.3.1：GPU 密度匹配内核（已废弃）
 # v3.15.0：方形密度搜索已从引擎删除，GPU 密度匹配接口（GpuScan::matchDensity）、其单元测试
 # 与独立自检程序一并删除；src/gpu/experimental/ 仅保留历史 .wip 快照（不加入构建）。
@@ -868,9 +906,5 @@ endif()
 if(WIN32)
     target_link_libraries(slime_multi_farm_prune_equiv_tests PRIVATE dbghelp)
 endif()
-
-
-
-
 
 
