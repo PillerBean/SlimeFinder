@@ -5652,6 +5652,8 @@ bool scCheckBiomeWeights(SelfCheckLog& log, GpuSession& gpu)
          968, 11, 7, 4, 0},
         {"26.3 default multi-farm", "26.3", 42, 0, 1, -63, 1, 16 * 3 + 8, -16 * 4 + 8, 6, 5, 16, 0},
         {"26.3 single_biome swamp", "26.3", 42, 2, 6, -63, 1, -16 * 2 + 8, 16 * 5 + 8, 5, 4, 16, 0},
+        {"26.4 default multi-farm", "26.4", 42, 0, 1, -63, 1, 16 * 3 + 8, -16 * 4 + 8, 6, 5, 16, 0},
+        {"26.4 single_biome ice_caves", "26.4", 42, 2, 189, -63, 1, -16 * 2 + 8, 16 * 5 + 8, 5, 4, 16, 0},
         {"1.21.3 Bedrock-weight multi-farm", "1.21.3", 42, 0, 1, -63, 1, 16 * 5 + 8,
          -16 * 6 + 8, 7, 5, 16, 1},
     };
@@ -5723,7 +5725,7 @@ bool scCheckBiomeWeights(SelfCheckLog& log, GpuSession& gpu)
     const int fixtureCount = static_cast<int>(sizeof(fixtures) / sizeof(fixtures[0]));
     log.pass("biome_weights_grid：Java 1.18+ 群系权重 GPU 与 CPU BiomeMap+spawnWeight 逐位一致"
              "（" + std::to_string(fixtureCount) + " 组 × " + std::to_string(totalSamples) +
-             " 样本；1.18.2/1.21.3/1.21.5/26.3；default/large/single；scale1 voronoi + scale4；"
+             " 样本；1.18.2/1.21.3/1.21.5/26.3/26.4；default/large/single；scale1 voronoi + scale4；"
              "Java+Bedrock 权重 LUT；负坐标/多农场 chunk 中心）");
     return true;
 }

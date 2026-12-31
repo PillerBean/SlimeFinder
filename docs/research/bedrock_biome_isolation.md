@@ -1,4 +1,4 @@
-﻿# Bedrock 与 Java 群系算法隔离及版本表
+# Bedrock 与 Java 群系算法隔离及版本表
 
 ## 1. 使用的社区项目
 
@@ -9,6 +9,8 @@
 - 本地路径：`third_party/cubiomes-bedrock/`
 - 用途：按种子生成 Minecraft Bedrock Edition 群系
 - 支持版本：`1.0`、`1.1`、`1.2`、`1.4`～`1.14`、`1.16`、`1.17`、`1.17.30`（旧版分层）、`1.18`～`26.60`
+
+> 2026-12-31：Bedrock 26.70（Deep Freeze，2026-12-08）新增 Ice Caves，群系算法与 26.60 不同；上游 `cubiomes-bedrock` 尚未提供 26.70 表（最高 `btree266`），因此暂不加入、也不把 26.70 合并进 `26.60-26.66` 一类。见 [java_26_4_update_2026-12-31.md](java_26_4_update_2026-12-31.md)。
 
 ### Java 版群系
 
@@ -102,7 +104,6 @@ BEDROCK_BIOME seed=0 version=1.21.60 x=0 z=0 y=63 id=7 name=river
 ``r
 
 因此这些旧版 Bedrock 枚举虽然存在，但当前生成结果不可信，未加入 UI。
-
 
 
 

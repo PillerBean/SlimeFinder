@@ -439,6 +439,7 @@ struct ProjectionProfileRow {
 // Litematica's data-version breakpoints: v4 = 1.12.2; v5 = 1.13.2..1.17.1;
 // v6 = 1.18..1.20.4; v7 = 1.20.5+. SubVersion is omitted before 1.19.2.
 const ProjectionProfileRow kProjectionProfiles[] = {
+    {"26.4",    5136, 7, 1, -64},
     {"26.3",    5023, 7, 1, -64},
     {"26.2",    4903, 7, 1, -64},
     {"26.1",    4786, 7, 1, -64},

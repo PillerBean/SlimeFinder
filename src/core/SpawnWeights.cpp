@@ -73,7 +73,7 @@ const Row kRows[] = {
     { "pale_garden", 100, 515, false, "", false, false },
     // v3.14.1（Java 26.2/26.3）：Wiki 尚未收录新群系，先按 1.0/515 保守估计
     { "dappled_forest", 100, 515, false, "26.3 新群系；Wiki 未收录，保守估计", false, false },
-    { "ice_caves", 100, 515, false, "26.4 预览新群系；Wiki 未收录，保守估计", false, false },
+    { "ice_caves", 100, 520, false, "26.4 冰洞；Wiki Slime 表 100/520（19.23% 档）", false, false },
     // ---- 100/516（19.38%，+ 地表生成，Java 双段）----
     { "swamp", 100, 516, true, "额外地表生成（Y51~69，满月最多）", false, false },
     { "mangrove_swamp", 100, 516, true, "额外地表生成（Java 双段）", false, false },

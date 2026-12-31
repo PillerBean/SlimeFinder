@@ -392,11 +392,13 @@ void testJavaVersionGateHelper()
     const int v1165 = versionIdByLabel("1.16.5");
     const int v1211 = versionIdByLabel("1.21.1");
     const int v263 = versionIdByLabel("26.3");
-    check(v1182 >= 0 && v1171 >= 0 && v1165 >= 0 && v1211 >= 0 && v263 >= 0,
-          "版本表包含 1.18.2/1.17.1/1.16.5/1.21.1/26.3");
+    const int v264 = versionIdByLabel("26.4");
+    check(v1182 >= 0 && v1171 >= 0 && v1165 >= 0 && v1211 >= 0 && v263 >= 0 && v264 >= 0,
+          "版本表包含 1.18.2/1.17.1/1.16.5/1.21.1/26.3/26.4");
     check(isJavaVersion118OrLater(v1182), "1.18.2 满足门槛");
     check(isJavaVersion118OrLater(v1211), "1.21.1 满足门槛");
     check(isJavaVersion118OrLater(v263), "26.3 满足门槛");
+    check(isJavaVersion118OrLater(v264), "26.4 满足门槛");
     check(!isJavaVersion118OrLater(v1171), "1.17.1 不满足门槛");
     check(!isJavaVersion118OrLater(v1165), "1.16.5 不满足门槛");
     check(!isJavaVersion118OrLater(versionIdByLabel("Beta 1.8")), "Beta 1.8 不满足门槛");

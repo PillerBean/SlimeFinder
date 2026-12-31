@@ -2167,8 +2167,8 @@ static void testBiomeMap()
     std::printf("      版本=%s 初始化=%d\n", slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId()),
                 ok ? 1 : 0);
     CHECK(ok, "Java 最新版群系生成器可初始化");
-    CHECK(std::string(slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId())) == "26.3",
-          "默认 Java 群系版本 = 26.3（2026 新命名）");
+    CHECK(std::string(slime::BiomeMap::labelForVersionId(slime::defaultJavaVersionId())) == "26.4",
+          "默认 Java 群系版本 = 26.4（26.4/26.4.1 群系算法相同，合并为一类）");
     // v3.15.5：Java 1.18+ 判定（多人农场 AFK 最小玩家数覆盖的版本门槛）。
     {
         auto idByLabel = [](const char* label) {
@@ -2202,7 +2202,7 @@ static void testBiomeMap()
     }
     CHECK(slime::BiomeMap::colorFor(187) == 0xC8D232u, "26.2 硫磺洞穴配色");
     CHECK(slime::BiomeMap::colorFor(188) == 0xEB9234u, "26.3 斑驳森林配色");
-    CHECK(slime::BiomeMap::colorFor(189) == 0x37C5C8u, "26.4 冰洞配色（预留）");
+    CHECK(slime::BiomeMap::colorFor(189) == 0x37C5C8u, "26.4 冰洞配色");
     CHECK(std::string(slime::BiomeMap::nameFor(188)) == "dappled_forest", "26.3 新群系名称映射");
     // v3.14.2：变异群系 ID 必须能命名/上色，不能出现 unknown
     CHECK(std::string(slime::BiomeMap::nameFor(140)) == "ice_spikes", "140 = ice_spikes（不是 dark_forest_hills）");
@@ -2349,7 +2349,8 @@ static void testWorldGen()
             if (std::string(v.label) == label) return v.id;
         return -1;
     };
-    const int v263 = slime::defaultJavaVersionId();
+    const int v264 = slime::defaultJavaVersionId();
+    const int v263 = idByLabel("26.3");
     const int v116 = idByLabel("1.16.5");
     const int v113 = idByLabel("1.13.2");
     const int v112 = idByLabel("1.12.2");
@@ -2368,10 +2369,12 @@ static void testWorldGen()
           std::string(slime::worldGenKey({})) == "default_or_amplified",
           "worldgen cache keys are stable and isolated");
 
-    CHECK(slime::isWorldGenSupportedForVersion(v263, slime::WorldGenType::LargeBiomes) &&
+    CHECK(slime::isWorldGenSupportedForVersion(v264, slime::WorldGenType::LargeBiomes) &&
+          slime::isWorldGenSupportedForVersion(v264, slime::WorldGenType::SingleBiome) &&
+          slime::isWorldGenSupportedForVersion(v263, slime::WorldGenType::LargeBiomes) &&
           slime::isWorldGenSupportedForVersion(v263, slime::WorldGenType::SingleBiome) &&
           slime::isWorldGenSupportedForVersion(v116, slime::WorldGenType::LargeBiomes),
-          "1.16.5/26.3 support Large Biomes; 26.3 supports Single Biome");
+          "1.16.5/26.3/26.4 support Large Biomes; 26.3/26.4 support Single Biome");
     CHECK(slime::isWorldGenSupportedForVersion(v113, slime::WorldGenType::SingleBiome),
           "1.13.2 (Buffet/Surface) supports Single Biome");
     CHECK(slime::isWorldGenSupportedForVersion(v112, slime::WorldGenType::LargeBiomes) &&
@@ -2389,6 +2392,10 @@ static void testWorldGen()
           "cherry_grove valid in 26.3 but not 1.13.2");
     CHECK(!slime::isSingleBiomeValidForVersion(v263, 189),
           "26.4-only ice_caves not offered in 26.3");
+    CHECK(slime::isSingleBiomeValidForVersion(v264, 189) &&
+          slime::isSingleBiomeValidForVersion(v264, 188) &&
+          slime::isSingleBiomeValidForVersion(v264, 187),
+          "26.4 offers ice_caves and the 26.2+ biomes as Single Biome choices");
 
     // Large Biomes really changes the biome map (old layer stack + modern noise).
     auto largeDiffers = [](int vid) {
@@ -2403,6 +2410,7 @@ static void testWorldGen()
         return diff > 20;
     };
     CHECK(largeDiffers(v263), "Large Biomes changes 26.3 biome layout");
+    CHECK(largeDiffers(v264), "Large Biomes changes 26.4 biome layout");
     CHECK(largeDiffers(v116), "Large Biomes changes 1.16.5 biome layout");
     CHECK(largeDiffers(v112), "Large Biomes changes 1.12.2 biome layout");
 
@@ -2550,6 +2558,12 @@ static void testSpawnWeights()
               sulfur.bedrockWeight == 1.0,
           "硫磺洞穴：Java 等效折算 = wiki 25/315 × 每群1/4 ≈ 0.1022（只此群系做产量折算）");
     CHECK(sulfur.javaWeight > 0.10 && sulfur.javaWeight < 0.11, "硫磺洞穴 Java 等效折算在 0.102 档");
+
+    // 冰洞（26.4 正式版；Wiki Slime 表 Java 100/520，19.23% 档，群组 4）
+    const auto iceCaves = slime::spawnWeightForName("ice_caves");
+    std::printf("      冰洞：java=%.6f（=515/520）known=%d\n", iceCaves.javaWeight, iceCaves.known ? 1 : 0);
+    CHECK(iceCaves.known && std::abs(iceCaves.javaWeight - 515.0 / 520.0) < 1e-9,
+          "冰洞 Java 折算 = 515/520（Wiki 100/520，19.23% 档）");
 
     const auto unknown = slime::spawnWeightForName("some_unknown_biome");
     CHECK(!unknown.known && unknown.javaWeight == 1.0, "未收录群系：按最高档 1.0（保守）");
@@ -4368,7 +4382,7 @@ static void testFarmProjection()
     {
         struct Expect { const char* label; int dv; int fv; int sub; int baseY; };
         const Expect exp[] = {
-            {"26.3", 5023, 7, 1, -64}, {"26.2", 4903, 7, 1, -64},
+            {"26.4", 5136, 7, 1, -64}, {"26.3", 5023, 7, 1, -64}, {"26.2", 4903, 7, 1, -64},
             {"26.1", 4786, 7, 1, -64}, {"1.21.11", 4671, 7, 1, -64},
             {"1.20.6", 3839, 7, 1, -64}, {"1.19.4", 3337, 6, 1, -64},
             {"1.19.2", 3120, 6, 1, -64}, {"1.18.2", 2975, 6, -1, -64},
@@ -4409,7 +4423,8 @@ static void testFarmProjection()
             CHECK(slime::afkBaseYForVersion(idOf("1.17.1"), false) == 1 &&
                   slime::afkBaseYForVersion(idOf("1.14.4"), false) == 1 &&
                   slime::afkBaseYForVersion(idOf("1.18.2"), false) == -63 &&
-                  slime::afkBaseYForVersion(idOf("26.3"), false) == -63,
+                  slime::afkBaseYForVersion(idOf("26.3"), false) == -63 &&
+                  slime::afkBaseYForVersion(idOf("26.4"), false) == -63,
                   "AFK reference base is Y=1 for min-Y=0 versions and Y=-63 for 1.18+");
             FarmProjectionPreview pvLow0;
             CHECK(previewSlimeFarmProjection(52, 0, 0, 1, "1.17.1", "regular_stacked", "z",
@@ -4425,10 +4440,20 @@ static void testFarmProjection()
                   pvModern0.piglinTrapTargetCells == 3860 &&
                   pvModern0.piglinTrapCoveredCells == 3860,
                   "26.3 H=0 AFK Y=-63 is valid at baseY=-64");
+            FarmProjectionPreview pv264;
+            CHECK(previewSlimeFarmProjection(52, 0, 0, -63, "26.4", "regular_stacked", "z",
+                                             &pv264, &err) && pv264.supported &&
+                  pv264.placement.y == -64 && pv264.profile.dataVersion == 5136 &&
+                  pv264.piglinTraps == 14 && pv264.piglinTrapTargetCells == 3860 &&
+                  pv264.piglinTrapCoveredCells == 3860,
+                  "26.4 H=0 AFK Y=-63 is valid at baseY=-64 (DV 5136)");
         }
         CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.2", "regular_stacked", "z", &pv, &err),
               "26.2 preview works");
         CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 4903, "26.2 uses Y -64 and DV 4903");
+        CHECK(previewSlimeFarmProjection(52, 0, 0, -58, "26.4", "regular_stacked", "z", &pv, &err),
+              "26.4 preview works");
+        CHECK(pv.placement.y == -64 && pv.profile.dataVersion == 5136, "26.4 uses Y -64 and DV 5136");
         CHECK(pv.fileName == "-136_-64_-136.litematic",
               "26.2 filename is only placement");
 
@@ -4545,8 +4570,8 @@ static void testFarmProjection()
                   pvx.supported && pvx.portalAxis == "x",
                   "every supported version accepts portal orientation X");
         }
-        CHECK(supportedCount == 21 && unsupportedCount == 14,
-              "21 supported Java versions / 14 legacy-or-Beta versions stay disabled");
+        CHECK(supportedCount == 22 && unsupportedCount == 14,
+              "22 supported Java versions (incl. 26.4) / 14 legacy-or-Beta versions stay disabled");
     }
     // Unicode (Chinese) output directory on Windows must work too.
     const auto cjkDir = dir / L"投影测试目录";

@@ -56,7 +56,9 @@ struct VersionRow {
 
 const VersionRow kVersions[] = {
     // v3.14.1：更新到 2026 正式版命名（Minecraft 26.x，2026-03 起 Java 版本号改为年份.次版本）。
-    // 26.3 为当前正式版；26.4 尚未正式发布，暂不加入。旧 id 保持不变以兼容已有 config.json。
+    // 2026-12-31：26.4 正式版（2026-12-08）与 26.4.1 热修（2026-12-17）群系算法相同（MC_26_4），
+    // 合并为一个版本类 "26.4"；不加入快照/预览。旧 id 保持不变以兼容已有 config.json。
+    { 35, "26.4",    MC_26_4 },
     { 34, "26.3",    MC_26_3 },
     { 33, "26.2",    MC_26_2 },
     { 32, "26.1",    MC_26_1 },
@@ -185,6 +187,7 @@ const SingleBiomeDef kSingleBiomeDefs[] = {
     { 186, "pale_garden", "pale_garden · 苍白花园", 1, 21, 4 },
     { 187, "sulfur_caves", "sulfur_caves · 硫磺洞穴", 26, 2, 0 },
     { 188, "dappled_forest", "dappled_forest · 斑驳森林", 26, 2, 0 },
+    { 189, "ice_caves", "ice_caves · 冰洞", 26, 4, 0 },
 };
 
 bool versionAtLeast(const VersionRow* row, int major, int minor, int patch)
@@ -220,7 +223,7 @@ const std::vector<JavaVersionOption>& javaVersionOptions()
 
 int defaultJavaVersionId()
 {
-    return kVersions[0].id; // 26.3
+    return kVersions[0].id; // 26.4（含 26.4.1 热修）
 }
 
 const char* worldGenTypeId(WorldGenType type)

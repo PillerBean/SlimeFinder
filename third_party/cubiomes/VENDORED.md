@@ -13,7 +13,8 @@ upstream `Cubitect/cubiomes` master no longer covers Minecraft versions after
   - Only the biome-generation subset is built: biomes, biomenoise, generator,
     layers, noise, util, xrms and the btree tables. Carver/finders/loot/features
     from the fork are not pulled into SlimeFinder's CMake target.
-- Supports Minecraft Java 1.0 … 26.3 (26.4 exists upstream but is not a full
-  release yet and is not exposed in the app).
+- Supports Minecraft Java 1.0 … 26.4 (`MC_26_4`, including the 26.4.1 hotfix;
+  both share the same biome algorithm and are exposed as one app version class
+  `26.4`).
 - Bedrock biome generation is a separate vendored library
   (`third_party/cubiomes-bedrock`, FragrantResult186/cubiomes-bedrock).

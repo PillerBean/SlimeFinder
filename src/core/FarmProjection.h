@@ -18,7 +18,7 @@ struct FarmProjectionProfile {
     int baseY = 0;             // world Y of the bottom layer
 };
 
-// Supported: Java 1.12.2 .. 26.3.
+// Supported: Java 1.12.2 .. 26.4.
 // Java 1.11.2 and older have no Litematica mod; Bedrock has none either.
 bool farmProjectionProfileForJavaVersion(const std::string& label, FarmProjectionProfile* out);
 bool isFarmProjectionSupportedJavaVersion(const std::string& label);

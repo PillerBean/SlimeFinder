@@ -1696,7 +1696,7 @@ bool QmlUiBridge::exportFarmProjection(int index, const QString& architecture,
         return false;
     }
     if (!slime::isFarmProjectionSupportedJavaVersion(versionLabel.toStdString())) {
-        setError(QStringLiteral("该 Java 版本暂不支持 Litematica 投影导出（当前支持 Java 1.12.2–26.3）"));
+        setError(QStringLiteral("该 Java 版本暂不支持 Litematica 投影导出（当前支持 Java 1.12.2–26.4）"));
         return false;
     }
     int afkX = 0, afkZ = 0, afkY = 0;
