@@ -110,13 +110,13 @@ Minecraft **Java / 基岩版**史萊姆區塊查詢與農場規劃工具，原�
 | **正式版（Latest）** | <https://github.com/PillerBean/SlimeFinder/releases/latest> |
 | **測試版 / 歷史版本** | <https://github.com/PillerBean/SlimeFinder/releases>（帶 `Pre-release` 標記的是測試版；歷史版本為二進位封存） |
 
-- 本版完整更新說明：[docs/release_notes/v3.19.0.0.md](docs/release_notes/v3.19.0.0.md)；
-- 上一測試版更新說明：[docs/release_notes/v3.18.4.0.md](docs/release_notes/v3.18.4.0.md)（v3.18.4.0 仍作為歷史 Pre-release 保留）；
+- 本測試版更新說明：[docs/release_notes/v3.19.1.0.md](docs/release_notes/v3.19.1.0.md)；
+- 目前正式版更新說明：[docs/release_notes/v3.19.0.0.md](docs/release_notes/v3.19.0.0.md)（Latest 正式版）；
 - 平台：Windows 10 1809+ / 11 x64；
 - **僅提供安裝包** `SlimeFinder-*-Setup.exe`（預設安裝到 Program Files，需管理員權限）；免安裝 zip 已停止發佈，舊 zip 見歷史 Release；
 - 更新方式：自 v3.12.3 起僅提示新版本，不再自動下載或安裝；請手動下載 Setup 並核對 SHA256；
-- 目前正式版：**v3.19.0.0**（Latest；嚴格 GPU/CPU 單後端正式版）；最新測試版：**v3.18.4.0**（歷史 Pre-release）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 的正式資格均已撤回；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
-- 目前原始碼建置：**v3.19.0.0**（與已發佈正式版一致）。
+- 目前正式版：**v3.19.0.0**（Latest；嚴格 GPU/CPU 單後端正式版）；最新測試版：**v3.19.1.0**（Pre-release；Java 26.4 / 26.4.1 合併 + 冰洞測試版）。**v3.18.0.0 / v3.18.1.0 / v3.18.1.1 的正式資格均已撤回；v3.12.3 / v3.14.0 也已撤回正式版資格**；全部版本以 Releases 頁面為準。
+- 目前原始碼建置：**v3.19.1.0**（Pre-release 測試版，已發佈至 Releases）。
 - 發布規則：**任何發包 / Release 上傳都必須由使用者明確批准，測試包和熱修也不例外**；本機構建不算發包。詳見 [AGENTS.md](AGENTS.md)。
 
 ## 快速開始
@@ -169,7 +169,7 @@ build\slime_tests.exe --unit
 
 ## 版本與發佈規則
 
-- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前正式版 `v3.19.0.0`；本原始碼建置為 `v3.19.0.0` 正式版）；詳見 [docs/versioning.md](docs/versioning.md)；
+- 版本號以 `src/platform/windows/app.rc` 的 `APP_VERSION` 為唯一來源，採用四段式 `a.b.c.d`（目前正式版 `v3.19.0.0`；本原始碼建置為 `v3.19.1.0` 測試版）；詳見 [docs/versioning.md](docs/versioning.md)；
   發佈前執行 `scripts/release/verify_package_content.ps1` 校驗各版本字面量一致；
 - **正式發佈**：Release 不勾 `Pre-release` ⇒ 成為 Latest（作為手動下載入口，不再自動更新）；
 - **測試發佈**：勾選 `Pre-release` ⇒ 不會成為 Latest；

@@ -2,7 +2,7 @@
 
 ## 版本号
 
-版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 3.19.0.0；上一测试版 3.18.4.0）；正式版 / 测试版不靠版本号区分。规则见 [版本号规则](https://github.com/PillerBean/SlimeFinder/blob/main/docs/versioning.md)。
+版本号以 `src/platform/windows/app.rc` 的 `APP_VERSION` 为唯一来源，采用四段式 `a.b.c.d`（当前正式版 3.19.0.0；当前测试版 3.19.1.0）；正式版 / 测试版不靠版本号区分。规则见 [版本号规则](https://github.com/PillerBean/SlimeFinder/blob/main/docs/versioning.md)。
 
 ## GPU / CPU 后端策略（v3.19.0.0 起）
 
