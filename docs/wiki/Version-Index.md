@@ -6,6 +6,7 @@
 
 | 版本 | 类型 | 下载页 |
 |---|---|---|
+| SlimeFinder v3.19.1.0（测试版：Java 26.4 / 26.4.1 合并 + 冰洞支持） | 测试版 | [v3.19.1.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.19.1.0) |
 | SlimeFinder v3.19.0.0（正式版：严格 GPU/CPU 单后端 / 全模式 GPU 计算 / 指标与动画修复） | 正式版 | [v3.19.0.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.19.0.0) |
 | SlimeFinder v3.18.4.0（测试版：Java 世界生成类型 / 1×1 猪人诱杀柱 / 全图降速修复） | 测试版 | [v3.18.4.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.4.0) |
 | SlimeFinder v3.18.3.0（测试版：投影标准定稿 / 猪人诱杀 / 基岩填充 / 导出 UI 重做） | 测试版 | [v3.18.3.0](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.18.3.0) |
@@ -199,4 +200,4 @@
 | SlimeFinder v3.1.1（历史归档） | 正式版 | [v3.1.1-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v3.1.1-archive) |
 | SlimeFinder v2.8.4（历史归档） | 正式版 | [v2.8.4-archive](https://github.com/PillerBean/SlimeFinder/releases/tag/v2.8.4-archive) |
 
-共 192 个已发布版本。
+共 193 个已发布版本。
